@@ -7,11 +7,15 @@ import type { AnalystBlock, BlockType, MessagePart } from '../../types/analystBl
  * Slot 1  — Comparison / Trend summary hero, or the legacy Headline hero
  * Slot 2  — Free-form narrative / prose
  * Slot 3+ — Supporting evidence (KPIs, charts, tables, recommendations,
- *           data summary)
+ *           data summary, methodology callouts)
  *
  * The 'text' slot sits between the hero block and the supporting evidence
  * so a streamed paragraph reads as the connective tissue between the
  * verdict and the receipts, rather than getting buried at the bottom.
+ *
+ * Phase 1 Track B's `methodology_callout` lands at the bottom alongside
+ * data_summary — it's a caveat about the data, not the data itself, so it
+ * reads best as a footnote after the supporting evidence.
  */
 const TYPE_PRIORITY: Record<BlockType | 'text', number> = {
   takeaways: 0,
@@ -24,6 +28,7 @@ const TYPE_PRIORITY: Record<BlockType | 'text', number> = {
   table: 5,
   recommendations: 6,
   data_summary: 7,
+  methodology_callout: 8,
 }
 
 /**
