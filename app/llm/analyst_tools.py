@@ -6,6 +6,7 @@ executor that maps tool calls to existing data fetchers with
 multi-tenant isolation.
 """
 
+import asyncio
 import json
 from datetime import datetime, date, timedelta
 from typing import Any, Dict, List, Optional
@@ -404,6 +405,33 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
 ]
 
 
+# Phase 4 Track B — recall_project_thread. Append, don't insert, so existing
+# tool indices stay stable and the diff stays surgical.
+ANALYST_TOOL_DEFINITIONS.append(
+    {
+        "name": "recall_project_thread",
+        "description": (
+            "Search the current project's prior threads for relevant prior "
+            "conversations. Use when the user references something they "
+            "asked before — e.g. 'how does that compare to what I asked "
+            "Monday?'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Natural-language description of what to recall."
+                    ),
+                }
+            },
+            "required": ["query"],
+        },
+    }
+)
+
+
 def get_analyst_tool_definitions() -> List[Dict[str, Any]]:
     """Return a copy of tool definitions for the Anthropic API."""
     return list(ANALYST_TOOL_DEFINITIONS)
@@ -429,6 +457,11 @@ class AnalystToolExecutor:
         accessible_meta_accounts: Optional[List[str]] = None,
         user_type: str = "saas",
         is_rep_admin: bool = False,
+        # Phase 4 Track B — conversation context so the
+        # recall_project_thread tool can resolve the active project.
+        # Optional + defaulted to None so callers that don't care
+        # (refresh-pinned-artifact path) still work unchanged.
+        conversation_id: Optional[int] = None,
     ):
         self.db = db
         self.organization_id = organization_id
@@ -436,6 +469,7 @@ class AnalystToolExecutor:
         self.accessible_meta_accounts = accessible_meta_accounts
         self.user_type = user_type
         self.is_rep_admin = is_rep_admin
+        self.conversation_id = conversation_id
         self.fetched_summaries: List[Dict[str, Any]] = []
         # Additive capture for V3 block adapters: stores {tool, tool_input, data}
         # for each handler invocation. Data is a reference to the fetched dict;
@@ -579,6 +613,10 @@ class AnalystToolExecutor:
             "fetch_salesforce_data": self._handle_salesforce,
             "fetch_dialer_analytics": self._handle_dialer_analytics,
             "emit_takeaways": self._handle_emit_takeaways,
+            # Phase 4 Track B — semantic recall over the project's prior
+            # threads. Returns a small JSON-stringified payload Claude
+            # can paraphrase in its narrative.
+            "recall_project_thread": self._handle_recall_project_thread,
         }
 
         handler = handlers.get(name)
@@ -1107,6 +1145,142 @@ class AnalystToolExecutor:
             })
 
         return {"owners": result, "total_owners": len(owner_totals)}
+
+    # ----- Phase 4 Track B: recall_project_thread -----
+
+    async def _handle_recall_project_thread(self, params: Dict[str, Any]) -> str:
+        """Semantic-search the active project's prior threads for prior
+        conversations relevant to the user's current question. Resolves
+        the project from the executor's ``conversation_id`` (the active
+        thread's project), then runs a cosine-similarity search over
+        ``messages.embedding`` for OTHER conversations in the same project.
+
+        Returns a JSON-encoded payload Claude can paraphrase:
+            {"threads": [
+                {
+                  "conversation_id": int,
+                  "title": str,
+                  "summary": str,
+                  "first_message_at": str,  # ISO
+                  "similarity": float,
+                },
+                ...
+            ]}
+
+        When no project / no embeddings / no matches, returns a
+        friendly empty payload — never raises.
+        """
+        result = self.execute_recall_project_thread(params.get("query", ""))
+        return json.dumps(result, default=str)
+
+    def execute_recall_project_thread(self, query: str) -> dict:
+        """Synchronous core of ``recall_project_thread``. Exposed as a
+        method (rather than a free function) so tests can call it directly
+        with a mocked executor + DB.
+
+        Returns: {"threads": [...]} or an "error" key when something
+        unrecoverable happens. Never raises.
+        """
+        from sqlalchemy import text as _sql_text
+
+        empty: Dict[str, Any] = {"threads": []}
+        if not query or not query.strip():
+            return {**empty, "note": "empty query"}
+
+        if self.conversation_id is None:
+            # No active thread context — recall is a no-op.
+            return {**empty, "note": "no active conversation"}
+
+        # Resolve the project for the active conversation. Org-scoped so a
+        # malicious caller can't recall threads from a different tenant
+        # even if RLS were misconfigured.
+        try:
+            row = self.db.execute(
+                _sql_text(
+                    "SELECT project_id FROM conversations "
+                    "WHERE id = :cid AND organization_id = :org"
+                ),
+                {"cid": self.conversation_id, "org": self.organization_id},
+            ).fetchone()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"recall_project_thread: project resolve failed: {e!r}")
+            return {**empty, "error": "project resolve failed"}
+
+        if not row or row[0] is None:
+            return {**empty, "note": "thread is not in a project"}
+
+        project_id = row[0]
+
+        # Embed the query.
+        try:
+            from app.llm.embedding_service import EmbeddingService
+            svc = EmbeddingService()
+            query_vec = asyncio.run(svc.embed_text(query))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"recall_project_thread: query embed failed: {e!r}")
+            return {**empty, "error": "embedding failed"}
+
+        if not query_vec:
+            return {**empty, "error": "embedding empty"}
+
+        embedding_str = "[" + ",".join(str(x) for x in query_vec) + "]"
+
+        # Cosine similarity over the project's assistant messages,
+        # EXCLUDING the active conversation. Group to one row per prior
+        # conversation (best-similarity match), order by similarity DESC,
+        # take top 3.
+        try:
+            sql = _sql_text(
+                """
+                SELECT
+                    c.id AS conversation_id,
+                    c.title AS title,
+                    MIN(m.created_at) AS first_message_at,
+                    MAX(1 - (m.embedding <=> :embedding_str::vector)) AS similarity,
+                    (ARRAY_AGG(
+                        m.summary ORDER BY 1 - (m.embedding <=> :embedding_str::vector) DESC
+                    ))[1] AS summary
+                FROM messages m
+                JOIN conversations c ON c.id = m.conversation_id
+                WHERE c.project_id = :pid
+                  AND c.organization_id = :org
+                  AND c.id <> :active_cid
+                  AND m.embedding IS NOT NULL
+                  AND m.role = 'assistant'
+                GROUP BY c.id, c.title
+                ORDER BY similarity DESC
+                LIMIT 3
+                """
+            )
+            rows = self.db.execute(
+                sql,
+                {
+                    "embedding_str": embedding_str,
+                    "pid": project_id,
+                    "org": self.organization_id,
+                    "active_cid": self.conversation_id,
+                },
+            ).fetchall()
+        except Exception as e:  # noqa: BLE001
+            # Most common in test/dev where pgvector isn't available.
+            logger.warning(f"recall_project_thread: similarity query failed: {e!r}")
+            return {**empty, "error": "similarity query failed"}
+
+        threads: List[Dict[str, Any]] = []
+        for r in rows:
+            threads.append(
+                {
+                    "conversation_id": r.conversation_id,
+                    "title": r.title or "",
+                    "summary": (r.summary or "").strip(),
+                    "first_message_at": r.first_message_at.isoformat()
+                    if r.first_message_at
+                    else None,
+                    "similarity": round(float(r.similarity or 0.0), 3),
+                }
+            )
+
+        return {"threads": threads}
 
     def _get_org_google_customer_ids(self) -> Optional[List[str]]:
         """Get all Google Ads customer IDs for this org."""

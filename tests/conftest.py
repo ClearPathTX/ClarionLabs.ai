@@ -117,6 +117,8 @@ from app.models.sqlalchemy_models import (
     # Even nullable FKs require the target table to exist under SQLite
     # foreign-key enforcement.
     Project, PinnedArtifact,
+    # Phase 4 Track B — project_memory table (1 row per project).
+    ProjectMemory,
     # Audit log (used by create endpoints via log_audit)
     AuditLog,
     # CRM models
@@ -155,6 +157,9 @@ _TEST_TABLES = [
     Conversation.__table__,
     Message.__table__,
     PinnedArtifact.__table__,
+    # ProjectMemory FKs project_id -> projects and last_summarized_message_id
+    # -> messages, so it must come AFTER both. Phase 4 Track B.
+    ProjectMemory.__table__,
     Notification.__table__,
     MessageTemplate.__table__,
     LLMTokenUsage.__table__,
