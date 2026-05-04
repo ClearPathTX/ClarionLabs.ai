@@ -3287,7 +3287,11 @@ export const importWizardApi = {
     })
     if (!r.ok) {
       const err = await r.json().catch(() => ({}))
-      throw new Error(err.detail || 'Import failed')
+      const detail = err.detail
+      if (Array.isArray(detail)) {
+        throw new Error(detail.map((d: any) => d.msg || JSON.stringify(d)).join('; '))
+      }
+      throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail) || 'Import failed')
     }
     return r.json()
   },
