@@ -74,6 +74,7 @@ from app.models.crm_models import (
     CRMContact,
     CRMCustomFieldDefinition,
     CRMLead,
+    CRMOpportunity,
 )
 from app.models.sqlalchemy_models import CRMLeadNote, CRMVOBRecord, CRMPreScreenRecord
 
@@ -953,66 +954,80 @@ class CRMImportOrchestrator:
         skip_cols: set,
         mode: str,
     ) -> dict:
-        """Import Salesforce Opportunities into crm_enhancement (lead records).
+        """Import Opportunities into crm_opportunities (dedicated table).
 
-        Maps Opportunity fields to the existing CRMEnhancement/CRMLead model,
-        using the SF Id for dedup and account resolution.
+        Deduplicates by salesforce_id within the org. Resolves account
+        references from previously imported crm_accounts rows.
         """
         BATCH_SIZE = 5000
         created, updated, skipped = 0, 0, 0
         batch_pending = 0
         errors = []
 
-        # Pre-load existing leads by SF ID pattern for dedup
-        existing_sf_ids = set()
-        for row in (
-            self.db.query(CRMLead.lead_id)
+        # Pre-load existing salesforce_ids for dedup
+        existing_sf_ids: set = set()
+        for (sf_id,) in (
+            self.db.query(CRMOpportunity.salesforce_id)
             .filter(
-                CRMLead.organization_id == self.org_id,
-                CRMLead.lead_id.like("SF-OPP-%"),
+                CRMOpportunity.organization_id == self.org_id,
+                CRMOpportunity.salesforce_id.isnot(None),
             )
             .all()
         ):
-            existing_sf_ids.add(row[0])
+            existing_sf_ids.add(sf_id)
 
         for i, row in enumerate(rows, start=2):
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
 
-                # Get SF Id for dedup
-                sf_id = mapped.pop("_sf_id", None) or row.get("Id", "").strip()
-                lead_id = f"SF-OPP-{sf_id}" if sf_id else f"SF-OPP-{uuid.uuid4().hex[:12].upper()}"
+                sf_id = mapped.pop("_sf_id", None) or row.get("Id", "").strip() or None
 
-                # Dedup by SF opportunity ID
-                if lead_id in existing_sf_ids:
+                # Dedup by SF Id
+                if sf_id and sf_id in existing_sf_ids:
                     if mode == "insert":
                         skipped += 1
                         continue
-                    # upsert: could update here, but skip for now
-                    skipped += 1
+                    # upsert: update existing record
+                    existing = (
+                        self.db.query(CRMOpportunity)
+                        .filter(
+                            CRMOpportunity.organization_id == self.org_id,
+                            CRMOpportunity.salesforce_id == sf_id,
+                        )
+                        .first()
+                    )
+                    if existing:
+                        self._update_opportunity_fields(existing, mapped)
+                        updated += 1
+                        batch_pending += 1
+                    else:
+                        skipped += 1
                     continue
 
-                # Resolve account reference
+                # Resolve account → account_id + facility_name
                 account_ref = mapped.pop("_account_ref", None)
+                account_id: Optional[str] = None
                 facility_name = mapped.get("facility_name")
-                if account_ref and not facility_name:
-                    # Try SF Id map, then name map
+                if account_ref:
                     clarion_acc_id = self.sf_account_id_map.get(account_ref)
                     if clarion_acc_id:
-                        acc = self.db.query(CRMAccount).get(clarion_acc_id)
-                        if acc:
-                            facility_name = acc.name
+                        account_id = clarion_acc_id
+                        if not facility_name:
+                            acc = self.db.query(CRMAccount).get(clarion_acc_id)
+                            if acc:
+                                facility_name = acc.name
 
-                # Build opportunity name
-                opp_name = mapped.get("name", "").strip()
-                contact_name = mapped.get("contact_name", opp_name)
+                # Opportunity name — fall back to contact name
+                opp_name = (mapped.get("name") or "").strip()
+                contact_name = mapped.get("contact_name") or opp_name or None
+                if not opp_name:
+                    opp_name = contact_name or f"Opportunity {sf_id or uuid.uuid4().hex[:8].upper()}"
 
-                # Parse dates
+                # Parse dates + booleans
                 close_date = self._parse_datetime(mapped.get("close_date"))
                 created_date = self._parse_datetime(mapped.get("created_date"))
                 now = datetime.utcnow()
 
-                # Parse booleans
                 is_closed = mapped.get("is_closed")
                 if isinstance(is_closed, str):
                     is_closed = is_closed.lower() in ("true", "1", "yes")
@@ -1020,58 +1035,51 @@ class CRMImportOrchestrator:
                 if isinstance(is_won, str):
                     is_won = is_won.lower() in ("true", "1", "yes")
 
-                # Map stage to status
-                stage_name = mapped.get("stage_name", "")
-                status = "new"
-                if is_won:
-                    status = "admitted"
-                elif is_closed:
-                    status = "closed_lost"
-                elif stage_name:
-                    stage_lower = stage_name.lower()
-                    if "qualify" in stage_lower or "vob" in stage_lower:
-                        status = "qualified"
-                    elif "contact" in stage_lower or "needs" in stage_lower:
-                        status = "contacted"
+                def _decimal(val):
+                    if val is None:
+                        return None
+                    try:
+                        return float(str(val).replace(",", "").strip())
+                    except (ValueError, TypeError):
+                        return None
 
                 custom_fields = mapped.pop("_custom_fields", None) or {}
-                # Store opportunity-specific fields in custom_fields
-                for extra_key in ("stage_name", "amount", "probability", "expected_revenue",
-                                  "opportunity_type", "next_step", "is_closed", "is_won"):
-                    val = mapped.get(extra_key)
-                    if val:
-                        custom_fields[f"sf_{extra_key}"] = str(val)
 
-                lead = CRMLead(
+                opp = CRMOpportunity(
+                    id=str(uuid.uuid4()),
                     organization_id=self.org_id,
-                    lead_id=lead_id,
-                    lead_source=mapped.get("lead_source") or "salesforce_opportunity",
-                    status=status,
-                    contact_name=contact_name or None,
-                    contact_phone=mapped.get("contact_phone"),
-                    contact_email=mapped.get("contact_email"),
-                    facility_name=facility_name or mapped.get("facility_name"),
-                    company=mapped.get("facility_name"),
-                    disposition=mapped.get("disposition"),
-                    notes=mapped.get("description"),
-                    gclid=mapped.get("gclid"),
-                    utm_source=mapped.get("utm_source"),
-                    utm_medium=mapped.get("utm_medium"),
-                    utm_campaign=mapped.get("utm_campaign"),
-                    referred_by=mapped.get("referred_by"),
+                    salesforce_id=sf_id,
+                    source_crm="salesforce",
+                    name=opp_name,
+                    stage_name=mapped.get("stage_name") or None,
+                    amount=_decimal(mapped.get("amount")),
+                    probability=_decimal(mapped.get("probability")),
+                    expected_revenue=_decimal(mapped.get("expected_revenue")),
+                    close_date=close_date,
+                    is_closed=bool(is_closed),
+                    is_won=bool(is_won),
+                    opportunity_type=mapped.get("opportunity_type") or None,
+                    lead_source=mapped.get("lead_source") or None,
+                    next_step=mapped.get("next_step") or None,
+                    description=mapped.get("description") or None,
+                    contact_name=contact_name,
+                    contact_phone=mapped.get("contact_phone") or None,
+                    contact_email=mapped.get("contact_email") or None,
+                    facility_name=facility_name or None,
+                    account_id=account_id,
+                    gclid=mapped.get("gclid") or None,
+                    utm_source=mapped.get("utm_source") or None,
+                    utm_medium=mapped.get("utm_medium") or None,
+                    utm_campaign=mapped.get("utm_campaign") or None,
                     custom_fields=custom_fields,
-                    is_manual_entry=True,
                     created_by_user_id=self.user_id,
-                    lead_created_at=created_date or now,
-                    created_at=now,
+                    created_at=created_date or now,
                     updated_at=now,
                     is_deleted=False,
-                    lead_status_flag="none",
-                    lead_score=0,
-                    last_activity_at=self._parse_datetime(mapped.get("last_activity_date")) or now,
                 )
-                self.db.add(lead)
-                existing_sf_ids.add(lead_id)
+                self.db.add(opp)
+                if sf_id:
+                    existing_sf_ids.add(sf_id)
 
                 created += 1
                 batch_pending += 1
@@ -1099,6 +1107,55 @@ class CRMImportOrchestrator:
 
         return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
 
+    def _update_opportunity_fields(self, opp: CRMOpportunity, mapped: dict) -> None:
+        """Apply mapped fields onto an existing CRMOpportunity for upsert.
+
+        Mirrors the type coercion used during creation: numeric strings are
+        parsed, dates go through _parse_datetime, and booleans accept
+        "true"/"1"/"yes" strings from CSV.
+        """
+        def _decimal(val):
+            if val is None:
+                return None
+            try:
+                return float(str(val).replace(",", "").strip())
+            except (ValueError, TypeError):
+                return None
+
+        def _bool(val):
+            if val is None:
+                return None
+            if isinstance(val, bool):
+                return val
+            return str(val).lower() in ("true", "1", "yes")
+
+        # Text fields — set as-is if present
+        for src in ("stage_name", "opportunity_type", "lead_source", "next_step",
+                    "description", "contact_name", "contact_phone", "contact_email",
+                    "facility_name"):
+            val = mapped.get(src)
+            if val is not None:
+                setattr(opp, src, val)
+
+        # Numeric fields — parse from CSV strings
+        for src in ("amount", "probability", "expected_revenue"):
+            val = _decimal(mapped.get(src))
+            if val is not None:
+                setattr(opp, src, val)
+
+        # Date field
+        close_date = self._parse_datetime(mapped.get("close_date"))
+        if close_date is not None:
+            opp.close_date = close_date
+
+        # Boolean fields
+        for src in ("is_closed", "is_won"):
+            val = _bool(mapped.get(src))
+            if val is not None:
+                setattr(opp, src, val)
+
+        opp.updated_at = datetime.utcnow()
+
     # -------------------------------------------------------------------------
     # SF ID MAP LOADER
     # -------------------------------------------------------------------------
@@ -1108,6 +1165,13 @@ class CRMImportOrchestrator:
 
         Called lazily before VOB/PreScreen/Task/OpportunityHistory import.
         Reads only id + lead_id columns — safe even for large orgs.
+
+        Opportunity resolution:
+          1. Legacy path — SF-OPP-* entries in crm_enhancement (pre-migration data)
+          2. New path    — crm_opportunities.salesforce_id where lead_id IS NOT NULL
+             (opportunity was linked to a lead at import time or manually)
+          If an opportunity has no lead_id the VOB/PreScreen row will be skipped
+          with an explicit error message rather than silently.
         """
         if self._sf_maps_loaded:
             return
@@ -1125,7 +1189,7 @@ class CRMImportOrchestrator:
             suffix = row.lead_id[len("SF-IMPORT-"):]
             self.sf_lead_id_map[suffix] = row.id
 
-        # SF-OPP-<sfid> leads (from Opportunity.csv import)
+        # Legacy: SF-OPP-<sfid> leads (pre-migration data in crm_enhancement)
         for row in (
             self.db.query(CRMLead.id, CRMLead.lead_id)
             .filter(
@@ -1138,6 +1202,25 @@ class CRMImportOrchestrator:
             sf_id = row.lead_id[len("SF-OPP-"):]
             self.sf_opp_id_map[sf_id] = row.id
 
+        # New: crm_opportunities with salesforce_id + a linked lead_id
+        # Only opportunities that have a lead_id can anchor VOB/PreScreen rows
+        try:
+            for row in (
+                self.db.query(CRMOpportunity.salesforce_id, CRMOpportunity.lead_id)
+                .filter(
+                    CRMOpportunity.organization_id == self.org_id,
+                    CRMOpportunity.salesforce_id.isnot(None),
+                    CRMOpportunity.lead_id.isnot(None),
+                )
+                .yield_per(5000)
+                .all()
+            ):
+                # Don't overwrite a legacy entry — legacy is already correct
+                if row.salesforce_id not in self.sf_opp_id_map:
+                    self.sf_opp_id_map[row.salesforce_id] = row.lead_id
+        except Exception as e:
+            logger.warning(f"Could not load crm_opportunities SF ID map: {e}")
+
         self._sf_maps_loaded = True
         logger.info(
             f"SF ID maps loaded: {len(self.sf_lead_id_map)} leads, "
@@ -1145,7 +1228,14 @@ class CRMImportOrchestrator:
         )
 
     def _resolve_sf_ref(self, sf_id: Optional[str]) -> Optional[int]:
-        """Resolve a Salesforce WhoId/WhatId/Opportunity__c to a Clarion lead integer ID."""
+        """Resolve a Salesforce WhoId/WhatId/Opportunity__c to a Clarion lead integer ID.
+
+        Returns None when:
+          - sf_id is empty/None
+          - The SF ID doesn't exist in this org's imported data
+          - The SF ID resolves to a crm_opportunities row that has no lead_id
+            (standalone opportunity — VOB/PreScreen require a lead anchor)
+        """
         if not sf_id:
             return None
         return self.sf_opp_id_map.get(sf_id) or self.sf_lead_id_map.get(sf_id)

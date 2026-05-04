@@ -6162,6 +6162,85 @@ class CRMPreScreenRecord(Base):
     )
 
 
+class CRMOpportunity(Base):
+    """Native CRM Opportunity — first-class object separate from leads.
+
+    Populated via the Import Wizard (Salesforce/HubSpot exports) or manual
+    creation. Distinct from crm_enhancement (active leads in pipeline) and
+    from organization_salesforce_opportunities (read-only SF sync mirror).
+    """
+    __tablename__ = "crm_opportunities"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+
+    # Link to a real CRM lead if this opp was converted from one (optional)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='SET NULL'), nullable=True, index=True)
+    # Link to nurture contact (optional)
+    contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='SET NULL'), nullable=True, index=True)
+    # Link to account (optional)
+    account_id = Column(String(36), ForeignKey('crm_accounts.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Core opportunity fields
+    name = Column(String(255), nullable=False)
+    stage_name = Column(String(100), nullable=True)          # maps to pipeline_stage picklist
+    amount = Column(Numeric(14, 2), nullable=True)
+    probability = Column(Numeric(5, 2), nullable=True)       # 0–100
+    expected_revenue = Column(Numeric(14, 2), nullable=True)
+    close_date = Column(DateTime, nullable=True)
+    is_closed = Column(Boolean, default=False, nullable=False)
+    is_won = Column(Boolean, default=False, nullable=False)
+    opportunity_type = Column(String(100), nullable=True)
+    lead_source = Column(String(100), nullable=True)
+    next_step = Column(String(255), nullable=True)
+    description = Column(Text, nullable=True)
+
+    # Contact info (denormalized for quick list display)
+    contact_name = Column(String(255), nullable=True)
+    contact_phone = Column(String(50), nullable=True)
+    contact_email = Column(String(255), nullable=True)
+    facility_name = Column(String(255), nullable=True)
+
+    # Marketing attribution
+    gclid = Column(String(255), nullable=True)
+    utm_source = Column(String(255), nullable=True)
+    utm_medium = Column(String(255), nullable=True)
+    utm_campaign = Column(String(255), nullable=True)
+
+    # Import / sync metadata
+    salesforce_id = Column(String(18), nullable=True, index=True)   # SF Id for dedup
+    source_crm = Column(String(50), nullable=True)                  # salesforce, hubspot, manual
+
+    # Extensible custom fields
+    custom_fields = Column(JSONB, default=dict, server_default='{}')
+
+    # Ownership & audit
+    owner_user_id = Column(Integer, nullable=True, index=True)
+    created_by_user_id = Column(Integer, nullable=True)
+
+    # Soft delete
+    is_deleted = Column(Boolean, default=False, nullable=False, index=True)
+    deleted_at = Column(DateTime, nullable=True)
+    deleted_by_user_id = Column(Integer, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    lead = relationship("CRMEnhancement", foreign_keys=[lead_id])
+    contact = relationship("CRMContact", foreign_keys=[contact_id])
+    account = relationship("CRMAccount", foreign_keys=[account_id])
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_crm_opp_org_sf_id'),
+        Index('ix_crm_opps_org_stage', 'organization_id', 'stage_name'),
+        Index('ix_crm_opps_org_won', 'organization_id', 'is_won'),
+        Index('ix_crm_opps_org_closed', 'organization_id', 'is_closed'),
+        Index('ix_crm_opps_org_created', 'organization_id', 'created_at'),
+        Index('ix_crm_opps_org_close_date', 'organization_id', 'close_date'),
+    )
+
+
 class CRMImportJob(Base):
     """Persistent import job tracking — survives Redis TTL expiry.
 
@@ -6193,6 +6272,34 @@ class CRMImportJob(Base):
     __table_args__ = (
         Index("ix_crm_import_jobs_org_created", "organization_id", "created_at"),
         Index("ix_crm_import_jobs_status", "status"),
+    )
+
+
+class CRMImportMappingTemplate(Base):
+    """Saved field-mapping template for the Import Wizard.
+
+    Lets users name and reuse their column → field configurations across imports
+    so they don't have to reconfigure every time they import a new export.
+
+    `mappings` is keyed by object_type (lead, contact, account, opportunity, …)
+    and each value is a list of ConfirmedFieldMapping dicts:
+        {source_column, action, target_field, custom_field_label, custom_field_type}
+    """
+    __tablename__ = "crm_import_mapping_templates"
+
+    id = Column(String(36), primary_key=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    source_crm = Column(String(50), nullable=True)   # "salesforce", "hubspot", etc.
+    mappings = Column(JSONB, nullable=False, server_default='{}')
+
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'name', name='uq_crm_import_template_org_name'),
+        Index('ix_crm_import_templates_org_id', 'organization_id'),
     )
 
 
