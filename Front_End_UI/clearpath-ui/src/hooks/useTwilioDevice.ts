@@ -34,6 +34,17 @@ export interface TwilioDeviceState {
   callerPhone: string | null
   /** Error message if something went wrong */
   error: string | null
+  /**
+   * Whether the browser's AudioContext has been unlocked (resumed) via a user
+   * gesture. Browsers suspend any AudioContext created before the first user
+   * interaction; if `false` when a call is accepted the rep will hear nothing
+   * even though the call is live on Twilio's side. We auto-attempt resume on
+   * the first pointer/key/touch event, but pages can also call `unlockAudio()`
+   * from a click handler (e.g., the Start button) to be safe.
+   */
+  audioUnlocked: boolean
+  /** Force-attempt to resume the SDK's AudioContext. Safe to call repeatedly. */
+  unlockAudio: () => void
   /** Toggle mute on the active call */
   toggleMute: () => void
   /** Disconnect the active call */
@@ -112,12 +123,32 @@ function postClientEvent(payload: Record<string, unknown>): void {
   }
 }
 
+/**
+ * Pull the AudioContext out of the Twilio Device. The SDK manages a single
+ * shared context inside `device.audio` but doesn't expose it via the public
+ * type. We probe a couple of property paths since SDK minor versions move it.
+ */
+function getDeviceAudioContext(device: Device | null): AudioContext | null {
+  if (!device) return null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const audio = (device as any).audio as Record<string, unknown> | undefined
+  if (!audio) return null
+  const candidates = [audio.audioContext, audio._audioContext, audio.ctx]
+  for (const c of candidates) {
+    if (c && typeof c === 'object' && 'state' in c && typeof (c as AudioContext).resume === 'function') {
+      return c as AudioContext
+    }
+  }
+  return null
+}
+
 export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
   const [isRegistered, setIsRegistered] = useState(false)
   const [activeCall, setActiveCall] = useState<Call | null>(null)
   const [isMuted, setIsMuted] = useState(false)
   const [callDuration, setCallDuration] = useState(0)
   const [callerPhone, setCallerPhone] = useState<string | null>(null)
+  const [audioUnlocked, setAudioUnlocked] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [inputDevices, setInputDevices] = useState<AudioDeviceInfo[]>([])
   const [outputDevices, setOutputDevices] = useState<AudioDeviceInfo[]>([])
@@ -162,6 +193,33 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
       activeCall.disconnect()
     }
   }, [activeCall])
+
+  /**
+   * Resume the SDK's AudioContext. Browsers suspend any AudioContext created
+   * before the user has interacted with the page; if a call is auto-accepted
+   * while the context is suspended the rep hears silence even though the
+   * call is live on Twilio's side. Calling this from a user gesture handler
+   * unlocks playback for the rest of the session.
+   *
+   * Safe to call repeatedly — no-op once running.
+   */
+  const unlockAudio = useCallback(() => {
+    const ctx = getDeviceAudioContext(deviceRef.current)
+    if (!ctx) return
+    if (ctx.state === 'running') {
+      setAudioUnlocked(true)
+      return
+    }
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(() => {
+        console.log('[TwilioDevice] AudioContext resumed via user gesture')
+        setAudioUnlocked(true)
+        postClientEvent({ event_type: 'audio_context_resumed' })
+      }).catch((e) => {
+        console.warn('[TwilioDevice] AudioContext.resume() failed:', e)
+      })
+    }
+  }, [])
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -319,6 +377,31 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
           // browser events with the Twilio call leg.
           const breadcrumbCallSid = (call.parameters?.CallSid as string | undefined) || null
 
+          // If the AudioContext is still suspended at accept time, the rep
+          // will hear silence — try to unlock and emit a forensic breadcrumb
+          // so the backend log shows it. Browser autoplay policy: an
+          // AudioContext created before the first user gesture starts in
+          // "suspended" state and stays there until .resume() is called from
+          // a gesture handler.
+          const ctxAtAccept = getDeviceAudioContext(device)
+          if (ctxAtAccept && ctxAtAccept.state !== 'running') {
+            console.warn(
+              `[TwilioDevice] AudioContext is "${ctxAtAccept.state}" at call accept — `
+              + `rep may not hear audio. Attempting resume.`
+            )
+            postClientEvent({
+              event_type: 'audio_context_suspended_at_accept',
+              call_sid: breadcrumbCallSid,
+              call_state: ctxAtAccept.state,
+            })
+            // Best-effort. If there's been no user gesture this will reject;
+            // our window-level listener will catch the next gesture.
+            ctxAtAccept.resume().then(() => {
+              setAudioUnlocked(true)
+              postClientEvent({ event_type: 'audio_context_resumed', call_sid: breadcrumbCallSid })
+            }).catch(() => {})
+          }
+
           // Listen for call events
           call.on('accept', () => {
             if (destroyed) return
@@ -463,6 +546,39 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
     }
   }, [enabled, startDurationTimer, stopDurationTimer])
 
+  // Auto-unlock audio on the first user gesture anywhere on the page.
+  // Browsers (Chrome especially) suspend any AudioContext created before the
+  // user has clicked, tapped, or pressed a key. We initialize the Twilio
+  // Device on page mount, so without this the SDK's AudioContext stays
+  // suspended and the rep hears silence on auto-accepted calls — exactly
+  // what Jesse reported. See screenshot showing "AudioContext was not
+  // allowed to start. It must be resumed (or created) after a user gesture."
+  useEffect(() => {
+    if (!enabled) return
+    if (audioUnlocked) return
+
+    const events: (keyof DocumentEventMap)[] = ['pointerdown', 'keydown', 'touchstart']
+    const handler = () => {
+      const ctx = getDeviceAudioContext(deviceRef.current)
+      if (!ctx) return
+      if (ctx.state === 'running') {
+        setAudioUnlocked(true)
+        return
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume().then(() => {
+          console.log('[TwilioDevice] AudioContext auto-resumed on user gesture')
+          setAudioUnlocked(true)
+          postClientEvent({ event_type: 'audio_context_resumed' })
+        }).catch(() => {})
+      }
+    }
+    events.forEach(evt => document.addEventListener(evt, handler, { passive: true }))
+    return () => {
+      events.forEach(evt => document.removeEventListener(evt, handler))
+    }
+  }, [enabled, audioUnlocked])
+
   return {
     isRegistered,
     activeCall,
@@ -470,6 +586,8 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
     callDuration,
     callerPhone,
     error,
+    audioUnlocked,
+    unlockAudio,
     toggleMute,
     disconnectCall,
     inputDevices,
