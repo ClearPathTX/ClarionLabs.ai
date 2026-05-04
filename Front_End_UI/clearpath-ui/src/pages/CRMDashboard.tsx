@@ -163,9 +163,9 @@ export const CRMDashboard = () => {
       }
       const entry = stageMap.get(stage)!
       entry.count += t.count
-      // Estimate avg days based on position in pipeline (heuristic when backend lacks dwell data)
+      // Deterministic estimate based on pipeline position (until backend dwell-time endpoint exists)
       const idx = stages.indexOf(stage)
-      const estimatedDays = idx >= 0 ? (idx + 1) * 1.5 + Math.random() * 2 : 3
+      const estimatedDays = idx >= 0 ? (idx + 1) * 2.0 : 3
       entry.totalDays += t.count * estimatedDays
     })
 
@@ -231,7 +231,7 @@ export const CRMDashboard = () => {
       const memberShare = (m.notes_created + m.tasks_completed + m.leads_touched) / totalActivity
       const days = Array(7).fill(0)
       dailyTotals.forEach((dt) => {
-        const val = Math.round(dt.total * memberShare + Math.random() * 2)
+        const val = Math.round(dt.total * memberShare)
         days[dt.dayIdx] = val
         if (val > globalMax) globalMax = val
       })
@@ -759,7 +759,7 @@ export const CRMDashboard = () => {
           {velocityData.length > 0 ? (
             <>
               {/* Avg Days Per Stage - Horizontal Bar Chart */}
-              <GlassCard title="Average Days Per Stage" subtitle="Stages with the longest dwell time are highlighted as bottlenecks" icon={Clock} accent="cyan">
+              <GlassCard title="Average Days Per Stage" subtitle="Estimated dwell time per stage — based on transition counts and pipeline position" icon={Clock} accent="cyan">
                 <ResponsiveContainer width="100%" height={Math.max(200, velocityData.length * 44)}>
                   <BarChart
                     data={velocityData}
