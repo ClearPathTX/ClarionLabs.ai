@@ -164,7 +164,16 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             background: stageHalos,
           }} />
 
-          {/* Top — lockup, left-aligned. `sm` size in compact mode so the
+          {/* Top spacer — gives the lockup breathing room from the
+              top edge on tall viewports so the brand+stage block reads
+              as upper-third rather than top-jammed. Weighted ~0.4
+              against the bottom spacer's 1.0 so the bulk of leftover
+              height still pushes the tagline down (preserving the
+              prior fix's "anchored tagline" intent). Skipped in
+              compact mode where vertical room is already tight. */}
+          {!isCompact && <div style={{ flex: '0.4 0 0', minHeight: 16 }} aria-hidden />}
+
+          {/* Lockup, left-aligned. `sm` size in compact mode so the
               brand doesn't dominate cramped 13" stages. */}
           <div style={{ position: 'relative', zIndex: 2, flexShrink: 0 }}>
             <AuthLockup accent={ROLE.logo} size={isCompact ? 'sm' : 'md'} animated />
