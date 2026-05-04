@@ -16,7 +16,10 @@ export interface AnalystMessage {
 interface MessageBubbleProps {
   message: AnalystMessage
   projectId: number | null
+  projectName?: string | null
   conversationId?: number | null
+  /** Forwarded to PinButton via BlockDispatcher — opens the right rail. */
+  onViewPinned?: () => void
 }
 
 function formatTime(ts?: string): string {
@@ -29,7 +32,13 @@ function formatTime(ts?: string): string {
   }
 }
 
-export function MessageBubble({ message, projectId, conversationId }: MessageBubbleProps) {
+export function MessageBubble({
+  message,
+  projectId,
+  projectName,
+  conversationId,
+  onViewPinned,
+}: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isAssistant = message.role === 'assistant'
 
@@ -67,8 +76,10 @@ export function MessageBubble({ message, projectId, conversationId }: MessageBub
                 key={block.block_id || idx}
                 block={block}
                 projectId={projectId}
+                projectName={projectName}
                 sourceMessageId={typeof message.id === 'number' ? message.id : undefined}
                 sourceConversationId={conversationId ?? undefined}
+                onViewPinned={onViewPinned}
               />
             )
           })}

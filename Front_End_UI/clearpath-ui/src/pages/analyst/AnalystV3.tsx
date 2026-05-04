@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { analystApi } from '../../services/analystApi'
 import { conversationApi, type ConversationDetail } from '../../services/conversationApi'
-import { projectsApi, type Project } from '../../services/projectsApi'
+import { projectsApi, type Project, type RecurringTopic } from '../../services/projectsApi'
 import type { AnalystBlock, MessagePart } from '../../types/analystBlocks'
 import { GlobalNav } from '../../components/navigation/GlobalNav'
 import { ProjectSidebar, INBOX_PROJECT_ID } from './ProjectSidebar'
 import { ChatStream } from './ChatStream'
-import { KnowledgeCanvas } from './KnowledgeCanvas'
+import { KnowledgeCanvas, type KnowledgeCanvasHandle } from './KnowledgeCanvas'
 import type { AnalystMessage } from './MessageBubble'
+import { ToastProvider } from '../../components/ui/Toast'
 
 import '../../styles/analyst-v3.css'
 
@@ -64,7 +65,7 @@ function writeCollapsed(key: string, value: boolean): void {
   }
 }
 
-export function AnalystV3() {
+function AnalystV3Surface() {
   const [projects, setProjects] = useState<Project[]>([])
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null)
@@ -80,6 +81,7 @@ export function AnalystV3() {
     readCollapsed(CANVAS_COLLAPSED_KEY)
   )
   const abortRef = useRef<AbortController | null>(null)
+  const canvasRef = useRef<KnowledgeCanvasHandle | null>(null)
 
   // Persist collapse preferences. Side-effect runs whenever the toggle
   // state changes; the writes are localStorage-only so they're cheap.
@@ -372,6 +374,21 @@ export function AnalystV3() {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
   }
 
+  // "View" action on the pin-success toast — uncollapse the right rail and
+  // scroll the freshly pinned artifact into view.
+  const handleViewPinned = useCallback(() => {
+    canvasRef.current?.expandAndFocusPinned()
+    // Bump the sidebar token so the KnowledgeCanvas re-fetches and surfaces
+    // the new artifact even if the local pin didn't already trigger a reload.
+    setSidebarToken((t) => t + 1)
+  }, [])
+
+  // Recurring-topic click → seed the composer with a query about that topic.
+  // Phase 5 will replace this with a deep-link spawn-new-thread flow.
+  const handleRecurringTopicClick = useCallback((topic: RecurringTopic) => {
+    setInput(`Tell me more about ${topic.topic}`)
+  }, [])
+
   const shellCls = [
     'cla-shell',
     sidebarCollapsed ? 'sidebar-collapsed' : '',
@@ -406,16 +423,29 @@ export function AnalystV3() {
           isStreaming={isStreaming}
           suggestionChips={SUGGESTION_CHIPS}
           onChipClick={handleChipClick}
+          onViewPinned={handleViewPinned}
         />
         <KnowledgeCanvas
+          ref={canvasRef}
           project={activeProject}
           refreshToken={sidebarToken}
           onProjectUpdated={handleProjectUpdated}
           collapsed={canvasCollapsed}
           onToggleCollapsed={() => setCanvasCollapsed((v) => !v)}
+          onRecurringTopicClick={handleRecurringTopicClick}
         />
       </div>
     </div>
+  )
+}
+
+/** Top-level analyst surface — wraps the substrate in a ToastProvider so
+ *  any descendant (PinButton, future toast users) can call useToast(). */
+export function AnalystV3() {
+  return (
+    <ToastProvider>
+      <AnalystV3Surface />
+    </ToastProvider>
   )
 }
 

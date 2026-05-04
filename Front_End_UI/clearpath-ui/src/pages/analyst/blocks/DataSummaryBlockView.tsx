@@ -6,13 +6,17 @@ import { SectionHeader } from './SectionHeader'
 export function DataSummaryBlockView({
   block,
   projectId,
+  projectName,
   sourceMessageId,
   sourceConversationId,
+  onViewPinned,
 }: {
   block: DataSummaryBlock
   projectId: number | null
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
+  onViewPinned?: () => void
 }) {
   const hasWarnings = block.warnings && block.warnings.length > 0
 
@@ -26,8 +30,10 @@ export function DataSummaryBlockView({
           <PinButton
             block={block}
             projectId={projectId}
+            projectName={projectName}
             sourceMessageId={sourceMessageId}
             sourceConversationId={sourceConversationId}
+            onViewPinned={onViewPinned}
           />
         }
       />

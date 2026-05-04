@@ -2,23 +2,35 @@ import { useState } from 'react'
 import { Pin, Check } from 'lucide-react'
 import type { AnalystBlock } from '../../types/analystBlocks'
 import { projectsApi } from '../../services/projectsApi'
+import { useToast } from '../../components/ui/Toast'
 
 interface PinButtonProps {
   block: AnalystBlock
   projectId: number | null
+  /** Display name of the project we're pinning into. Used in the success
+   *  toast — without it the toast falls back to "the project's Knowledge
+   *  Panel" so the message still makes sense. */
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
   onPinned?: () => void
+  /** Click handler for the toast's "View" action. AnalystV3 wires this to a
+   *  KnowledgeCanvas ref that uncollapses the rail and scrolls the new pin
+   *  into view. */
+  onViewPinned?: () => void
 }
 
 export function PinButton({
   block,
   projectId,
+  projectName,
   sourceMessageId,
   sourceConversationId,
   onPinned,
+  onViewPinned,
 }: PinButtonProps) {
   const [status, setStatus] = useState<'idle' | 'pinning' | 'pinned' | 'error'>('idle')
+  const toast = useToast()
 
   const disabled = !projectId || status === 'pinning' || status === 'pinned'
   const title = !projectId
@@ -43,10 +55,19 @@ export function PinButton({
       })
       setStatus('pinned')
       onPinned?.()
+      const projectLabel = projectName?.trim()
+        ? `${projectName.trim()}'s Knowledge Panel`
+        : "the project's Knowledge Panel"
+      toast.success(`Pinned to ${projectLabel}`, {
+        action: onViewPinned
+          ? { label: 'View', onClick: onViewPinned }
+          : undefined,
+      })
       // Auto-reset so the user can re-pin if they really want to (unusual).
       setTimeout(() => setStatus('idle'), 2500)
     } catch {
       setStatus('error')
+      toast.error('Could not pin to project. Please try again.')
       setTimeout(() => setStatus('idle'), 2000)
     }
   }

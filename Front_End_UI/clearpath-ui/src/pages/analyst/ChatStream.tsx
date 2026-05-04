@@ -19,6 +19,9 @@ interface ChatStreamProps {
   isStreaming: boolean
   suggestionChips: string[]
   onChipClick: (chip: string) => void
+  /** Forwarded to PinButton via BlockDispatcher — wired by AnalystV3 to
+   *  uncollapse the KnowledgeCanvas and scroll to the new pin. */
+  onViewPinned?: () => void
 }
 
 function findHeroHeadline(messages: AnalystMessage[]): {
@@ -65,6 +68,7 @@ export function ChatStream({
   isStreaming,
   suggestionChips,
   onChipClick,
+  onViewPinned,
 }: ChatStreamProps) {
   const streamRef = useRef<HTMLDivElement>(null)
 
@@ -141,10 +145,12 @@ export function ChatStream({
             <BlockDispatcher
               block={hero.block}
               projectId={project?.id ?? null}
+              projectName={project?.name ?? null}
               sourceMessageId={
                 typeof hero.messageId === 'number' ? hero.messageId : undefined
               }
               sourceConversationId={conversationId ?? undefined}
+              onViewPinned={onViewPinned}
             />
           </div>
         ) : null}
@@ -157,7 +163,9 @@ export function ChatStream({
               key={msg.id}
               message={{ ...msg, parts: partsToRender }}
               projectId={project?.id ?? null}
+              projectName={project?.name ?? null}
               conversationId={conversationId}
+              onViewPinned={onViewPinned}
             />
           )
         })}

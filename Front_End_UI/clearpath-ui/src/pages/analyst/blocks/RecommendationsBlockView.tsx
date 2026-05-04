@@ -21,13 +21,17 @@ function severityTone(sev: Severity): 'bad' | 'warn' | 'good' {
 export function RecommendationsBlockView({
   block,
   projectId,
+  projectName,
   sourceMessageId,
   sourceConversationId,
+  onViewPinned,
 }: {
   block: RecommendationsBlock
   projectId: number | null
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
+  onViewPinned?: () => void
 }) {
   return (
     <div className="cla-block" data-block-id={block.block_id}>
@@ -39,8 +43,10 @@ export function RecommendationsBlockView({
           <PinButton
             block={block}
             projectId={projectId}
+            projectName={projectName}
             sourceMessageId={sourceMessageId}
             sourceConversationId={sourceConversationId}
+            onViewPinned={onViewPinned}
           />
         }
       />
