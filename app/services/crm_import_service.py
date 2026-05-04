@@ -593,8 +593,7 @@ class CRMImportOrchestrator:
                     created_by_user_id=self.user_id,
                 )
                 self.db.add(acc)
-                self.db.flush()  # Get the id
-
+                # id is pre-assigned via uuid4() above — no flush needed
                 self.account_name_map[norm_name] = acc.id
                 if sf_id:
                     self.sf_account_id_map[sf_id] = acc.id
@@ -1712,12 +1711,21 @@ class CRMImportOrchestrator:
     # -------------------------------------------------------------------------
 
     def _import_secondary_object(self, rows, object_type: str) -> dict:
-        """Consume and skip secondary objects not yet mapped to a target table."""
-        count = sum(1 for _ in rows)
-        logger.info(f"Secondary object '{object_type}': {count} rows skipped (no target table yet)")
+        """Skip secondary objects not yet mapped to a target table.
+
+        Close the generator without iterating — temp file is cleaned up by the
+        generator's finally block on close/GC.  Draining all rows just to count
+        them wastes significant time on large files.
+        """
+        if hasattr(rows, 'close'):
+            try:
+                rows.close()
+            except Exception:
+                pass
+        logger.info(f"Secondary object '{object_type}': skipped (no target table yet)")
         return {
-            "created": 0, "updated": 0, "skipped": count,
-            "errors": [f"{object_type}: import not yet supported — {count} rows skipped"],
+            "created": 0, "updated": 0, "skipped": 0,
+            "errors": [f"{object_type}: import not yet supported — rows skipped"],
         }
 
     # -------------------------------------------------------------------------
