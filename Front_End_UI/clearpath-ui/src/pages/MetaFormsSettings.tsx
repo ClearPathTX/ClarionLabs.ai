@@ -26,6 +26,45 @@ interface TestState {
   body: string | null
 }
 
+// Reactor list sorting + filtering. Default `health` matches the prior backend
+// ordering (active first, then alphabetical) so existing users see the same
+// list when the controls aren't touched.
+type ReactorSortKey =
+  | 'health'        // active first → with-URL → alphabetical
+  | 'name'          // A → Z
+  | 'created_desc'  // newest first
+  | 'created_asc'   // oldest first
+  | 'synced_desc'   // most recently synced from CTM
+  | 'most_linked'   // most linked Meta forms first
+  | 'least_linked'  // fewest linked first (find unused reactors)
+
+type ReactorFilterKey =
+  | 'all'
+  | 'active'        // is_active === true
+  | 'with_url'      // is_active && receiver_url
+  | 'no_url'        // missing receiver_url (orphaned)
+  | 'has_forms'     // linked_forms_count > 0
+  | 'unused'        // linked_forms_count === 0
+
+const REACTOR_SORT_OPTIONS: { id: ReactorSortKey; label: string }[] = [
+  { id: 'health', label: 'Health (default)' },
+  { id: 'name', label: 'Name (A → Z)' },
+  { id: 'created_desc', label: 'Newest first' },
+  { id: 'created_asc', label: 'Oldest first' },
+  { id: 'synced_desc', label: 'Recently synced' },
+  { id: 'most_linked', label: 'Most linked forms' },
+  { id: 'least_linked', label: 'Fewest linked forms' },
+]
+
+const REACTOR_FILTER_OPTIONS: { id: ReactorFilterKey; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'with_url', label: 'With URL' },
+  { id: 'no_url', label: 'No URL set' },
+  { id: 'has_forms', label: 'Has forms' },
+  { id: 'unused', label: 'Unused' },
+]
+
 const formatTimestamp = (value: string | null | undefined): string => {
   if (!value) return '—'
   try {
@@ -242,6 +281,8 @@ export const MetaFormsSettings = ({
   const [editingCustomUrlFor, setEditingCustomUrlFor] = useState<string | null>(null)
   const [customUrlDraft, setCustomUrlDraft] = useState('')
   const [search, setSearch] = useState('')
+  const [reactorSort, setReactorSort] = useState<ReactorSortKey>('health')
+  const [reactorFilter, setReactorFilter] = useState<ReactorFilterKey>('all')
 
   const flash = (kind: 'success' | 'error', text: string) => {
     if (onFlash) onFlash(kind, text)
@@ -563,18 +604,69 @@ export const MetaFormsSettings = ({
   }, [customUrlForms, search])
 
   // Reactors are visible if their name matches OR they have any linked form
-  // that matches. With no search, every reactor is visible.
+  // that matches. With no search, every reactor is visible. Filter chips +
+  // sort dropdown apply on top of the search-filtered set.
   const visibleReactors = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return reactors
     const formMatch = matchesSearch(q)
     const reactorMatch = reactorMatchesSearch(q)
-    return reactors.filter((r) => {
-      if (reactorMatch(r)) return true
-      const linked = formsByReactor.get(r.id) || []
-      return linked.some(formMatch)
+
+    // 1. Search filter
+    let list = !q
+      ? reactors
+      : reactors.filter((r) => {
+          if (reactorMatch(r)) return true
+          const linked = formsByReactor.get(r.id) || []
+          return linked.some(formMatch)
+        })
+
+    // 2. Status filter
+    list = list.filter((r) => {
+      switch (reactorFilter) {
+        case 'all':       return true
+        case 'active':    return !!r.is_active
+        case 'with_url':  return !!r.is_active && !!r.receiver_url
+        case 'no_url':    return !r.receiver_url
+        case 'has_forms': return r.linked_forms_count > 0
+        case 'unused':    return r.linked_forms_count === 0
+      }
     })
-  }, [reactors, formsByReactor, search])
+
+    // 3. Sort. Use a fresh array since the parent passes a frozen state ref.
+    const ts = (s: string | null): number => (s ? new Date(s).getTime() : 0)
+    const cmpName = (a: CtmReactor, b: CtmReactor) =>
+      (a.name || a.ctm_reactor_id).localeCompare(b.name || b.ctm_reactor_id)
+
+    const sorted = [...list]
+    switch (reactorSort) {
+      case 'health':
+        // Active+URL first → active-no-URL → inactive, alpha within each band.
+        sorted.sort((a, b) => {
+          const score = (r: CtmReactor) => (r.is_active ? (r.receiver_url ? 0 : 1) : 2)
+          return score(a) - score(b) || cmpName(a, b)
+        })
+        break
+      case 'name':
+        sorted.sort(cmpName)
+        break
+      case 'created_desc':
+        sorted.sort((a, b) => ts(b.created_at) - ts(a.created_at) || cmpName(a, b))
+        break
+      case 'created_asc':
+        sorted.sort((a, b) => ts(a.created_at) - ts(b.created_at) || cmpName(a, b))
+        break
+      case 'synced_desc':
+        sorted.sort((a, b) => ts(b.last_synced_at) - ts(a.last_synced_at) || cmpName(a, b))
+        break
+      case 'most_linked':
+        sorted.sort((a, b) => b.linked_forms_count - a.linked_forms_count || cmpName(a, b))
+        break
+      case 'least_linked':
+        sorted.sort((a, b) => a.linked_forms_count - b.linked_forms_count || cmpName(a, b))
+        break
+    }
+    return sorted
+  }, [reactors, formsByReactor, search, reactorFilter, reactorSort])
 
   // Per-reactor linked-form filter: when search is active, show only the
   // matching linked forms inside each reactor card. When the reactor itself
@@ -947,6 +1039,42 @@ export const MetaFormsSettings = ({
         </div>
       )}
 
+      {/* Reactor list filter chips + sort */}
+      {!reactorsLoading && !loading && reactors.length > 0 && (
+        <div className="mb-3 flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-1 flex-wrap">
+            {REACTOR_FILTER_OPTIONS.map((opt) => {
+              const active = reactorFilter === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() => setReactorFilter(opt.id)}
+                  className={`px-3 py-1 rounded-full text-xs ${
+                    active
+                      ? 'bg-(--accent-soft) text-(--accent) border border-(--accent-line)'
+                      : 'text-(--ink-mute) hover:text-(--ink) border border-transparent hover:bg-(--surface-2)'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <label className="text-[11px] text-(--ink-mute)">Sort</label>
+            <select
+              value={reactorSort}
+              onChange={(e) => setReactorSort(e.target.value as ReactorSortKey)}
+              className="px-2 py-1 bg-(--surface-2) border border-(--hairline) rounded-lg text-xs text-(--ink) focus:outline-none focus:border-(--accent)"
+            >
+              {REACTOR_SORT_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
       {/* Reactors list */}
       {reactorsLoading || loading ? (
         <div className="py-12 text-center text-(--ink-mute)">
@@ -962,12 +1090,19 @@ export const MetaFormsSettings = ({
       ) : visibleReactors.length === 0 ? (
         <div className="py-12 text-center text-(--ink-mute) rounded-2xl border border-(--hairline)">
           <Search className="w-10 h-10 mx-auto mb-3 opacity-30" />
-          <p className="text-sm">No reactors or forms match "{search}"</p>
+          <p className="text-sm">
+            {searchActive
+              ? `No reactors or forms match "${search}"`
+              : `No reactors match the "${REACTOR_FILTER_OPTIONS.find((o) => o.id === reactorFilter)?.label || reactorFilter}" filter`}
+          </p>
           <button
-            onClick={() => setSearch('')}
+            onClick={() => {
+              setSearch('')
+              setReactorFilter('all')
+            }}
             className="text-xs text-(--accent) hover:underline mt-1"
           >
-            Clear search
+            Clear filters
           </button>
         </div>
       ) : (
@@ -1011,12 +1146,17 @@ export const MetaFormsSettings = ({
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 ml-10 text-[11px] text-(--ink-mute) font-mono truncate">
-                        {r.ctm_reactor_id}
-                        {r.tracking_source && (
-                          <span className="text-(--ink-mute)">
-                            {' · '}
-                            {r.tracking_source}
+                      <div className="mt-1 ml-10 text-[11px] text-(--ink-mute) flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="font-mono truncate">{r.ctm_reactor_id}</span>
+                        {r.tracking_source && <span>· {r.tracking_source}</span>}
+                        {r.created_at && (
+                          <span title={new Date(r.created_at).toLocaleString()}>
+                            · Added {formatTimestamp(r.created_at)}
+                          </span>
+                        )}
+                        {r.last_synced_at && (
+                          <span title={new Date(r.last_synced_at).toLocaleString()}>
+                            · Synced {formatTimestamp(r.last_synced_at)}
                           </span>
                         )}
                       </div>

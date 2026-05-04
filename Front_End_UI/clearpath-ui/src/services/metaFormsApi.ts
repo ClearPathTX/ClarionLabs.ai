@@ -48,6 +48,8 @@ export interface CtmReactor {
   is_active: boolean
   linked_forms_count: number
   last_synced_at: string | null
+  first_seen_at: string | null
+  created_at: string | null
 }
 
 export interface CtmReactorUpdate {

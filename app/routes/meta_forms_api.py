@@ -115,6 +115,8 @@ class CtmReactorOut(BaseModel):
     is_active: bool
     linked_forms_count: int = 0
     last_synced_at: Optional[datetime] = None
+    first_seen_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
 
 
 class CtmReactorUpdate(BaseModel):
@@ -475,6 +477,8 @@ def _serialize_reactor(reactor: CtmFormReactor, linked_count: int) -> CtmReactor
         is_active=bool(reactor.is_active),
         linked_forms_count=linked_count,
         last_synced_at=reactor.last_synced_at,
+        first_seen_at=reactor.first_seen_at,
+        created_at=reactor.created_at,
     )
 
 
