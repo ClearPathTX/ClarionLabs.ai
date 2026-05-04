@@ -129,20 +129,6 @@ const greeting = () => {
   return 'Good evening'
 }
 
-// Generate fake sparkline data from current values (for visual effect until we have real timeseries)
-const generateSparkData = (current: number, points = 7): number[] => {
-  if (current === 0) return Array(points).fill(0)
-  const data: number[] = []
-  let val = Math.max(0, current * 0.7)
-  for (let i = 0; i < points - 1; i++) {
-    data.push(Math.round(val))
-    val += (current - val) * 0.3 + (Math.random() - 0.4) * current * 0.15
-    val = Math.max(0, val)
-  }
-  data.push(current)
-  return data
-}
-
 export const CRMHome = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
@@ -150,10 +136,13 @@ export const CRMHome = () => {
 
   const [analytics, setAnalytics] = useState<CRMAnalytics | null>(null)
   const [quarterAnalytics, setQuarterAnalytics] = useState<CRMAnalytics | null>(null)
-  const [myTasks, setMyTasks] = useState<CRMTask[]>([])
+  const [todaysTasks, setTodaysTasks] = useState<CRMTask[]>([])
+  const [overdueTasks, setOverdueTasks] = useState<CRMTask[]>([])
   const [taskStats, setTaskStats] = useState<TaskStats | null>(null)
   const [contactStats, setContactStats] = useState<ContactStats | null>(null)
   const [myLeadsBuckets, setMyLeadsBuckets] = useState<Record<string, number>>({})
+  const [sparkPipeline, setSparkPipeline] = useState<number[]>([])
+  const [sparkAdmitted, setSparkAdmitted] = useState<number[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -162,24 +151,36 @@ export const CRMHome = () => {
     const qMonth = Math.floor(now.getMonth() / 3) * 3
     const quarterStart = new Date(now.getFullYear(), qMonth, 1).toISOString().slice(0, 10)
     const today = now.toISOString().slice(0, 10)
+    const spark7From = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
 
     ;(async () => {
       try {
-        const [a, qa, t, ts, cs, ml] = await Promise.all([
+        // Single generous task fetch — backend sorts overdue first, then by
+        // due_date asc, so the most urgent tasks always land in the first page.
+        // We split into overdue vs due-today client-side because there is no
+        // server-side "due_date == today" filter (bucket != due_date).
+        const [a, qa, allTasks, ts, cs, ml, spark7] = await Promise.all([
           crmApi.getAnalytics().catch(() => null),
           crmApi.getAnalytics(quarterStart, today).catch(() => null),
-          crmApi.getMyTasks({ pageSize: 20 }).catch(() => ({ tasks: [] as CRMTask[] })),
+          crmApi.getMyTasks({ pageSize: 200 }).catch(() => ({ tasks: [] as CRMTask[] })),
           crmApi.getTaskStats().catch(() => null),
           contactApi.getStats().catch(() => null),
           crmApi.getMyLeads({ page_size: 1 }).catch(() => null),
+          crmApi.getConversionTimeseries(spark7From, today, 'day').catch(() => null),
         ])
         if (!cancelled) {
           setAnalytics(a)
           setQuarterAnalytics(qa)
-          setMyTasks((t as any).tasks || [])
+          const tasks: CRMTask[] = (allTasks as any).tasks || []
+          setOverdueTasks(tasks.filter(t => t.due_date && t.due_date.slice(0, 10) < today && t.status !== 'done'))
+          setTodaysTasks(tasks.filter(t => t.due_date && t.due_date.slice(0, 10) === today && t.status !== 'done'))
           setTaskStats(ts)
           setContactStats(cs)
           if (ml && (ml as any).buckets) setMyLeadsBuckets((ml as any).buckets)
+          if (spark7 && spark7.series && spark7.series.length >= 2) {
+            setSparkPipeline(spark7.series.map((p: any) => p.total_leads ?? 0))
+            setSparkAdmitted(spark7.series.map((p: any) => p.admitted ?? 0))
+          }
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -193,10 +194,14 @@ export const CRMHome = () => {
   // Derived data
   const closeDeals = useMemo(() => {
     const src = quarterAnalytics || analytics
-    const byStatus = src?.leads_by_status || {}
-    const open = (byStatus['qualified'] || 0) + (byStatus['contacted'] || 0) + (byStatus['new'] || 0)
+    const total = src?.total_leads || 0
     const admitted = src?.admitted_count || 0
-    const lost = (byStatus['disqualified'] || 0) + (byStatus['closed_lost'] || 0)
+    const byStatus = src?.leads_by_status || {}
+    // Sum all terminal/lost statuses — case already normalised by backend
+    const LOST_KEYS = ['disqualified', 'closed_lost', 'closed_won', 'inactive', 'lost', 'deleted']
+    const lost = LOST_KEYS.reduce((sum, k) => sum + (byStatus[k] || 0), 0)
+    // Everything not admitted or lost = in-flight
+    const open = Math.max(0, total - admitted - lost)
     return { open, admitted, lost }
   }, [quarterAnalytics, analytics])
 
@@ -207,16 +212,6 @@ export const CRMHome = () => {
     const pastActivity = Math.max(0, total - noActivity - upcoming)
     return { total, noActivity, upcoming, pastActivity }
   }, [myLeadsBuckets, analytics])
-
-  const todaysTasks = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10)
-    return myTasks.filter(t => t.due_date && t.due_date.slice(0, 10) === today && t.status !== 'done')
-  }, [myTasks])
-
-  const overdueTasks = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10)
-    return myTasks.filter(t => t.due_date && t.due_date.slice(0, 10) < today && t.status !== 'done')
-  }, [myTasks])
 
   const vobRate = Math.round((analytics?.vob_rate || 0) * 100)
   const totalLeads = analytics?.total_leads || 0
@@ -288,7 +283,7 @@ export const CRMHome = () => {
           value={totalLeads}
           icon={TrendingUp}
           color={COLOR_CYAN}
-          sparkData={generateSparkData(totalLeads)}
+          sparkData={sparkPipeline.length >= 2 ? sparkPipeline : undefined}
           subtitle={`${analytics?.vob_verified_count ?? 0} VOB verified`}
           onClick={() => navigate(`${crmBase}/opportunities`)}
         />
@@ -297,7 +292,7 @@ export const CRMHome = () => {
           value={analytics?.admitted_count ?? 0}
           icon={CheckCircle2}
           color={COLOR_EMERALD}
-          sparkData={generateSparkData(analytics?.admitted_count ?? 0)}
+          sparkData={sparkAdmitted.length >= 2 ? sparkAdmitted : undefined}
           subtitle={`${admitRate}% admit rate`}
           onClick={() => navigate(`${crmBase}/dashboard`)}
         />
@@ -314,7 +309,6 @@ export const CRMHome = () => {
           value={contactStats?.total ?? 0}
           icon={Users}
           color={COLOR_PURPLE}
-          sparkData={generateSparkData(contactStats?.total ?? 0)}
           subtitle={`${contactStats?.overdue ?? 0} overdue follow-ups`}
           onClick={() => navigate(`${crmBase}/contacts`)}
         />
