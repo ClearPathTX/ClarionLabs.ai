@@ -1,18 +1,24 @@
-"""Add meta_created_time column to meta_lead_forms.
+"""Add meta_created_time column to meta_lead_forms (and merge alembic heads).
 
 Captures Meta's own `created_time` on the leadgen form (from Graph API),
 distinct from our DB-row created_at. Populated by the discovery task on
 the next hourly run; nullable until then.
 
+Doubles as a MERGE revision: `down_revision` is a tuple bringing together
+the two heads that existed in this repo — 157_pdl_ctm_status (per-lead CTM
+state, our branch) and 159_add_import_mapping_templates (CPTS branch).
+After this, `alembic upgrade head` resolves to a single head.
+
 Revision ID: 160_meta_form_created_time
-Revises: 159_add_import_mapping_templates
+Revises: 157_pdl_ctm_status, 159_add_import_mapping_templates
 """
 
 from alembic import op
 import sqlalchemy as sa
 
 revision = '160_meta_form_created_time'
-down_revision = '159_add_import_mapping_templates'
+# Tuple form merges two heads. Order does not affect correctness.
+down_revision = ('157_pdl_ctm_status', '159_add_import_mapping_templates')
 branch_labels = None
 depends_on = None
 
