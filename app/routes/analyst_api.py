@@ -248,6 +248,121 @@ def _build_grounding_section(
 
 
 # ---------------------------------------------------------------------------
+# Project memory section (Phase 4 Track B)
+# ---------------------------------------------------------------------------
+
+#: Hard cap on the entire project-memory addendum (rolling summary +
+#: recurring topics combined). Keeps the system prompt budget tight —
+#: conversation_budget assumes ~8k tokens for system prompt + grounding
+#: + project memory + tool defs.
+PROJECT_MEMORY_SECTION_MAX_CHARS = 2000
+
+#: How many recurring topics to surface inline. Track C's right rail
+#: shows more, but the inline addendum stays focused.
+PROJECT_MEMORY_TOP_TOPICS = 5
+
+
+def _build_project_memory_section(
+    db: Session,
+    conversation_id: Optional[int],
+    org_id: Optional[str],
+) -> str:
+    """Compose a project-memory addendum for the system prompt.
+
+    Reads the ``project_memory`` row for the conversation's project
+    (rolling summary + recurring topics) and renders it as a block the
+    analyst can lean on. Returns "" silently when:
+      - no conversation id (no project context resolvable)
+      - the conversation has no project
+      - no project_memory row exists yet (worker hasn't run)
+      - the row has neither a rolling summary nor any topics
+
+    Org-scoped on read so a malicious caller can't surface another
+    tenant's project memory even if RLS were misconfigured. Errors are
+    swallowed (we'd rather lose the addendum than break chat).
+    """
+    if conversation_id is None or not org_id:
+        return ""
+
+    try:
+        row = db.execute(
+            text(
+                """
+                SELECT pm.rolling_summary,
+                       pm.recurring_topics,
+                       pm.last_summarized_at
+                FROM project_memory pm
+                JOIN projects p ON p.id = pm.project_id
+                JOIN conversations c ON c.project_id = p.id
+                WHERE c.id = :cid
+                  AND c.organization_id = :org
+                """
+            ),
+            {"cid": conversation_id, "org": org_id},
+        ).fetchone()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"project_memory read failed for conv={conversation_id}: {e!r}")
+        return ""
+
+    if not row:
+        return ""
+
+    rolling_summary, recurring_topics, last_summarized_at = row
+
+    # JSONB columns can come back as either list or JSON-encoded string
+    # depending on driver/test compatibility shims — normalize.
+    if isinstance(recurring_topics, str):
+        try:
+            recurring_topics = json.loads(recurring_topics)
+        except Exception:  # noqa: BLE001
+            recurring_topics = []
+    if not isinstance(recurring_topics, list):
+        recurring_topics = []
+
+    rolling_summary = (rolling_summary or "").strip()
+    if not rolling_summary and not recurring_topics:
+        return ""
+
+    parts: List[str] = []
+    if rolling_summary:
+        parts.append(f"Rolling summary: {rolling_summary}")
+
+    if recurring_topics:
+        topic_lines: List[str] = []
+        for topic in recurring_topics[:PROJECT_MEMORY_TOP_TOPICS]:
+            if not isinstance(topic, dict):
+                continue
+            label = (topic.get("topic") or "").strip()
+            if not label:
+                continue
+            mentions = topic.get("mention_count")
+            days_active = topic.get("days_active")
+            tail_bits: List[str] = []
+            if mentions:
+                tail_bits.append(f"{mentions} mentions")
+            if days_active:
+                tail_bits.append(f"recurring across {days_active}d")
+            tail = f" ({', '.join(tail_bits)})" if tail_bits else ""
+            topic_lines.append(f"  - {label}{tail}")
+        if topic_lines:
+            parts.append("Recurring topics in this project:\n" + "\n".join(topic_lines))
+
+    if not parts:
+        return ""
+
+    body = (
+        "\n\n## PROJECT MEMORY\n"
+        "Background context distilled from this project's prior threads. "
+        "Use it to resolve pronouns, anchor follow-ups, and reference what "
+        "the user has already explored. Do not let it override numbers or "
+        "facts returned by tools.\n\n"
+        + "\n\n".join(parts)
+    )
+
+    return body[:PROJECT_MEMORY_SECTION_MAX_CHARS]
+
+
+# ---------------------------------------------------------------------------
 # System prompt orchestrator (Phase 4 Track A)
 # ---------------------------------------------------------------------------
 #
@@ -305,6 +420,7 @@ def _assemble_system_prompt(
 
     # Phase 4 Track B will append its `_build_project_memory_section()`
     # output here. Keep this comment as the splice anchor.
+    system_prompt += _build_project_memory_section(db, request.conversation_id, org_id)
 
     return system_prompt
 
@@ -387,6 +503,10 @@ async def analyst_chat_stream(
         accessible_meta_accounts=accessible_meta,
         user_type=_user_type,
         is_rep_admin=_is_rep_admin,
+        # Phase 4 Track B — pass active conversation so
+        # recall_project_thread can resolve the project for semantic
+        # search over prior threads.
+        conversation_id=request.conversation_id,
     )
     tools = get_analyst_tool_definitions()
     claude_service = ClaudeService()
