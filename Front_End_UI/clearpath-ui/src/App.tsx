@@ -72,6 +72,7 @@ import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
+import { TourProvider } from './contexts/TourContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
@@ -91,7 +92,7 @@ import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
 // SaaSTeamManagement route now redirects to /saas/settings?tab=team
 import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
 import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
-// SaaSAdminConsole route now redirects to /saas/settings?tab=organization
+// /saas/admin route redirects to /saas/settings?tab=organization (admin console page removed)
 import { SaaSUnifiedSettings } from './pages/saas/SaaSUnifiedSettings'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
@@ -184,6 +185,7 @@ function App() {
       <ToastProvider>
         <BrowserRouter>
           <AnalystWidgetProvider>
+          <TourProvider>
           <Routes>
         {/* Public routes - no authentication required */}
         <Route path="/" element={<Login />} />
@@ -365,6 +367,7 @@ function App() {
           <HelpWidgetGlobal />
           <AnalystWidgetGlobal />
           <CookieConsentBanner />
+          </TourProvider>
           </AnalystWidgetProvider>
         </BrowserRouter>
       </ToastProvider>

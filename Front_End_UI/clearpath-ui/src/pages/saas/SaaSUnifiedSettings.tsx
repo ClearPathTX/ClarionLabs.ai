@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X,
+  User, Lock, Save, AlertCircle, Plus, Trash2, Check, X,
   TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap,
   BarChart3, Clock, ArrowLeft, Settings as SettingsIcon, Link2, Users,
-  CreditCard, Loader2, ExternalLink, Globe, BellRing, Palette, CheckCircle2,
+  CreditCard, Loader2, ExternalLink, Globe, CheckCircle2,
   AlertTriangle,
   ArrowRightLeft,
   UserCog,
@@ -12,7 +12,6 @@ import {
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../components/ui/Select'
 import { ClarionMark } from '../../components/brand/ClarionMark'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { ContactSupportModal } from '../../components/saas/ContactSupportModal'
@@ -22,24 +21,27 @@ import { ConnectionsPanel } from './SaaSConnections'
 import { SalesforceMappingPanel } from './SalesforceMappingWizard'
 import { saasApi } from '../../services/saasApi'
 import type { BillingEvent } from '../../services/saasApi'
-import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../../services/notificationApi'
 import * as tokenUsageApi from '../../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../../services/tokenUsageApi'
 import { API_URL } from '../../config'
 import { DataExportButton } from '../../components/settings/DataExportButton'
-import { TimezoneSelect } from '../../components/settings/TimezoneSelect'
 import { EmailVerificationBanner } from '../../components/EmailVerificationBanner'
 import { PasswordStrengthMeter } from '../../components/ui/PasswordStrengthMeter'
 import { validatePassword } from '../../lib/passwordValidation'
-import { TIMEZONES, DEFAULT_TIMEZONE } from '../../constants/timezones'
-import { usePreferences } from '../../hooks/usePreferences'
+import { TIMEZONES } from '../../constants/timezones'
 import { BILLING_ENABLED } from '../../lib/featureFlags'
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-type TabType = 'account' | 'facility' | 'connections' | 'mappings' | 'preferences' | 'usage' | 'team' | 'user-groups' | 'billing' | 'organization'
+type TabType = 'account' | 'facility' | 'connections' | 'mappings' | 'usage' | 'team' | 'user-groups' | 'billing' | 'organization' | 'baa'
+
+interface BAAStatus {
+  accepted: boolean
+  version: string | null
+  accepted_at: string | null
+}
 
 interface FacilitySettings {
   facility_name: string | null
@@ -60,9 +62,6 @@ interface FacilityServiceRate {
 
 interface OrgSettings {
   timezone: string
-  notifications: { email_digest: boolean; campaign_alerts: boolean; sync_failure_alerts: boolean; trial_alerts: boolean }
-  data_retention: { months: number }
-  branding: { primary_color: string; logo_url: string | null }
 }
 
 interface AdminOverview {
@@ -122,11 +121,11 @@ export const SaaSUnifiedSettings = () => {
     { id: 'account', label: 'Account', icon: User },
     { id: 'connections', label: 'Connections', icon: Link2, hideForViewer: true },
     { id: 'mappings', label: 'Salesforce Mapping', icon: ArrowRightLeft, hideForViewer: true },
-    { id: 'preferences', label: 'Preferences', icon: Database, hideForViewer: true },
     { id: 'usage', label: 'Usage', icon: Coins, hideForViewer: true },
     { id: 'team', label: 'Team', icon: Users, adminOnly: true },
     { id: 'user-groups', label: 'User Groups', icon: UserCog },
     { id: 'billing', label: 'Billing', icon: CreditCard, adminOnly: true },
+    { id: 'baa', label: 'BAA', icon: Shield, adminOnly: true },
     { id: 'organization', label: 'Organization', icon: SettingsIcon, adminOnly: true },
   ]
 
@@ -151,25 +150,10 @@ export const SaaSUnifiedSettings = () => {
   const [lastName, setLastName] = useState('')
   const [email, setEmail] = useState('')
   const [isEmailVerified, setIsEmailVerified] = useState<boolean | undefined>(undefined)
-  const [userTimezone, setUserTimezone] = useState<string>(DEFAULT_TIMEZONE)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-
-  // ── Preferences State — server-synced via usePreferences (Phase 2) ──
-  const { prefs: userPrefs, update: updatePrefs } = usePreferences()
-
-  // ── Email Management State ──
-  const [emailPreferences, setEmailPreferences] = useState<EmailPreference[]>([])
-  const [newEmailAddress, setNewEmailAddress] = useState('')
-  const [isAddingEmail, setIsAddingEmail] = useState(false)
-
-  // ── Campaign Alerts State ──
-  const [campaignAlerts, setCampaignAlerts] = useState<CampaignAlert[]>([])
-  const [availableCampaigns, setAvailableCampaigns] = useState<CampaignOption[]>([])
-  const [showAlertForm, setShowAlertForm] = useState(false)
-  const [newAlert, setNewAlert] = useState({ campaign_id: 0, campaign_name: '', alert_type: 'cost', threshold_value: 0, comparison_operator: '>', notification_method: 'both' })
 
   // ── Facility State ──
   const [facilitySettings, setFacilitySettings] = useState<FacilitySettings>({
@@ -207,6 +191,12 @@ export const SaaSUnifiedSettings = () => {
   const [settingsSaved, setSettingsSaved] = useState(false)
   const [settingsError, setSettingsError] = useState<string | null>(null)
 
+  // ── Admin: BAA State ──
+  const [baaStatus, setBaaStatus] = useState<BAAStatus | null>(null)
+  const [baaLoading, setBaaLoading] = useState(false)
+  const [baaAccepting, setBaaAccepting] = useState(false)
+  const [baaError, setBaaError] = useState<string | null>(null)
+
   // ── Contact Sales modal ──
   const [showContactSales, setShowContactSales] = useState(false)
   const [contactSalesAddon, setContactSalesAddon] = useState('')
@@ -222,7 +212,6 @@ export const SaaSUnifiedSettings = () => {
       setEmail(profile.email || '')
       setUserRole(profile.role || null)
       setIsEmailVerified(profile.is_email_verified)
-      setUserTimezone(profile.timezone || DEFAULT_TIMEZONE)
     })
   }, [])
 
@@ -237,11 +226,7 @@ export const SaaSUnifiedSettings = () => {
 
   // Tab-specific data loading
   useEffect(() => {
-    if (activeTab === 'preferences') {
-      fetchEmailPreferences()
-      fetchCampaignAlerts()
-      fetchAvailableCampaigns()
-    } else if (activeTab === 'facility') {
+    if (activeTab === 'facility') {
       fetchFacilitySettings()
       fetchServiceRates()
     } else if (activeTab === 'usage') {
@@ -250,6 +235,8 @@ export const SaaSUnifiedSettings = () => {
       loadBillingHistory()
     } else if (activeTab === 'organization' && !orgSettings && !settingsLoading) {
       loadOrgSettings()
+    } else if (activeTab === 'baa' && !baaStatus && !baaLoading) {
+      loadBAAStatus()
     }
   }, [activeTab, usageDays])
 
@@ -377,87 +364,6 @@ export const SaaSUnifiedSettings = () => {
   }
 
   // ===========================================================================
-  // Email Management
-  // ===========================================================================
-  const fetchEmailPreferences = async () => {
-    try { setEmailPreferences(await notificationApi.getEmailPreferences()) } catch { /* skip */ }
-  }
-
-  const handleAddEmail = async () => {
-    clearMessages()
-    if (!newEmailAddress || !newEmailAddress.includes('@')) { setErrorMessage('Please enter a valid email address'); return }
-    setIsAddingEmail(true)
-    try {
-      await notificationApi.addEmailPreference(newEmailAddress, false)
-      setSuccessMessage('Email added! Please check your inbox for verification link.')
-      setNewEmailAddress(''); await fetchEmailPreferences()
-      setTimeout(() => setSuccessMessage(null), 5000)
-    } catch (error: any) { setErrorMessage(error.message || 'Failed to add email') }
-    finally { setIsAddingEmail(false) }
-  }
-
-  const handleDeleteEmail = async (emailId: number) => {
-    clearMessages()
-    try {
-      await notificationApi.deleteEmailPreference(emailId)
-      setSuccessMessage('Email removed successfully!'); await fetchEmailPreferences()
-      setTimeout(() => setSuccessMessage(null), 3000)
-    } catch (error: any) { setErrorMessage(error.message || 'Failed to delete email') }
-  }
-
-  const handleToggleEmailPref = async (emailId: number, field: string, value: boolean) => {
-    try {
-      await notificationApi.updateEmailPreference(emailId, { [field]: value })
-      setEmailPreferences(prev => prev.map(e => e.id === emailId ? { ...e, [field]: value } : e))
-    } catch { setErrorMessage('Failed to update preference') }
-  }
-
-  // ===========================================================================
-  // Campaign Alerts
-  // ===========================================================================
-  const fetchCampaignAlerts = async () => {
-    try { setCampaignAlerts(await notificationApi.getCampaignAlerts()) } catch { /* skip */ }
-  }
-  const fetchAvailableCampaigns = async () => {
-    try { setAvailableCampaigns(await notificationApi.getAvailableCampaigns()) } catch { setErrorMessage('Failed to load campaigns') }
-  }
-
-  const handleCreateAlert = async () => {
-    clearMessages()
-    if (!newAlert.campaign_id || newAlert.campaign_id === 0) { setErrorMessage('Please select a campaign'); return }
-    if (!newAlert.threshold_value || newAlert.threshold_value <= 0) { setErrorMessage('Please enter a valid threshold value'); return }
-    setIsLoading(true)
-    try {
-      await notificationApi.createCampaignAlert({
-        campaign_id: newAlert.campaign_id, campaign_name: newAlert.campaign_name,
-        alert_type: newAlert.alert_type, threshold_value: newAlert.threshold_value,
-        comparison_operator: newAlert.comparison_operator, notification_method: newAlert.notification_method,
-      })
-      setSuccessMessage('Campaign alert created successfully!')
-      setShowAlertForm(false)
-      setNewAlert({ campaign_id: 0, campaign_name: '', alert_type: 'cost', threshold_value: 0, comparison_operator: '>', notification_method: 'both' })
-      await fetchCampaignAlerts(); setTimeout(() => setSuccessMessage(null), 3000)
-    } catch (error: any) { setErrorMessage(error.message || 'Failed to create alert') }
-    finally { setIsLoading(false) }
-  }
-
-  const handleDeleteAlert = async (alertId: number) => {
-    clearMessages()
-    try {
-      await notificationApi.deleteCampaignAlert(alertId)
-      setSuccessMessage('Alert deleted successfully!'); await fetchCampaignAlerts()
-      setTimeout(() => setSuccessMessage(null), 3000)
-    } catch (error: any) { setErrorMessage(error.message || 'Failed to delete alert') }
-  }
-
-  const handleToggleAlert = async (alertId: number, isActive: boolean) => {
-    try {
-      await notificationApi.updateCampaignAlert(alertId, { is_active: !isActive })
-      setCampaignAlerts(prev => prev.map(a => a.id === alertId ? { ...a, is_active: !isActive } : a))
-    } catch { setErrorMessage('Failed to update alert') }
-  }
-
-  // ===========================================================================
   // Account
   // ===========================================================================
   const handleChangePassword = async () => {
@@ -474,8 +380,6 @@ export const SaaSUnifiedSettings = () => {
     } catch (error: any) { setErrorMessage(error.message || 'Failed to change password. Please check your current password.') }
     finally { setIsLoading(false) }
   }
-
-  // Preferences auto-save via usePreferences.update() — no separate handler needed.
 
   // ===========================================================================
   // Admin: Billing
@@ -514,16 +418,12 @@ export const SaaSUnifiedSettings = () => {
     setSettingsLoading(true); setSettingsError(null)
     try {
       const data = await saasApi.getOrgSettings()
-      const s = data.settings || data
+      const raw = data.settings || data
+      const s: OrgSettings = { timezone: raw.timezone || 'America/New_York' }
       setOrgSettings(s); setOriginalSettings(JSON.parse(JSON.stringify(s)))
     } catch {
       setSettingsError('Failed to load organization settings. Showing defaults.')
-      const defaults: OrgSettings = {
-        timezone: 'America/New_York',
-        notifications: { email_digest: true, campaign_alerts: true, sync_failure_alerts: true, trial_alerts: true },
-        data_retention: { months: 24 },
-        branding: { primary_color: '#06b6d4', logo_url: null },
-      }
+      const defaults: OrgSettings = { timezone: 'America/New_York' }
       setOrgSettings(defaults); setOriginalSettings(JSON.parse(JSON.stringify(defaults)))
     } finally { setSettingsLoading(false) }
   }
@@ -532,11 +432,44 @@ export const SaaSUnifiedSettings = () => {
     if (!orgSettings) return
     setSettingsSaving(true); setSettingsSaved(false)
     try {
-      await saasApi.updateOrgSettings({ settings: orgSettings })
+      await saasApi.updateOrgSettings({ settings: { timezone: orgSettings.timezone } })
       setOriginalSettings(JSON.parse(JSON.stringify(orgSettings)))
       setSettingsSaved(true); setTimeout(() => setSettingsSaved(false), 3000)
     } catch (err: any) { setErrorMessage(err.message || 'Failed to save settings') }
     finally { setSettingsSaving(false) }
+  }
+
+  // ===========================================================================
+  // Admin: BAA
+  // ===========================================================================
+  const loadBAAStatus = async () => {
+    setBaaLoading(true); setBaaError(null)
+    try {
+      const data = await saasApi.getBAAStatus()
+      setBaaStatus({
+        accepted: !!data.accepted,
+        version: data.version ?? null,
+        accepted_at: data.accepted_at ?? null,
+      })
+    } catch {
+      setBaaError('Failed to load BAA status')
+    } finally { setBaaLoading(false) }
+  }
+
+  const handleAcceptBAA = async () => {
+    setBaaAccepting(true); setBaaError(null)
+    try {
+      const data = await saasApi.acceptBAA()
+      setBaaStatus({
+        accepted: !!data.accepted,
+        version: data.version ?? null,
+        accepted_at: data.accepted_at ?? null,
+      })
+      setSuccessMessage('Business Associate Agreement accepted')
+      setTimeout(() => setSuccessMessage(null), 3000)
+    } catch (err: any) {
+      setBaaError(err?.message || 'Failed to accept BAA')
+    } finally { setBaaAccepting(false) }
   }
 
   const statusColor = (status: string) => {
@@ -616,6 +549,7 @@ export const SaaSUnifiedSettings = () => {
                   return (
                     <button
                       key={tab.id}
+                      data-tour={`settings-tab-${tab.id}`}
                       onClick={() => handleTabChange(tab.id)}
                       className={`flex items-center gap-3 px-4 py-3 rounded-2xl whitespace-nowrap shrink-0 transition-all lg:w-full lg:shrink ${
                         activeTab === tab.id
@@ -658,11 +592,6 @@ export const SaaSUnifiedSettings = () => {
                     </div>
                     <Input label="Email" type="email" value={email} disabled placeholder="your@email.com" />
                     <p className="text-xs text-(--ink-mute)">Email changes require contacting support</p>
-                    <TimezoneSelect
-                      authMode="saas"
-                      initialTimezone={userTimezone}
-                      onChange={setUserTimezone}
-                    />
                   </div>
                 </div>
 
@@ -879,291 +808,6 @@ export const SaaSUnifiedSettings = () => {
             {/* ═══════════════ Salesforce Mapping ═══════════════ */}
             {activeTab === 'mappings' && <SalesforceMappingPanel />}
 
-            {/* ═══════════════ Preferences ═══════════════ */}
-            {activeTab === 'preferences' && (
-              <div className="space-y-4">
-                {/* Dashboard Preferences */}
-                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
-                  <div className="flex items-center gap-3 mb-6">
-                    <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
-                      <Database className="w-6 h-6 text-(--ink)" />
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-semibold text-(--ink)">Dashboard Preferences</h3>
-                      <p className="text-sm text-(--ink-mute)">Customize your dashboard experience</p>
-                    </div>
-                  </div>
-                  <div className="space-y-6">
-                    <div>
-                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">Default Date Range</label>
-                      <Select
-                        value={userPrefs?.default_date_range ?? '30'}
-                        onValueChange={(v) => updatePrefs({ default_date_range: v })}
-                      >
-                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                          <SelectValue placeholder="Select date range" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="7">Last 7 days</SelectItem>
-                          <SelectItem value="30">Last 30 days</SelectItem>
-                          <SelectItem value="90">Last 90 days</SelectItem>
-                          <SelectItem value="365">Last year</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">Export Format</label>
-                      <Select
-                        value={userPrefs?.export_format ?? 'csv'}
-                        onValueChange={(v) => updatePrefs({ export_format: v })}
-                      >
-                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                          <SelectValue placeholder="Select format" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="csv">CSV</SelectItem>
-                          <SelectItem value="excel">Excel</SelectItem>
-                          <SelectItem value="json">JSON</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">Language</label>
-                      <Select value={userPrefs?.locale ?? 'en-US'} disabled>
-                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="en-US">English (United States)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs text-(--ink-mute) mt-2">More languages coming soon.</p>
-                    </div>
-                    <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
-                      <div>
-                        <div className="text-sm font-medium text-(--ink)">Auto-refresh Data</div>
-                        <div className="text-xs text-(--ink-mute)">Automatically refresh dashboard data every 5 minutes</div>
-                      </div>
-                      <label className="relative inline-flex items-center cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={userPrefs?.auto_refresh ?? false}
-                          onChange={(e) => updatePrefs({ auto_refresh: e.target.checked })}
-                          className="sr-only peer"
-                        />
-                        <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
-                      </label>
-                    </div>
-                    <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
-                      <div>
-                        <div className="text-sm font-medium text-(--ink)">Reduce motion</div>
-                        <div className="text-xs text-(--ink-mute)">Minimize animations and transitions app-wide</div>
-                      </div>
-                      <label className="relative inline-flex items-center cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={userPrefs?.reduced_motion ?? false}
-                          onChange={(e) => updatePrefs({ reduced_motion: e.target.checked })}
-                          className="sr-only peer"
-                        />
-                        <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
-                      </label>
-                    </div>
-                    <p className="text-xs text-(--ink-mute)">Preferences save automatically and follow you to other devices.</p>
-                  </div>
-                </div>
-
-                {/* Email Management */}
-                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
-                  <div className="flex items-center gap-3 mb-6">
-                    <div className="w-12 h-12 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
-                      <Mail className="w-6 h-6 text-(--ink)" />
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-semibold text-(--ink)">Email Management</h3>
-                      <p className="text-sm text-(--ink-mute)">Add and manage email addresses for receiving notifications</p>
-                    </div>
-                  </div>
-                  <div className="space-y-6">
-                    <div className="p-4 bg-(--ink)/5 rounded-2xl">
-                      <div className="flex gap-2">
-                        <Input placeholder="Enter email address" type="email" value={newEmailAddress} onChange={(e) => setNewEmailAddress(e.target.value)} className="flex-1" />
-                        <Button onClick={handleAddEmail} isLoading={isAddingEmail} className="flex-shrink-0">
-                          <Plus className="w-4 h-4 mr-2" />
-                          Add Email
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="space-y-3">
-                      {emailPreferences.length === 0 ? (
-                        <div className="text-center py-8 text-(--ink-mute)">
-                          <Mail className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                          <p>No email addresses added yet</p>
-                          <p className="text-sm mt-1">Add an email address above to receive notifications</p>
-                        </div>
-                      ) : (
-                        emailPreferences.map((emailPref) => (
-                          <div key={emailPref.id} className="p-4 bg-(--ink)/5 rounded-2xl">
-                            <div className="flex items-start justify-between">
-                              <div className="flex-1">
-                                <div className="flex items-center gap-2 mb-2">
-                                  <Mail className="w-4 h-4 text-(--accent-2)" />
-                                  <span className="font-medium text-(--ink)">{emailPref.email}</span>
-                                  {emailPref.is_primary && <span className="px-2 py-0.5 text-xs bg-(--accent-2-soft) text-(--accent-2) rounded">Primary</span>}
-                                </div>
-                                <div className="space-y-2 ml-6">
-                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
-                                    <input type="checkbox" checked={emailPref.email_notifications_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'email_notifications_enabled', e.target.checked)} className="rounded text-(--accent) focus:ring-(--accent)" />
-                                    Email Notifications
-                                  </label>
-                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
-                                    <input type="checkbox" checked={emailPref.campaign_alerts_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'campaign_alerts_enabled', e.target.checked)} className="rounded text-(--accent) focus:ring-(--accent)" />
-                                    Campaign Alerts
-                                  </label>
-                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
-                                    <input type="checkbox" checked={emailPref.weekly_digest_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'weekly_digest_enabled', e.target.checked)} className="rounded text-(--accent) focus:ring-(--accent)" />
-                                    Weekly Digest
-                                  </label>
-                                </div>
-                              </div>
-                              <button onClick={() => handleDeleteEmail(emailPref.id)} className="text-(--ink-mute) hover:text-(--crit) transition-colors">
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Campaign Alerts */}
-                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
-                  <div className="flex items-center justify-between mb-6">
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-(--warn) flex items-center justify-center shadow-(--shadow-md)">
-                        <Bell className="w-6 h-6 text-(--ink)" />
-                      </div>
-                      <div>
-                        <h3 className="text-lg font-semibold text-(--ink)">Campaign Alerts</h3>
-                        <p className="text-sm text-(--ink-mute)">Set up alerts for campaign performance thresholds</p>
-                      </div>
-                    </div>
-                    <Button onClick={() => setShowAlertForm(!showAlertForm)} size="sm">
-                      <Plus className="w-4 h-4 mr-2" />
-                      New Alert
-                    </Button>
-                  </div>
-                  <div className="space-y-6">
-                    {showAlertForm && (
-                      <div className="p-5 bg-(--ink)/5 rounded-2xl space-y-4">
-                        <h4 className="font-medium text-(--ink)">Create New Alert</h4>
-                        <div>
-                          <label className="block text-sm font-medium text-(--ink-soft) mb-2">Campaign <span className="text-(--crit)">*</span></label>
-                          <Select value={newAlert.campaign_id === 0 ? '__none__' : newAlert.campaign_id.toString()} onValueChange={(val) => {
-                            const campaignId = val === '__none__' ? 0 : parseInt(val)
-                            const campaign = availableCampaigns.find((c) => c.campaign_id === campaignId)
-                            setNewAlert({ ...newAlert, campaign_id: campaignId, campaign_name: campaign?.campaign_name || '' })
-                          }}>
-                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                              <SelectValue placeholder="Select a campaign" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="__none__">Select a campaign</SelectItem>
-                              {availableCampaigns.map((campaign) => (
-                                <SelectItem key={campaign.campaign_id} value={campaign.campaign_id.toString()}>
-                                  {campaign.campaign_name} ({campaign.total_records} records)
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="grid grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-sm font-medium text-(--ink-soft) mb-2">Metric</label>
-                            <Select value={newAlert.alert_type} onValueChange={(val) => setNewAlert({ ...newAlert, alert_type: val })}>
-                              <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring"><SelectValue placeholder="Select metric" /></SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="cost">Cost</SelectItem>
-                                <SelectItem value="conversions">Conversions</SelectItem>
-                                <SelectItem value="ctr">CTR</SelectItem>
-                                <SelectItem value="roas">ROAS</SelectItem>
-                                <SelectItem value="clicks">Clicks</SelectItem>
-                                <SelectItem value="impressions">Impressions</SelectItem>
-                                <SelectItem value="cpc">CPC</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <div>
-                            <label className="block text-sm font-medium text-(--ink-soft) mb-2">Condition</label>
-                            <Select value={newAlert.comparison_operator} onValueChange={(val) => setNewAlert({ ...newAlert, comparison_operator: val })}>
-                              <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring"><SelectValue placeholder="Select condition" /></SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value=">">Greater than</SelectItem>
-                                <SelectItem value="<">Less than</SelectItem>
-                                <SelectItem value=">=">Greater than or equal</SelectItem>
-                                <SelectItem value="<=">Less than or equal</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-                        <Input label="Threshold Value" type="number" placeholder="Enter threshold value" value={newAlert.threshold_value} onChange={(e) => setNewAlert({ ...newAlert, threshold_value: parseFloat(e.target.value) })} />
-                        <div>
-                          <label className="block text-sm font-medium text-(--ink-soft) mb-2">Notification Method</label>
-                          <Select value={newAlert.notification_method} onValueChange={(val) => setNewAlert({ ...newAlert, notification_method: val })}>
-                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring"><SelectValue placeholder="Select method" /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="both">Email & In-App</SelectItem>
-                              <SelectItem value="email">Email Only</SelectItem>
-                              <SelectItem value="in_app">In-App Only</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="flex gap-2">
-                          <Button onClick={handleCreateAlert} isLoading={isLoading}><Check className="w-4 h-4 mr-2" />Create Alert</Button>
-                          <Button variant="secondary" onClick={() => setShowAlertForm(false)}><X className="w-4 h-4 mr-2" />Cancel</Button>
-                        </div>
-                      </div>
-                    )}
-                    <div className="space-y-3">
-                      {campaignAlerts.length === 0 ? (
-                        <div className="text-center py-8 text-(--ink-mute)">
-                          <Bell className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                          <p>No campaign alerts configured</p>
-                          <p className="text-sm mt-1">Create an alert to get notified about campaign performance</p>
-                        </div>
-                      ) : (
-                        campaignAlerts.map((alert) => (
-                          <div key={alert.id} className={`p-4 rounded-lg border transition-all ${alert.is_active ? 'bg-(--surface-2) border-(--hairline)' : 'bg-(--surface-2) border-(--hairline) opacity-60'}`}>
-                            <div className="flex items-start justify-between">
-                              <div className="flex-1">
-                                <div className="flex items-center gap-2 mb-2">
-                                  <TrendingUp className="w-4 h-4 text-(--accent)" />
-                                  <span className="font-medium text-(--ink)">{alert.campaign_name || 'All Campaigns'}</span>
-                                  <span className="px-2 py-0.5 text-xs bg-(--accent-soft) text-(--accent) rounded">{alert.alert_type.toUpperCase()}</span>
-                                </div>
-                                <p className="text-sm text-(--ink-soft) ml-6">Alert when {alert.alert_type} is {alert.comparison_operator} {alert.threshold_value}</p>
-                                <div className="flex items-center gap-4 ml-6 mt-2">
-                                  <span className="text-xs text-(--ink-mute)">Method: {alert.notification_method}</span>
-                                  <span className="text-xs text-(--ink-mute)">Created: {new Date(alert.created_at).toLocaleDateString()}</span>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <label className="relative inline-flex items-center cursor-pointer">
-                                  <input type="checkbox" checked={alert.is_active} onChange={() => handleToggleAlert(alert.id, alert.is_active)} className="sr-only peer" />
-                                  <div className="w-9 h-5 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-(--accent)"></div>
-                                </label>
-                                <button onClick={() => handleDeleteAlert(alert.id)} className="text-(--ink-mute) hover:text-(--crit) transition-colors"><Trash2 className="w-4 h-4" /></button>
-                              </div>
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
 
             {/* ═══════════════ Token Usage ═══════════════ */}
             {activeTab === 'usage' && (
@@ -1429,6 +1073,73 @@ export const SaaSUnifiedSettings = () => {
               </div>
             )}
 
+            {/* ═══════════════ BAA (Admin Only) ═══════════════ */}
+            {activeTab === 'baa' && isAdmin && (
+              <div className="space-y-6">
+                {baaLoading ? (
+                  <div className="flex items-center justify-center py-16"><Loader2 className="w-8 h-8 text-(--ink-mute) animate-spin" /></div>
+                ) : (
+                  <>
+                    {baaError && (
+                      <div className="flex items-center gap-2 p-3 bg-(--crit-soft) border border-(--crit-line) rounded-lg">
+                        <AlertCircle className="w-4 h-4 text-(--crit) shrink-0" />
+                        <span className="text-sm text-(--crit)">{baaError}</span>
+                      </div>
+                    )}
+
+                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                      <div className="flex items-start gap-4">
+                        <div className="shrink-0 w-10 h-10 rounded-lg bg-(--accent-soft) border border-(--accent-line) flex items-center justify-center">
+                          <Shield className="w-5 h-5 text-(--accent)" />
+                        </div>
+                        <div className="flex-1">
+                          <h3 className="text-base font-semibold text-(--ink)">Business Associate Agreement</h3>
+                          <p className="text-sm text-(--ink-mute) mt-1">
+                            HIPAA requires a signed Business Associate Agreement (BAA) between your organization
+                            and ClarionLabs.AI before we may receive, store, or process any Protected Health
+                            Information (PHI) on your behalf.
+                          </p>
+                        </div>
+                      </div>
+
+                      {baaStatus?.accepted ? (
+                        <div className="mt-5 flex items-center gap-3 p-3 bg-(--ok-soft) border border-(--ok-line) rounded-lg">
+                          <CheckCircle2 className="w-5 h-5 text-(--ok) shrink-0" />
+                          <div className="text-sm">
+                            <div className="font-medium text-(--ok)">BAA accepted{baaStatus.version ? ` (v${baaStatus.version})` : ''}</div>
+                            {baaStatus.accepted_at && (
+                              <div className="text-(--ink-mute) mt-0.5">
+                                Accepted on {new Date(baaStatus.accepted_at).toLocaleString()}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-5 space-y-4">
+                          <div className="flex items-start gap-2 p-3 bg-(--warn-soft) border border-(--warn-line) rounded-lg">
+                            <AlertTriangle className="w-4 h-4 text-(--warn) shrink-0 mt-0.5" />
+                            <span className="text-sm text-(--warn)">
+                              Your organization has not yet accepted the current BAA. Acceptance is required to
+                              maintain HIPAA compliance.
+                            </span>
+                          </div>
+                          <p className="text-sm text-(--ink-mute)">
+                            By clicking <span className="font-medium text-(--ink)">Accept BAA</span> below, you
+                            confirm that you have the authority to bind your organization and that you have read
+                            and agree to the Business Associate Agreement on behalf of your organization.
+                          </p>
+                          <Button onClick={handleAcceptBAA} disabled={baaAccepting} className="flex items-center gap-2">
+                            {baaAccepting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
+                            {baaAccepting ? 'Accepting...' : 'Accept BAA'}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* ═══════════════ Organization (Admin Only) ═══════════════ */}
             {activeTab === 'organization' && isAdmin && (
               <div className="space-y-6">
@@ -1453,75 +1164,6 @@ export const SaaSUnifiedSettings = () => {
                         {TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
                       </select>
                       <p className="text-xs text-(--ink-mute) mt-2">Used for report scheduling and data display</p>
-                    </div>
-
-                    {/* Notifications */}
-                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
-                      <h3 className="text-sm font-semibold text-(--ink) mb-4 flex items-center gap-2">
-                        <Bell className="w-4 h-4 text-(--accent)" />Notifications
-                      </h3>
-                      <div className="space-y-4">
-                        {[
-                          { key: 'email_digest' as const, label: 'Email Digest', desc: 'Weekly summary of campaign performance', icon: BellRing },
-                          { key: 'campaign_alerts' as const, label: 'Campaign Alerts', desc: 'Notifications when campaigns need attention', icon: Bell },
-                          { key: 'sync_failure_alerts' as const, label: 'Sync Failure Alerts', desc: 'Get notified when data sync fails', icon: Clock },
-                          { key: 'trial_alerts' as const, label: 'Trial Reminders', desc: 'Reminders about trial expiration', icon: Clock },
-                        ].map(({ key, label, desc, icon: NotifIcon }) => (
-                          <label key={key} className="flex items-start gap-4 cursor-pointer group">
-                            <div className="pt-0.5">
-                              <div
-                                className={`w-10 h-6 rounded-full transition-colors relative cursor-pointer ${orgSettings.notifications[key] ? 'bg-(--accent)' : 'bg-(--surface-3)'}`}
-                                onClick={() => setOrgSettings({ ...orgSettings, notifications: { ...orgSettings.notifications, [key]: !orgSettings.notifications[key] } })}
-                              >
-                                <div className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-transform ${orgSettings.notifications[key] ? 'translate-x-5' : 'translate-x-1'}`} />
-                              </div>
-                            </div>
-                            <div className="flex-1">
-                              <div className="flex items-center gap-2">
-                                <NotifIcon className="w-4 h-4 text-(--ink-mute)" />
-                                <span className="text-sm font-medium text-(--ink)">{label}</span>
-                              </div>
-                              <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
-                            </div>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Branding */}
-                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
-                      <h3 className="text-sm font-semibold text-(--ink) mb-4 flex items-center gap-2">
-                        <Palette className="w-4 h-4 text-(--accent)" />Branding
-                      </h3>
-                      <div className="space-y-4">
-                        <div>
-                          <label className="block text-xs font-medium text-(--ink-mute) mb-1.5">Primary Color</label>
-                          <div className="flex items-center gap-3">
-                            <input type="color" value={orgSettings.branding.primary_color} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, primary_color: e.target.value } })} className="w-10 h-10 rounded-lg border border-(--hairline) bg-(--surface) cursor-pointer" />
-                            <input type="text" value={orgSettings.branding.primary_color} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, primary_color: e.target.value } })} placeholder="#06b6d4" className="w-32 px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none" />
-                          </div>
-                          <p className="text-xs text-(--ink-mute) mt-1.5">Used for branded reports and client-facing pages</p>
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-(--ink-mute) mb-1.5">Logo URL</label>
-                          <input type="url" value={orgSettings.branding.logo_url || ''} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, logo_url: e.target.value || null } })} placeholder="https://example.com/logo.png" className="w-full max-w-md px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none" />
-                          <p className="text-xs text-(--ink-mute) mt-1.5">URL to your company logo (PNG, SVG, or JPG)</p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Data Retention */}
-                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
-                      <h3 className="text-sm font-semibold text-(--ink) mb-4 flex items-center gap-2">
-                        <Database className="w-4 h-4 text-(--accent)" />Data Retention
-                      </h3>
-                      <select value={orgSettings.data_retention.months} onChange={(e) => setOrgSettings({ ...orgSettings, data_retention: { months: parseInt(e.target.value) } })} className="w-full max-w-xs px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none">
-                        <option value={6}>6 months</option>
-                        <option value={12}>12 months</option>
-                        <option value={24}>24 months</option>
-                        <option value={36}>36 months</option>
-                      </select>
-                      <p className="text-xs text-(--ink-mute) mt-2">How long historical data is retained before automatic cleanup</p>
                     </div>
 
                     {/* Save */}

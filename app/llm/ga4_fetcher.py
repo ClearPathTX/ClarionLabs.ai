@@ -32,9 +32,11 @@ class GA4DataFetcher:
         db: Session,
         organization_id: Optional[str] = None,
         resolver: Optional[AccountResolver] = None,
+        org_timezone: Optional[str] = None,
     ):
         self.db = db
         self.organization_id = organization_id
+        self.org_timezone = org_timezone
         self.resolver = resolver or AccountResolver(db, organization_id)
 
     def _default_dates(

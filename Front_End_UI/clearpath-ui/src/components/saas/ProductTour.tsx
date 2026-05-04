@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { X, ChevronLeft, ChevronRight, Compass, Sparkles } from 'lucide-react'
 
 // =============================================================================
@@ -18,6 +19,10 @@ export interface TourStep {
   actionLabel?: string
   /** Optional callback when CTA is clicked */
   onAction?: () => void
+  /** Route the step lives on. If the user is not currently here when the
+   *  step activates, the tour will navigate first, then wait for the target
+   *  to mount before highlighting. Pass `pathname` plus optional `?query`. */
+  route?: string
 }
 
 interface ProductTourProps {
@@ -72,7 +77,28 @@ export const syncTourStatus = async (
 // Component
 // =============================================================================
 
+// Match a step's `route` against the current location. The step's route can
+// include a query string ("/saas/settings?tab=team"); when it does, we require
+// the search params to match. When it doesn't, only the pathname matters.
+const isOnStepRoute = (step: TourStep, pathname: string, search: string): boolean => {
+  if (!step.route) return true
+  const [path, query] = step.route.split('?')
+  if (pathname !== path) return false
+  if (!query) return true
+  const want = new URLSearchParams(query)
+  const have = new URLSearchParams(search)
+  for (const [k, v] of want.entries()) {
+    if (have.get(k) !== v) return false
+  }
+  return true
+}
+
+const TARGET_POLL_TIMEOUT_MS = 3000
+const TARGET_POLL_INTERVAL_MS = 80
+
 export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss, onTourCompleted }: ProductTourProps) => {
+  const navigate = useNavigate()
+  const location = useLocation()
   const [currentStep, setCurrentStep] = useState(0)
   const [targetRect, setTargetRect] = useState<DOMRect | null>(null)
   const [tooltipStyle, setTooltipStyle] = useState<React.CSSProperties>({})
@@ -80,44 +106,84 @@ export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss
   const [arrowDirection, setArrowDirection] = useState<'top' | 'bottom' | 'left' | 'right'>('top')
   const [isVisible, setIsVisible] = useState(false)
   const tooltipRef = useRef<HTMLDivElement>(null)
+  // Bumped each time we kick off a fresh resolution pass. Lets in-flight
+  // pollers detect that they've been superseded (step changed, route changed)
+  // and bail out instead of clobbering newer state.
+  const resolveTokenRef = useRef(0)
 
   const step = steps[currentStep]
   const isFirst = currentStep === 0
   const isLast = currentStep === steps.length - 1
 
-  // Find target element and compute position
+  // Resolve the target: navigate first if the step lives on a different route,
+  // then poll the DOM for the data-tour anchor. If the anchor never mounts
+  // within the timeout, give up on the spotlight and let the tooltip render
+  // in fallback (centered) position so the user can read the copy and click
+  // Next/Skip themselves. Never auto-advance — silently skipping steps was
+  // making the whole tour rip through itself on slow page loads.
   const computePosition = useCallback(() => {
     if (!step) return
 
-    const el = document.querySelector(`[data-tour="${step.target}"]`) as HTMLElement
-    if (!el) {
-      // Element not found — skip to next step or finish
-      if (!isLast) {
-        setCurrentStep(prev => prev + 1)
-      } else {
-        handleComplete()
-      }
+    const token = ++resolveTokenRef.current
+
+    if (step.route && !isOnStepRoute(step, location.pathname, location.search)) {
+      navigate(step.route)
+      // Bail — the location change will retrigger this effect, and the
+      // next pass will fall through to the polling branch.
       return
     }
 
-    // Scroll element into view
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const startedAt = performance.now()
+    const tryFind = () => {
+      // Step or route changed under us — abandon this poll cycle.
+      if (token !== resolveTokenRef.current) return
 
-    // Small delay to let scroll settle
-    requestAnimationFrame(() => {
-      const rect = el.getBoundingClientRect()
-      setTargetRect(rect)
-    })
-  }, [step, currentStep])
+      const el = document.querySelector(
+        `[data-tour="${step.target}"]`
+      ) as HTMLElement | null
+
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        requestAnimationFrame(() => {
+          if (token !== resolveTokenRef.current) return
+          setTargetRect(el.getBoundingClientRect())
+        })
+        return
+      }
+
+      if (performance.now() - startedAt > TARGET_POLL_TIMEOUT_MS) {
+        // Give up — leave targetRect null so the tooltip renders centered
+        // without a spotlight. The user is in control from here.
+        return
+      }
+
+      setTimeout(tryFind, TARGET_POLL_INTERVAL_MS)
+    }
+
+    tryFind()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, currentStep, location.pathname, location.search, navigate])
 
   // Position the tooltip relative to target
   useEffect(() => {
-    if (!targetRect || !tooltipRef.current) return
+    if (!tooltipRef.current) return
 
     const tooltip = tooltipRef.current
     const tooltipRect = tooltip.getBoundingClientRect()
     const vw = window.innerWidth
     const vh = window.innerHeight
+
+    // No target resolved (anchor missing or still mounting) — drop the
+    // tooltip in the center of the viewport with no arrow so the user can
+    // still read the copy and click Next/Skip.
+    if (!targetRect) {
+      setTooltipStyle({
+        top: Math.max(12, vh / 2 - tooltipRect.height / 2),
+        left: Math.max(12, vw / 2 - tooltipRect.width / 2),
+      })
+      setArrowStyle({ display: 'none' })
+      return
+    }
 
     const placement = step?.placement || 'bottom'
 
@@ -212,8 +278,11 @@ export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss
     setArrowStyle(aStyle)
   }, [targetRect, step])
 
-  // Recompute on step change
+  // Recompute on step change. Clear the previous target rect first so we
+  // don't render a stale spotlight on the old element while the new one is
+  // still resolving (especially noticeable across cross-route hops).
   useEffect(() => {
+    setTargetRect(null)
     computePosition()
   }, [currentStep, computePosition])
 
@@ -444,117 +513,88 @@ export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss
 }
 
 // =============================================================================
-// Default Tour Steps for SaaS Dashboard
+// Welcome Tour - single end-to-end walkthrough across the SaaS app
 // =============================================================================
+// Steps are linked by `route`; ProductTour navigates between them and waits
+// for each anchor to mount. Anchors are wired in:
+//   command-center / ai-analyst   -> McHeroV2.tsx
+//   analytics-modules             -> McModulesGrid.tsx
+//   analyst-*                     -> Analyst.tsx
+//   connections-services          -> SaaSConnections.tsx (ConnectionsPanel)
+//   settings-tab-*                -> SaaSUnifiedSettings.tsx
+//   profile-button                -> ProfileDropdown.tsx (saas variant)
 
-export const getDashboardTourSteps = (navigate: (path: string) => void): TourStep[] => [
+export const getWelcomeTourSteps = (
+  _navigate?: (path: string) => void
+): TourStep[] => [
   {
     target: 'command-center',
-    title: 'Welcome to Your Command Center',
-    content: 'This is your home base. From here you can access all of your marketing analytics tools, manage integrations, and get AI-powered insights.',
+    route: '/saas/dashboard',
+    title: 'Welcome to your Command Center',
+    content: 'This is your home base. State-of-business chips, the Clarion asker, and your live ad insights all live here so you can tell at a glance how the business is doing today.',
     placement: 'bottom',
-  },
-  {
-    target: 'ai-analyst',
-    title: 'Clarion — Your Data Partner',
-    content: 'Ask questions about your campaigns in plain English. Clarion analyzes your Google Ads, Meta Ads, and CRM data in real-time.',
-    placement: 'bottom',
-    actionLabel: 'Try Clarion',
-    onAction: () => navigate('/saas/analyst'),
   },
   {
     target: 'analytics-modules',
-    title: 'Analytics & Data Modules',
-    content: 'View real-time dashboards, Meta Ads performance, and data sync status. Each module gives you deep insights into a specific part of your marketing stack.',
+    route: '/saas/dashboard',
+    title: 'Your modules',
+    content: 'Every module you have access to lives here - Meta, Google Ads, CTM, CRM, sync, and more. The status dot on each card tells you whether it is healthy and what it is reporting today.',
     placement: 'top',
   },
   {
-    target: 'profile-button',
-    title: 'Admin Console & Settings',
-    content: 'Access your admin console to manage team members, connect ad platforms (Google Ads, Meta, Salesforce), set up billing, and configure your workspace.',
+    target: 'ai-analyst',
+    route: '/saas/dashboard',
+    title: 'Meet Clarion',
+    content: 'Ask Clarion anything about your campaigns or leads in plain English. It pulls live data from every platform you have connected and answers in seconds.',
     placement: 'bottom',
-    actionLabel: 'Open Admin Console',
-    onAction: () => navigate('/saas/settings'),
   },
-]
-
-// =============================================================================
-// AI Analyst Tour Steps
-// =============================================================================
-
-export const getAnalystTourSteps = (): TourStep[] => [
   {
     target: 'analyst-chat-area',
-    title: 'Conversational Analytics',
-    content: 'Ask questions about your marketing data in plain English. Claude analyzes Google Ads, Meta Ads, and CRM data to give you actionable insights instantly.',
+    route: '/saas/analyst',
+    title: 'A full conversation, not one-shot answers',
+    content: 'Clarion remembers the thread. Drill in, follow up, attach a CSV - it stays in context the whole way through.',
     placement: 'bottom',
   },
   {
     target: 'analyst-suggestions',
-    title: 'Suggested Queries',
-    content: 'Not sure where to start? Click any suggested query to jump right in. These are tailored to common questions about your connected platforms.',
+    route: '/saas/analyst',
+    title: 'Starter prompts',
+    content: 'Not sure what to ask? These suggestions are tuned to whatever you have connected. Click one to dive in.',
     placement: 'top',
   },
   {
     target: 'analyst-input',
-    title: 'Ask Anything',
-    content: 'Type your question here — campaign performance, keyword analysis, lead metrics, cross-platform comparisons. You can also attach files for deeper analysis.',
+    route: '/saas/analyst',
+    title: 'Ask anything',
+    content: 'Type a question, paste a campaign name, or drop a file. Clarion handles cross-platform comparisons, attribution math, and KPI lookups out of the box.',
     placement: 'top',
   },
-]
-
-// =============================================================================
-// Admin Console Tour Steps
-// =============================================================================
-
-export const getAdminTourSteps = (): TourStep[] => [
-  {
-    target: 'admin-overview',
-    title: 'Admin Overview',
-    content: 'See your subscription plan, team member count, usage stats, and add-on modules at a glance. This is your organization\'s control panel.',
-    placement: 'bottom',
-  },
-  {
-    target: 'admin-tab-team',
-    title: 'Team Management',
-    content: 'Invite team members by email, assign roles (Admin, Analyst, Viewer), and manage pending invitations. Each member gets their own login.',
-    placement: 'bottom',
-  },
-  {
-    target: 'admin-tab-connections',
-    title: 'Data Connections',
-    content: 'Connect your Google Ads, Meta Ads, Salesforce, and other platforms. Once connected, data syncs automatically for real-time analytics.',
-    placement: 'bottom',
-  },
-  {
-    target: 'admin-tab-settings',
-    title: 'Workspace Settings',
-    content: 'Configure your timezone, notification preferences, and email digest settings. Changes apply to your entire organization.',
-    placement: 'bottom',
-  },
-]
-
-// =============================================================================
-// Connections Tour Steps
-// =============================================================================
-
-export const getConnectionsTourSteps = (): TourStep[] => [
   {
     target: 'connections-services',
-    title: 'Your Data Sources',
-    content: 'Connect your marketing platforms here. Each service card shows its connection status — green means active and syncing, gray means not yet connected.',
+    route: '/saas/settings?tab=connections',
+    title: 'Connect your data',
+    content: 'Hook up Google Ads, GA4, Meta, Salesforce, and CTM here. Each card shows live connection health - green is syncing, yellow needs attention, red is disconnected.',
     placement: 'bottom',
   },
   {
-    target: 'connections-connect-btn',
-    title: 'Connect a Platform',
-    content: 'Click "Connect" to start connecting. Google Ads, GA4, Salesforce, and Meta Ads use OAuth \u2014 just sign in and authorize. For CTM, you\'ll enter API credentials directly.',
-    placement: 'left',
+    target: 'settings-tab-team',
+    route: '/saas/settings?tab=team',
+    title: 'Bring your team',
+    content: 'Invite teammates by email and assign roles. Owners and admins manage settings; analysts work in Clarion and dashboards; viewers get read-only access.',
+    placement: 'right',
   },
   {
-    target: 'connections-health',
-    title: 'Connection Health',
-    content: 'Once connected, monitor each account\'s health status. Green = healthy, yellow = needs attention, red = connection lost. You can reconnect or disconnect at any time.',
+    target: 'settings-tab-baa',
+    route: '/saas/settings?tab=baa',
+    title: 'Sign your BAA',
+    content: 'Behavioral health workloads touch PHI, so we run on a signed Business Associate Agreement. Owners and admins can review and accept it from this tab.',
+    placement: 'right',
+  },
+  {
+    target: 'profile-button',
+    route: '/saas/dashboard',
+    title: 'You can always come back',
+    content: 'Re-launch this tour anytime from the profile menu. That is also where you find Settings, the audit trail, and Logout.',
     placement: 'bottom',
   },
 ]
@@ -567,8 +607,5 @@ export const TOUR_CONFIGS: Record<string, {
   label: string
   getSteps: (navigate?: (path: string) => void) => TourStep[]
 }> = {
-  dashboard: { label: 'Dashboard Tour', getSteps: (nav) => getDashboardTourSteps(nav!) },
-  analyst: { label: 'Clarion Tour', getSteps: () => getAnalystTourSteps() },
-  admin: { label: 'Admin Console Tour', getSteps: () => getAdminTourSteps() },
-  connections: { label: 'Connections Tour', getSteps: () => getConnectionsTourSteps() },
+  welcome: { label: 'Welcome Tour', getSteps: (nav) => getWelcomeTourSteps(nav) },
 }
