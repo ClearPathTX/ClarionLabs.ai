@@ -42,6 +42,7 @@ export default defineConfig({
       '/llm': proxyConfig,
       '/analyst': proxyConfig,
       '/conversations': proxyConfig,
+      '/projects': proxyConfig,
       '/notifications': proxyConfig,
       '/call-analysis': proxyConfig,
       '/messaging': proxyConfig,
@@ -62,6 +63,7 @@ export default defineConfig({
       '/job-status': proxyConfig,
       '/synth-report': proxyConfig,
       '/live-coach': spaProxyConfig,
+      '/command-center': proxyConfig,
 
       // --- Routes that share a prefix with SPA pages ---
       // Bypass returns index.html for browser navigation (text/html)
@@ -69,6 +71,7 @@ export default defineConfig({
       '/database': spaProxyConfig,
       '/blogpost': spaProxyConfig,
       '/googleads': spaProxyConfig,
+      '/google-ads-dashboard': spaProxyConfig,
       '/tasks': spaProxyConfig,
       '/prospector': spaProxyConfig,
       '/recommendations': spaProxyConfig,

@@ -64,6 +64,9 @@ prometheus-client = ">=0.21.0,<1.0.0"
 sentry-sdk = {extras = ["fastapi", "celery", "sqlalchemy", "loguru"], version = ">=2.0.0"}
 python3-saml = ">=1.16.0"
 authlib = ">=1.3.0"
+# Pin to <26 — attrs 26.x restructured its module layout in a way that breaks
+# pip's vendored `rich` during install (crashes in attr/_make.py on `setters.pipe`).
+attrs = "<26"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

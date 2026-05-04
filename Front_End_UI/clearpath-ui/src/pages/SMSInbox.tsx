@@ -20,10 +20,7 @@ import {
   ImagePlus,
   ChevronDown,
 } from 'lucide-react'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { useToast } from '../components/ui/Toast'
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
@@ -655,16 +652,9 @@ export const SMSInbox = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
-      {/* Header */}
-      <header className="sticky top-0 z-50 bg-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20">
-        <div className="max-w-[1800px] mx-auto px-3 sm:px-6 py-4">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo size="sm" />
-              <ModuleHeader title="SMS Inbox" subtitle="Lead Messaging" size="sm" />
-            </div>
-
+      <GlobalNav
+        actions={
+          <>
             {/* Stats Bar */}
             {stats && (
               <div className="hidden sm:flex items-center gap-6">
@@ -682,28 +672,24 @@ export const SMSInbox = () => {
                 </div>
               </div>
             )}
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setShowComposeModal(true)}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 hover:border-emerald-500/60 transition-all"
-                title="New Message"
-              >
-                <PenSquare className="w-4 h-4 text-emerald-400" />
-                <span className="text-sm font-medium text-emerald-400 hidden sm:inline">New Message</span>
-              </button>
-              <button
-                onClick={() => { setSkip(0); setHasMore(true); loadConversations(false); loadStats(); }}
-                className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
-                title="Refresh"
-              >
-                <RefreshCw className="w-5 h-5 text-cyan-400" />
-              </button>
-              <ProfileButton />
-            </div>
-          </div>
-        </div>
-      </header>
+            <button
+              onClick={() => setShowComposeModal(true)}
+              className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 hover:border-emerald-500/60 transition-all"
+              title="New Message"
+            >
+              <PenSquare className="w-4 h-4 text-emerald-400" />
+              <span className="text-sm font-medium text-emerald-400 hidden sm:inline">New Message</span>
+            </button>
+            <button
+              onClick={() => { setSkip(0); setHasMore(true); loadConversations(false); loadStats(); }}
+              className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
+              title="Refresh"
+            >
+              <RefreshCw className="w-5 h-5 text-cyan-400" />
+            </button>
+          </>
+        }
+      />
 
       {/* Main Content */}
       <main className="max-w-[1800px] mx-auto px-3 sm:px-6 py-4 sm:py-6">

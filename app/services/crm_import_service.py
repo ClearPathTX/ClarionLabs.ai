@@ -15,16 +15,67 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from loguru import logger
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.pii_encryption import compute_pii_hash
+
+# Valid Clarion CRM statuses (canonical lowercase set)
+_VALID_STATUSES = frozenset({
+    "new", "contacted", "qualified", "vob_pending", "vob_verified",
+    "admitted", "disqualified", "closed_lost", "follow_up",
+})
+
+# Salesforce status → Clarion status (case-insensitive lookup)
+_SF_STATUS_MAP: Dict[str, str] = {
+    # Direct matches (capitalization variants)
+    "new": "new",
+    "contacted": "contacted",
+    "qualified": "qualified",
+    "admitted": "admitted",
+    "closed_lost": "closed_lost",
+    # Follow-up variants
+    "follow-up": "follow_up",
+    "follow up": "follow_up",
+    "ltfu potential": "follow_up",
+    # Contacted variants (call attempts / call dispositions)
+    "missed call": "contacted",
+    "cb dnlvm": "contacted",
+    "cb lvm": "contacted",
+    "hang up": "contacted",
+    "dead air/bad connection": "contacted",
+    "facility call": "contacted",
+    "comp call": "contacted",
+    "language barrier": "contacted",
+    # Disqualified variants
+    "no funds/state insurance": "disqualified",
+    "not seeking help": "disqualified",
+    "not sa/mh": "disqualified",
+    "unqualified": "disqualified",
+    "adolescent": "disqualified",
+    # Closed variants
+    "long term sober": "closed_lost",
+    "closed": "closed_lost",
+    "closed lost": "closed_lost",
+    "closed won": "admitted",
+}
+
+
+def _normalize_status(raw: str) -> str:
+    """Normalize a raw Salesforce status to a valid Clarion CRM status."""
+    if not raw:
+        return "new"
+    lower = raw.strip().lower()
+    if lower in _VALID_STATUSES:
+        return lower
+    return _SF_STATUS_MAP.get(lower, "new")
 from app.models.crm_models import (
     CRMAccount,
     CRMContact,
     CRMCustomFieldDefinition,
     CRMLead,
-    CRMLeadInsurance,
 )
+from app.models.sqlalchemy_models import CRMLeadNote, CRMVOBRecord, CRMPreScreenRecord
 
 
 # =============================================================================
@@ -155,14 +206,54 @@ def _humanize_column(col: str) -> str:
 class CRMImportOrchestrator:
     """Orchestrates multi-object CRM import from an external CRM export."""
 
-    IMPORT_ORDER = {"account": 0, "contact": 1, "lead": 2}
+    IMPORT_ORDER = {
+        "account": 0, "contact": 1, "lead": 2, "opportunity": 3,
+        "vob": 4, "pre_screen": 5, "task": 6, "opportunity_history": 7,
+        "substance": 8, "medication": 9, "treatment_stay": 10, "hospitalization": 11,
+    }
 
-    def __init__(self, db: Session, org_id: str, user_id: Optional[int]):
+    def __init__(self, db: Session, org_id: str, user_id: Optional[int],
+                 progress_callback=None):
         self.db = db
         self.org_id = org_id
         self.user_id = user_id
         self.sf_account_id_map: Dict[str, str] = {}  # SF Id → Clarion account.id
         self.account_name_map: Dict[str, str] = {}    # Normalized name → Clarion account.id
+        self.sf_lead_id_map: Dict[str, int] = {}      # SF Lead Id → Clarion crm_enhancement.id
+        self.sf_contact_id_map: Dict[str, str] = {}   # SF Contact Id → Clarion crm_contacts.id
+        self.sf_opp_id_map: Dict[str, int] = {}       # SF Opp Id → Clarion crm_enhancement.id
+        self._sf_maps_loaded = False
+        self.progress_callback = progress_callback
+        self._total_rows_processed = 0
+        self._total_rows = 0
+        self._completed_objects: List[dict] = []
+
+    def _report_progress(self, current_object: str, batch_rows: int = 0):
+        """Report progress to the callback (if any)."""
+        self._total_rows_processed += batch_rows
+        if self.progress_callback:
+            self.progress_callback(
+                current_object,
+                self._total_rows_processed,
+                self._total_rows,
+                self._completed_objects,
+            )
+
+    def _ensure_rls(self):
+        """Re-activate RLS context and timeouts after commit/rollback/expunge_all.
+
+        PostgreSQL SET ROLE is reset on every connection checkout (see
+        session.py reset_role_on_checkout). Re-establish RLS and re-apply
+        statement_timeout in case a fresh connection was checked out from
+        the pool (the connect-event listener sets it to 120s).
+        """
+        try:
+            self.db.execute(text("SET ROLE app_user"))
+            self.db.execute(text(f"SET app.current_org_id = '{self.org_id}'"))
+            self.db.execute(text("SET statement_timeout = '600000'"))
+            self.db.execute(text("SET idle_in_transaction_session_timeout = '600000'"))
+        except Exception as e:
+            logger.warning(f"Failed to re-activate RLS: {e}")
 
     def execute(
         self,
@@ -184,35 +275,170 @@ class CRMImportOrchestrator:
             if not csv_bytes:
                 return []
             rows = parse_fn(csv_bytes)
-            # Free raw bytes immediately
             raw_files.pop(fname, None)
             return rows
         return self._run(configs, get_rows)
 
+    def execute_from_file(
+        self,
+        file_path: str,
+        is_zip: bool,
+        zip_entries: Dict[str, Optional[str]],
+        configs: List[dict],
+    ) -> List[dict]:
+        """Run import from a file on disk, extracting each CSV to a temp file
+        and streaming rows to keep memory bounded."""
+        import csv as csv_module
+        import io
+        import os
+        import tempfile
+        import zipfile
+
+        # Extend DB statement timeout for large imports (10 minutes)
+        try:
+            self.db.execute(text("SET statement_timeout = '600000'"))
+            self.db.execute(text("SET idle_in_transaction_session_timeout = '600000'"))
+        except Exception as e:
+            logger.warning(f"Could not extend DB timeout: {e}")
+
+        def get_rows(fname: str):
+            """Extract CSV to a temp file, then stream rows one at a time.
+
+            Returns (row_count, generator) tuple.  The generator yields dicts
+            and keeps only ONE row in memory at a time — critical for 400K+
+            row CSVs that would otherwise OOM the container.
+            """
+            tmp_csv_path = None
+            try:
+                if is_zip:
+                    entry_name = zip_entries.get(fname, fname)
+                    if not entry_name:
+                        return 0, iter([])
+                    session_dir = os.path.dirname(file_path)
+                    tmp_csv_path = os.path.join(session_dir, f"_extract_{fname}")
+                    with zipfile.ZipFile(file_path) as zf:
+                        with zf.open(entry_name) as src, open(tmp_csv_path, 'wb') as dst:
+                            while True:
+                                chunk = src.read(4 * 1024 * 1024)
+                                if not chunk:
+                                    break
+                                dst.write(chunk)
+                    csv_file_path = tmp_csv_path
+                else:
+                    csv_file_path = file_path
+
+                # Detect encoding from first 8KB
+                with open(csv_file_path, 'rb') as f:
+                    head = f.read(8192)
+                encoding = 'utf-8-sig'
+                for enc in ('utf-8-sig', 'utf-8', 'latin-1'):
+                    try:
+                        head.decode(enc)
+                        encoding = enc
+                        break
+                    except UnicodeDecodeError:
+                        continue
+
+                # Count rows by streaming (fast — only counts newlines)
+                row_count = 0
+                with open(csv_file_path, 'rb') as f:
+                    while True:
+                        chunk = f.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        row_count += chunk.count(b"\n")
+                row_count = max(row_count - 1, 0)  # Subtract header
+
+                file_size_mb = os.path.getsize(csv_file_path) / 1024 / 1024
+                logger.info(f"Streaming {row_count:,} rows from {fname} ({file_size_mb:.1f} MB)")
+
+                # Generator that streams rows from disk — cleanup on exhaustion
+                _tmp = tmp_csv_path  # capture for closure
+
+                def row_generator():
+                    try:
+                        with open(csv_file_path, 'r', encoding=encoding, errors='replace') as f:
+                            reader = csv_module.DictReader(f)
+                            for row in reader:
+                                yield row
+                    finally:
+                        if _tmp and os.path.exists(_tmp):
+                            try:
+                                os.remove(_tmp)
+                            except Exception:
+                                pass
+
+                return row_count, row_generator()
+
+            except Exception as e:
+                logger.error(f"Failed to parse {fname}: {e}")
+                if tmp_csv_path and os.path.exists(tmp_csv_path):
+                    try:
+                        os.remove(tmp_csv_path)
+                    except Exception:
+                        pass
+                return 0, iter([])
+
+        return self._run(configs, get_rows)
+
     def _run(self, configs: List[dict], get_rows_fn) -> List[dict]:
-        """Core import loop used by both execute() and execute_lazy()."""
+        """Core import loop used by all execute methods.
+
+        get_rows_fn may return:
+          - A list of dicts (legacy execute / execute_lazy)
+          - A (row_count, generator) tuple (execute_from_file — streaming)
+        """
+        import itertools
+
         ordered = sorted(configs, key=lambda c: self.IMPORT_ORDER.get(c["object_type"], 99))
         results = []
+
+        # Calculate total rows for progress
+        self._total_rows = 0
+        self._total_rows_processed = 0
+        self._completed_objects = []
 
         # Pre-load existing accounts for name-based resolution
         self._load_existing_accounts()
 
         for config in ordered:
             filename = config["filename"]
-            rows = get_rows_fn(filename)
-            if not rows:
-                results.append({
+            self._report_progress(config["object_type"])
+
+            raw = get_rows_fn(filename)
+
+            # Unpack streaming tuple vs legacy list
+            if isinstance(raw, tuple):
+                row_count, rows_iter = raw
+            else:
+                rows_iter = raw
+                row_count = len(raw) if raw else 0
+
+            if row_count == 0:
+                result = {
                     "object_type": config["object_type"],
                     "created": 0,
                     "updated": 0,
                     "skipped": 0,
                     "errors": [f"No data found for {filename}"],
                     "custom_fields_created": [],
-                })
+                }
+                results.append(result)
+                self._completed_objects.append(result)
                 continue
 
-            result = self._import_object(rows, config)
+            # Collect a small sample for custom field type inference,
+            # then chain it back onto the iterator so no rows are lost.
+            sample = list(itertools.islice(rows_iter, 100))
+            rows_iter = itertools.chain(sample, rows_iter)
+
+            self._total_rows += row_count
+            self._ensure_rls()
+            logger.info(f"Starting {config['object_type']} import: {row_count:,} rows")
+            result = self._import_object(rows_iter, config, sample)
             results.append(result)
+            self._completed_objects.append(result)
+            self._report_progress(config["object_type"])
 
         return results
 
@@ -226,8 +452,15 @@ class CRMImportOrchestrator:
         for acc_id, acc_name in accounts:
             self.account_name_map[acc_name.strip().lower()] = acc_id
 
-    def _import_object(self, rows: List[dict], config: dict) -> dict:
-        """Import a single object type."""
+    def _import_object(self, rows, config: dict, sample: Optional[List[dict]] = None) -> dict:
+        """Import a single object type.
+
+        Args:
+            rows: Iterable of row dicts (may be a list or a generator).
+            config: Import config with object_type, mappings, mode.
+            sample: Optional small sample of rows for custom field type inference.
+                    If None, falls back to first 100 rows of `rows` (only safe if rows is a list).
+        """
         object_type = config["object_type"]
         mappings = config["mappings"]
         mode = config.get("mode", "insert")
@@ -246,12 +479,13 @@ class CRMImportOrchestrator:
             elif action == "skip":
                 skip_cols.add(m["source_column"])
 
-        # Auto-create custom field definitions
+        # Auto-create custom field definitions (use sample for dropdown inference)
         custom_field_name_map = {}
         created_field_names = []
         if custom_cols:
+            sample_rows = sample if sample else (rows[:100] if isinstance(rows, list) else [])
             custom_field_name_map = create_custom_field_definitions(
-                self.db, self.org_id, object_type, custom_cols, rows,
+                self.db, self.org_id, object_type, custom_cols, sample_rows,
             )
             created_field_names = list(custom_field_name_map.values())
 
@@ -262,6 +496,18 @@ class CRMImportOrchestrator:
             result = self._import_contacts(rows, field_map, custom_field_name_map, skip_cols, mode)
         elif object_type == "lead":
             result = self._import_leads(rows, field_map, custom_field_name_map, skip_cols, mode)
+        elif object_type == "opportunity":
+            result = self._import_opportunities(rows, field_map, custom_field_name_map, skip_cols, mode)
+        elif object_type == "vob":
+            result = self._import_vob_records(rows, field_map, custom_field_name_map, skip_cols, mode)
+        elif object_type == "pre_screen":
+            result = self._import_pre_screens(rows, field_map, custom_field_name_map, skip_cols, mode)
+        elif object_type == "task":
+            result = self._import_tasks(rows, field_map, custom_field_name_map, skip_cols, mode)
+        elif object_type == "opportunity_history":
+            result = self._import_opportunity_history(rows, field_map, custom_field_name_map, skip_cols, mode)
+        elif object_type in ("substance", "medication", "treatment_stay", "hospitalization"):
+            result = self._import_secondary_object(rows, object_type)
         else:
             result = {"created": 0, "updated": 0, "skipped": 0, "errors": [f"Unknown object type: {object_type}"]}
 
@@ -281,15 +527,22 @@ class CRMImportOrchestrator:
         skip_cols: set,
         mode: str,
     ) -> dict:
+        BATCH_SIZE = 5000
         created, updated, skipped = 0, 0, 0
+        batch_pending = 0
         errors = []
 
         for i, row in enumerate(rows, start=2):
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
                 name = mapped.get("name", "").strip()
+                # PersonAccount fallback: construct name from FirstName + LastName
                 if not name:
-                    errors.append(f"Row {i}: missing account name — skipped")
+                    first = row.get("FirstName", "").strip()
+                    last = row.get("LastName", "").strip()
+                    name = f"{first} {last}".strip()
+                if not name:
+                    skipped += 1
                     continue
 
                 # Track SF Id for cross-object resolution
@@ -319,6 +572,7 @@ class CRMImportOrchestrator:
                 # Create new
                 custom_fields = mapped.pop("_custom_fields", None)
                 acc = CRMAccount(
+                    id=str(uuid.uuid4()),
                     organization_id=self.org_id,
                     name=name,
                     account_type=mapped.get("account_type"),
@@ -342,11 +596,27 @@ class CRMImportOrchestrator:
                     self.sf_account_id_map[sf_id] = acc.id
 
                 created += 1
-            except Exception as e:
-                errors.append(f"Row {i}: {str(e)}")
+                batch_pending += 1
 
-        if created or updated:
+                if batch_pending >= BATCH_SIZE:
+                    self.db.commit()
+                    self.db.expunge_all()
+                    self._ensure_rls()
+                    self._report_progress("account", batch_pending)
+                    logger.info(f"Account import batch commit: {created} created so far")
+                    batch_pending = 0
+            except Exception as e:
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                except Exception:
+                    pass
+
+        if batch_pending:
             self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("account", batch_pending)
 
         return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
 
@@ -375,7 +645,9 @@ class CRMImportOrchestrator:
         skip_cols: set,
         mode: str,
     ) -> dict:
+        BATCH_SIZE = 5000
         created, updated, skipped = 0, 0, 0
+        batch_pending = 0
         errors = []
 
         # Pre-load existing contact hashes for dedup
@@ -421,6 +693,9 @@ class CRMImportOrchestrator:
 
                 if is_dup and mode == "insert":
                     skipped += 1
+                    if (skipped + created) % 25000 == 0:
+                        self._report_progress("contact", 0)
+                        logger.debug(f"Contact import: {skipped} skipped, {created} created so far")
                     continue
 
                 # Resolve account reference
@@ -436,6 +711,7 @@ class CRMImportOrchestrator:
                 now = datetime.utcnow()
 
                 contact = CRMContact(
+                    id=str(uuid.uuid4()),
                     organization_id=self.org_id,
                     account_id=account_id,
                     salutation=mapped.get("salutation"),
@@ -477,11 +753,27 @@ class CRMImportOrchestrator:
                     existing_phone_hashes.add(phone_hash)
 
                 created += 1
-            except Exception as e:
-                errors.append(f"Row {i}: {str(e)}")
+                batch_pending += 1
 
-        if created:
+                if batch_pending >= BATCH_SIZE:
+                    self.db.commit()
+                    self.db.expunge_all()
+                    self._ensure_rls()
+                    self._report_progress("contact", batch_pending)
+                    logger.info(f"Contact import batch commit: {created} created so far")
+                    batch_pending = 0
+            except Exception as e:
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                except Exception:
+                    pass
+
+        if batch_pending:
             self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("contact", batch_pending)
 
         return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
 
@@ -552,6 +844,10 @@ class CRMImportOrchestrator:
 
                 if is_dup and mode == "insert":
                     skipped += 1
+                    # Periodic progress ping so Redis TTL stays alive during large skip runs
+                    if (skipped + created) % 25000 == 0:
+                        self._report_progress("lead", 0)
+                        logger.debug(f"Lead import: {skipped} skipped, {created} created so far")
                     continue
 
                 # Parse dates
@@ -565,17 +861,11 @@ class CRMImportOrchestrator:
                 if isinstance(vob_verified, str):
                     vob_verified = vob_verified.lower() in ("true", "1", "yes")
 
-                # Extract insurance fields (live on CRMLeadInsurance, not CRMLead)
-                ins_provider = mapped.pop("insurance_name", None)
-                ins_policy = mapped.pop("policy_number", None)
-                ins_group = mapped.pop("group_id", None)
-                ins_subscriber = mapped.pop("primary_subscriber", None)
-
                 lead = CRMLead(
                     organization_id=self.org_id,
                     lead_id=f"SF-IMPORT-{uuid.uuid4().hex[:12].upper()}",
                     lead_source=mapped.get("lead_source") or "crm_import",
-                    status=mapped.get("status") or "new",
+                    status=_normalize_status(mapped.get("status", "")),
                     contact_name=name or None,
                     contact_phone=phone or None,
                     contact_email=email or None,
@@ -610,22 +900,12 @@ class CRMImportOrchestrator:
                     is_deleted=False,
                     lead_status_flag="none",
                     last_activity_at=now,
+                    insurance_name=mapped.get("insurance_name"),
+                    policy_number=mapped.get("policy_number"),
+                    group_id=mapped.get("group_id"),
+                    primary_subscriber=mapped.get("primary_subscriber"),
                 )
                 self.db.add(lead)
-
-                # Create primary insurance record if any insurance data present
-                if any([ins_provider, ins_policy, ins_group, ins_subscriber]):
-                    self.db.flush()  # Get lead.id for FK
-                    ins_record = CRMLeadInsurance(
-                        organization_id=self.org_id,
-                        lead_id=lead.id,
-                        rank=1,
-                        insurance_provider=ins_provider,
-                        policy_number=ins_policy,
-                        group_number=ins_group,
-                        subscriber_name=ins_subscriber,
-                    )
-                    self.db.add(ins_record)
 
                 # Track hashes for in-batch dedup
                 if phone_hash:
@@ -639,15 +919,599 @@ class CRMImportOrchestrator:
                 # Batch commit to limit memory pressure on large imports
                 if batch_pending >= BATCH_SIZE:
                     self.db.commit()
+                    self.db.expunge_all()  # Release ORM objects from session memory
+                    self._ensure_rls()
+                    self._report_progress("lead", batch_pending)
                     logger.info(f"Lead import batch commit: {created} created so far")
                     batch_pending = 0
             except Exception as e:
-                errors.append(f"Row {i}: {str(e)}")
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                    batch_pending = 0
+                except Exception:
+                    pass
+
+        # Final batch
+        if batch_pending:
+            self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("lead", batch_pending)
+
+        return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
+
+    # -------------------------------------------------------------------------
+    # OPPORTUNITY IMPORT
+    # -------------------------------------------------------------------------
+
+    def _import_opportunities(
+        self,
+        rows: List[dict],
+        field_map: Dict[str, str],
+        custom_map: Dict[str, str],
+        skip_cols: set,
+        mode: str,
+    ) -> dict:
+        """Import Salesforce Opportunities into crm_enhancement (lead records).
+
+        Maps Opportunity fields to the existing CRMEnhancement/CRMLead model,
+        using the SF Id for dedup and account resolution.
+        """
+        BATCH_SIZE = 5000
+        created, updated, skipped = 0, 0, 0
+        batch_pending = 0
+        errors = []
+
+        # Pre-load existing leads by SF ID pattern for dedup
+        existing_sf_ids = set()
+        for row in (
+            self.db.query(CRMLead.lead_id)
+            .filter(
+                CRMLead.organization_id == self.org_id,
+                CRMLead.lead_id.like("SF-OPP-%"),
+            )
+            .all()
+        ):
+            existing_sf_ids.add(row[0])
+
+        for i, row in enumerate(rows, start=2):
+            try:
+                mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
+
+                # Get SF Id for dedup
+                sf_id = mapped.pop("_sf_id", None) or row.get("Id", "").strip()
+                lead_id = f"SF-OPP-{sf_id}" if sf_id else f"SF-OPP-{uuid.uuid4().hex[:12].upper()}"
+
+                # Dedup by SF opportunity ID
+                if lead_id in existing_sf_ids:
+                    if mode == "insert":
+                        skipped += 1
+                        continue
+                    # upsert: could update here, but skip for now
+                    skipped += 1
+                    continue
+
+                # Resolve account reference
+                account_ref = mapped.pop("_account_ref", None)
+                facility_name = mapped.get("facility_name")
+                if account_ref and not facility_name:
+                    # Try SF Id map, then name map
+                    clarion_acc_id = self.sf_account_id_map.get(account_ref)
+                    if clarion_acc_id:
+                        acc = self.db.query(CRMAccount).get(clarion_acc_id)
+                        if acc:
+                            facility_name = acc.name
+
+                # Build opportunity name
+                opp_name = mapped.get("name", "").strip()
+                contact_name = mapped.get("contact_name", opp_name)
+
+                # Parse dates
+                close_date = self._parse_datetime(mapped.get("close_date"))
+                created_date = self._parse_datetime(mapped.get("created_date"))
+                now = datetime.utcnow()
+
+                # Parse booleans
+                is_closed = mapped.get("is_closed")
+                if isinstance(is_closed, str):
+                    is_closed = is_closed.lower() in ("true", "1", "yes")
+                is_won = mapped.get("is_won")
+                if isinstance(is_won, str):
+                    is_won = is_won.lower() in ("true", "1", "yes")
+
+                # Map stage to status
+                stage_name = mapped.get("stage_name", "")
+                status = "new"
+                if is_won:
+                    status = "admitted"
+                elif is_closed:
+                    status = "closed_lost"
+                elif stage_name:
+                    stage_lower = stage_name.lower()
+                    if "qualify" in stage_lower or "vob" in stage_lower:
+                        status = "qualified"
+                    elif "contact" in stage_lower or "needs" in stage_lower:
+                        status = "contacted"
+
+                custom_fields = mapped.pop("_custom_fields", None) or {}
+                # Store opportunity-specific fields in custom_fields
+                for extra_key in ("stage_name", "amount", "probability", "expected_revenue",
+                                  "opportunity_type", "next_step", "is_closed", "is_won"):
+                    val = mapped.get(extra_key)
+                    if val:
+                        custom_fields[f"sf_{extra_key}"] = str(val)
+
+                lead = CRMLead(
+                    organization_id=self.org_id,
+                    lead_id=lead_id,
+                    lead_source=mapped.get("lead_source") or "salesforce_opportunity",
+                    status=status,
+                    contact_name=contact_name or None,
+                    contact_phone=mapped.get("contact_phone"),
+                    contact_email=mapped.get("contact_email"),
+                    facility_name=facility_name or mapped.get("facility_name"),
+                    company=mapped.get("facility_name"),
+                    disposition=mapped.get("disposition"),
+                    notes=mapped.get("description"),
+                    gclid=mapped.get("gclid"),
+                    utm_source=mapped.get("utm_source"),
+                    utm_medium=mapped.get("utm_medium"),
+                    utm_campaign=mapped.get("utm_campaign"),
+                    referred_by=mapped.get("referred_by"),
+                    custom_fields=custom_fields,
+                    is_manual_entry=True,
+                    created_by_user_id=self.user_id,
+                    lead_created_at=created_date or now,
+                    created_at=now,
+                    updated_at=now,
+                    is_deleted=False,
+                    lead_status_flag="none",
+                    lead_score=0,
+                    last_activity_at=self._parse_datetime(mapped.get("last_activity_date")) or now,
+                )
+                self.db.add(lead)
+                existing_sf_ids.add(lead_id)
+
+                created += 1
+                batch_pending += 1
+
+                if batch_pending >= BATCH_SIZE:
+                    self.db.commit()
+                    self.db.expunge_all()
+                    self._ensure_rls()
+                    self._report_progress("opportunity", batch_pending)
+                    logger.info(f"Opportunity import batch commit: {created} created so far")
+                    batch_pending = 0
+
+            except Exception as e:
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                except Exception:
+                    pass
 
         if batch_pending:
             self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("opportunity", batch_pending)
 
         return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
+
+    # -------------------------------------------------------------------------
+    # SF ID MAP LOADER
+    # -------------------------------------------------------------------------
+
+    def _load_sf_id_maps(self):
+        """Build SF Id → Clarion ID lookup maps from previously imported records.
+
+        Called lazily before VOB/PreScreen/Task/OpportunityHistory import.
+        Reads only id + lead_id columns — safe even for large orgs.
+        """
+        if self._sf_maps_loaded:
+            return
+
+        # SF-IMPORT-<hex> leads (from Lead.csv import)
+        for row in (
+            self.db.query(CRMLead.id, CRMLead.lead_id)
+            .filter(
+                CRMLead.organization_id == self.org_id,
+                CRMLead.lead_id.like("SF-IMPORT-%"),
+            )
+            .yield_per(5000)
+            .all()
+        ):
+            suffix = row.lead_id[len("SF-IMPORT-"):]
+            self.sf_lead_id_map[suffix] = row.id
+
+        # SF-OPP-<sfid> leads (from Opportunity.csv import)
+        for row in (
+            self.db.query(CRMLead.id, CRMLead.lead_id)
+            .filter(
+                CRMLead.organization_id == self.org_id,
+                CRMLead.lead_id.like("SF-OPP-%"),
+            )
+            .yield_per(5000)
+            .all()
+        ):
+            sf_id = row.lead_id[len("SF-OPP-"):]
+            self.sf_opp_id_map[sf_id] = row.id
+
+        self._sf_maps_loaded = True
+        logger.info(
+            f"SF ID maps loaded: {len(self.sf_lead_id_map)} leads, "
+            f"{len(self.sf_opp_id_map)} opportunities — org={self.org_id}"
+        )
+
+    def _resolve_sf_ref(self, sf_id: Optional[str]) -> Optional[int]:
+        """Resolve a Salesforce WhoId/WhatId/Opportunity__c to a Clarion lead integer ID."""
+        if not sf_id:
+            return None
+        return self.sf_opp_id_map.get(sf_id) or self.sf_lead_id_map.get(sf_id)
+
+    # -------------------------------------------------------------------------
+    # VOB RECORD IMPORT
+    # -------------------------------------------------------------------------
+
+    def _import_vob_records(
+        self,
+        rows,
+        field_map: Dict[str, str],
+        custom_map: Dict[str, str],
+        skip_cols: set,
+        mode: str,
+    ) -> dict:
+        """Import Salesforce VOB__c records into crm_vob_records."""
+        from decimal import Decimal, InvalidOperation
+
+        BATCH_SIZE = 2000
+        created, updated, skipped = 0, 0, 0
+        batch_pending = 0
+        errors = []
+
+        self._load_sf_id_maps()
+
+        for i, row in enumerate(rows, start=2):
+            try:
+                mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
+
+                # Resolve lead — try _opp_ref first, then _lead_ref
+                opp_ref = mapped.pop("_opp_ref", None) or row.get("Opportunity__c", "").strip()
+                lead_ref = mapped.pop("_lead_ref", None) or row.get("Lead__c", "").strip()
+                contact_ref = mapped.pop("_contact_ref", None)
+
+                lead_id = self._resolve_sf_ref(opp_ref) or self._resolve_sf_ref(lead_ref)
+                if not lead_id:
+                    skipped += 1
+                    if skipped <= 50:
+                        errors.append(f"Row {i}: unresolvable SF ref opp={opp_ref!r} lead={lead_ref!r} — skipped")
+                    continue
+
+                def safe_decimal(val) -> Optional[Decimal]:
+                    if not val:
+                        return None
+                    try:
+                        return Decimal(str(val).replace(",", "").replace("$", "").strip())
+                    except InvalidOperation:
+                        return None
+
+                vob = CRMVOBRecord(
+                    id=str(uuid.uuid4()),
+                    organization_id=self.org_id,
+                    lead_id=lead_id,
+                    pulled_by_user_id=self.user_id,
+                    pulled_at=self._parse_datetime(mapped.get("created_at")) or datetime.utcnow(),
+                    insurance_provider=mapped.get("insurance_provider"),
+                    member_id=mapped.get("member_id"),
+                    plan_type=mapped.get("plan_type"),
+                    status=mapped.get("status") or "working",
+                    priority=mapped.get("priority"),
+                    program=mapped.get("program"),
+                    facility_name=mapped.get("facility_name"),
+                    deductible=safe_decimal(mapped.get("deductible")),
+                    deductible_met=safe_decimal(mapped.get("deductible_met")),
+                    out_of_pocket_max=safe_decimal(mapped.get("out_of_pocket_max")),
+                    oop_met=safe_decimal(mapped.get("oop_met")),
+                    coinsurance_percent=self._safe_int(mapped.get("coinsurance_percent")),
+                    copay=safe_decimal(mapped.get("copay")),
+                    notes=mapped.get("notes"),
+                    approval_notes=mapped.get("approval_notes"),
+                    denial_reason=mapped.get("denial_reason"),
+                    created_at=self._parse_datetime(mapped.get("created_at")) or datetime.utcnow(),
+                )
+                self.db.add(vob)
+                created += 1
+                batch_pending += 1
+
+                if batch_pending >= BATCH_SIZE:
+                    self.db.commit()
+                    self.db.expunge_all()
+                    self._ensure_rls()
+                    self._report_progress("vob", batch_pending)
+                    logger.info(f"VOB import batch commit: {created} created so far")
+                    batch_pending = 0
+
+            except Exception as e:
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                except Exception:
+                    pass
+
+        if batch_pending:
+            self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("vob", batch_pending)
+
+        return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
+
+    # -------------------------------------------------------------------------
+    # PRE-SCREEN IMPORT
+    # -------------------------------------------------------------------------
+
+    def _import_pre_screens(
+        self,
+        rows,
+        field_map: Dict[str, str],
+        custom_map: Dict[str, str],
+        skip_cols: set,
+        mode: str,
+    ) -> dict:
+        """Import Salesforce Pre_Screen__c / MH_Pre_Screen__c into crm_pre_screen_records."""
+        BATCH_SIZE = 2000
+        created, updated, skipped = 0, 0, 0
+        batch_pending = 0
+        errors = []
+
+        self._load_sf_id_maps()
+
+        for i, row in enumerate(rows, start=2):
+            try:
+                mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
+
+                opp_ref = mapped.pop("_opp_ref", None) or row.get("Opportunity__c", "").strip()
+                lead_ref = mapped.pop("_lead_ref", None) or row.get("Lead__c", "").strip()
+                mapped.pop("_contact_ref", None)
+
+                lead_id = self._resolve_sf_ref(opp_ref) or self._resolve_sf_ref(lead_ref)
+                if not lead_id:
+                    skipped += 1
+                    if skipped <= 50:
+                        errors.append(f"Row {i}: unresolvable SF ref — skipped")
+                    continue
+
+                pre_screen = CRMPreScreenRecord(
+                    id=str(uuid.uuid4()),
+                    organization_id=self.org_id,
+                    lead_id=lead_id,
+                    submitted_by_user_id=self.user_id,
+                    status=mapped.get("status") or "submitted",
+                    substance_history=mapped.get("substance_history"),
+                    mental_health_history=mapped.get("mental_health_history"),
+                    current_medications=mapped.get("current_medications"),
+                    medical_conditions=mapped.get("medical_conditions"),
+                    prior_treatment=mapped.get("prior_treatment"),
+                    suicide_risk_level=mapped.get("suicide_risk_level"),
+                    clinical_notes=mapped.get("clinical_notes"),
+                    created_at=self._parse_datetime(mapped.get("created_at")) or datetime.utcnow(),
+                )
+                self.db.add(pre_screen)
+                created += 1
+                batch_pending += 1
+
+                if batch_pending >= BATCH_SIZE:
+                    self.db.commit()
+                    self.db.expunge_all()
+                    self._ensure_rls()
+                    self._report_progress("pre_screen", batch_pending)
+                    logger.info(f"Pre-screen import batch commit: {created} created so far")
+                    batch_pending = 0
+
+            except Exception as e:
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                except Exception:
+                    pass
+
+        if batch_pending:
+            self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("pre_screen", batch_pending)
+
+        return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
+
+    # -------------------------------------------------------------------------
+    # TASK IMPORT (SF Tasks → crm_lead_notes)
+    # -------------------------------------------------------------------------
+
+    def _import_tasks(
+        self,
+        rows,
+        field_map: Dict[str, str],
+        custom_map: Dict[str, str],
+        skip_cols: set,
+        mode: str,
+    ) -> dict:
+        """Import Salesforce Tasks into crm_lead_notes as activity history.
+
+        Tasks are stored as note_type='system' notes. WhoId and WhatId are
+        resolved to Clarion lead IDs where possible; unresolvable tasks are
+        stored as orphan notes (lead_id=NULL is allowed on crm_lead_notes).
+        """
+        BATCH_SIZE = 5000
+        created, skipped = 0, 0
+        batch_pending = 0
+        errors = []
+
+        self._load_sf_id_maps()
+
+        for i, row in enumerate(rows, start=2):
+            try:
+                mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
+
+                who_id = mapped.pop("_who_id", None) or row.get("WhoId", "").strip()
+                what_id = mapped.pop("_what_id", None) or row.get("WhatId", "").strip()
+
+                # Resolve lead: WhatId (opportunity) takes priority, then WhoId (lead/contact)
+                lead_id = self._resolve_sf_ref(what_id) or self._resolve_sf_ref(who_id)
+
+                subject = mapped.get("subject", "").strip() or "SF Task"
+                body = mapped.get("content", "").strip()
+                call_disp = mapped.get("call_disposition", "").strip()
+                task_type = mapped.get("task_type", "").strip()
+
+                # Build rich content line
+                content_parts = [subject]
+                if body:
+                    content_parts.append(body)
+                if call_disp:
+                    content_parts.append(f"Disposition: {call_disp}")
+                content = "\n\n".join(content_parts)
+
+                # Choose note_type based on task type
+                note_type = "call_note" if task_type.lower() in ("call", "log a call") else "system"
+
+                note = CRMLeadNote(
+                    id=str(uuid.uuid4()),
+                    organization_id=self.org_id,
+                    lead_id=lead_id,  # nullable — orphan notes allowed
+                    user_id=self.user_id,
+                    content=content or "(empty task)",
+                    note_type=note_type,
+                    metadata_json={
+                        "sf_task_id": row.get("Id", ""),
+                        "sf_status": mapped.get("task_status"),
+                        "sf_priority": mapped.get("priority"),
+                        "call_duration": self._safe_int(mapped.get("call_duration")),
+                        "activity_date": mapped.get("activity_date"),
+                        "sf_who_id": who_id or None,
+                        "sf_what_id": what_id or None,
+                    },
+                    created_at=self._parse_datetime(mapped.get("created_at")) or datetime.utcnow(),
+                )
+                self.db.add(note)
+                created += 1
+                batch_pending += 1
+
+                if batch_pending >= BATCH_SIZE:
+                    self.db.commit()
+                    self.db.expunge_all()
+                    self._ensure_rls()
+                    self._report_progress("task", batch_pending)
+                    logger.info(f"Task import batch commit: {created} created so far")
+                    batch_pending = 0
+
+            except Exception as e:
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                except Exception:
+                    pass
+
+        if batch_pending:
+            self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("task", batch_pending)
+
+        return {"created": created, "updated": 0, "skipped": skipped, "errors": errors[:50]}
+
+    # -------------------------------------------------------------------------
+    # OPPORTUNITY HISTORY IMPORT → crm_lead_notes (status_change notes)
+    # -------------------------------------------------------------------------
+
+    def _import_opportunity_history(
+        self,
+        rows,
+        field_map: Dict[str, str],
+        custom_map: Dict[str, str],
+        skip_cols: set,
+        mode: str,
+    ) -> dict:
+        """Import Salesforce OpportunityHistory into crm_lead_notes as stage change notes."""
+        BATCH_SIZE = 5000
+        created, skipped = 0, 0
+        batch_pending = 0
+        errors = []
+
+        self._load_sf_id_maps()
+
+        for i, row in enumerate(rows, start=2):
+            try:
+                mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
+
+                opp_ref = mapped.pop("_opp_ref", None) or row.get("OpportunityId", "").strip()
+                lead_id = self._resolve_sf_ref(opp_ref)
+
+                stage_name = mapped.get("stage_name", "").strip()
+                if not stage_name:
+                    skipped += 1
+                    continue
+
+                amount = mapped.get("amount", "")
+                content = f"Stage changed to: {stage_name}"
+                if amount:
+                    content += f" (amount: ${amount})"
+
+                note = CRMLeadNote(
+                    id=str(uuid.uuid4()),
+                    organization_id=self.org_id,
+                    lead_id=lead_id,  # nullable — orphan notes allowed
+                    user_id=self.user_id,
+                    content=content,
+                    note_type="status_change",
+                    metadata_json={
+                        "stage_name": stage_name,
+                        "amount": amount or None,
+                        "probability": mapped.get("probability"),
+                        "close_date": mapped.get("close_date"),
+                        "sf_opp_id": opp_ref or None,
+                    },
+                    created_at=self._parse_datetime(mapped.get("created_at")) or datetime.utcnow(),
+                )
+                self.db.add(note)
+                created += 1
+                batch_pending += 1
+
+                if batch_pending >= BATCH_SIZE:
+                    self.db.commit()
+                    self.db.expunge_all()
+                    self._ensure_rls()
+                    self._report_progress("opportunity_history", batch_pending)
+                    logger.info(f"Opp history import batch commit: {created} created so far")
+                    batch_pending = 0
+
+            except Exception as e:
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                except Exception:
+                    pass
+
+        if batch_pending:
+            self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("opportunity_history", batch_pending)
+
+        return {"created": created, "updated": 0, "skipped": skipped, "errors": errors[:50]}
+
+    # -------------------------------------------------------------------------
+    # SECONDARY OBJECTS (substance, medication, treatment_stay, hospitalization)
+    # -------------------------------------------------------------------------
+
+    def _import_secondary_object(self, rows, object_type: str) -> dict:
+        """Consume and skip secondary objects not yet mapped to a target table."""
+        count = sum(1 for _ in rows)
+        logger.info(f"Secondary object '{object_type}': {count} rows skipped (no target table yet)")
+        return {
+            "created": 0, "updated": 0, "skipped": count,
+            "errors": [f"{object_type}: import not yet supported — {count} rows skipped"],
+        }
 
     # -------------------------------------------------------------------------
     # HELPERS

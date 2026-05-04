@@ -1,16 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Button } from '../../components/ui/Button'
-import { Card } from '../../components/ui/Card'
-import { Badge } from '../../components/ui/Badge'
 import { saasApi } from '../../services/saasApi'
+import { FONT } from '../../lib/clarion-tokens'
+import { consumeMetaOAuthReturn } from '../../lib/metaOAuthReturn'
+import { AuthLockup } from '../../components/auth/AuthLockup'
+import { Btn } from '../../components/auth/AuthPrimitives'
 import {
   CheckCircle2,
   Loader2,
   AlertCircle,
-  ArrowRight,
   ArrowLeft,
-  FileText,
   CheckSquare,
   Square,
   Globe,
@@ -24,6 +23,128 @@ interface MetaPage {
   is_selected: boolean
   is_subscribed: boolean
   leads_count: number
+}
+
+/* ============================================================
+ * Local visual primitives — Clarion design-system tokens.
+ * Kept inline (not exported) so this page remains a single-file
+ * port. The page never bypasses the auth Btn for primary/skip
+ * actions; small helpers below are visual-only chrome.
+ * ============================================================ */
+
+const PAGE_WRAP: React.CSSProperties = {
+  minHeight: '100vh',
+  background: 'var(--canvas)',
+  color: 'var(--ink)',
+  fontFamily: FONT.sans,
+}
+
+const INNER_WRAP: React.CSSProperties = {
+  maxWidth: 880,
+  margin: '0 auto',
+  padding: '32px 40px',
+}
+
+const EYEBROW_STYLE: React.CSSProperties = {
+  fontFamily: FONT.mono,
+  fontSize: 11,
+  letterSpacing: '0.20em',
+  textTransform: 'uppercase',
+  color: 'var(--ink-mute)',
+}
+
+const HEADLINE_STYLE: React.CSSProperties = {
+  fontSize: 'clamp(22px, 2.2vw, 32px)',
+  fontWeight: 700,
+  color: 'var(--ink)',
+  letterSpacing: '-0.02em',
+  margin: 0,
+}
+
+const SUBTITLE_STYLE: React.CSSProperties = {
+  color: 'var(--ink-soft)',
+  fontSize: 14,
+  lineHeight: 1.5,
+  margin: '8px 0 0 0',
+}
+
+const SECTION_EYEBROW: React.CSSProperties = {
+  fontFamily: FONT.mono,
+  fontSize: 10.5,
+  fontWeight: 700,
+  letterSpacing: '0.20em',
+  textTransform: 'uppercase',
+  color: 'var(--ink-mute)',
+}
+
+const HAIRLINE_DIVIDER: React.CSSProperties = {
+  height: 1,
+  background: 'var(--hairline)',
+  border: 'none',
+  margin: '8px 0 16px 0',
+}
+
+const PAGE_ID_STYLE: React.CSSProperties = {
+  fontFamily: FONT.mono,
+  fontSize: 11,
+  color: 'var(--ink-mute)',
+}
+
+interface RowStyleArgs {
+  selected: boolean
+  subscribed: boolean
+  disabled: boolean
+}
+
+function rowStyle({ selected, subscribed, disabled }: RowStyleArgs): React.CSSProperties {
+  return {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
+    padding: 12,
+    borderRadius: 10,
+    background: subscribed
+      ? 'var(--accent-soft)'
+      : selected
+        ? 'var(--accent-soft)'
+        : 'var(--surface-2)',
+    border: `1px solid ${selected || subscribed ? 'var(--accent-line)' : 'var(--hairline)'}`,
+    cursor: disabled ? 'not-allowed' : subscribed ? 'default' : 'pointer',
+    opacity: disabled ? 0.4 : 1,
+    transition: 'border-color 160ms ease, background 160ms ease',
+  }
+}
+
+function Pill({
+  bg,
+  ink,
+  children,
+}: {
+  bg: string
+  ink: string
+  children: React.ReactNode
+}) {
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        padding: '3px 8px',
+        borderRadius: 999,
+        fontFamily: FONT.sans,
+        fontSize: 11,
+        fontWeight: 600,
+        letterSpacing: '0.01em',
+        background: bg,
+        color: ink,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {children}
+    </span>
+  )
 }
 
 export const MetaPagePicker = () => {
@@ -46,6 +167,7 @@ export const MetaPagePicker = () => {
 
   useEffect(() => {
     loadPages()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const loadPages = async () => {
@@ -69,11 +191,14 @@ export const MetaPagePicker = () => {
   }
 
   const togglePage = (id: string) => {
-    // Don't allow toggling already-connected pages (use disconnect instead)
-    const page = pages.find(p => p.id === id)
+    // Don't allow toggling already-connected pages (use disconnect instead).
+    // Pages without leadgen forms ARE selectable — orgs commonly subscribe a
+    // page first and add forms later. The "No leadgen forms" pill is an
+    // informational hint, not a gate.
+    const page = pages.find((p) => p.id === id)
     if (page?.is_subscribed) return
 
-    setSelectedIds(prev => {
+    setSelectedIds((prev) => {
       const next = new Set(prev)
       if (next.has(id)) {
         next.delete(id)
@@ -84,15 +209,14 @@ export const MetaPagePicker = () => {
     })
   }
 
-  const unconnectedPages = pages.filter(p => !p.is_subscribed)
-  const connectedPages = pages.filter(p => p.is_subscribed)
-  const pagesWithForms = unconnectedPages.filter(p => p.has_leadgen_forms)
+  const unconnectedPages = pages.filter((p) => !p.is_subscribed)
+  const connectedPages = pages.filter((p) => p.is_subscribed)
 
   const toggleAll = () => {
-    if (selectedIds.size === pagesWithForms.length) {
+    if (selectedIds.size === unconnectedPages.length) {
       setSelectedIds(new Set())
     } else {
-      setSelectedIds(new Set(pagesWithForms.map(p => p.id)))
+      setSelectedIds(new Set(unconnectedPages.map((p) => p.id)))
     }
   }
 
@@ -126,302 +250,580 @@ export const MetaPagePicker = () => {
     }
   }
 
+  /* ── Loading ─────────────────────────────────────────── */
   if (loading) {
     return (
-      <div className="min-h-screen bg-navy-900 flex items-center justify-center">
-        <div className="text-center">
-          <Loader2 className="w-12 h-12 text-cyan-500 animate-spin mx-auto mb-4" />
-          <p className="text-gray-400">Loading your Facebook Pages...</p>
+      <div style={{ ...PAGE_WRAP, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ textAlign: 'center' }}>
+          <Loader2
+            className="animate-spin"
+            style={{ width: 40, height: 40, color: 'var(--accent)', margin: '0 auto 12px' }}
+          />
+          <p style={{ color: 'var(--ink-soft)', fontFamily: FONT.sans, fontSize: 14 }}>
+            Loading your Facebook Pages...
+          </p>
         </div>
       </div>
     )
   }
 
-  // Show results after saving
+  /* ── Results screen (post-save) ─────────────────────── */
   if (results) {
-    const subscribed = results.filter(r => r.is_subscribed).length
-    const failed = results.filter(r => !r.is_subscribed).length
+    const subscribed = results.filter((r) => r.is_subscribed).length
+    const failed = results.filter((r) => !r.is_subscribed).length
 
     return (
-      <div className="min-h-screen bg-navy-900">
-        <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm">
-          <div className="max-w-2xl mx-auto px-6 py-8 text-center">
-            <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-emerald-500/20 mb-4">
-              <CheckCircle2 className="w-8 h-8 text-emerald-400" />
-            </div>
-            <h1 className="text-2xl font-bold text-white mb-2">Pages Connected!</h1>
-            <p className="text-gray-400">
-              {subscribed} page{subscribed !== 1 ? 's' : ''} connected for lead retrieval
-              {failed > 0 && `, ${failed} failed`}
-            </p>
+      <div style={PAGE_WRAP}>
+        <div style={INNER_WRAP}>
+          <div style={{ marginBottom: 24 }}>
+            <AuthLockup size="sm" ink="var(--ink)" taglineScale={0} />
           </div>
-        </div>
 
-        <div className="max-w-2xl mx-auto px-6 py-8">
-          <div className="space-y-3 mb-8">
-            {results.map(r => (
-              <Card key={r.page_id} className="p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <Globe className="w-5 h-5 text-cyan-400" />
-                    <span className="text-white font-medium">{r.page_name}</span>
+          <div style={{ marginBottom: 8, ...EYEBROW_STYLE }}>STEP 4 · PAGES</div>
+          <h1 style={HEADLINE_STYLE}>Pages connected</h1>
+          <p style={SUBTITLE_STYLE}>
+            {subscribed} page{subscribed !== 1 ? 's' : ''} connected for lead retrieval
+            {failed > 0 && `, ${failed} failed`}.
+          </p>
+
+          <div style={{ marginTop: 32 }}>
+            <div style={SECTION_EYEBROW}>RESULT · {results.length}</div>
+            <hr style={HAIRLINE_DIVIDER} />
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
+              {results.map((r) => (
+                <div
+                  key={r.page_id}
+                  style={rowStyle({
+                    selected: false,
+                    subscribed: r.is_subscribed,
+                    disabled: false,
+                  })}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <Globe
+                      style={{
+                        width: 18,
+                        height: 18,
+                        color: r.is_subscribed ? 'var(--accent)' : 'var(--ink-mute)',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span
+                      style={{
+                        color: 'var(--ink)',
+                        fontWeight: 600,
+                        fontSize: 14,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {r.page_name}
+                    </span>
                   </div>
                   {r.is_subscribed ? (
-                    <Badge variant="success">Subscribed</Badge>
+                    <Pill bg="rgba(0,195,180,0.14)" ink="var(--accent)">
+                      Subscribed
+                    </Pill>
                   ) : (
-                    <div className="text-right">
-                      <Badge variant="error">Failed</Badge>
+                    <div style={{ textAlign: 'right' }}>
+                      <Pill bg="rgba(255,71,137,0.10)" ink="var(--crit)">
+                        Failed
+                      </Pill>
                       {r.subscription_error && (
-                        <p className="text-xs text-red-400 mt-1">{r.subscription_error}</p>
+                        <p
+                          style={{
+                            fontSize: 11,
+                            color: 'var(--crit)',
+                            marginTop: 4,
+                            margin: '4px 0 0 0',
+                          }}
+                        >
+                          {r.subscription_error}
+                        </p>
                       )}
                     </div>
                   )}
                 </div>
-              </Card>
-            ))}
-          </div>
-
-          {subscribed > 0 && (
-            <div className="mb-6 p-4 bg-cyan-500/10 border border-cyan-500/20 rounded-lg flex items-start gap-3">
-              <Loader2 className="w-5 h-5 text-cyan-400 animate-spin shrink-0 mt-0.5" />
-              <div>
-                <p className="text-cyan-300 font-medium text-sm">Importing historical leads</p>
-                <p className="text-cyan-400/70 text-xs mt-0.5">
-                  We're fetching existing leads from your connected pages. This may take a few minutes — leads will appear on the Leads page as they are imported.
-                </p>
-              </div>
+              ))}
             </div>
-          )}
 
-          <div className="flex gap-3">
-            <Button
-              variant="tertiary"
-              className="flex-1"
-              onClick={() => navigate('/saas/settings?tab=connections')}
-            >
-              Back to Connections
-            </Button>
-            <Button
-              variant="glow"
-              className="flex-1 flex items-center justify-center gap-2"
-              onClick={() => navigate('/saas/meta?tab=leads?just_connected=true')}
-            >
-              View Leads
-              <ArrowRight className="w-4 h-4" />
-            </Button>
+            {subscribed > 0 && (
+              <div
+                style={{
+                  marginBottom: 24,
+                  padding: 16,
+                  background: 'var(--accent-soft)',
+                  border: '1px solid var(--accent-line)',
+                  borderRadius: 10,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 12,
+                }}
+              >
+                <Loader2
+                  className="animate-spin"
+                  style={{ width: 18, height: 18, color: 'var(--accent)', flexShrink: 0, marginTop: 2 }}
+                />
+                <div>
+                  <p style={{ color: 'var(--ink)', fontWeight: 600, fontSize: 13, margin: 0 }}>
+                    Importing historical leads
+                  </p>
+                  <p style={{ color: 'var(--ink-soft)', fontSize: 12, margin: '4px 0 0 0', lineHeight: 1.5 }}>
+                    We're fetching existing leads from your connected pages. This may take a few
+                    minutes — leads will appear on the Leads page as they are imported.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 12 }}>
+              <Btn kind="secondary" onClick={() => navigate(consumeMetaOAuthReturn(true))}>
+                Back to Connections
+              </Btn>
+              <Btn
+                kind="primary"
+                iconRight="arrow-right"
+                onClick={() => navigate(consumeMetaOAuthReturn(true, '/saas/meta?tab=leads?just_connected=true'))}
+              >
+                View Leads
+              </Btn>
+            </div>
           </div>
         </div>
       </div>
     )
   }
 
-  const allSelected = pagesWithForms.length > 0 && selectedIds.size === pagesWithForms.length
+  const allSelected = unconnectedPages.length > 0 && selectedIds.size === unconnectedPages.length
 
+  /* ── Main picker ────────────────────────────────────── */
   return (
-    <div className="min-h-screen bg-navy-900">
-      {/* Header */}
-      <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm">
-        <div className="max-w-2xl mx-auto px-6 py-8">
+    <div style={PAGE_WRAP}>
+      <div style={INNER_WRAP}>
+        {/* Brand row + back link */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: 24,
+          }}
+        >
+          <AuthLockup size="sm" ink="var(--ink)" taglineScale={0} />
           <button
-            onClick={() => navigate('/saas/settings?tab=connections')}
-            className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-white transition-colors mb-4"
+            onClick={() => navigate(consumeMetaOAuthReturn(true))}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontFamily: FONT.sans,
+              fontSize: 13,
+              color: 'var(--ink-soft)',
+              background: 'transparent',
+              border: 'none',
+              cursor: 'pointer',
+              padding: 4,
+              transition: 'color 160ms ease',
+            }}
+            onMouseEnter={(e) => {
+              ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--ink)'
+            }}
+            onMouseLeave={(e) => {
+              ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--ink-soft)'
+            }}
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft style={{ width: 14, height: 14 }} />
             Back to Connections
           </button>
-          <div className="text-center">
-            <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-indigo-500/20 mb-4">
-              <FileText className="w-8 h-8 text-indigo-400" />
-            </div>
-            <h1 className="text-2xl font-bold text-white mb-2">Manage Pages</h1>
-            <p className="text-gray-400">
-              Connect or disconnect Facebook Pages for lead form submissions.
-            </p>
-          </div>
         </div>
-      </div>
 
-      {/* Content */}
-      <div className="max-w-2xl mx-auto px-6 py-8">
+        {/* Headline block */}
+        <div style={{ marginBottom: 8, ...EYEBROW_STYLE }}>STEP 4 · PAGES</div>
+        <h1 style={HEADLINE_STYLE}>Pick your Meta pages</h1>
+        <p style={SUBTITLE_STYLE}>
+          Connect or disconnect Facebook Pages for lead form submissions. Only pages that host lead
+          forms can be subscribed.
+        </p>
+
+        {/* Error banner */}
         {error && (
-          <div className="mb-6 p-4 bg-red-500/10 border border-red-500/30 rounded-lg flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+          <div
+            role="alert"
+            style={{
+              marginTop: 24,
+              padding: 16,
+              background: 'rgba(255,71,137,0.10)',
+              border: '1px solid var(--crit-line)',
+              borderRadius: 10,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 12,
+            }}
+          >
+            <AlertCircle
+              style={{ width: 18, height: 18, color: 'var(--crit)', flexShrink: 0, marginTop: 2 }}
+            />
             <div>
-              <p className="text-red-400 font-medium">Error</p>
-              <p className="text-red-300/80 text-sm">{error}</p>
+              <p style={{ color: 'var(--crit)', fontWeight: 600, fontSize: 13, margin: 0 }}>Error</p>
+              <p style={{ color: 'var(--ink-soft)', fontSize: 12, margin: '4px 0 0 0', lineHeight: 1.5 }}>
+                {error}
+              </p>
             </div>
           </div>
         )}
 
+        {/* Empty state */}
         {pages.length === 0 ? (
-          <Card className="p-8 text-center">
-            <AlertCircle className="w-12 h-12 text-yellow-400 mx-auto mb-4" />
-            <h3 className="text-lg font-semibold text-white mb-2">No Pages Found</h3>
-            <p className="text-gray-400 mb-6">
-              No Facebook Pages found for your account. Make sure you manage at least one
-              Page with lead forms.
+          <div
+            style={{
+              marginTop: 32,
+              padding: 32,
+              textAlign: 'center',
+              background: 'var(--surface)',
+              border: '1px solid var(--hairline)',
+              borderRadius: 14,
+            }}
+          >
+            <AlertCircle
+              style={{ width: 40, height: 40, color: 'var(--ink-mute)', margin: '0 auto 16px' }}
+            />
+            <h3
+              style={{
+                fontSize: 16,
+                fontWeight: 600,
+                color: 'var(--ink)',
+                margin: '0 0 8px 0',
+              }}
+            >
+              No Pages Found
+            </h3>
+            <p
+              style={{
+                color: 'var(--ink-soft)',
+                fontSize: 13,
+                lineHeight: 1.5,
+                margin: '0 0 24px 0',
+              }}
+            >
+              No Facebook Pages found for your account. Make sure you manage at least one Page with
+              lead forms.
             </p>
-            <Button variant="secondary" onClick={() => navigate('/saas/settings?tab=connections')}>
+            <Btn kind="secondary" onClick={() => navigate(consumeMetaOAuthReturn(true))}>
               Back to Connections
-            </Button>
-          </Card>
+            </Btn>
+          </div>
         ) : (
           <>
             {/* Connected Pages Section */}
             {connectedPages.length > 0 && (
-              <div className="mb-8">
-                <h3 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  Connected Pages ({connectedPages.length})
-                </h3>
-                <div className="space-y-3">
-                  {connectedPages.map(page => (
-                    <Card key={page.id} className="p-4 ring-1 ring-emerald-500/20 bg-emerald-500/5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-4">
-                          <div className="w-10 h-10 rounded-lg flex items-center justify-center bg-emerald-500/20">
-                            <Globe className="w-5 h-5 text-emerald-400" />
-                          </div>
-                          <div>
-                            <h3 className="font-medium text-white">{page.name}</h3>
-                            <span className="text-sm text-gray-500">ID: {page.id}</span>
-                          </div>
-                        </div>
+              <section style={{ marginTop: 32 }}>
+                <div style={SECTION_EYEBROW}>CONNECTED · {connectedPages.length}</div>
+                <hr style={HAIRLINE_DIVIDER} />
 
-                        <div className="flex items-center gap-3">
-                          <div className="flex items-center gap-2">
-                            {page.has_leadgen_forms && (
-                              <Badge variant="success">Has Lead Forms</Badge>
-                            )}
-                            <Badge variant="success">Connected</Badge>
-                            {page.leads_count > 0 && (
-                              <span className="text-xs text-gray-500">{page.leads_count} leads</span>
-                            )}
-                          </div>
-                          <button
-                            onClick={() => handleDisconnect(page.id)}
-                            disabled={disconnecting === page.id}
-                            className="p-2 rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                            title="Disconnect page"
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {connectedPages.map((page) => (
+                    <div
+                      key={page.id}
+                      style={rowStyle({
+                        selected: false,
+                        subscribed: true,
+                        disabled: false,
+                      })}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 12,
+                          minWidth: 0,
+                          flex: 1,
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: 8,
+                            background: 'rgba(0,195,180,0.14)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Globe style={{ width: 18, height: 18, color: 'var(--accent)' }} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              color: 'var(--ink)',
+                              fontWeight: 600,
+                              fontSize: 14,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
                           >
-                            {disconnecting === page.id ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Unplug className="w-4 h-4" />
-                            )}
-                          </button>
+                            {page.name}
+                          </div>
+                          <div style={PAGE_ID_STYLE}>ID: {page.id}</div>
                         </div>
                       </div>
-                    </Card>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        {page.has_leadgen_forms && (
+                          <Pill bg="rgba(0,195,180,0.14)" ink="var(--accent)">
+                            Has Lead Forms
+                          </Pill>
+                        )}
+                        <Pill bg="rgba(0,195,180,0.14)" ink="var(--accent)">
+                          <CheckCircle2 style={{ width: 12, height: 12 }} />
+                          Connected
+                        </Pill>
+                        {page.leads_count > 0 && (
+                          <span style={{ fontSize: 11, color: 'var(--ink-mute)' }}>
+                            {page.leads_count} leads
+                          </span>
+                        )}
+                        <button
+                          onClick={() => handleDisconnect(page.id)}
+                          disabled={disconnecting === page.id}
+                          aria-label={`Disconnect ${page.name}`}
+                          title="Disconnect page"
+                          style={{
+                            padding: 6,
+                            borderRadius: 8,
+                            background: 'transparent',
+                            border: 'none',
+                            color: 'var(--ink-mute)',
+                            cursor: disconnecting === page.id ? 'wait' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            transition: 'color 160ms ease, background 160ms ease',
+                          }}
+                          onMouseEnter={(e) => {
+                            ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--crit)'
+                            ;(e.currentTarget as HTMLButtonElement).style.background =
+                              'rgba(255,71,137,0.10)'
+                          }}
+                          onMouseLeave={(e) => {
+                            ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--ink-mute)'
+                            ;(e.currentTarget as HTMLButtonElement).style.background = 'transparent'
+                          }}
+                        >
+                          {disconnecting === page.id ? (
+                            <Loader2 className="animate-spin" style={{ width: 16, height: 16 }} />
+                          ) : (
+                            <Unplug style={{ width: 16, height: 16 }} />
+                          )}
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
-              </div>
+              </section>
             )}
 
             {/* Available Pages Section */}
             {unconnectedPages.length > 0 && (
-              <div>
-                <h3 className="text-sm font-medium text-gray-300 mb-3">
-                  {connectedPages.length > 0 ? 'Available Pages' : 'Select Pages to Connect'}
-                </h3>
+              <section style={{ marginTop: 32 }}>
+                <div style={SECTION_EYEBROW}>AVAILABLE · {unconnectedPages.length}</div>
+                <hr style={HAIRLINE_DIVIDER} />
 
-                {/* Select All (only for unconnected pages with forms) */}
-                {pagesWithForms.length > 1 && (
-                  <div className="mb-4 flex items-center justify-between">
+                {/* Select All */}
+                {unconnectedPages.length > 1 && (
+                  <div
+                    style={{
+                      marginBottom: 12,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                    }}
+                  >
                     <button
                       onClick={toggleAll}
-                      className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium text-gray-300 hover:text-white hover:bg-navy-700/50 transition-colors"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '6px 10px',
+                        borderRadius: 8,
+                        fontFamily: FONT.sans,
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: 'var(--ink-soft)',
+                        background: 'transparent',
+                        border: '1px solid var(--hairline)',
+                        cursor: 'pointer',
+                        transition: 'color 160ms ease, border-color 160ms ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--ink)'
+                        ;(e.currentTarget as HTMLButtonElement).style.borderColor =
+                          'var(--accent-line)'
+                      }}
+                      onMouseLeave={(e) => {
+                        ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--ink-soft)'
+                        ;(e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--hairline)'
+                      }}
                     >
                       {allSelected ? (
-                        <CheckSquare className="w-4 h-4 text-cyan-400" />
+                        <CheckSquare style={{ width: 14, height: 14, color: 'var(--accent)' }} />
                       ) : (
-                        <Square className="w-4 h-4 text-gray-500" />
+                        <Square style={{ width: 14, height: 14, color: 'var(--ink-mute)' }} />
                       )}
                       {allSelected ? 'Deselect All' : 'Select All with Forms'}
                     </button>
-                    <span className="text-sm text-gray-500">
+                    <span style={{ fontSize: 13, color: 'var(--ink-mute)' }}>
                       {selectedIds.size} selected
                     </span>
                   </div>
                 )}
 
-                {/* Page List */}
-                <div className="space-y-3 mb-8">
-                  {unconnectedPages.map(page => {
+                {/* Page list */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
+                  {unconnectedPages.map((page) => {
                     const isSelected = selectedIds.has(page.id)
+                    const disabled = false
                     return (
-                      <Card
+                      <div
                         key={page.id}
-                        className={`p-4 cursor-pointer transition-all ${
-                          isSelected
-                            ? 'ring-2 ring-cyan-500 bg-cyan-500/10'
-                            : 'hover:bg-navy-700/50'
-                        }`}
+                        role="button"
+                        tabIndex={disabled ? -1 : 0}
+                        aria-pressed={isSelected}
+                        aria-disabled={disabled}
                         onClick={() => togglePage(page.id)}
+                        onKeyDown={(e) => {
+                          if (disabled) return
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            togglePage(page.id)
+                          }
+                        }}
+                        style={rowStyle({
+                          selected: isSelected,
+                          subscribed: false,
+                          disabled,
+                        })}
+                        onMouseEnter={(e) => {
+                          if (disabled || isSelected) return
+                          ;(e.currentTarget as HTMLDivElement).style.borderColor =
+                            'var(--accent-line)'
+                        }}
+                        onMouseLeave={(e) => {
+                          if (disabled || isSelected) return
+                          ;(e.currentTarget as HTMLDivElement).style.borderColor = 'var(--hairline)'
+                        }}
                       >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-4">
-                            <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                              isSelected ? 'bg-cyan-500/20' : 'bg-navy-700'
-                            }`}>
-                              {isSelected ? (
-                                <CheckCircle2 className="w-5 h-5 text-cyan-400" />
-                              ) : (
-                                <Globe className="w-5 h-5 text-gray-400" />
-                              )}
-                            </div>
-                            <div>
-                              <h3 className="font-medium text-white">{page.name}</h3>
-                              <span className="text-sm text-gray-500">ID: {page.id}</span>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            {page.has_leadgen_forms && (
-                              <Badge variant="success">Has Lead Forms</Badge>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 12,
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: 36,
+                              height: 36,
+                              borderRadius: 8,
+                              background: isSelected ? 'rgba(0,195,180,0.14)' : 'var(--surface)',
+                              border: isSelected
+                                ? '1px solid var(--accent-line)'
+                                : '1px solid var(--hairline)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {isSelected ? (
+                              <CheckCircle2
+                                style={{ width: 18, height: 18, color: 'var(--accent)' }}
+                              />
+                            ) : (
+                              <Globe
+                                style={{ width: 18, height: 18, color: 'var(--ink-soft)' }}
+                              />
                             )}
                           </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                color: 'var(--ink)',
+                                fontWeight: 600,
+                                fontSize: 14,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {page.name}
+                            </div>
+                            <div style={PAGE_ID_STYLE}>ID: {page.id}</div>
+                          </div>
                         </div>
-                      </Card>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {page.has_leadgen_forms ? (
+                            <Pill bg="rgba(0,195,180,0.14)" ink="var(--accent)">
+                              Has Lead Forms
+                            </Pill>
+                          ) : (
+                            <Pill bg="rgba(255,71,137,0.10)" ink="var(--crit)">
+                              No leadgen forms
+                            </Pill>
+                          )}
+                        </div>
+                      </div>
                     )
                   })}
                 </div>
 
-                {/* Action Buttons */}
-                <div className="flex gap-3">
-                  <Button
-                    variant="tertiary"
-                    className="flex-1"
-                    onClick={() => navigate('/saas/settings?tab=connections')}
-                  >
-                    {connectedPages.length > 0 ? 'Back to Connections' : 'Skip for now'}
-                  </Button>
-                  <Button
-                    variant="glow"
-                    className="flex-1 flex items-center justify-center gap-2"
+                {/* Action Bar */}
+                <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end' }}>
+                  <Btn kind="secondary" onClick={() => navigate(consumeMetaOAuthReturn(true))}>
+                    {connectedPages.length > 0 ? 'Back' : 'Skip for now'}
+                  </Btn>
+                  <Btn
+                    kind="primary"
+                    iconRight="arrow-right"
                     onClick={handleSelectPages}
-                    disabled={selectedIds.size === 0 || saving}
-                    isLoading={saving}
                   >
-                    {!saving && (
-                      <>
-                        Connect {selectedIds.size} Page{selectedIds.size !== 1 ? 's' : ''}
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </Button>
+                    {saving
+                      ? 'Saving...'
+                      : selectedIds.size === 0
+                        ? 'Save'
+                        : `Connect ${selectedIds.size} Page${selectedIds.size !== 1 ? 's' : ''}`}
+                  </Btn>
                 </div>
-              </div>
+              </section>
             )}
 
             {/* All pages already connected */}
             {unconnectedPages.length === 0 && connectedPages.length > 0 && (
-              <div className="text-center py-4">
-                <p className="text-gray-400 text-sm mb-4">All available pages are connected.</p>
-                <Button variant="glow" onClick={() => navigate('/saas/settings?tab=connections')}>
-                  <ArrowRight className="w-4 h-4 mr-1.5" />
+              <div style={{ textAlign: 'center', padding: '24px 0' }}>
+                <p
+                  style={{
+                    color: 'var(--ink-soft)',
+                    fontSize: 13,
+                    margin: '0 0 16px 0',
+                  }}
+                >
+                  All available pages are connected.
+                </p>
+                <Btn
+                  kind="primary"
+                  iconRight="arrow-right"
+                  onClick={() => navigate(consumeMetaOAuthReturn(true))}
+                >
                   Back to Connections
-                </Button>
+                </Btn>
               </div>
             )}
           </>

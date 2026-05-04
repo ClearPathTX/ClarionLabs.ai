@@ -21,7 +21,6 @@ from sqlalchemy.orm import Session, joinedload
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead, CRMContact, CRMNote
 from app.models.sqlalchemy_models import User, OrganizationMember
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW
@@ -36,7 +35,7 @@ router = APIRouter(tags=["CRM - Notes"])
 
 class NoteCreate(BaseModel):
     content: str = Field(..., min_length=1, max_length=10000)
-    note_type: str = Field(default="comment")  # comment, call_note, follow_up
+    note_type: str = Field(default="comment")  # comment, call_note, follow_up, prescreen, pitch_note, mh_prescreen
     is_pinned: bool = False
     parent_note_id: Optional[str] = None
     metadata_json: Optional[dict] = None
@@ -86,7 +85,7 @@ async def get_lead_notes(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get notes for a lead, ordered newest first. Includes threaded replies."""
@@ -170,7 +169,7 @@ async def create_lead_note(
     lead_id: int = Path(..., description="Lead ID"),
     note_data: NoteCreate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Add a note to a lead."""
@@ -184,9 +183,19 @@ async def create_lead_note(
             raise HTTPException(status_code=400, detail="Invalid parent note")
 
     # Restrict note_type for user-created notes
-    allowed_types = {"comment", "call_note", "follow_up"}
+    allowed_types = {"comment", "call_note", "follow_up", "prescreen", "pitch_note", "mh_prescreen"}
     if note_data.note_type not in allowed_types:
         note_data.note_type = "comment"
+
+    # Pitch note requires structured metadata
+    if note_data.note_type == "pitch_note":
+        meta = note_data.metadata_json or {}
+        missing = [f for f in ("outcome", "treatment_discussed", "objections") if not meta.get(f)]
+        if missing:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Pitch notes require metadata fields: {', '.join(missing)}",
+            )
 
     note = CRMNote(
         id=str(uuid.uuid4()),
@@ -201,6 +210,7 @@ async def create_lead_note(
     )
 
     db.add(note)
+    db.flush()  # Assign ID so audit + mentions can reference it
 
     # Update lead's last_activity_at
     lead.last_activity_at = datetime.utcnow()
@@ -208,13 +218,25 @@ async def create_lead_note(
         lead.last_modified_by_user_id = user.id
         lead.last_modified_at = datetime.utcnow()
 
-    db.commit()
-    db.refresh(note)
-
     log_audit(db, org_id, user.id if user else None,
               ACTION_CREATE, "lead_note", resource_id=note.id,
               ip_address=get_client_ip(request),
               changes={"lead_id": lead_id, "note_type": note_data.note_type})
+
+    # Parse @mentions and create notification rows (all in same transaction)
+    if org_id and note_data.content:
+        try:
+            from app.services.mention_service import parse_and_notify_mentions
+            sender_name = user.full_name if user else "System"
+            parse_and_notify_mentions(
+                db, org_id, note_data.content, sender_name,
+                extra_data={"lead_id": lead_id, "note_id": note.id, "note_type": note_data.note_type},
+            )
+        except Exception as e:
+            logger.warning(f"Mention notification failed: {e}")
+
+    db.commit()
+    db.refresh(note)
 
     user_obj = note.user
     return NoteResponse(
@@ -241,7 +263,7 @@ async def update_lead_note(
     note_id: str = Path(...),
     note_data: NoteUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Edit a note. Users can only edit their own notes (unless admin)."""
@@ -294,7 +316,7 @@ async def delete_lead_note(
     lead_id: int = Path(...),
     note_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Delete a note. Users can only delete their own notes (unless admin)."""
@@ -354,7 +376,7 @@ async def get_contact_notes(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get notes for a nurture contact."""
@@ -408,7 +430,7 @@ async def create_contact_note(
     contact_id: str = Path(...),
     note_data: NoteCreate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Add a note to a nurture contact."""
@@ -421,7 +443,7 @@ async def create_contact_note(
         if not parent or parent.contact_id != contact_id:
             raise HTTPException(status_code=400, detail="Invalid parent note")
 
-    allowed_types = {"comment", "call_note", "follow_up"}
+    allowed_types = {"comment", "call_note", "follow_up", "prescreen", "pitch_note", "mh_prescreen"}
     if note_data.note_type not in allowed_types:
         note_data.note_type = "comment"
 
@@ -473,7 +495,7 @@ class TeamMemberResponse(BaseModel):
 async def get_team_members(
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get organization team members for lead assignment dropdown."""

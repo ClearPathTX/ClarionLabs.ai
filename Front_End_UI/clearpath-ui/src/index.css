@@ -1,4 +1,17 @@
 @import "tailwindcss";
+
+/* ──────────────────────────────────────────────────────────────
+ * Clarion design system — token + animation primitives.
+ * Imports must precede @plugin/@theme per CSS spec.
+ * ────────────────────────────────────────────────────────────── */
+@import "./styles/clarion-tokens.css";
+@import "./styles/clarion-anim.css";
+@import "./styles/auth.css";
+@import "./styles/mission-control.css";
+@import "./styles/synth-report.css";
+@import "./styles/clarion-widget.css";
+@import "./styles/clarion-profile.css";
+
 @plugin "@tailwindcss/typography";
 @plugin "daisyui" {
   themes: light --default, dark, cupcake, corporate, retro, cyberpunk,
@@ -64,6 +77,41 @@
   /* Border radius */
   --radius-brand: 12px;
   --radius-brand-lg: 20px;
+
+  /* ─── Clarion design-system tokens (additive — old palette stays) ─── */
+  /* Surfaces */
+  --color-clarion-canvas:   #0a1628;
+  --color-clarion-surface:  #111f33;
+  --color-clarion-surface2: #18293f;
+  --color-clarion-surface3: #1f3250;
+
+  /* Ink */
+  --color-clarion-ink:      #ffffff;
+  --color-clarion-ink-soft: rgba(240, 246, 255, 0.68);
+  --color-clarion-ink-mute: rgba(240, 246, 255, 0.38);
+
+  /* Accent — Teal (action) */
+  --color-clarion-teal:      #00c3b4;
+  --color-clarion-teal-ink:  #00302c;
+  --color-clarion-teal-soft: rgba(0, 195, 180, 0.14);
+  --color-clarion-teal-line: rgba(0, 195, 180, 0.30);
+
+  /* Accent — Rose (signal / brand mark) */
+  --color-clarion-rose:      #ff4789;
+  --color-clarion-rose-ink:  #4a0f26;
+  --color-clarion-rose-soft: rgba(255, 71, 137, 0.14);
+  --color-clarion-rose-line: rgba(255, 71, 137, 0.34);
+
+  /* Lines */
+  --color-clarion-hairline: rgba(255, 255, 255, 0.08);
+  --color-clarion-divider:  rgba(255, 255, 255, 0.14);
+
+  /* Clarion radii */
+  --radius-r-sm:   6px;
+  --radius-r-md:   10px;
+  --radius-r-lg:   12px;
+  --radius-r-card: 20px;
+  --radius-r-pill: 999px;
 
   /* Font families */
   --font-family-sans: Inter, system-ui, sans-serif;
@@ -254,6 +302,63 @@ body.dark {
 
 .pulse-subtle {
   animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* ─── Media Generator Premium Styles ────────────────────────────────────── */
+
+/* Animated gradient border — use on cards for a subtle flowing border effect */
+@keyframes borderGlow {
+  0%, 100% { border-color: rgba(244, 63, 94, 0.2); }
+  50% { border-color: rgba(244, 63, 94, 0.45); }
+}
+.animate-border-glow {
+  animation: borderGlow 3s ease-in-out infinite;
+}
+
+/* Smooth gradient text */
+.gradient-text {
+  background: linear-gradient(135deg, #f43f5e 0%, #ec4899 50%, #f97316 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* Custom scrollbar for dark theme panels */
+.sleek-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+.sleek-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sleek-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(244, 63, 94, 0.15);
+  border-radius: 3px;
+}
+.sleek-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(244, 63, 94, 0.3);
+}
+
+/* Glass card effect */
+.glass-card {
+  background: linear-gradient(135deg, rgba(12, 23, 38, 0.8) 0%, rgba(6, 12, 19, 0.9) 100%);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(244, 63, 94, 0.15);
+}
+.glass-card:hover {
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+/* Shimmer animation for loading states */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+/* Gradient shine sweep for buttons */
+@keyframes gradientShine {
+  0% { background-position: 200% center; }
+  100% { background-position: -200% center; }
 }
 
 /* Fade in animation for messages */
@@ -692,4 +797,46 @@ body.dark {
 .btn-gradient:hover {
   opacity: 0.9;
   transform: translateY(-1px);
+}
+
+/*
+ * Reduced motion — toggled by usePreferences when user opts in.
+ * Single class on <html>; respects users with vestibular disorders.
+ */
+.reduced-motion *,
+.reduced-motion *::before,
+.reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* ─── Canvas Editor ─────────────────────────────────────────────────────── */
+
+/* Fabric.js canvas container */
+.canvas-container {
+  border-radius: 8px;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.3);
+}
+
+/* Override Fabric.js default control styling */
+.canvas-container .upper-canvas {
+  cursor: default !important;
+}
+
+/* Custom color picker styling for canvas editor */
+input[type="color"] {
+  -webkit-appearance: none;
+  border: none;
+  padding: 0;
+}
+
+input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+
+input[type="color"]::-webkit-color-swatch {
+  border: 1px solid rgba(100, 116, 139, 0.3);
+  border-radius: 6px;
 }

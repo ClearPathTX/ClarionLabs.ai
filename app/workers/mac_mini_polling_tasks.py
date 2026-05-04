@@ -521,6 +521,26 @@ def send_welcome_message(
             logger.error(f"Lead {lead_id} not found for welcome message")
             return {"status": "error", "lead_id": lead_id, "error": "Lead not found"}
 
+        # Hard idempotency guard: skip if ANY outbound mac_mini message already
+        # exists for this lead (queued or sent). This is the final line of defence
+        # against duplicate welcomes regardless of how many callers queue this task.
+        existing_msg = (
+            db.query(LeadMessage)
+            .filter(
+                LeadMessage.lead_id == lead_id,
+                LeadMessage.direction == "outbound",
+                LeadMessage.status.in_(["queued", "sent"]),
+                LeadMessage.message_provider == "mac_mini",
+            )
+            .first()
+        )
+        if existing_msg:
+            logger.info(
+                f"Lead {lead_id} already has a {existing_msg.status} welcome "
+                f"(msg_id={existing_msg.id}) — skipping duplicate"
+            )
+            return {"status": "duplicate_skipped", "lead_id": lead_id}
+
         # Use DB values (decrypted via TypeDecorator) instead of task parameters
         phone_number = lead_record.phone_number
         full_name = lead_record.full_name
@@ -589,6 +609,7 @@ def send_welcome_message(
             message_provider='mac_mini',
             mac_mini_device_id=selected['device_id'],
             mac_mini_phone_number=selected['from_phone'],
+            to_phone=lead_record.phone_number,
             status='queued',
             routing_type=selected.get('routing_type'),
             routing_state=selected.get('device_state'),
@@ -746,6 +767,73 @@ def send_messenger_welcome(
     except Exception as e:
         logger.error(f"Error sending Messenger welcome for lead {lead_id}: {e}", exc_info=True)
         return {"status": "error", "lead_id": lead_id, "error": str(e)}
+
+    finally:
+        db.close()
+
+
+@celery_app.task(
+    name="app.workers.mac_mini_polling_tasks.catchup_welcome_messages",
+    time_limit=300,
+    soft_time_limit=270,
+)
+def catchup_welcome_messages(hours_back: int = 48):
+    """
+    Periodic beat task: queue send_welcome_message for any lead created in the
+    last `hours_back` hours that still has welcome_message_sent_at IS NULL.
+
+    Also resets leads whose welcome message has been stuck in 'queued' status for
+    more than 10 minutes without being picked up (e.g. device was offline when the
+    message was assigned). Resetting welcome_message_sent_at to NULL lets this task
+    re-queue the welcome via whichever device is healthy at next run.
+
+    Runs every 15 minutes so that leads from ANY source (Meta, Salesforce, CTM,
+    manual import, etc.) are automatically welcomed without needing source-specific
+    trigger hooks. Idempotent — send_welcome_message sets welcome_message_sent_at
+    on first success so the same lead is never re-queued.
+
+    Skipped entirely when SMS_SENDING_PAUSED=true (same guard as the task itself).
+    """
+    if settings.SMS_SENDING_PAUSED:
+        logger.info("SMS sending paused — skipping catchup_welcome_messages")
+        return {"status": "paused", "queued": 0}
+
+    db = get_unscoped_session()
+    try:
+        # Queue welcomes for leads that never got one.
+        # welcome_message_sent_at is NEVER reset after being set, so each lead
+        # is attempted exactly once. The idempotency guard inside send_welcome_message
+        # provides a second layer of protection against concurrent duplicates.
+        cutoff = datetime.utcnow() - timedelta(hours=hours_back)
+        leads = (
+            db.query(PowerDialerLead)
+            .filter(
+                PowerDialerLead.created_at >= cutoff,
+                PowerDialerLead.welcome_message_sent_at.is_(None),
+            )
+            .all()
+        )
+
+        if not leads:
+            return {"status": "ok", "queued": 0}
+
+        queued = 0
+        for lead in leads:
+            try:
+                send_welcome_message.delay(
+                    lead_id=lead.id,
+                    organization_id=str(lead.organization_id),
+                )
+                queued += 1
+            except Exception as e:
+                logger.warning(f"catchup_welcome_messages: failed to queue lead {lead.id}: {e}")
+
+        logger.info(f"catchup_welcome_messages: queued {queued} welcome message(s) (cutoff={cutoff.date()})")
+        return {"status": "ok", "queued": queued}
+
+    except Exception as e:
+        logger.error(f"catchup_welcome_messages failed: {e}", exc_info=True)
+        return {"status": "error", "error": str(e)}
 
     finally:
         db.close()

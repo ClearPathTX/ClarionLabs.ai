@@ -36,10 +36,7 @@ import {
   Pie,
   Cell,
 } from 'recharts'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { ctmDashboardApi } from '../services/ctmDashboardApi'
 import type {
   CTMKPIs,
@@ -941,116 +938,104 @@ export const CTMDashboard = () => {
 
   return (
     <div className="min-h-screen bg-navy-900 text-white">
-      {/* Header */}
-      <div className="sticky top-0 z-40 bg-navy-900/80 backdrop-blur-xl border-b border-white/5">
-        <div className="max-w-screen-2xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between gap-4">
-            {/* Left */}
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo size="sm" />
-              <ModuleHeader
-                title="CTM Dashboard"
-                subtitle="Call Tracking Metrics Analytics"
-                size="sm"
-              />
-            </div>
-
-            {/* Center — Tabs */}
-            <div className="hidden md:flex items-center gap-1 bg-navy-800/60 border border-white/5 rounded-2xl p-1">
-              {TABS.map((tab) => {
-                const Icon = tab.icon
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all duration-200 ${
-                      activeTab === tab.id
-                        ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-400 border border-cyan-500/30 shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    {tab.label}
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Right */}
-            <div className="flex items-center gap-2">
-              {/* Client selector */}
-              {clients.length > 0 && (
-                <select
-                  value={selectedClient}
-                  onChange={(e) => setSelectedClient(e.target.value)}
-                  className="text-xs bg-navy-800 border border-white/10 rounded-xl px-3 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50 max-w-[180px]"
-                >
-                  <option value="">All Clients</option>
-                  {clients.map((c) => (
-                    <option key={c.client} value={c.client}>{c.client}</option>
-                  ))}
-                </select>
-              )}
-
-              {/* Date range */}
+      <GlobalNav
+        actions={
+          <>
+            {/* Client selector */}
+            {clients.length > 0 && (
               <select
-                value={isCustom ? 'custom' : String(days)}
-                onChange={(e) => handleDateChange(e.target.value)}
-                className="text-xs bg-navy-800 border border-white/10 rounded-xl px-3 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50 transition-colors"
+                value={selectedClient}
+                onChange={(e) => setSelectedClient(e.target.value)}
+                className="text-xs bg-navy-800 border border-white/10 rounded-xl px-3 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50 max-w-[180px]"
               >
-                <option value="7">Last 7 days</option>
-                <option value="14">Last 14 days</option>
-                <option value="30">Last 30 days</option>
-                <option value="60">Last 60 days</option>
-                <option value="90">Last 90 days</option>
-                <option value="custom">Custom range</option>
+                <option value="">All Clients</option>
+                {clients.map((c) => (
+                  <option key={c.client} value={c.client}>{c.client}</option>
+                ))}
               </select>
+            )}
 
-              {isCustom && (
-                <div className="flex items-center gap-1">
-                  <input
-                    type="date"
-                    value={customStart}
-                    min="2020-01-01"
-                    max="2030-12-31"
-                    onChange={(e) => handleCustomStartChange(e.target.value)}
-                    className="text-xs bg-navy-800 border border-white/10 rounded-xl px-2 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50"
-                  />
-                  <span className="text-slate-600 text-xs">→</span>
-                  <input
-                    type="date"
-                    value={customEnd}
-                    min="2020-01-01"
-                    max="2030-12-31"
-                    onChange={(e) => handleCustomEndChange(e.target.value)}
-                    className="text-xs bg-navy-800 border border-white/10 rounded-xl px-2 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50"
-                  />
-                  <button
-                    onClick={applyCustomRange}
-                    disabled={!customStart || !customEnd}
-                    className="text-xs bg-cyan-500/10 border border-cyan-500/30 rounded-xl px-3 py-2 text-cyan-400 hover:bg-cyan-500/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Apply
-                  </button>
-                </div>
-              )}
+            {/* Date range */}
+            <select
+              value={isCustom ? 'custom' : String(days)}
+              onChange={(e) => handleDateChange(e.target.value)}
+              className="text-xs bg-navy-800 border border-white/10 rounded-xl px-3 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50 transition-colors"
+            >
+              <option value="7">Last 7 days</option>
+              <option value="14">Last 14 days</option>
+              <option value="30">Last 30 days</option>
+              <option value="60">Last 60 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="custom">Custom range</option>
+            </select>
 
-              <button
-                onClick={() => loadAll(true)}
-                disabled={refreshing}
-                className="p-2 rounded-xl bg-navy-800 border border-white/10 text-slate-400 hover:text-cyan-400 hover:border-cyan-500/40 transition-all disabled:opacity-40"
-                title="Refresh"
-              >
-                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-              </button>
+            {isCustom && (
+              <div className="flex items-center gap-1">
+                <input
+                  type="date"
+                  value={customStart}
+                  min="2020-01-01"
+                  max="2030-12-31"
+                  onChange={(e) => handleCustomStartChange(e.target.value)}
+                  className="text-xs bg-navy-800 border border-white/10 rounded-xl px-2 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50"
+                />
+                <span className="text-slate-600 text-xs">→</span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  min="2020-01-01"
+                  max="2030-12-31"
+                  onChange={(e) => handleCustomEndChange(e.target.value)}
+                  className="text-xs bg-navy-800 border border-white/10 rounded-xl px-2 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50"
+                />
+                <button
+                  onClick={applyCustomRange}
+                  disabled={!customStart || !customEnd}
+                  className="text-xs bg-cyan-500/10 border border-cyan-500/30 rounded-xl px-3 py-2 text-cyan-400 hover:bg-cyan-500/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Apply
+                </button>
+              </div>
+            )}
 
-              <ProfileButton />
-            </div>
+            <button
+              onClick={() => loadAll(true)}
+              disabled={refreshing}
+              className="p-2 rounded-xl bg-navy-800 border border-white/10 text-slate-400 hover:text-cyan-400 hover:border-cyan-500/40 transition-all disabled:opacity-40"
+              title="Refresh"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </>
+        }
+      />
+
+      {/* Sub-header — Tabs */}
+      <div className="sticky top-0 z-30 bg-navy-900/80 backdrop-blur-xl border-b border-white/5">
+        <div className="max-w-screen-2xl mx-auto px-6 py-3">
+          {/* Desktop tabs */}
+          <div className="hidden md:flex items-center gap-1 bg-navy-800/60 border border-white/5 rounded-2xl p-1 w-fit">
+            {TABS.map((tab) => {
+              const Icon = tab.icon
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all duration-200 ${
+                    activeTab === tab.id
+                      ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-400 border border-cyan-500/30 shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {tab.label}
+                </button>
+              )
+            })}
           </div>
 
           {/* Mobile tabs */}
-          <div className="flex md:hidden items-center gap-1 mt-3 overflow-x-auto pb-1">
+          <div className="flex md:hidden items-center gap-1 overflow-x-auto pb-1">
             {TABS.map((tab) => {
               const Icon = tab.icon
               return (

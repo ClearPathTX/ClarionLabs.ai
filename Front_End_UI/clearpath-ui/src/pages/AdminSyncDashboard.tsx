@@ -4,9 +4,7 @@ import {
   AlertTriangle,
   Loader2,
 } from 'lucide-react'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { Button } from '../components/ui/Button'
 import { analyticsApi } from '../services/analyticsApi'
 import type {
@@ -214,39 +212,31 @@ export const AdminSyncDashboard = () => {
 
   return (
     <div className="min-h-screen bg-navy-900 text-white">
-      {/* Page header */}
-      <div className="border-b border-navy-700 bg-surface/30">
-        <div className="max-w-7xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader title="Sync Monitor" subtitle="Cross-organization sync health" />
-            </div>
-            <div className="flex items-center gap-4">
-              <label className="flex items-center gap-2 text-xs text-gray-500 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={autoRefresh}
-                  onChange={e => setAutoRefresh(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded bg-navy-700 border-navy-600 text-cyan-500 focus:ring-cyan-500/30"
-                />
-                Auto-refresh
-              </label>
-              <Button
-                variant="tertiary"
-                size="sm"
-                onClick={handleRefresh}
-                disabled={refreshing}
-                className="flex items-center gap-2"
-              >
-                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-                Refresh
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <GlobalNav
+        actions={
+          <>
+            <label className="flex items-center gap-2 text-xs text-gray-500 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={e => setAutoRefresh(e.target.checked)}
+                className="w-3.5 h-3.5 rounded bg-navy-700 border-navy-600 text-cyan-500 focus:ring-cyan-500/30"
+              />
+              Auto-refresh
+            </label>
+            <Button
+              variant="tertiary"
+              size="sm"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="flex items-center gap-2"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
+          </>
+        }
+      />
 
       <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
         {/* Error */}

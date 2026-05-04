@@ -1,0 +1,204 @@
+Task Name,Status,Priority,Tags,Description
+"AI Analyst — Phase 0 — Credibility Restoration",to do,Urgent,"ai-analyst,phase-0,blocker","THESIS: Pick off the cheap fixes that make V3 feel half-built. None require new architecture; all of them are the difference between ""this is unfinished"" and ""this is sound."" Ship before Phase 1.
+
+SCOPE:
+- Per-message copy + regenerate buttons on every assistant message
+- Wire the Share and Pin-thread buttons that currently render but do nothing
+- Error banner with retry above the composer (visually distinct from network/abort)
+- Contextual follow-up chips — restore post-response generator, surface 3-5 dynamic suggestions under latest assistant message
+- Deep-link entry points — honor ?q=...&context_brief_id=N&context_takeaway_id=N
+- Data summary renders all its fields — complete the DataSummaryBlock rendering pass
+
+DEPENDENCIES:
+- Blocks: P1, P2, P3, P4, P5, P6, P7, P8 (every phase below)
+- Waiting on: nothing
+
+PARALLEL WITH: P9, P10 only
+
+EFFORT: ~1 dev-week
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 0 section)"
+"AI Analyst — Phase 1 — Trust & Feedback Foundations",to do,High,"ai-analyst,phase-1,foundation","THESIS: Fix the things that erode user trust right now. None of this is glamorous; all of it is required before anything else matters.
+
+SCOPE:
+- DOMAIN KPI BASELINES PER PLATFORM (LEAD ITEM — substrate everything else depends on):
+  • Meta Ads: CPL, CTR, CPM, frequency, hook rate, completion rate, thruplay rate, audience overlap, fatigue thresholds
+  • Salesforce CRM: lead→VOB conversion, VOB→admit conversion, time-to-admit, source-group admit rate, owner admit-rate variance, stale-lead thresholds
+  • CTM: connect rate, average handle time, voicemail rate, after-hours volume, transfer rate, recording quality flags
+  • Encode in app/llm/kpi_baselines.yaml (preferred) or extend system prompt
+  • Google Ads guidance is partial today — extend coverage to parity
+- Live thinking state — optimistic-render user message + live tool-call indicator. Stretch: stream partial blocks as they arrive
+- Visible time-window confirmation chip under each user message with inline change affordance
+- Confidence as a structural feature — hover-explained reasoning on every quantitative claim
+- Methodological callouts — promote data-quality notes to styled callouts that surface automatically when the relevant condition applies
+
+DEPENDENCIES:
+- Blocks: P4 (memory)
+- Waiting on: P0
+
+PARALLEL WITH: P2, P3 (orthogonal surfaces — separate devs OK)
+
+EFFORT: ~2 dev-weeks (KPI baselines alone is ~1 week)
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 1 section)"
+"AI Analyst — Phase 2 — Response Structure Overhaul",to do,High,"ai-analyst,phase-2,foundation","THESIS: Restructure how Clarion answers questions so the answer matches the question asked.
+
+SCOPE:
+- Inverted pyramid response order — key takeaways at top, drill-downs at bottom
+- Styled takeaways block — wrap ""Key Takeaways"" in proper slab chrome with ● CLARION'S READ eyebrow
+- Query-type detection + response templates — classify queries (comparison/trend/diagnostic/KPI check/how-to) and route to specialized templates:
+  • Comparison → verdict → table → drill-downs
+  • Trend → chart → inflection points → drivers
+  • Diagnostic → hypothesis → evidence → recommendation
+- Hero card matches question intent — comparison queries get comparison summary in hero, not single-channel
+
+DEPENDENCIES:
+- Blocks: P4 (soft), P5 (drill-downs depend on response templates)
+- Waiting on: P0
+
+PARALLEL WITH: P1, P3
+
+EFFORT: ~2 dev-weeks (router is the highest-risk piece)
+
+RISK: Query classifier is its own subsystem. Wrong classification produces a worse answer than no classification — invest in eval coverage before turning on for all users.
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 2 section)"
+"AI Analyst — Phase 3 — Thread Management & Findability",to do,High,"ai-analyst,phase-3,foundation","THESIS: Fix the left rail before users hit 200 threads and the product becomes unusable.
+
+SCOPE:
+- Date-grouped thread list — Today / Yesterday / This Week / Earlier with subtle dividers
+- Rename ""Unsorted"" to ""All threads"" or ""Recent""
+- Manual thread renaming — inline rename UI on threads
+- Hover tooltips for truncated titles
+- Working search — search field actually searches thread CONTENT not just titles, with clear results UI
+- Pinning to top — important threads pinned with distinct visual weight, separated from chronological flow
+
+DEPENDENCIES:
+- Waiting on: P0
+- Blocks: nothing directly
+
+PARALLEL WITH: P1, P2
+
+EFFORT: ~1 dev-week
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 3 section)"
+"AI Analyst — Phase 4 — Memory & Context",to do,Urgent,"ai-analyst,phase-4,unlock","THESIS: The single biggest unlock. Move Clarion from ""answers one-shot questions"" to ""remembers what you care about.""
+
+SCOPE:
+- Thread-level memory — Clarion references its own prior turns within a thread; follow-ups don't require re-establishing context
+- Project-level memory — Clarion remembers what's been asked across threads in a project. ""How does that compare to what I asked Monday?"" actually works. Recurring topics auto-surface
+- Knowledge panel auto-population — right rail surfaces pinned artifacts + Clarion-detected recurring patterns + relevant data source health
+- Pin destination clarity — confirmation toast when artifact is pinned, indicating where it landed
+
+DEPENDENCIES:
+- Waiting on: P1 (KPI baselines + confidence framework), P2 (response structure)
+- Blocks: P5, P6, P7
+
+PARALLEL WITH: nothing (this is the central hinge)
+
+EFFORT: ~3 dev-weeks (largest single phase)
+
+NOTES: Multiple sub-systems (thread summarization, project rolling summary, prompt-budget injection, recurring-pattern detection). Likely a multi-PR effort — consider sub-tickets for each sub-system once design lands.
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 4 section)"
+"AI Analyst — Phase 5 — Drill-Down Interactivity",to do,High,"ai-analyst,phase-5","THESIS: Convert the analyst surface from ""read this report"" to ""explore this dataset.""
+
+SCOPE:
+- Every number is clickable — click $157,045 in a campaign row, Clarion expands the thread with day-by-day breakdown + driving keywords. Same for every KPI, table cell, chart point
+- ? follow-up affordance on every number — pre-fills ""Why is CPL up 34%?"" style queries to close the answer→question loop
+- Inline follow-up suggestions as buttons — 3-5 actionable chips at the end of every response
+- ""Compare to"" affordance on KPIs — one-click compare-to-last-period (last week / month / quarter / custom)
+
+DEPENDENCIES:
+- Waiting on: P4 (memory), P2 (response templates)
+- Blocks: P8
+
+PARALLEL WITH: P6
+
+EFFORT: ~2 dev-weeks
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 5 section)"
+"AI Analyst — Phase 6 — Proactive Surface",to do,High,"ai-analyst,phase-6","THESIS: Move Clarion from reactive to assistive. Stop waiting to be asked.
+
+SCOPE:
+- Anomaly notifications in the thread sidebar — significant changes appear as unread items; clicking opens a thread with the analysis half-written
+- Sensitivity tuning — user-adjustable notification aggressiveness with conservative defaults (business hours, confidence threshold, dedup)
+- Cross-surface integration with Pulse — daily briefings spawn analyst threads with one click; Pulse insights become deep-analysis entry points
+- Cross-surface integration with SynthReport and Modules — highlight a chart anywhere, ""ask Clarion about this,"" new thread opens with context loaded
+
+DEPENDENCIES:
+- Waiting on: P4 (memory)
+- Blocks: nothing directly
+
+PARALLEL WITH: P5
+
+EFFORT: ~2 dev-weeks
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 6 section)"
+"AI Analyst — Phase 7 — Workflow Multipliers",to do,Normal,"ai-analyst,phase-7","THESIS: Features that turn Clarion from ""occasional consultation"" into ""part of someone's actual workweek.""
+
+SCOPE:
+- Saved analyses as templates — any thread can be saved as a reusable parameterized template
+- Recurring analyses on a schedule — templates run on cron; results land in app + optionally email
+- ""What changed"" view — surfaces deltas between two arbitrary time points
+- Inline note-taking on responses — users attach commentary to any response; notes permanent + searchable + feed back into project memory
+
+DEPENDENCIES:
+- Waiting on: P4 (memory + project context), P5 (drill-downs inform templates)
+- Blocks: nothing directly
+
+PARALLEL WITH: P8 (after P5)
+
+EFFORT: ~2-3 dev-weeks
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 7 section)"
+"AI Analyst — Phase 8 — Hypothesis & Annotation Layer",to do,Normal,"ai-analyst,phase-8","THESIS: Higher-order analytical features. Ship after foundations are solid.
+
+SCOPE:
+- Hypothesis testing as a query type — users express vague intuitions; Clarion structures as testable claim, runs analysis, returns verdict + evidence + caveats
+- Chart annotations — users (and eventually Clarion) mark events on charts. Clarion references annotations when analyzing trends
+
+DEPENDENCIES:
+- Waiting on: P5 (drill-down patterns inform hypothesis evidence)
+- Blocks: nothing
+
+PARALLEL WITH: P7
+
+EFFORT: ~2 dev-weeks
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 8 section)"
+"AI Analyst — Phase 9 — Agency / Multi-Client Capability",to do,Low,"ai-analyst,phase-9,conditional","THESIS: Only matters if agencies are a target segment. Skip if you're in-house only.
+
+SCOPE:
+- Cross-client analysis — ""Which of my five clients had the worst Meta performance this month?""
+- Client-scoped memory and projects — memory layer partitioned per-client
+- Per-client templates and recurring analyses — saved analyses applicable across the client roster
+
+DEPENDENCIES:
+- Waiting on: nothing strictly (independent work surface)
+- Blocks: nothing
+
+PARALLEL WITH: anything
+
+EFFORT: ~3 dev-weeks (only if scoped in)
+
+DECISION REQUIRED: Confirm whether agencies are a target segment before scheduling.
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 9 section)"
+"AI Analyst — Phase 10 — Polish & Smaller Wins",to do,Normal,"ai-analyst,phase-10,polish","THESIS: Small fixes worth doing once the structural work is done.
+
+SCOPE:
+- Differentiate chart series colors — Meta daily-trend chart's Leads and Spend legend entries are nearly identical cyan
+- Right-rail collapse for users without projects — don't eat 15% of horizontal real estate for an empty-state instruction
+- Thread title evolution — let Clarion suggest title updates (or update automatically) as conversations shift topic
+- Share-this-analysis affordance — clean branded link or PDF for a single response
+
+DEPENDENCIES:
+- Waiting on: nothing (independent)
+- Blocks: nothing
+
+PARALLEL WITH: anything
+
+EFFORT: ~1 dev-week
+
+REFERENCE: docs/ai-analyst/clarion-analyst-roadmap.md (Phase 10 section)"

@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Upload, FileArchive, FileSpreadsheet, CheckCircle2, AlertTriangle,
   ChevronRight, ArrowLeft, ArrowRight, Loader2, X, Info, Database,
-  Users, Building2, UserCircle, Download, RotateCcw,
+  Users, Building2, UserCircle, Download, RotateCcw, Briefcase, Clock,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, GlassCard } from '../components/crm'
 import {
@@ -15,6 +15,7 @@ import type {
   ObjectImportConfig,
   ImportExecuteResponse,
   ObjectImportResult,
+  ImportJobStatus,
 } from '../services/crmApi'
 
 // =============================================================================
@@ -27,12 +28,14 @@ const OBJECT_ICONS: Record<string, typeof Users> = {
   lead: UserCircle,
   contact: Users,
   account: Building2,
+  opportunity: Briefcase,
 }
 
 const OBJECT_LABELS: Record<string, string> = {
   lead: 'Leads',
   contact: 'Contacts',
   account: 'Accounts',
+  opportunity: 'Opportunities',
 }
 
 const ACTION_COLORS: Record<string, string> = {
@@ -42,6 +45,8 @@ const ACTION_COLORS: Record<string, string> = {
 }
 
 const TYPE_OPTIONS = ['text', 'number', 'date', 'dropdown', 'multi_select', 'checkbox', 'currency']
+
+const POLL_INTERVAL_MS = 3000
 
 // =============================================================================
 // MAIN COMPONENT
@@ -73,6 +78,24 @@ export default function DataImportWizard() {
 
   // Results state
   const [results, setResults] = useState<ImportExecuteResponse | null>(null)
+
+  // Async import state
+  const [_jobId, setJobId] = useState<string | null>(null)
+  const [isImporting, setIsImporting] = useState(false)
+  const [jobStatus, setJobStatus] = useState<ImportJobStatus | null>(null)
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Elapsed time counter
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const elapsedRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Clean up intervals on unmount
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current)
+      if (elapsedRef.current) clearInterval(elapsedRef.current)
+    }
+  }, [])
 
   // -------------------------------------------------------------------------
   // STEP 1: UPLOAD
@@ -116,7 +139,7 @@ export default function DataImportWizard() {
       const maps: Record<string, ConfirmedFieldMapping[]> = {}
       for (const obj of res.detected_objects) {
         inc[obj.filename] = true
-        mds[obj.filename] = 'insert'
+        mds[obj.filename] = 'upsert'
         maps[obj.filename] = obj.mappings.map(m => ({
           source_column: m.source_column,
           action: m.action as 'map' | 'custom' | 'skip',
@@ -140,8 +163,54 @@ export default function DataImportWizard() {
   }, [file])
 
   // -------------------------------------------------------------------------
-  // STEP 3: EXECUTE
+  // STEP 3: EXECUTE (async with polling)
   // -------------------------------------------------------------------------
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current)
+      pollRef.current = null
+    }
+    if (elapsedRef.current) {
+      clearInterval(elapsedRef.current)
+      elapsedRef.current = null
+    }
+  }, [])
+
+  const startPolling = useCallback((id: string) => {
+    // Clear any existing intervals
+    stopPolling()
+
+    // Start elapsed timer
+    setElapsedSeconds(0)
+    elapsedRef.current = setInterval(() => {
+      setElapsedSeconds(prev => prev + 1)
+    }, 1000)
+
+    // Poll for status
+    pollRef.current = setInterval(async () => {
+      try {
+        const status = await importWizardApi.status(id)
+        setJobStatus(status)
+
+        if (status.status === 'completed') {
+          stopPolling()
+          setIsImporting(false)
+          if (status.results) {
+            setResults(status.results)
+            setStep(3)
+          }
+        } else if (status.status === 'failed') {
+          stopPolling()
+          setIsImporting(false)
+          setError(status.error_message || 'Import failed')
+        }
+      } catch (e: any) {
+        // Don't stop polling on transient errors — just log
+        console.error('Poll error:', e)
+      }
+    }, POLL_INTERVAL_MS)
+  }, [stopPolling])
 
   const handleExecute = useCallback(async () => {
     if (!analysis) return
@@ -153,7 +222,7 @@ export default function DataImportWizard() {
         .map(obj => ({
           object_type: obj.object_type,
           filename: obj.filename,
-          mode: modes[obj.filename] || 'insert',
+          mode: modes[obj.filename] || 'upsert',
           mappings: mappings[obj.filename] || [],
         }))
 
@@ -161,14 +230,18 @@ export default function DataImportWizard() {
         session_id: analysis.session_id,
         objects,
       })
-      setResults(res)
-      setStep(3)
+
+      // Async flow: API returns job_id, enter polling state
+      setJobId(res.job_id)
+      setIsImporting(true)
+      setJobStatus(null)
+      startPolling(res.job_id)
     } catch (e: any) {
       setError(e.message || 'Import failed')
     } finally {
       setExecuting(false)
     }
-  }, [analysis, includedObjects, modes, mappings])
+  }, [analysis, includedObjects, modes, mappings, startPolling])
 
   // -------------------------------------------------------------------------
   // MAPPING HELPERS
@@ -288,7 +361,7 @@ export default function DataImportWizard() {
               <div className="flex flex-col items-center gap-3 text-gray-400">
                 <Upload size={40} />
                 <p>Drag & drop your file here, or <span className="text-cyan-400 underline">browse</span></p>
-                <p className="text-xs text-gray-500">ZIP or CSV, up to 200 MB</p>
+                <p className="text-xs text-gray-500">ZIP or CSV, up to 500 MB</p>
               </div>
             )}
           </div>
@@ -381,7 +454,7 @@ export default function DataImportWizard() {
                   <div className="flex items-center gap-4">
                     {included && (
                       <select
-                        value={modes[obj.filename] || 'insert'}
+                        value={modes[obj.filename] || 'upsert'}
                         onChange={e => setModes(prev => ({ ...prev, [obj.filename]: e.target.value as 'insert' | 'upsert' }))}
                         className="bg-navy-700/50 border border-gray-600 rounded-lg px-3 py-1.5 text-sm text-gray-200"
                       >
@@ -431,10 +504,16 @@ export default function DataImportWizard() {
   }
 
   // =========================================================================
-  // STEP 3: FIELD MAPPING
+  // STEP 3: FIELD MAPPING (+ import progress overlay)
   // =========================================================================
   function renderFieldMapping() {
     if (!analysis) return null
+
+    // Show progress view when import is running
+    if (isImporting) {
+      return renderImportProgress()
+    }
+
     const included = analysis.detected_objects.filter(o => includedObjects[o.filename])
     const activeObj = included.find(o => o.filename === activeTab) || included[0]
     if (!activeObj) return null
@@ -588,6 +667,99 @@ export default function DataImportWizard() {
   }
 
   // =========================================================================
+  // IMPORT PROGRESS VIEW (shown on step 2 while isImporting)
+  // =========================================================================
+  function renderImportProgress() {
+    if (!analysis) return null
+
+    const includedObjs = analysis.detected_objects.filter(o => includedObjects[o.filename])
+    const rowsProcessed = jobStatus?.rows_processed ?? 0
+    const rowsTotal = jobStatus?.rows_total ?? 1
+    const progressPct = rowsTotal > 0 ? Math.min(Math.round((rowsProcessed / rowsTotal) * 100), 100) : 0
+    const completedSet = new Set((jobStatus?.objects_completed ?? []).map(o => o.object_type))
+    const currentObject = jobStatus?.current_object ?? null
+
+    return (
+      <div className="max-w-2xl mx-auto space-y-6">
+        <GlassCard title="Importing Data" icon={Download} accent="cyan">
+          {/* Elapsed time */}
+          <div className="flex items-center gap-2 text-gray-400 text-sm mb-6">
+            <Clock size={14} className="text-cyan-400" />
+            <span>Elapsed: {formatElapsed(elapsedSeconds)}</span>
+          </div>
+
+          {/* Overall progress bar */}
+          <div className="space-y-2 mb-8">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-gray-300 flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-cyan-400" />
+                Processing rows...
+              </span>
+              <span className="text-cyan-400 font-mono text-sm">
+                {rowsProcessed.toLocaleString()} / {rowsTotal.toLocaleString()} ({progressPct}%)
+              </span>
+            </div>
+            <div className="w-full bg-navy-700/50 rounded-full h-3 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-500 ease-out bg-gradient-to-r from-cyan-500 to-emerald-500"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Per-object status chips */}
+          <div className="space-y-3">
+            <p className="text-gray-400 text-xs font-medium uppercase tracking-wide">Object Status</p>
+            <div className="flex flex-wrap gap-3">
+              {includedObjs.map(obj => {
+                const objType = obj.object_type
+                const Icon = OBJECT_ICONS[objType] || Database
+                const isDone = completedSet.has(objType)
+                const isRunning = currentObject === objType
+                const isPending = !isDone && !isRunning
+
+                let chipClass = 'bg-navy-700/50 border-gray-600 text-gray-400' // pending
+                let statusLabel = 'Pending'
+                if (isDone) {
+                  chipClass = 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                  statusLabel = 'Done'
+                } else if (isRunning) {
+                  chipClass = 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
+                  statusLabel = 'Running'
+                }
+
+                return (
+                  <div
+                    key={obj.filename}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm ${chipClass}`}
+                  >
+                    {isDone ? (
+                      <CheckCircle2 size={14} className="text-emerald-400" />
+                    ) : isRunning ? (
+                      <Loader2 size={14} className="animate-spin text-cyan-400" />
+                    ) : (
+                      <Icon size={14} />
+                    )}
+                    <span className="font-medium">{OBJECT_LABELS[objType] || objType}</span>
+                    <span className={`text-xs ${isPending ? 'text-gray-500' : ''}`}>
+                      {statusLabel}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Subtle hint */}
+          <p className="text-gray-500 text-xs mt-8 text-center">
+            This may take a few minutes for large exports. You can stay on this page or navigate away — the import will continue in the background.
+          </p>
+        </GlassCard>
+      </div>
+    )
+  }
+
+  // =========================================================================
   // STEP 4: RESULTS
   // =========================================================================
   function renderResults() {
@@ -654,7 +826,17 @@ export default function DataImportWizard() {
         {/* Action buttons */}
         <div className="flex justify-between pt-4">
           <button
-            onClick={() => { setStep(0); setFile(null); setAnalysis(null); setResults(null); setError('') }}
+            onClick={() => {
+              setStep(0)
+              setFile(null)
+              setAnalysis(null)
+              setResults(null)
+              setError('')
+              setJobId(null)
+              setIsImporting(false)
+              setJobStatus(null)
+              setElapsedSeconds(0)
+            }}
             className="px-4 py-2 text-gray-400 hover:text-white flex items-center gap-2"
           >
             <RotateCcw size={16} /> Import Another
@@ -687,4 +869,11 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function formatElapsed(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60)
+  const secs = totalSeconds % 60
+  if (mins === 0) return `${secs}s`
+  return `${mins}m ${secs.toString().padStart(2, '0')}s`
 }

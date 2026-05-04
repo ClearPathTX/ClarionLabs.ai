@@ -6,10 +6,7 @@ import { useDraggable } from '@dnd-kit/core'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { CreateLeadModal, BulkSelectToolbar, BulkEditModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
@@ -21,11 +18,6 @@ import type { MetaLead, MetaLeadsStats } from '../services/powerDialerLeadsApi'
 // Helpers
 // =============================================================================
 
-const cleanPII = (val: string | null | undefined): string | null => {
-  if (!val) return null
-  if (val.startsWith('gAAAAA') || (val.length > 100 && /^[A-Za-z0-9+/=_-]+$/.test(val))) return null
-  return val
-}
 
 // =============================================================================
 // Kanban DnD Components
@@ -127,7 +119,7 @@ function KanbanCard({ lead, crmBase, navigate }: {
           className="text-xs font-medium text-white truncate max-w-[160px] cursor-pointer hover:text-cyan-400"
           onClick={(e) => { e.stopPropagation(); navigate(`${crmBase}/leads/${lead.id}`) }}
         >
-          {cleanPII(lead.contact_name) || lead.lead_id || `Lead #${lead.id}`}
+          {lead.contact_name || lead.lead_id || `Lead #${lead.id}`}
         </span>
         <GripVertical className="w-3 h-3 text-gray-600 group-hover:text-gray-400" />
       </div>
@@ -611,20 +603,61 @@ export const CRM = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
+      <GlobalNav
+        actions={
+          <>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setShowCreateModal(true)}
+            >
+              <UserPlus className="w-4 h-4 mr-2" />
+              New
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`${crmBase}/dashboard`)}
+            >
+              <Eye className="w-4 h-4 mr-2" />
+              Intelligence View
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleImportCSV}
+            >
+              <Download className="w-4 h-4 mr-2 rotate-180" />
+              Import
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleExportCSV}
+            >
+              <Download className="w-4 h-4 mr-2" />
+              Export
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`${crmBase}/call-notes-analytics`)}
+            >
+              <TrendingUp className="w-4 h-4 mr-2" />
+              Call Notes Analytics
+            </Button>
+          </>
+        }
+      />
 
-        <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between">
+      {/* Page Title Bar */}
+      <div className="px-6 pt-6 pb-4 max-w-7xl mx-auto w-full">
+        <div className="flex items-center justify-between">
+          <div className="flex flex-col">
             <div className="flex items-center gap-3">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader title="CRM" size="sm" showIcon={false} />
-              <div className="flex flex-col">
-                <div className="flex items-center gap-3">
-                  <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                    Leads
-                  </h1>
+              <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
+                Leads
+              </h1>
                   {/* Saved Views Dropdown */}
                   <div className="relative">
                     <button
@@ -706,57 +739,10 @@ export const CRM = () => {
                     )}
                   </div>
                 </div>
-                <p className="text-xs text-cyan-500/70 font-medium">Track and manage your leads</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setShowCreateModal(true)}
-              >
-                <UserPlus className="w-4 h-4 mr-2" />
-                New
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => navigate(`${crmBase}/dashboard`)}
-              >
-                <Eye className="w-4 h-4 mr-2" />
-                Intelligence View
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleImportCSV}
-              >
-                <Download className="w-4 h-4 mr-2 rotate-180" />
-                Import
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleExportCSV}
-              >
-                <Download className="w-4 h-4 mr-2" />
-                Export
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => navigate(`${crmBase}/call-notes-analytics`)}
-              >
-                <TrendingUp className="w-4 h-4 mr-2" />
-                Call Notes Analytics
-              </Button>
-              <ProfileButton />
-            </div>
+            <p className="text-xs text-cyan-500/70 font-medium">Track and manage your leads</p>
           </div>
         </div>
-
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
+      </div>
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">
@@ -1139,7 +1125,7 @@ export const CRM = () => {
                   <div className="p-3 rounded-lg border border-cyan-500/50 bg-gray-800 shadow-2xl shadow-cyan-500/20 w-72 opacity-90">
                     <div className="flex items-center justify-between mb-1.5">
                       <span className="text-xs font-medium text-white truncate max-w-[160px]">
-                        {cleanPII(draggedLead.contact_name) || draggedLead.lead_id || `Lead #${draggedLead.id}`}
+                        {draggedLead.contact_name || draggedLead.lead_id || `Lead #${draggedLead.id}`}
                       </span>
                       <GripVertical className="w-3 h-3 text-cyan-400" />
                     </div>
@@ -1220,7 +1206,7 @@ export const CRM = () => {
                       ltfu_potential: { bg: 'bg-orange-500/20', text: 'text-orange-300', border: 'border-orange-500/30' },
                     }
                     const statusStyle = statusColors[lead.status?.toLowerCase() || ''] || { bg: 'bg-gray-500/20', text: 'text-gray-300', border: 'border-gray-500/30' }
-                    const leadName = cleanPII(lead.contact_name)
+                    const leadName = lead.contact_name
 
                     return (
                       <tr
@@ -1251,12 +1237,12 @@ export const CRM = () => {
                         )}
                         {visibleColumns.includes('phone') && (
                           <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                            <span className="text-sm text-gray-300">{cleanPII(lead.contact_phone) || '-'}</span>
+                            <span className="text-sm text-gray-300">{lead.contact_phone || '-'}</span>
                           </td>
                         )}
                         {visibleColumns.includes('email') && (
                           <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                            <span className="text-sm text-gray-300">{(lead as any).contact_email ? cleanPII((lead as any).contact_email) || '-' : '-'}</span>
+                            <span className="text-sm text-gray-300">{(lead as any).contact_email || '-'}</span>
                           </td>
                         )}
                         {visibleColumns.includes('status') && (
@@ -1959,7 +1945,7 @@ export const CRM = () => {
           const body = window.prompt('Email body:') || ''
           try {
             const res = await crmApi.bulkSendLeadEmail(Array.from(selectedLeadIds), subject, body)
-            alert(`Queued ${res.queued_count} emails.`)
+            alert(`Sent ${res.sent_count} emails${res.failed_count ? ` (${res.failed_count} failed)` : ''}.`)
             setSelectedLeadIds(new Set())
           } catch (e: any) { alert(e?.message || 'Failed') }
         }}

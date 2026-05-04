@@ -57,13 +57,25 @@ FILENAME_TO_OBJECT = {
     "contacts": "contact",
     "account": "account",
     "accounts": "account",
+    "opportunity": "opportunity",
+    "opportunities": "opportunity",
+    # Salesforce custom objects
+    "vob__c": "vob",
+    "pre_screen__c": "pre_screen",
+    "mh_pre_screen__c": "pre_screen",
+    "task": "task",
+    "opportunityhistory": "opportunity_history",
+    "substance__c": "substance",
+    "medication__c": "medication",
+    "treatment_stays__c": "treatment_stay",
+    "hospitalization__c": "hospitalization",
 }
 
 # Objects we recognize but skip (with a warning)
 SKIPPABLE_OBJECTS = {
-    "opportunity", "opportunities", "case", "cases",
+    "case", "cases",
     "campaign", "campaigns", "campaignmember", "campaignmembers",
-    "task", "tasks", "event", "events", "note", "notes",
+    "event", "events", "note", "notes",
     "user", "users", "group", "groups",
 }
 
@@ -300,10 +312,210 @@ SF_ACCOUNT_FIELD_MAP: Dict[str, Optional[str]] = {
     "NumberofLocations__c": None,
 }
 
+SF_OPPORTUNITY_FIELD_MAP: Dict[str, Optional[str]] = {
+    # SF internals — skip
+    "Id": "_sf_id",  # Kept for dedup by salesforce_id
+    "OwnerId": None,
+    "IsDeleted": None,
+    "MasterRecordId": None,
+    "SystemModstamp": None,
+    "LastViewedDate": None,
+    "LastReferencedDate": None,
+    "CreatedById": None,
+    "LastModifiedById": None,
+    "IsPrivate": None,
+    "HasOpenActivity": None,
+    "HasOverdueTask": None,
+    "HasOpportunityLineItem": None,
+    "IsClosed": "is_closed",
+    "IsWon": "is_won",
+    "FiscalYear": None,
+    "FiscalQuarter": None,
+    "StageSortOrder": None,
+
+    # Core fields
+    "Name": "name",
+    "AccountId": "_account_ref",
+    "StageName": "stage_name",
+    "Amount": "amount",
+    "Probability": "probability",
+    "ExpectedRevenue": "expected_revenue",
+    "CloseDate": "close_date",
+    "Type": "opportunity_type",
+    "LeadSource": "lead_source",
+    "NextStep": "next_step",
+    "Description": "description",
+    "CampaignId": None,
+    "ForecastCategory": None,
+    "ForecastCategoryName": None,
+    "TotalOpportunityQuantity": None,
+
+    # Timestamps
+    "CreatedDate": "created_date",
+    "LastModifiedDate": "last_modified_date",
+    "LastActivityDate": "last_activity_date",
+    "LastStageChangeDate": None,
+
+    # Common behavioral health custom fields on Opportunities
+    "Facility__c": "facility_name",
+    "Facility_Name__c": "facility_name",
+    "Insurance__c": "insurance_name",
+    "Insurance_Name__c": "insurance_name",
+    "Disposition__c": "disposition",
+    "Contact_Name__c": "contact_name",
+    "Contact_Phone__c": "contact_phone",
+    "Contact_Email__c": "contact_email",
+    "GCLID__c": "gclid",
+    "UTM_Source__c": "utm_source",
+    "UTM_Medium__c": "utm_medium",
+    "UTM_Campaign__c": "utm_campaign",
+}
+
+SF_VOB_FIELD_MAP: Dict[str, Optional[str]] = {
+    # SF internals — skip
+    "Id": "_sf_id",
+    "OwnerId": None,
+    "IsDeleted": None,
+    "CreatedById": None,
+    "LastModifiedById": None,
+    "SystemModstamp": None,
+    "LastViewedDate": None,
+    "LastReferencedDate": None,
+    "RecordTypeId": None,
+    "Name": None,
+    # Relationship refs
+    "Opportunity__c": "_opp_ref",
+    "Lead__c": "_lead_ref",
+    "Contact__c": "_contact_ref",
+    # Core VOB fields
+    "Insurance_Name__c": "insurance_provider",
+    "Insurance_Provider__c": "insurance_provider",
+    "Member_ID__c": "member_id",
+    "Member_Id__c": "member_id",
+    "Plan_Type__c": "plan_type",
+    "Status__c": "status",
+    "Priority__c": "priority",
+    "Program__c": "program",
+    "Facility_Name__c": "facility_name",
+    # Financials
+    "Deductible__c": "deductible",
+    "Deductible_Met__c": "deductible_met",
+    "OOP_Max__c": "out_of_pocket_max",
+    "OOP_Met__c": "oop_met",
+    "Coinsurance__c": "coinsurance_percent",
+    "Copay__c": "copay",
+    # Notes
+    "Notes__c": "notes",
+    "Approval_Notes__c": "approval_notes",
+    "Denial_Reason__c": "denial_reason",
+    # Timestamps
+    "CreatedDate": "created_at",
+    "LastModifiedDate": None,
+}
+
+SF_PRE_SCREEN_FIELD_MAP: Dict[str, Optional[str]] = {
+    # SF internals — skip
+    "Id": "_sf_id",
+    "OwnerId": None,
+    "IsDeleted": None,
+    "CreatedById": None,
+    "LastModifiedById": None,
+    "SystemModstamp": None,
+    "LastViewedDate": None,
+    "LastReferencedDate": None,
+    "RecordTypeId": None,
+    "Name": None,
+    # Relationship refs
+    "Lead__c": "_lead_ref",
+    "Opportunity__c": "_opp_ref",
+    "Contact__c": "_contact_ref",
+    # Clinical fields
+    "Substance_History__c": "substance_history",
+    "Substance_Use__c": "substance_history",
+    "Mental_Health_History__c": "mental_health_history",
+    "MH_History__c": "mental_health_history",
+    "Current_Medications__c": "current_medications",
+    "Medications__c": "current_medications",
+    "Medical_Conditions__c": "medical_conditions",
+    "Medical_History__c": "medical_conditions",
+    "Prior_Treatment__c": "prior_treatment",
+    "Previous_Treatment__c": "prior_treatment",
+    "Suicide_Risk_Level__c": "suicide_risk_level",
+    "SI_Risk__c": "suicide_risk_level",
+    "Clinical_Notes__c": "clinical_notes",
+    "Notes__c": "clinical_notes",
+    "Status__c": "status",
+    # Timestamps
+    "CreatedDate": "created_at",
+    "LastModifiedDate": None,
+}
+
+SF_TASK_FIELD_MAP: Dict[str, Optional[str]] = {
+    # SF internals — skip
+    "Id": "_sf_id",
+    "OwnerId": None,
+    "IsDeleted": None,
+    "CreatedById": None,
+    "LastModifiedById": None,
+    "SystemModstamp": None,
+    "RecurrenceActivityId": None,
+    "IsRecurrence": None,
+    "IsClosed": None,
+    "IsArchived": None,
+    "WhoCount": None,
+    "WhatCount": None,
+    # Relationship refs
+    "WhoId": "_who_id",
+    "WhatId": "_what_id",
+    # Content
+    "Subject": "subject",
+    "Description": "content",
+    "Status": "task_status",
+    "Priority": "priority",
+    "Type": "task_type",
+    "ActivityDate": "activity_date",
+    "CallType": "call_type",
+    "CallDurationInSeconds": "call_duration",
+    "CallDisposition": "call_disposition",
+    "CallObject": None,
+    # Timestamps
+    "CreatedDate": "created_at",
+    "LastModifiedDate": None,
+    "CompletedDateTime": None,
+    "ReminderDateTime": None,
+}
+
+SF_OPPORTUNITY_HISTORY_FIELD_MAP: Dict[str, Optional[str]] = {
+    # SF internals
+    "Id": None,
+    "IsDeleted": None,
+    "CreatedById": None,
+    "SystemModstamp": None,
+    # Relationship
+    "OpportunityId": "_opp_ref",
+    # Stage fields
+    "StageName": "stage_name",
+    "Amount": "amount",
+    "ExpectedRevenue": "expected_revenue",
+    "CloseDate": "close_date",
+    "Probability": "probability",
+    "ForecastCategory": None,
+    "ForecastCategoryName": None,
+    "SortOrder": None,
+    # Timestamps
+    "CreatedDate": "created_at",
+    "CreatedDateForInsert": None,
+}
+
 SF_FIELD_MAPS = {
     "lead": SF_LEAD_FIELD_MAP,
     "contact": SF_CONTACT_FIELD_MAP,
     "account": SF_ACCOUNT_FIELD_MAP,
+    "opportunity": SF_OPPORTUNITY_FIELD_MAP,
+    "vob": SF_VOB_FIELD_MAP,
+    "pre_screen": SF_PRE_SCREEN_FIELD_MAP,
+    "task": SF_TASK_FIELD_MAP,
+    "opportunity_history": SF_OPPORTUNITY_HISTORY_FIELD_MAP,
 }
 
 
@@ -379,10 +591,97 @@ CLARION_ACCOUNT_FIELDS = {
     "billing_zip": {"label": "Billing Zip", "type": "text"},
 }
 
+CLARION_OPPORTUNITY_FIELDS = {
+    "name": {"label": "Opportunity Name", "type": "text"},
+    "stage_name": {"label": "Stage", "type": "text"},
+    "amount": {"label": "Amount", "type": "currency"},
+    "probability": {"label": "Probability (%)", "type": "number"},
+    "expected_revenue": {"label": "Expected Revenue", "type": "currency"},
+    "close_date": {"label": "Close Date", "type": "date"},
+    "opportunity_type": {"label": "Type", "type": "text"},
+    "lead_source": {"label": "Lead Source", "type": "text"},
+    "next_step": {"label": "Next Step", "type": "text"},
+    "description": {"label": "Description", "type": "text"},
+    "is_closed": {"label": "Closed", "type": "checkbox"},
+    "is_won": {"label": "Won", "type": "checkbox"},
+    "facility_name": {"label": "Facility", "type": "text"},
+    "insurance_name": {"label": "Insurance", "type": "text"},
+    "disposition": {"label": "Disposition", "type": "text"},
+    "contact_name": {"label": "Contact Name", "type": "text"},
+    "contact_phone": {"label": "Contact Phone", "type": "text"},
+    "contact_email": {"label": "Contact Email", "type": "text"},
+    "gclid": {"label": "GCLID", "type": "text"},
+    "utm_source": {"label": "UTM Source", "type": "text"},
+    "utm_medium": {"label": "UTM Medium", "type": "text"},
+    "utm_campaign": {"label": "UTM Campaign", "type": "text"},
+    "created_date": {"label": "Created Date", "type": "date"},
+    "last_modified_date": {"label": "Last Modified Date", "type": "date"},
+    "last_activity_date": {"label": "Last Activity Date", "type": "date"},
+}
+
+CLARION_VOB_FIELDS = {
+    "insurance_provider": {"label": "Insurance Provider", "type": "text"},
+    "member_id": {"label": "Member ID", "type": "text"},
+    "plan_type": {"label": "Plan Type", "type": "text"},
+    "status": {"label": "Status", "type": "text"},
+    "priority": {"label": "Priority", "type": "text"},
+    "program": {"label": "Program", "type": "text"},
+    "facility_name": {"label": "Facility", "type": "text"},
+    "deductible": {"label": "Deductible", "type": "currency"},
+    "deductible_met": {"label": "Deductible Met", "type": "currency"},
+    "out_of_pocket_max": {"label": "OOP Max", "type": "currency"},
+    "oop_met": {"label": "OOP Met", "type": "currency"},
+    "coinsurance_percent": {"label": "Coinsurance %", "type": "number"},
+    "copay": {"label": "Copay", "type": "currency"},
+    "notes": {"label": "Notes", "type": "text"},
+    "approval_notes": {"label": "Approval Notes", "type": "text"},
+    "denial_reason": {"label": "Denial Reason", "type": "text"},
+    "created_at": {"label": "Created Date", "type": "date"},
+}
+
+CLARION_PRE_SCREEN_FIELDS = {
+    "substance_history": {"label": "Substance History", "type": "text"},
+    "mental_health_history": {"label": "Mental Health History", "type": "text"},
+    "current_medications": {"label": "Current Medications", "type": "text"},
+    "medical_conditions": {"label": "Medical Conditions", "type": "text"},
+    "prior_treatment": {"label": "Prior Treatment", "type": "text"},
+    "suicide_risk_level": {"label": "Suicide Risk Level", "type": "dropdown"},
+    "clinical_notes": {"label": "Clinical Notes", "type": "text"},
+    "status": {"label": "Status", "type": "text"},
+    "created_at": {"label": "Created Date", "type": "date"},
+}
+
+CLARION_TASK_FIELDS = {
+    "subject": {"label": "Subject", "type": "text"},
+    "content": {"label": "Description", "type": "text"},
+    "task_status": {"label": "Status", "type": "text"},
+    "priority": {"label": "Priority", "type": "text"},
+    "task_type": {"label": "Type", "type": "text"},
+    "activity_date": {"label": "Activity Date", "type": "date"},
+    "call_type": {"label": "Call Type", "type": "text"},
+    "call_duration": {"label": "Call Duration (s)", "type": "number"},
+    "call_disposition": {"label": "Call Disposition", "type": "text"},
+    "created_at": {"label": "Created Date", "type": "date"},
+}
+
+CLARION_OPPORTUNITY_HISTORY_FIELDS = {
+    "stage_name": {"label": "Stage Name", "type": "text"},
+    "amount": {"label": "Amount", "type": "currency"},
+    "expected_revenue": {"label": "Expected Revenue", "type": "currency"},
+    "close_date": {"label": "Close Date", "type": "date"},
+    "probability": {"label": "Probability (%)", "type": "number"},
+    "created_at": {"label": "Changed At", "type": "date"},
+}
+
 CLARION_FIELDS = {
     "lead": CLARION_LEAD_FIELDS,
     "contact": CLARION_CONTACT_FIELDS,
     "account": CLARION_ACCOUNT_FIELDS,
+    "opportunity": CLARION_OPPORTUNITY_FIELDS,
+    "vob": CLARION_VOB_FIELDS,
+    "pre_screen": CLARION_PRE_SCREEN_FIELDS,
+    "task": CLARION_TASK_FIELDS,
+    "opportunity_history": CLARION_OPPORTUNITY_HISTORY_FIELDS,
 }
 
 

@@ -34,10 +34,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { useToast } from '../components/ui/Toast'
 import { TableSkeleton, StatsSkeleton } from '../components/ui/Skeleton'
 import { NoLeadsEmptyState, FolderEmptyState } from '../components/ui/EmptyState'
@@ -1313,17 +1310,7 @@ export const LeadProspector = () => {
 
   return (
     <div className="min-h-screen hexagon-bg">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackButton />
-            <HomeLogo size="sm" />
-            <ModuleHeader title="Lead Prospector" subtitle="Find businesses without websites" size="sm" />
-          </div>
-          <ProfileButton />
-        </div>
-      </header>
+      <GlobalNav module={{ title: 'Lead Prospector' }} />
 
       <main className="max-w-7xl mx-auto px-6 py-8">
         {/* Stats Cards */}

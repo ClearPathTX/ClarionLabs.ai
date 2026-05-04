@@ -1,10 +1,8 @@
 """
 Shared password complexity validation.
 
-Enforces NIST SP 800-63B-inspired rules:
+Rules:
 - Minimum 8 characters (enforced by Pydantic Field)
-- At least 1 uppercase letter
-- At least 1 lowercase letter
 - At least 1 digit
 - At least 1 special character (any non-alphanumeric)
 - Not in common passwords list
@@ -30,12 +28,6 @@ def validate_password_complexity(password: str) -> str:
         raise ValueError(
             "This password is too common. Please choose a stronger password."
         )
-
-    if not re.search(r"[A-Z]", password):
-        raise ValueError("Password must contain at least one uppercase letter")
-
-    if not re.search(r"[a-z]", password):
-        raise ValueError("Password must contain at least one lowercase letter")
 
     if not re.search(r"[0-9]", password):
         raise ValueError("Password must contain at least one number")

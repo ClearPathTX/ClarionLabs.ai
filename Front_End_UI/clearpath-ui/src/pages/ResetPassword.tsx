@@ -1,17 +1,29 @@
-import { useState, useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Button } from '../components/ui/Button'
-import { Input } from '../components/ui/Input'
-import { Card } from '../components/ui/Card'
-import { Lock, CheckCircle, AlertCircle, Eye, EyeOff } from 'lucide-react'
+import { TYPE, useAuthPalette } from '../lib/clarion-tokens'
+import { AuthFrame } from '../components/auth/AuthFrame'
+import { Field, Input as AuthInput, Btn, Eyebrow, PasswordRules } from '../components/auth/AuthPrimitives'
+import { ClarionMarkSpin } from '../components/brand/ClarionMark'
+import { useToast } from '../components/ui/Toast'
 import { authApi } from '../services/authApi'
-import { PasswordStrengthMeter } from '../components/ui/PasswordStrengthMeter'
 import { validatePassword } from '../lib/passwordValidation'
 
 type PageState = 'loading' | 'valid' | 'invalid' | 'success'
 
+/* ============================================================
+ * ResetPassword — token-based recovery flow
+ * ------------------------------------------------------------
+ * Wiring preserved: validateResetToken on mount, resetPassword
+ * on submit. The /loading, /invalid, and /success states render
+ * minimal centered cards on var(--canvas). The /valid state
+ * uses AuthFrame + custom form (the redesign's PasswordReset
+ * screen is the email-capture flow, not the password-update
+ * one, so we build the update form by hand here).
+ * ============================================================ */
 export const ResetPassword = () => {
+  const { COLOR, ROLE } = useAuthPalette()
   const navigate = useNavigate()
+  const toast = useToast()
   const [searchParams] = useSearchParams()
   const token = searchParams.get('token')
 
@@ -19,10 +31,26 @@ export const ResetPassword = () => {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [errors, setErrors] = useState<{ password?: string; confirmPassword?: string }>({})
+
+  // Auth surface is locked to light mode — the loading/invalid/success
+  // states render outside AuthFrame so we flip the body class here too.
+  // Snapshot prior mode class precisely and restore on unmount — never
+  // strip mode-light when the user was already in light, or the dashboard
+  // they navigate to renders with no theme class at all.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const body = document.body
+    const hadLight = body.classList.contains('mode-light')
+    const hadDark = body.classList.contains('mode-dark')
+    body.classList.add('mode-light')
+    body.classList.remove('mode-dark')
+    return () => {
+      if (!hadLight) body.classList.remove('mode-light')
+      if (hadDark) body.classList.add('mode-dark')
+    }
+  }, [])
 
   // Validate token on mount
   useEffect(() => {
@@ -34,7 +62,6 @@ export const ResetPassword = () => {
     const validateToken = async () => {
       try {
         const data = await authApi.validateResetToken(token)
-
         if (data.valid) {
           setEmail(data.email || '')
           setPageState('valid')
@@ -53,7 +80,7 @@ export const ResetPassword = () => {
     e.preventDefault()
     setErrors({})
 
-    const newErrors: typeof errors = {}
+    const newErrors: { password?: string; confirmPassword?: string } = {}
 
     if (!password) {
       newErrors.password = 'Password is required'
@@ -69,158 +96,266 @@ export const ResetPassword = () => {
 
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors)
+      if (newErrors.password) toast.error(newErrors.password)
       return
     }
 
     setIsLoading(true)
-
     try {
       await authApi.resetPassword(token!, password)
       setPageState('success')
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to reset password'
+      toast.error(errorMessage)
       setErrors({ password: errorMessage })
     } finally {
       setIsLoading(false)
     }
   }
 
+  const allRulesMet = validatePassword(password).allMet
+  const canSubmit = allRulesMet && confirmPassword.length > 0 && password === confirmPassword
+
+  // ──────────────────────────────────────────────────────────
   // Loading state
+  // ──────────────────────────────────────────────────────────
   if (pageState === 'loading') {
     return (
-      <div className="min-h-screen flex items-center justify-center hexagon-bg">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-primary-500 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-gray-400">Validating reset link...</p>
+      <div
+        style={{
+          minHeight: '100vh',
+          background: 'var(--canvas)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 24,
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
+          <ClarionMarkSpin size={64} ink={COLOR.ink} accent={COLOR.rose} />
+          <p
+            style={{
+              margin: 0,
+              fontSize: TYPE.bodySm.size,
+              color: 'var(--ink-soft)',
+              lineHeight: TYPE.bodySm.leading,
+            }}
+          >
+            Validating reset link...
+          </p>
         </div>
       </div>
     )
   }
 
+  // ──────────────────────────────────────────────────────────
   // Invalid token state
+  // ──────────────────────────────────────────────────────────
   if (pageState === 'invalid') {
     return (
-      <div className="min-h-screen flex items-center justify-center px-4 hexagon-bg">
-        <Card className="max-w-md w-full text-center py-8">
-          <div className="w-16 h-16 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
-            <AlertCircle className="w-8 h-8 text-red-400" />
-          </div>
-          <h2 className="text-xl font-bold text-white mb-2">Invalid or Expired Link</h2>
-          <p className="text-gray-400 mb-6">
+      <div
+        style={{
+          minHeight: '100vh',
+          background: 'var(--canvas)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 24,
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: 420,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16,
+            padding: 32,
+            background: COLOR.cardBg,
+            border: `1px solid ${COLOR.cardBorder}`,
+            borderRadius: 16,
+          }}
+        >
+          <Eyebrow accent={ROLE.eyebrow}>EXPIRED</Eyebrow>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 'clamp(22px, 2.2vw, 36px)',
+              fontWeight: TYPE.h1Compact.weight,
+              letterSpacing: TYPE.h1Compact.tracking,
+              lineHeight: TYPE.h1Compact.leading,
+              color: COLOR.ink,
+            }}
+          >
+            Link no longer valid.
+          </h1>
+          <p
+            style={{
+              margin: 0,
+              fontSize: TYPE.bodySm.size,
+              color: COLOR.inkSoft,
+              lineHeight: 1.55,
+            }}
+          >
             This password reset link is invalid or has expired. Please request a new one.
           </p>
-          <Button variant="glow" onClick={() => navigate('/login')} className="w-full">
-            Return to Login
-          </Button>
-        </Card>
+          <div style={{ marginTop: 8 }}>
+            <Btn kind="primary" full accent={ROLE.primaryCta} onClick={() => navigate('/login')}>
+              Return to login
+            </Btn>
+          </div>
+        </div>
       </div>
     )
   }
 
+  // ──────────────────────────────────────────────────────────
   // Success state
+  // ──────────────────────────────────────────────────────────
   if (pageState === 'success') {
     return (
-      <div className="min-h-screen flex items-center justify-center px-4 hexagon-bg">
-        <Card className="max-w-md w-full text-center py-8">
-          <div className="w-16 h-16 bg-green-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
-            <CheckCircle className="w-8 h-8 text-green-400" />
-          </div>
-          <h2 className="text-xl font-bold text-white mb-2">Password Reset Successful</h2>
-          <p className="text-gray-400 mb-6">
-            Your password has been updated. You can now log in with your new password.
+      <div
+        style={{
+          minHeight: '100vh',
+          background: 'var(--canvas)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 24,
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: 420,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16,
+            padding: 32,
+            background: COLOR.cardBg,
+            border: `1px solid ${COLOR.cardBorder}`,
+            borderRadius: 16,
+          }}
+        >
+          <Eyebrow accent={ROLE.eyebrow}>DONE</Eyebrow>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 'clamp(22px, 2.2vw, 36px)',
+              fontWeight: TYPE.h1Compact.weight,
+              letterSpacing: TYPE.h1Compact.tracking,
+              lineHeight: TYPE.h1Compact.leading,
+              color: COLOR.ink,
+            }}
+          >
+            Password reset.
+          </h1>
+          <p
+            style={{
+              margin: 0,
+              fontSize: TYPE.bodySm.size,
+              color: COLOR.inkSoft,
+              lineHeight: 1.55,
+            }}
+          >
+            Your password has been updated. Sign in with your new password.
           </p>
-          <Button variant="glow" onClick={() => navigate('/login')} className="w-full">
-            Go to Login
-          </Button>
-        </Card>
+          <div style={{ marginTop: 8 }}>
+            <Btn
+              kind="primary"
+              full
+              accent={ROLE.primaryCta}
+              iconRight="arrow-right"
+              onClick={() => navigate('/login')}
+            >
+              Go to sign-in
+            </Btn>
+          </div>
+        </div>
       </div>
     )
   }
 
-  // Valid token - show reset form
+  // ──────────────────────────────────────────────────────────
+  // Valid token — show password update form inside AuthFrame
+  // ──────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 hexagon-bg relative overflow-hidden">
-      {/* Background effects */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary-500/10 rounded-full blur-3xl animate-pulse-glow"></div>
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl animate-pulse-glow" style={{ animationDelay: '1s' }}></div>
-      </div>
-
-      <div className="w-full max-w-md relative z-10">
-        {/* Logo */}
-        <div className="text-center mb-10">
-          <div className="flex justify-center mb-5">
-            <img
-              src="/clearpath-logo.png"
-              alt="ClarionLabs.AI Logo"
-              className="h-28 w-auto drop-shadow-[0_0_20px_rgba(0,191,255,0.6)]"
-            />
-          </div>
-          <h1 className="text-3xl font-bold mb-2 gradient-text">Reset Your Password</h1>
-          <p className="text-gray-400 text-sm flex items-center justify-center gap-2">
-            <Lock className="w-4 h-4" />
-            Create a new secure password for {email}
+    <AuthFrame label="Reset password" tall={false}>
+      <div style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 24 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <Eyebrow accent={ROLE.eyebrow}>RECOVERY</Eyebrow>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 'clamp(22px, 2.2vw, 36px)',
+              fontWeight: TYPE.h1Compact.weight,
+              letterSpacing: TYPE.h1Compact.tracking,
+              lineHeight: TYPE.h1Compact.leading,
+              color: COLOR.ink,
+            }}
+          >
+            Set a new password.
+          </h1>
+          <p
+            style={{
+              margin: '4px 0 0',
+              fontSize: TYPE.bodySm.size,
+              color: COLOR.inkSoft,
+              lineHeight: 1.55,
+            }}
+          >
+            for {email}
           </p>
         </div>
 
-        <Card className="shadow-glow">
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="relative">
-              <Input
-                label="New Password"
-                type={showPassword ? 'text' : 'password'}
-                placeholder="Enter new password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                error={errors.password}
-                autoComplete="new-password"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-9 text-gray-400 hover:text-gray-300"
-              >
-                {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-              </button>
-            </div>
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <Field label="New password">
+            <AuthInput
+              icon="lock"
+              type="password"
+              name="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              accent={ROLE.focus}
+            />
+          </Field>
 
-            <div className="relative">
-              <Input
-                label="Confirm Password"
-                type={showConfirmPassword ? 'text' : 'password'}
-                placeholder="Confirm new password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                error={errors.confirmPassword}
-                autoComplete="new-password"
-              />
-              <button
-                type="button"
-                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute right-3 top-9 text-gray-400 hover:text-gray-300"
-              >
-                {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-              </button>
-            </div>
+          <PasswordRules value={password} accent={ROLE.primaryCta} />
 
-            {/* Password requirements */}
-            <PasswordStrengthMeter password={password} />
+          <Field label="Confirm password">
+            <AuthInput
+              icon="lock"
+              type="password"
+              name="confirmPassword"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              accent={ROLE.focus}
+            />
+          </Field>
 
-            <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
-              {isLoading ? 'Resetting...' : 'Reset Password'}
-            </Button>
-          </form>
-        </Card>
+          {errors.confirmPassword ? (
+            <p style={{ color: COLOR.rose, fontSize: 12, margin: '-8px 0 0' }}>
+              {errors.confirmPassword}
+            </p>
+          ) : null}
 
-        <div className="text-center mt-6">
-          <button
-            onClick={() => navigate('/login')}
-            className="text-sm text-gray-400 hover:text-primary-400 transition-colors"
+          <div
+            style={{
+              opacity: canSubmit && !isLoading ? 1 : 0.5,
+              pointerEvents: canSubmit && !isLoading ? 'auto' : 'none',
+              marginTop: 4,
+            }}
           >
-            Back to Login
-          </button>
-        </div>
+            <Btn kind="primary" full accent={ROLE.primaryCta} type="submit" iconRight="arrow-right">
+              {isLoading ? 'Resetting...' : 'Reset password'}
+            </Btn>
+          </div>
+        </form>
       </div>
-    </div>
+    </AuthFrame>
   )
 }
+
+export default ResetPassword

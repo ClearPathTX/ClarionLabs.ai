@@ -21,6 +21,7 @@ export interface Conversation {
   id: number
   title: string
   user_id?: number
+  project_id?: number | null
   is_pinned: boolean
   is_archived: boolean
   tags: string[]
@@ -35,6 +36,7 @@ export interface ConversationDetail extends Conversation {
 
 export interface ConversationCreate {
   title: string
+  project_id?: number
   messages?: Message[]
 }
 
@@ -43,6 +45,8 @@ export interface ConversationUpdate {
   is_pinned?: boolean
   is_archived?: boolean
   tags?: string[]
+  /** Pass a project id to move the thread. Pass 0 to move to "Unsorted". */
+  project_id?: number
 }
 
 class ConversationApiService {
@@ -88,6 +92,8 @@ class ConversationApiService {
   async getConversations(params?: {
     include_archived?: boolean
     search?: string
+    /** Pass a project id to filter, or 0 to only see "uncategorized" threads. */
+    project_id?: number
     limit?: number
     offset?: number
   }): Promise<Conversation[]> {
@@ -96,6 +102,7 @@ class ConversationApiService {
       queryParams.append('include_archived', String(params.include_archived))
     }
     if (params?.search) queryParams.append('search', params.search)
+    if (params?.project_id !== undefined) queryParams.append('project_id', String(params.project_id))
     if (params?.limit) queryParams.append('limit', String(params.limit))
     if (params?.offset) queryParams.append('offset', String(params.offset))
 

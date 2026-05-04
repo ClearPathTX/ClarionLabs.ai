@@ -8,7 +8,7 @@ extracted from crm_api.py for better organization and reusability.
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # =============================================================================
@@ -68,6 +68,13 @@ class LeadListItem(BaseModel):
     activity_bucket: Optional[str] = None  # no_activity|idle|no_upcoming|overdue|due_today|upcoming
     # Data completeness (lightweight — no call data check to avoid N+1)
     completeness_score: Optional[int] = None
+
+    @field_validator("qualifying_factors", "labels", mode="before")
+    @classmethod
+    def _coerce_str_to_list(cls, v):
+        if isinstance(v, str):
+            return [s.strip() for s in v.split(";") if s.strip()] if v else []
+        return v
 
     class Config:
         from_attributes = True
@@ -171,23 +178,7 @@ class LeadDetail(BaseModel):
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
-    # VOB Per Facility
-    live_vob_maple_moon: Optional[bool] = False
-    live_vob_momentous: Optional[bool] = False
-    live_vob_quest2recovery: Optional[bool] = False
-    live_vob_spark_to_recovery: Optional[bool] = False
-    live_vob_simonds: Optional[bool] = False
-    live_vob_quest_bh: Optional[bool] = False
-    live_vob_forward_recovery: Optional[bool] = False
-    live_vob_new_beginnings: Optional[bool] = False
-    live_vob_bright_mission: Optional[bool] = False
-    live_vob_golden_road: Optional[bool] = False
-    live_vob_nectar: Optional[bool] = False
-    live_vob_pathways: Optional[bool] = False
-    live_vob_wellness_haven: Optional[bool] = False
-    live_vob_flagler: Optional[bool] = False
-    live_vob_prism: Optional[bool] = False
-    # Multi-org facility VOB flags (JSONB — replaces hardcoded live_vob_* booleans)
+    # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
 
@@ -221,7 +212,11 @@ class LeadDetail(BaseModel):
 
     # Admit Alert
     first_name_last_initial: Optional[str] = None
+    admit_alert_facility: Optional[str] = None
+    date_of_commitment: Optional[datetime] = None
     projected_admit_datetime: Optional[datetime] = None
+    projected_loc: Optional[str] = None
+    committed_length_of_stay: Optional[str] = None
     projected_discharge_plan: Optional[str] = None
     discussed_treatment_plan: Optional[str] = None
     how_pt_remaining_insured: Optional[str] = None
@@ -236,31 +231,45 @@ class LeadDetail(BaseModel):
     current_medications: Optional[str] = None
     current_legal_issues: Optional[str] = None
 
-    # Admit Alert Per Facility
-    admit_alert_maple_moon: Optional[bool] = False
-    admit_alert_momentous: Optional[bool] = False
-    admit_alert_quest2recovery: Optional[bool] = False
-    admit_alert_spark_to_recovery: Optional[bool] = False
-    admit_alert_simonds: Optional[bool] = False
-    admit_alert_quest_bh: Optional[bool] = False
-    admit_alert_forward_recovery: Optional[bool] = False
-    admit_alert_new_beginnings: Optional[bool] = False
-    admit_alert_nectar: Optional[bool] = False
-    admit_alert_pathways: Optional[bool] = False
-    admit_alert_wellness_haven: Optional[bool] = False
-    admit_alert_flagler: Optional[bool] = False
-    admit_alert_prism: Optional[bool] = False
-    admit_alert_golden_road: Optional[bool] = False
-    admit_alert_west_hollywood: Optional[bool] = False
-    admit_alert_mindfree: Optional[bool] = False
-    admit_alert_bright_mission: Optional[bool] = False
-    # Multi-org facility admit alert flags (JSONB — replaces hardcoded admit_alert_* booleans)
+    # Admit alert flags — JSONB keyed by facility slug
     facility_admit_alerts: Optional[Dict[str, bool]] = None
 
     # Data completeness indicators
     data_completeness: Optional[DataCompleteness] = None
 
-    # Business Development
+    # HFA / Finance
+    total_amount_collected: Optional[float] = None
+    billing_account_number: Optional[str] = None
+    amount_collected: Optional[float] = None
+    date_processed: Optional[datetime] = None
+    type_of_payment: Optional[str] = None
+    processed_by_user_id: Optional[int] = None
+    additional_funds_collected: Optional[float] = None
+    hfa_discussed_for_travel: Optional[bool] = None
+    additional_funds_date: Optional[datetime] = None
+    additional_funds_by_user_id: Optional[int] = None
+    cost_hfa_travel: Optional[float] = None
+
+    # Refer Out / INN Transfer
+    refer_out_insurance_type: Optional[str] = None
+    willing_to_travel: Optional[str] = None
+    sa_or_mh: Optional[str] = None
+    desired_loc: Optional[str] = None
+    transferred_to: Optional[str] = None
+    refer_out_note: Optional[str] = None
+    is_refer_out: Optional[bool] = None
+
+    # Outbound Referral Detail
+    outbound_referral_org: Optional[str] = None
+    outbound_representative: Optional[str] = None
+    outbound_referral_contact: Optional[str] = None
+    step_down_referral_status: Optional[str] = None
+    discharge_date: Optional[datetime] = None
+    discharge_location: Optional[str] = None
+    discharge_type: Optional[str] = None
+    alumni_discharge_notes: Optional[str] = None
+
+    # Business Development (legacy)
     reason_for_refer_out: Optional[str] = None
     referred_to: Optional[str] = None
     facility_buckets: Optional[str] = None
@@ -299,6 +308,13 @@ class LeadDetail(BaseModel):
     ad_group_assignment: Optional[str] = None
     last_modified_by_user_id: Optional[int] = None
     last_modified_at: Optional[datetime] = None
+
+    @field_validator("qualifying_factors", "labels", mode="before")
+    @classmethod
+    def _coerce_str_to_list(cls, v):
+        if isinstance(v, str):
+            return [s.strip() for s in v.split(";") if s.strip()] if v else []
+        return v
 
     class Config:
         from_attributes = True
@@ -377,23 +393,7 @@ class LeadUpdateRequest(BaseModel):
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
-    # VOB Per Facility
-    live_vob_maple_moon: Optional[bool] = None
-    live_vob_momentous: Optional[bool] = None
-    live_vob_quest2recovery: Optional[bool] = None
-    live_vob_spark_to_recovery: Optional[bool] = None
-    live_vob_simonds: Optional[bool] = None
-    live_vob_quest_bh: Optional[bool] = None
-    live_vob_forward_recovery: Optional[bool] = None
-    live_vob_new_beginnings: Optional[bool] = None
-    live_vob_bright_mission: Optional[bool] = None
-    live_vob_golden_road: Optional[bool] = None
-    live_vob_nectar: Optional[bool] = None
-    live_vob_pathways: Optional[bool] = None
-    live_vob_wellness_haven: Optional[bool] = None
-    live_vob_flagler: Optional[bool] = None
-    live_vob_prism: Optional[bool] = None
-    # Multi-org facility VOB flags (JSONB)
+    # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
 
@@ -427,7 +427,11 @@ class LeadUpdateRequest(BaseModel):
 
     # Admit Alert
     first_name_last_initial: Optional[str] = None
+    admit_alert_facility: Optional[str] = None
+    date_of_commitment: Optional[datetime] = None
     projected_admit_datetime: Optional[datetime] = None
+    projected_loc: Optional[str] = None
+    committed_length_of_stay: Optional[str] = None
     projected_discharge_plan: Optional[str] = None
     discussed_treatment_plan: Optional[str] = None
     how_pt_remaining_insured: Optional[str] = None
@@ -442,28 +446,42 @@ class LeadUpdateRequest(BaseModel):
     current_medications: Optional[str] = None
     current_legal_issues: Optional[str] = None
 
-    # Admit Alert Per Facility
-    admit_alert_maple_moon: Optional[bool] = None
-    admit_alert_momentous: Optional[bool] = None
-    admit_alert_quest2recovery: Optional[bool] = None
-    admit_alert_spark_to_recovery: Optional[bool] = None
-    admit_alert_simonds: Optional[bool] = None
-    admit_alert_quest_bh: Optional[bool] = None
-    admit_alert_forward_recovery: Optional[bool] = None
-    admit_alert_new_beginnings: Optional[bool] = None
-    admit_alert_nectar: Optional[bool] = None
-    admit_alert_pathways: Optional[bool] = None
-    admit_alert_wellness_haven: Optional[bool] = None
-    admit_alert_flagler: Optional[bool] = None
-    admit_alert_prism: Optional[bool] = None
-    admit_alert_golden_road: Optional[bool] = None
-    admit_alert_west_hollywood: Optional[bool] = None
-    admit_alert_mindfree: Optional[bool] = None
-    admit_alert_bright_mission: Optional[bool] = None
-    # Multi-org facility admit alert flags (JSONB)
+    # Admit alert flags — JSONB keyed by facility slug
     facility_admit_alerts: Optional[Dict[str, bool]] = None
 
-    # Business Development
+    # HFA / Finance
+    total_amount_collected: Optional[float] = None
+    billing_account_number: Optional[str] = None
+    amount_collected: Optional[float] = None
+    date_processed: Optional[datetime] = None
+    type_of_payment: Optional[str] = None
+    processed_by_user_id: Optional[int] = None
+    additional_funds_collected: Optional[float] = None
+    hfa_discussed_for_travel: Optional[bool] = None
+    additional_funds_date: Optional[datetime] = None
+    additional_funds_by_user_id: Optional[int] = None
+    cost_hfa_travel: Optional[float] = None
+
+    # Refer Out / INN Transfer
+    refer_out_insurance_type: Optional[str] = None
+    willing_to_travel: Optional[str] = None
+    sa_or_mh: Optional[str] = None
+    desired_loc: Optional[str] = None
+    transferred_to: Optional[str] = None
+    refer_out_note: Optional[str] = None
+    is_refer_out: Optional[bool] = None
+
+    # Outbound Referral Detail
+    outbound_referral_org: Optional[str] = None
+    outbound_representative: Optional[str] = None
+    outbound_referral_contact: Optional[str] = None
+    step_down_referral_status: Optional[str] = None
+    discharge_date: Optional[datetime] = None
+    discharge_location: Optional[str] = None
+    discharge_type: Optional[str] = None
+    alumni_discharge_notes: Optional[str] = None
+
+    # Business Development (legacy)
     reason_for_refer_out: Optional[str] = None
     referred_to: Optional[str] = None
     facility_buckets: Optional[str] = None

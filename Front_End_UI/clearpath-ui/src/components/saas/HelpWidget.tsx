@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { HelpCircle, X, Search, ChevronRight, MessageSquare, Sparkles, BookOpen } from 'lucide-react'
 import { ContactSupportModal } from './ContactSupportModal'
 import { FeatureRequestModal } from './FeatureRequestModal'
@@ -15,12 +15,22 @@ const POPULAR_SLUGS = [
 
 export const HelpWidget = () => {
   const navigate = useNavigate()
+  const location = useLocation()
   const [isOpen, setIsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [showContactModal, setShowContactModal] = useState(false)
   const [showFeatureModal, setShowFeatureModal] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
+
+  // Help center has two routes: /saas/help (SaaS surface, behind
+  // SaaSProtectedRoute) and /help (staff surface, behind ProtectedRoute).
+  // Picking the wrong one boots the user back to login because the auth
+  // guards are different. Choose by current pathname so the link works
+  // for both audiences without us having to know who they are.
+  const helpBase = location.pathname.startsWith('/saas/') ? '/saas/help' : '/help'
+  const helpUrlFor = (slug?: string) =>
+    slug ? `${helpBase}?article=${encodeURIComponent(slug)}` : helpBase
 
   // Click outside to close
   useEffect(() => {
@@ -63,101 +73,86 @@ export const HelpWidget = () => {
 
   return (
     <>
-      {/* Floating Button */}
+      {/* Floating Button — uses design-system surface tokens so it tracks
+          light/dark, sized 44px and tucked into the bottom-right corner.
+          The previous gradient cyan blob fought with page chrome; this
+          one reads as an unobtrusive utility chip. */}
       <button
         ref={buttonRef}
         onClick={() => setIsOpen(!isOpen)}
         aria-label="Open help"
-        className={`fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-cyan-500 to-blue-500 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:scale-105 transition-all duration-200 flex items-center justify-center ${
-          isOpen ? 'scale-90' : ''
-        }`}
+        data-open={isOpen}
+        className="clarion-help-button"
       >
-        {isOpen ? (
-          <X className="w-6 h-6" />
-        ) : (
-          <HelpCircle className="w-6 h-6" />
-        )}
+        {isOpen ? <X size={18} /> : <HelpCircle size={18} />}
       </button>
 
       {/* Slide-out Panel */}
       {isOpen && (
-        <div
-          ref={panelRef}
-          className="fixed bottom-24 right-6 z-50 w-80 max-h-[480px] bg-navy-900 border border-navy-600/50 rounded-2xl shadow-2xl shadow-black/40 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 flex flex-col"
-        >
-          {/* Header */}
-          <div className="px-5 py-4 border-b border-navy-600/30 bg-gradient-to-br from-cyan-500/10 to-blue-500/10 shrink-0">
-            <h3 className="text-sm font-bold text-white">Need Help?</h3>
-            <p className="text-xs text-gray-400 mt-0.5">Search articles or contact our team</p>
+        <div ref={panelRef} className="clarion-help-panel" role="dialog" aria-label="Help">
+          <div className="clarion-help-panel__header">
+            <span className="clarion-help-panel__eyebrow">Help center</span>
+            <h3 className="clarion-help-panel__title">Need help?</h3>
+            <p className="clarion-help-panel__sub">Search articles or contact our team</p>
           </div>
 
-          {/* Search */}
-          <div className="px-4 pt-3 pb-2 shrink-0">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" />
+          <div className="clarion-help-search">
+            <div className="clarion-help-search__wrap">
+              <Search size={14} className="clarion-help-search__icon" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search articles..."
-                className="w-full pl-9 pr-3 py-2 bg-navy-800/60 border border-navy-600/40 rounded-lg text-xs text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 transition-colors"
+                placeholder="Search articles…"
+                className="clarion-help-search__input"
               />
             </div>
           </div>
 
-          {/* Articles */}
-          <div className="flex-1 overflow-y-auto px-3 py-1">
-            <p className="px-2 py-1.5 text-[10px] font-medium text-gray-500 uppercase tracking-wider">
-              {searchQuery.trim() ? 'Results' : 'Popular Articles'}
+          <div className="clarion-help-list">
+            <p className="clarion-help-list__label">
+              {searchQuery.trim() ? 'Results' : 'Popular articles'}
             </p>
             {displayArticles.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-gray-500">No articles found.</p>
+              <p className="clarion-help-list__empty">No articles found.</p>
             ) : (
               displayArticles.map((article) => (
                 <button
                   key={article.slug}
                   onClick={() => {
                     setIsOpen(false)
-                    navigate(`/saas/help`)
+                    navigate(helpUrlFor(article.slug))
                   }}
-                  className="w-full flex items-center gap-2 px-2 py-2 rounded-lg text-left hover:bg-navy-700/30 transition-colors group"
+                  className="clarion-help-item"
                 >
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-medium text-gray-300 group-hover:text-white truncate">
-                      {article.title}
-                    </p>
-                  </div>
-                  <ChevronRight className="w-3 h-3 text-gray-600 group-hover:text-cyan-400 shrink-0" />
+                  <span className="clarion-help-item__title">{article.title}</span>
+                  <ChevronRight size={14} className="clarion-help-item__chevron" />
                 </button>
               ))
             )}
           </div>
 
-          {/* Actions */}
-          <div className="px-3 pb-3 pt-1 border-t border-navy-600/20 space-y-1.5 shrink-0">
+          <div className="clarion-help-actions">
             <button
-              onClick={() => {
-                setIsOpen(false)
-                navigate('/saas/help')
-              }}
-              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-gray-300 hover:text-white hover:bg-navy-700/30 transition-colors"
+              onClick={() => { setIsOpen(false); navigate(helpUrlFor()) }}
+              className="clarion-help-action"
             >
-              <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
-              View All Articles
+              <BookOpen size={14} className="clarion-help-action__icon" />
+              View all articles
             </button>
             <button
               onClick={() => { setIsOpen(false); setShowContactModal(true) }}
-              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-gray-300 hover:text-white hover:bg-navy-700/30 transition-colors"
+              className="clarion-help-action"
             >
-              <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
-              Contact Support
+              <MessageSquare size={14} className="clarion-help-action__icon" />
+              Contact support
             </button>
             <button
               onClick={() => { setIsOpen(false); setShowFeatureModal(true) }}
-              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-gray-300 hover:text-white hover:bg-navy-700/30 transition-colors"
+              className="clarion-help-action"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              Request a Feature
+              <Sparkles size={14} className="clarion-help-action__icon clarion-help-action__icon--warn" />
+              Request a feature
             </button>
           </div>
         </div>

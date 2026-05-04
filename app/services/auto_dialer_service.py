@@ -1869,6 +1869,10 @@ class AutoDialerService:
             self._store.force_release_session(self._rep_id)
             # Clear stale heartbeat so get_state() doesn't falsely detect a stall
             self._store.set_loop_heartbeat(self._rep_id)
+            # Seed client heartbeat so the loop's stale-client check has fresh
+            # baseline (otherwise a freshly started loop could trip its own
+            # auto-stop before the frontend's first /my/status poll arrives).
+            self._store.set_client_heartbeat(self._rep_id)
             if not self._store.try_claim_session(self._rep_id, self._instance_id):
                 logger.error(f"[REDIS] Failed to claim session for rep {self._rep_id} even after force-release")
             self._store.set_config(self._rep_id, self._config)
@@ -2216,6 +2220,13 @@ class AutoDialerService:
         _recovery_counter = 0  # For periodic stale lead recovery
         _rep_unavailable_since: Optional[datetime] = None  # Track stuck rep_available=False
         _RECOVERY_TIMEOUT_SECONDS = 120  # Auto-clear stuck state after 2 minutes
+        # Client-heartbeat timeout: stop the loop if /my/status hasn't been polled
+        # for this long. Frontend polls every 10s while running; browser
+        # background-tab throttling can stretch that to ~60s, so 75s leaves
+        # margin for one throttled poll before declaring the tab gone — short
+        # enough that a rep whose tab/network has died doesn't keep dialing
+        # leads they can't disposition for two full minutes.
+        _CLIENT_HEARTBEAT_TIMEOUT_SECONDS = 75
 
         while self._state.status != DialerStatus.STOPPED:
             try:
@@ -2270,6 +2281,50 @@ class AutoDialerService:
                     self._store.set_loop_heartbeat(self._rep_id)
                 except Exception:
                     pass  # Non-critical — don't let heartbeat failure kill the loop
+
+                # Auto-stop if the rep's browser is gone. The frontend polls
+                # /my/status every 10s; that endpoint refreshes client_heartbeat.
+                # If the heartbeat is older than the timeout, the tab is dead
+                # (laptop closed, network gone, browser crashed) and we should
+                # not keep dialing leads with no rep on the line.
+                try:
+                    client_age = self._store.get_client_heartbeat_age(self._rep_id)
+                    if client_age is not None and client_age > _CLIENT_HEARTBEAT_TIMEOUT_SECONDS:
+                        logger.warning(
+                            f"[CLIENT_STALL] No /my/status poll for {client_age:.0f}s "
+                            f"(threshold={_CLIENT_HEARTBEAT_TIMEOUT_SECONDS}s) — "
+                            f"auto-stopping rep {self._rep_id}"
+                        )
+                        self._store.update_state_fields(
+                            self._rep_id,
+                            status=DialerStatus.STOPPED,
+                            is_paused=False,
+                            rep_available=True,
+                        )
+                        self._store.force_release_session(self._rep_id)
+                        self._state.status = DialerStatus.STOPPED
+                        # Log synthetic stop event so analytics/audit reflect reality
+                        if self._session_db_id:
+                            try:
+                                from app.services.rep_analytics_service import RepAnalyticsService
+                                with SessionLocal() as analytics_db:
+                                    RepAnalyticsService.log_session_event(
+                                        session_id=self._session_db_id,
+                                        rep_id=self._rep_id,
+                                        event_type='stop',
+                                        previous_status='running',
+                                        new_status='stopped',
+                                        previous_availability=True,
+                                        new_availability=True,
+                                        triggered_by='client_heartbeat_timeout',
+                                        organization_id=self._organization_id,
+                                        db=analytics_db,
+                                    )
+                            except Exception as e:
+                                logger.error(f"Failed to log client-stall stop event: {e}")
+                        break
+                except Exception as e:
+                    logger.warning(f"[CLIENT_STALL] heartbeat check failed: {e}")
 
                 # Read all loop state from Redis in one pipelined call
                 loop_data = self._store.get_loop_state(self._rep_id)
@@ -2624,20 +2679,23 @@ class AutoDialerService:
                 #   - speech_threshold=1800ms: a human "hello, this is Jane"
                 #     is usually <1.8s, voicemail greetings run longer and
                 #     are flagged as machine.
-                #   - silence_timeout=5000ms: if the callee is silent (didn't
-                #     say hello), wait 5s before returning. If Twilio can't
+                #   - silence_timeout=3500ms: if the callee is silent (didn't
+                #     say hello), wait 3.5s before returning. If Twilio can't
                 #     classify, it returns AnsweredBy=unknown, which we now
                 #     treat as a (silent) human rather than auto-hanging up.
-                #   - timeout=5000ms: overall AMD budget.
+                #   - timeout=3500ms: overall AMD budget. Aligns with the
+                #     ~2s TwiML pause + ~2s rep-leg ring so AMD typically
+                #     resolves before/just-as the rep audio bridges, cutting
+                #     the "rep hears voicemail before claim modal" window.
                 call_params.update({
                     "machine_detection": "Enable",
                     "async_amd": True,
                     "async_amd_status_callback": f"{webhook_base}/auto-dialer/webhook/async-amd-result",
                     "async_amd_status_callback_method": "POST",
-                    "machine_detection_timeout": 5000,
+                    "machine_detection_timeout": 3500,
                     "machine_detection_speech_threshold": 1800,
                     "machine_detection_speech_end_threshold": 1000,
-                    "machine_detection_silence_timeout": 5000,
+                    "machine_detection_silence_timeout": 3500,
                 })
             else:
                 # CTM MODE: SYNC AMD to filter voicemails before transferring to CTM
@@ -3037,10 +3095,23 @@ class AutoDialerService:
 
     async def _wait_for_call_completion(self, call_sid: str, lead: DialerLead, max_wait_seconds: int = 60):
         """
-        Wait for a call that's in-progress on Twilio to complete.
+        Fallback poller for calls where webhooks appeared to go missing.
 
-        This handles the case where webhooks can't reach our server (local testing without ngrok).
-        Polls Twilio API every 5 seconds to check if call has completed, then cleans up state.
+        Triggered from the 20s TIMEOUT-HANDLER when it finds a call that
+        Twilio reports in-progress but whose Redis `call_record.status` is
+        still DIALING (meaning async-amd hadn't fired yet at the 20s mark).
+        There's a narrow race where async-amd fires 1-3s after the timeout
+        handler, so we must treat ANY evidence that the normal webhook flow
+        is alive as a signal to exit and stop touching this call.
+
+        Specifically: once Redis shows `call_record.status != DIALING` or
+        `rep_connected=True`, the transfer-complete / async-amd path has
+        taken over and this poller must NOT interfere. And if Twilio
+        continues to report `in-progress` past the max_wait, we LOG AND
+        RETURN — we do NOT force-cleanup a live call, since that rips the
+        claim modal out from under a rep mid-conversation (see bug report
+        where calls up to 15+ minutes had their modals turn red at the
+        60s force-cleanup mark).
         """
         import sys
         sys.stderr.write(f"[WAIT-COMPLETION] Starting poll for call {call_sid} (max {max_wait_seconds}s)\n")
@@ -3053,10 +3124,27 @@ class AutoDialerService:
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
 
-            # Check if call was already handled by webhook (check Redis)
+            # Check if call was already handled by webhook (check Redis).
+            # Two exit conditions — either is enough to prove the normal
+            # webhook flow is alive and this poller should step back:
+            #   (a) the call_record is gone (terminal webhook finalized)
+            #   (b) the call_record was promoted out of DIALING or the rep
+            #       is bridged — async-amd / transfer-complete fired.
             try:
-                if not self._store.get_active_call(call_sid):
+                redis_result = self._store.get_active_call(call_sid)
+                if not redis_result:
                     sys.stderr.write(f"[WAIT-COMPLETION] Call {call_sid} already handled by webhook\n")
+                    sys.stderr.flush()
+                    return
+                _rep_id, call_record = redis_result
+                rec_status = getattr(call_record, 'status', None)
+                rec_status_val = rec_status.value if hasattr(rec_status, 'value') else str(rec_status)
+                rep_connected = getattr(call_record, 'rep_connected', False)
+                if rep_connected or (rec_status_val and rec_status_val != CallOutcome.DIALING.value):
+                    sys.stderr.write(
+                        f"[WAIT-COMPLETION] Call {call_sid} promoted via webhook "
+                        f"(status={rec_status_val}, rep_connected={rep_connected}) — exiting poll\n"
+                    )
                     sys.stderr.flush()
                     return
             except Exception:
@@ -3151,30 +3239,23 @@ class AutoDialerService:
                 sys.stderr.flush()
                 logger.error(f"Error polling call {call_sid}: {e}")
 
-        # Max wait exceeded - force cleanup
-        sys.stderr.write(f"[WAIT-COMPLETION] Max wait exceeded for {call_sid} - forcing cleanup\n")
+        # Max wait exceeded. Do NOT force-cleanup — if Twilio still says
+        # in-progress, the call IS still in-progress and the rep is likely
+        # still on it. Ripping the call out of Redis here is exactly what
+        # caused the "claim modal turns red mid-conversation" bug: the
+        # frontend polled /my/calls, saw the call gone, and set
+        # isCallActive=false. The real terminal webhook (transfer-complete
+        # / status=completed) will clean up normally when the call ends,
+        # whenever that is. Giving up the poll is harmless.
+        sys.stderr.write(
+            f"[WAIT-COMPLETION] {max_wait_seconds}s elapsed for {call_sid} "
+            f"(Twilio still in-progress) — stopping poll, leaving call alive\n"
+        )
         sys.stderr.flush()
-
-        try:
-            redis_result = self._store.get_active_call(call_sid)
-            if redis_result:
-                _rep_id, call_record = redis_result
-                call_record.status = 'timeout'
-                call_record.ended_at = datetime.utcnow()
-                self._append_to_call_history(call_record)
-                if self._rep_id:
-                    self._store.remove_active_call(self._rep_id, call_sid)
-        except Exception as e:
-            logger.warning(f"[REDIS] Force cleanup failed for {call_sid}: {e}")
-        self._clear_current_call_tracking(call_sid)
-
-        lead.last_outcome = CallOutcome.NO_ANSWER
-        self._schedule_retry(lead)
-
-        if self._rep_id:
-            self._store.update_state_fields(self._rep_id, rep_available=True)
-        self.clear_pending_decision()
-        logger.warning(f"Call {call_sid} forced cleanup after {max_wait_seconds}s - scheduled retry")
+        logger.info(
+            f"[WAIT-COMPLETION] Stopped polling {call_sid} after {max_wait_seconds}s; "
+            f"normal webhook flow will clean up when call ends"
+        )
 
     async def _delayed_retry_call(self, lead: DialerLead, delay_minutes: int):
         """
@@ -3403,15 +3484,15 @@ class AutoDialerService:
         if settings.DIALER_MODE == "standalone":
             # STANDALONE MODE: Bridge call directly to rep's browser via Twilio Client.
             # No CTM transfer — the rep's browser Device auto-accepts the call.
-            # 3-second pause covers fast voicemail detection (speech_threshold
+            # 2-second pause covers fast voicemail detection (speech_threshold
             # was tightened to 1800ms). Slower voicemails still get caught by
             # the async-amd-result webhook which hangs up the call mid-bridge.
-            # Total time-to-audio: ~3s pause + ~2s Twilio Client ring ≈ 5s.
+            # Total time-to-audio: ~2s pause + ~2s Twilio Client ring ≈ 4s.
             client_identity = f"rep_{self._rep_id}"
-            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (3s AMD window)\n")
+            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (2s AMD window)\n")
             sys.stderr.flush()
 
-            response.pause(length=3)
+            response.pause(length=2)
 
             dial = Dial(
                 caller_id=caller_id_for_dial,

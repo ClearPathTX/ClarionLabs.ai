@@ -6,10 +6,7 @@ import { authApi } from '../services/authApi';
 import RecommendationCard from '../components/RecommendationCard';
 import ManualActionCard from '../components/ManualActionCard';
 import AddManualActionModal from '../components/AddManualActionModal';
-import { ProfileButton } from '../components/ProfileButton';
-import { BackButton } from '../components/navigation/BackButton';
-import { HomeLogo } from '../components/navigation/HomeLogo';
-import { ModuleHeader } from '../components/navigation/ModuleHeader';
+import { GlobalNav } from '../components/navigation/GlobalNav';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 import { Lightbulb, Settings, BarChart3 } from 'lucide-react';
 
@@ -229,34 +226,17 @@ const Recommendations: React.FC = () => {
 
   return (
     <div className="min-h-screen hexagon-bg">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-10 relative shadow-lg shadow-cyan-500/5">
-        {/* Subtle top glow line */}
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
-
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackButton fallback="/analyst" />
-            <HomeLogo />
-            <ModuleHeader
-              title="AI Recommendations"
-              subtitle="Track and measure the impact of AI-powered marketing recommendations"
-            />
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigate('/outcomes')}
-              className="px-4 py-2 text-sm font-medium text-white bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 rounded-lg transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/40"
-            >
-              View Outcomes
-            </button>
-            <ProfileButton />
-          </div>
-        </div>
-
-        {/* Bottom subtle glow line */}
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
+      <GlobalNav
+        module={{ title: 'AI Recommendations' }}
+        actions={
+          <button
+            onClick={() => navigate('/outcomes')}
+            className="px-4 py-2 text-sm font-medium text-white bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 rounded-lg transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/40"
+          >
+            View Outcomes
+          </button>
+        }
+      />
 
       <div className="max-w-7xl mx-auto px-6 py-6">
         {/* View Mode Toggle */}

@@ -117,7 +117,7 @@ def _revoke_token_redis(jti: str, ttl_seconds: int) -> None:
         logger.warning(f"Redis token revocation failed (non-blocking): {e}")
 
 
-def _is_token_revoked_redis(jti: str) -> bool | None:
+def _is_token_revoked_redis(jti: str) -> Optional[bool]:
     """Check Redis blacklist. Returns None if Redis is unavailable (fall back to DB)."""
     try:
         from app.services.cache_service import get_redis_client

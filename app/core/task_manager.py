@@ -57,6 +57,16 @@ celery_app = Celery(
         'app.workers.http_metrics_tasks',
         'app.workers.task_failure_tasks',
         'app.workers.rep_analytics_tasks',
+        # Command Center hero — Clarion-driven dashboard surface (epic 12).
+        # session_delta_tasks removed in v2.1.
+        'app.workers.state_of_business_tasks',
+        'app.workers.clarion_brief_tasks',
+        'app.workers.clarion_starter_tasks',
+        # Pulse — weekly per-source takeaways (sf_leads, sf_opps, google_ads,
+        # meta_ads × 30d/7d). Drives the Insights & Recommended Actions grid.
+        'app.workers.synth_takeaway_tasks',
+        # Dialer watchdog — hard-kills stuck calls when a rep's tab dies.
+        'app.workers.dialer_watchdog_tasks',
     ]
 )
 
@@ -96,11 +106,14 @@ celery_config['task_routes'] = {
     'app.workers.meta_leads_webhook_tasks.*':       {'queue': 'critical'},
     'app.workers.meta_lead_transfer_tasks.*':       {'queue': 'critical'},
     'app.workers.mac_mini_polling_tasks.*':         {'queue': 'critical'},
+    'app.workers.dialer_watchdog_tasks.*':          {'queue': 'critical'},
     # --- batch: long-running background work ---
     'app.workers.ml_training_tasks.*':              {'queue': 'batch'},
     'app.workers.meta_ml_tasks.*':                  {'queue': 'batch'},
     'app.workers.visual_grading_tasks.*':           {'queue': 'batch'},
     'app.workers.insight_digest_tasks.*':           {'queue': 'batch'},
+    'app.workers.clarion_brief_tasks.*':            {'queue': 'batch'},
+    'app.workers.clarion_starter_tasks.*':          {'queue': 'batch'},
     'app.workers.call_notes_embedding_tasks.*':     {'queue': 'batch'},
     'app.workers.learning_quality_tasks.*':         {'queue': 'batch'},
     'app.workers.search_term_learning_tasks.*':     {'queue': 'batch'},
@@ -109,6 +122,8 @@ celery_config['task_routes'] = {
     'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
+    # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
+    'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
     # sync, ben eligibility, notifications, etc.) stays on the default queue.
 }
@@ -620,6 +635,13 @@ celery_app.conf.beat_schedule = {
         'kwargs': {'days_to_keep': 7},
         'options': {'expires': 3600}  # 1 hour expiry
     },
+    # Catch up welcome messages for leads from any source every 15 minutes.
+    # Idempotent — only queues leads with welcome_message_sent_at IS NULL.
+    'mac-mini-catchup-welcome-messages': {
+        'task': 'app.workers.mac_mini_polling_tasks.catchup_welcome_messages',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600},
+    },
     # =========================================================================
     # META ADS ML TASKS
     # =========================================================================
@@ -704,6 +726,14 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS
     # =========================================================================
+    # Weekly synth report Key Takeaways — feeds the Pulse tab's per-source
+    # insights/actions grid (sf_leads, sf_opps, google_ads, meta_ads × 30d/7d).
+    # Runs before the digest so the digest can reference fresh takeaways.
+    'weekly-synth-takeaways': {
+        'task': 'app.workers.synth_takeaway_tasks.generate_synth_takeaways',
+        'schedule': crontab(day_of_week=1, hour=6, minute=0),  # Monday 6 AM UTC
+        'options': {'expires': 7200}
+    },
     'weekly-insight-digest': {
         'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
         'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC
@@ -799,5 +829,40 @@ celery_app.conf.beat_schedule = {
         'task': 'recalculate_daily_stats',
         'schedule': crontab(hour=2, minute=15),
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # COMMAND CENTER HERO — Clarion-driven dashboard surface (epic 12)
+    # Four background tasks pre-compute everything the new hero renders so
+    # page loads only ever read (no live LLM/SQL aggregates). Mirror of the
+    # entries in app/workers/celery_app.py — keep the two in sync.
+    # =========================================================================
+    'refresh-state-of-business': {
+        'task': 'app.workers.state_of_business_tasks.refresh_state_of_business_cache',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 900}
+    },
+    # v2.3: per-module daily briefs (Meta / Google / CTM). Drives the
+    # status dot + inline headline metric on each module's launcher card.
+    'generate-module-briefs': {
+        'task': 'app.workers.clarion_brief_tasks.generate_module_briefs',
+        'schedule': crontab(hour=3, minute=30),
+        'options': {'expires': 7200}
+    },
+    'generate-clarion-starters': {
+        'task': 'app.workers.clarion_starter_tasks.generate_clarion_starters',
+        'schedule': crontab(hour=4, minute=0),
+        'options': {'expires': 7200}
+    },
+    # =========================================================================
+    # DIALER WATCHDOG — hard-kills calls when the rep's browser stalls
+    # while `awaiting_decision=True`. The dialing loop's CLIENT_STALL recovery
+    # fires at 75s, but the in-flight Twilio leg keeps ringing/voicemailing
+    # until then; this fires every 15s so the call is dropped within ~30-45s
+    # of the tab dying.
+    # =========================================================================
+    'dialer-watchdog-kill-stuck-calls': {
+        'task': 'app.workers.dialer_watchdog_tasks.kill_stuck_calls',
+        'schedule': _jitter(15.0),
+        'options': {'expires': 14}
     },
 }

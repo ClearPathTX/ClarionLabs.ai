@@ -55,15 +55,195 @@
         },
         {
           "name": "MAC_MINI_DEVICE_2_HOST",
-          "value": "10.1.10.10"
+          "value": "10.1.10.106"
         },
         {
           "name": "MAC_MINI_DEVICE_3_HOST",
-          "value": "10.1.10.162"
+          "value": "10.1.10.39"
         },
         {
           "name": "MAC_MINI_DEVICE_4_HOST",
-          "value": "10.1.10.137"
+          "value": "10.1.10.53"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_PHONE",
+          "value": "+13128054995"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_STATE",
+          "value": "IL"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_AREA_CODE",
+          "value": "312"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_LAT",
+          "value": "41.8781"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_LON",
+          "value": "-87.6298"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_SSH_USER",
+          "value": "johnsmith"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_SCRIPT_PATH",
+          "value": "/Users/johnsmith/Phone farm/send_message.scpt"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_DB_PATH",
+          "value": "/Users/johnsmith/Library/Messages/chat.db"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_PHONE",
+          "value": "+17072393081"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_STATE",
+          "value": "CA"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_AREA_CODE",
+          "value": "707"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_LAT",
+          "value": "34.0522"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_LON",
+          "value": "-118.2437"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_SSH_USER",
+          "value": "benjamincastri"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_SCRIPT_PATH",
+          "value": "/Users/benjamincastri/Phone farm/send_message.scpt"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_DB_PATH",
+          "value": "/Users/benjamincastri/Library/Messages/chat.db"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_PHONE",
+          "value": "+15619389640"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_STATE",
+          "value": "FL"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_AREA_CODE",
+          "value": "561"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_LAT",
+          "value": "26.7153"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_LON",
+          "value": "-80.0534"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_SSH_USER",
+          "value": "bobsmith"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_SCRIPT_PATH",
+          "value": "/Users/bobsmith/Phone farm/send_message.scpt"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_DB_PATH",
+          "value": "/Users/bobsmith/Library/Messages/chat.db"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_PHONE",
+          "value": "+19176184038"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_STATE",
+          "value": "NY"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_AREA_CODE",
+          "value": "917"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_LAT",
+          "value": "40.7128"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_LON",
+          "value": "-74.0060"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_SSH_USER",
+          "value": "dansmith"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_SCRIPT_PATH",
+          "value": "/Users/dansmith/Phone farm/send_message.scpt"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_DB_PATH",
+          "value": "/Users/dansmith/Library/Messages/chat.db"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_HOST",
+          "value": "10.1.10.9"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_PHONE",
+          "value": "+15619385869"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_STATE",
+          "value": "FL"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_AREA_CODE",
+          "value": "561"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_LAT",
+          "value": "26.7153"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_LON",
+          "value": "-80.0534"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_SSH_USER",
+          "value": "smith"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_SCRIPT_PATH",
+          "value": "/Users/smith/Phone farm/send_message.scpt"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_DB_PATH",
+          "value": "/Users/smith/Library/Messages/chat.db"
+        },
+        {
+          "name": "SMS_SENDING_PAUSED",
+          "value": "false"
+        },
+        {
+          "name": "MAC_MINI_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "MAC_MINI_USE_GEOGRAPHIC_ROUTING",
+          "value": "true"
+        },
+        {
+          "name": "PII_ENCRYPTION_KEY_PREVIOUS",
+          "value": "GsMfNs__c9A_TFVesBVg2borSl2R3a7THPY37O_y6AY="
         }
       ],
       "secrets": [
@@ -392,14 +572,6 @@
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:REDIS_PASSWORD::"
         },
         {
-          "name": "MAC_MINI_ENABLED",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_ENABLED::"
-        },
-        {
-          "name": "SMS_SENDING_PAUSED",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMS_SENDING_PAUSED::"
-        },
-        {
           "name": "MAC_MINI_POLL_INTERVAL",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_POLL_INTERVAL::"
         },
@@ -418,138 +590,6 @@
         {
           "name": "MAC_MINI_MAX_RETRY_ATTEMPTS",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_MAX_RETRY_ATTEMPTS::"
-        },
-        {
-          "name": "MAC_MINI_USE_GEOGRAPHIC_ROUTING",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_USE_GEOGRAPHIC_ROUTING::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_1_SSH_USER",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_SSH_USER::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_1_DB_PATH",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_DB_PATH::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_1_SCRIPT_PATH",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_SCRIPT_PATH::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_1_PHONE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_PHONE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_1_AREA_CODE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_AREA_CODE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_1_STATE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_STATE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_1_LAT",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_LAT::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_1_LON",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_LON::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_SSH_USER",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_SSH_USER::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_DB_PATH",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_DB_PATH::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_SCRIPT_PATH",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_SCRIPT_PATH::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_PHONE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_PHONE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_AREA_CODE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_AREA_CODE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_STATE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_STATE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_LAT",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_LAT::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_LON",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_LON::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_3_SSH_USER",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_SSH_USER::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_3_DB_PATH",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_DB_PATH::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_3_SCRIPT_PATH",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_SCRIPT_PATH::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_3_PHONE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_PHONE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_3_AREA_CODE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_AREA_CODE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_3_STATE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_STATE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_3_LAT",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_LAT::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_3_LON",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_LON::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_SSH_USER",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_SSH_USER::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_DB_PATH",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_DB_PATH::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_SCRIPT_PATH",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_SCRIPT_PATH::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_PHONE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_PHONE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_AREA_CODE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_AREA_CODE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_STATE",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_STATE::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_LAT",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_LAT::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_LON",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_LON::"
         },
         {
           "name": "API_BASE_URL",

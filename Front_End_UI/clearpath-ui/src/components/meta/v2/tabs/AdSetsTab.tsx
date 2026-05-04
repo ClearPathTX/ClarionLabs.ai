@@ -1,0 +1,40 @@
+import { AdSetsSummaryStrip } from '../adsets/AdSetsSummaryStrip'
+import { FatigueWatchlist } from '../adsets/FatigueWatchlist'
+import { FrequencyHeatmapPanel } from '../adsets/FrequencyHeatmapPanel'
+import { AdSetsManagerTable } from '../adsets/AdSetsManagerTable'
+
+interface AdSetsTabProps {
+  accountId?: string
+  days: number
+  refreshNonce?: number
+}
+
+export const AdSetsTab = ({ accountId, days, refreshNonce }: AdSetsTabProps) => {
+  const common = { accountId, days, refreshNonce }
+  return (
+    <>
+      <AdSetsSummaryStrip {...common} />
+
+      <div className="ma-sec-head">
+        <h2>Fatigue &amp; saturation watchlist</h2>
+        <div className="ma-sec-rule" />
+        <p>Rising frequency · falling CTR</p>
+      </div>
+      <FatigueWatchlist {...common} />
+
+      <div className="ma-sec-head" style={{ marginTop: 28 }}>
+        <h2>Frequency heatmap</h2>
+        <div className="ma-sec-rule" />
+        <p>10 days × top ad sets · target &lt; 3.0</p>
+      </div>
+      <FrequencyHeatmapPanel accountId={accountId} refreshNonce={refreshNonce} />
+
+      <div className="ma-sec-head" style={{ marginTop: 28 }}>
+        <h2>All ad sets</h2>
+        <div className="ma-sec-rule" />
+        <p>Ranked by spend</p>
+      </div>
+      <AdSetsManagerTable {...common} />
+    </>
+  )
+}

@@ -43,10 +43,7 @@ import {
   Info,
   ExternalLink,
 } from 'lucide-react';
-import { ProfileButton } from '../components/ProfileButton';
-import { BackButton } from '../components/navigation/BackButton';
-import { HomeLogo } from '../components/navigation/HomeLogo';
-import { ModuleHeader } from '../components/navigation/ModuleHeader';
+import { GlobalNav } from '../components/navigation/GlobalNav';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 import { tasksApi } from '../services/tasksApi';
 import type { Task, TasksOverview, TeamMember, TaskCreate } from '../services/tasksApi';
@@ -916,57 +913,45 @@ const Tasks: React.FC = () => {
 
   return (
     <div className="min-h-screen hexagon-bg">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50">
-        <div className="max-w-6xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackButton />
-            <HomeLogo />
-            <ModuleHeader
-              title="Tasks"
-              subtitle={`${stats?.my_completed_today || 0} completed today`}
-            />
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={async () => {
-                setSyncing(true);
-                try {
-                  const result = await tasksApi.syncFireflies();
-                  if (result.new_tasks > 0) {
-                    showToast(`✓ Synced ${result.new_tasks} new task${result.new_tasks > 1 ? 's' : ''} from Fireflies`, 'success');
-                    await loadData();
-                  } else {
-                    showToast('✓ Sync complete - no new tasks', 'info');
-                  }
-                } catch (error: any) {
-                  console.error('Fireflies sync error:', error);
-                  const errorMessage = error.response?.data?.detail || 'Failed to sync with Fireflies. Please try again later.';
-                  showToast(`✗ ${errorMessage}`, 'error');
-                } finally {
-                  setSyncing(false);
+      <GlobalNav
+        actions={
+          <button
+            onClick={async () => {
+              setSyncing(true);
+              try {
+                const result = await tasksApi.syncFireflies();
+                if (result.new_tasks > 0) {
+                  showToast(`✓ Synced ${result.new_tasks} new task${result.new_tasks > 1 ? 's' : ''} from Fireflies`, 'success');
+                  await loadData();
+                } else {
+                  showToast('✓ Sync complete - no new tasks', 'info');
                 }
-              }}
-              disabled={syncing}
-              className="flex items-center gap-2 px-3 py-2 bg-cyan-500/10 text-cyan-400 text-sm rounded-lg hover:bg-cyan-500/20 transition-colors border border-cyan-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Sync tasks from Fireflies meetings"
-            >
-              {syncing ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Syncing...
-                </>
-              ) : (
-                <>
-                  <Zap className="w-4 h-4" />
-                  Sync Fireflies
-                </>
-              )}
-            </button>
-            <ProfileButton />
-          </div>
-        </div>
-      </header>
+              } catch (error: any) {
+                console.error('Fireflies sync error:', error);
+                const errorMessage = error.response?.data?.detail || 'Failed to sync with Fireflies. Please try again later.';
+                showToast(`✗ ${errorMessage}`, 'error');
+              } finally {
+                setSyncing(false);
+              }
+            }}
+            disabled={syncing}
+            className="flex items-center gap-2 px-3 py-2 bg-cyan-500/10 text-cyan-400 text-sm rounded-lg hover:bg-cyan-500/20 transition-colors border border-cyan-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+            title="Sync tasks from Fireflies meetings"
+          >
+            {syncing ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Syncing...
+              </>
+            ) : (
+              <>
+                <Zap className="w-4 h-4" />
+                Sync Fireflies
+              </>
+            )}
+          </button>
+        }
+      />
 
       {/* Main content */}
       <main className={`mx-auto px-6 py-8 transition-all duration-300 ${focusMode ? 'max-w-4xl' : 'max-w-6xl'}`}>

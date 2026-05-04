@@ -25,10 +25,10 @@ interface Invitation {
 }
 
 const ROLE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: string }>; color: string; label: string }> = {
-  owner: { icon: Crown, color: 'text-amber-400', label: 'Owner' },
-  admin: { icon: Shield, color: 'text-cyan-400', label: 'Admin' },
-  member: { icon: Users, color: 'text-blue-400', label: 'Member' },
-  viewer: { icon: Eye, color: 'text-gray-400', label: 'Viewer' },
+  owner: { icon: Crown, color: 'text-(--warn)', label: 'Owner' },
+  admin: { icon: Shield, color: 'text-(--accent)', label: 'Admin' },
+  member: { icon: Users, color: 'text-(--accent)', label: 'Member' },
+  viewer: { icon: Eye, color: 'text-(--ink-mute)', label: 'Viewer' },
 }
 
 /**
@@ -111,7 +111,7 @@ export const TeamPanel = () => {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
-        <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-10 h-10 border-4 border-(--accent) border-t-transparent rounded-full animate-spin" />
       </div>
     )
   }
@@ -122,16 +122,16 @@ export const TeamPanel = () => {
     <div className="space-y-6">
       {/* Status messages */}
       {error && (
-        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-sm text-red-300">{error}</div>
+        <div className="p-3 bg-(--crit-soft) border border-(--crit-line) rounded-lg text-sm text-(--crit)">{error}</div>
       )}
       {success && (
-        <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-sm text-emerald-300">{success}</div>
+        <div className="p-3 bg-(--ok-soft) border border-(--ok-line) rounded-lg text-sm text-(--ok)">{success}</div>
       )}
 
       {/* Invite Form */}
-      <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-        <h2 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-          <UserPlus className="w-5 h-5 text-cyan-400" />
+      <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+        <h2 className="text-lg font-bold text-(--ink) mb-4 flex items-center gap-2">
+          <UserPlus className="w-5 h-5 text-(--accent)" />
           Invite Team Member
         </h2>
         <form onSubmit={handleInvite} className="flex flex-wrap gap-3">
@@ -141,12 +141,12 @@ export const TeamPanel = () => {
             value={inviteEmail}
             onChange={(e) => setInviteEmail(e.target.value)}
             required
-            className="flex-1 min-w-[250px] px-4 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm placeholder-gray-500 focus:border-cyan-500/50 focus:outline-none"
+            className="flex-1 min-w-[250px] px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm placeholder:text-(--ink-mute) focus:border-(--accent) focus:outline-none"
           />
           <select
             value={inviteRole}
             onChange={(e) => setInviteRole(e.target.value)}
-            className="px-4 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm focus:border-cyan-500/50 focus:outline-none"
+            className="px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none"
           >
             <option value="member">Member</option>
             <option value="admin">Admin</option>
@@ -155,7 +155,7 @@ export const TeamPanel = () => {
           <button
             type="submit"
             disabled={inviting}
-            className="px-6 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-semibold rounded-lg transition-all disabled:opacity-50"
+            className="px-6 py-2.5 bg-(--accent) hover:brightness-110 text-(--accent-ink) text-sm font-semibold rounded-lg transition-all disabled:opacity-50"
           >
             {inviting ? 'Sending...' : 'Send Invite'}
           </button>
@@ -163,9 +163,9 @@ export const TeamPanel = () => {
       </div>
 
       {/* Members List */}
-      <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-        <h2 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-          <Users className="w-5 h-5 text-cyan-400" />
+      <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+        <h2 className="text-lg font-bold text-(--ink) mb-4 flex items-center gap-2">
+          <Users className="w-5 h-5 text-(--accent)" />
           Team Members ({members.length})
         </h2>
         <div className="space-y-2">
@@ -173,20 +173,20 @@ export const TeamPanel = () => {
             const roleConfig = ROLE_CONFIG[member.role] || ROLE_CONFIG.member
             const RoleIcon = roleConfig.icon
             return (
-              <div key={member.id} className="flex items-center gap-4 px-4 py-3 rounded-lg bg-navy-900/30 border border-navy-700/30">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary-500/30 to-cyan-500/30 flex items-center justify-center">
-                  <span className="text-sm font-bold text-white">
+              <div key={member.id} className="flex items-center gap-4 px-4 py-3 rounded-lg bg-(--surface) border border-(--hairline)">
+                <div className="w-10 h-10 rounded-full bg-(--accent-soft) flex items-center justify-center">
+                  <span className="text-sm font-bold text-(--ink)">
                     {(member.name || member.email)[0].toUpperCase()}
                   </span>
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm font-semibold text-white truncate">
+                  <div className="text-sm font-semibold text-(--ink) truncate">
                     {member.name || member.email}
                   </div>
-                  <div className="text-xs text-gray-400 truncate">{member.email}</div>
+                  <div className="text-xs text-(--ink-mute) truncate">{member.email}</div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-navy-800/50 border border-navy-600/30">
+                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-(--surface-2) border border-(--hairline)">
                     <RoleIcon className={`w-3.5 h-3.5 ${roleConfig.color}`} />
                     <span className={`text-xs font-medium ${roleConfig.color}`}>{roleConfig.label}</span>
                   </div>
@@ -195,7 +195,7 @@ export const TeamPanel = () => {
                       <select
                         value={member.role}
                         onChange={(e) => handleUpdateRole(member.id, e.target.value)}
-                        className="px-2 py-1 bg-navy-900/50 border border-navy-600/50 rounded text-xs text-gray-300 focus:outline-none"
+                        className="px-2 py-1 bg-(--surface) border border-(--hairline) rounded text-xs text-(--ink-soft) focus:outline-none"
                       >
                         <option value="admin">Admin</option>
                         <option value="member">Member</option>
@@ -203,7 +203,7 @@ export const TeamPanel = () => {
                       </select>
                       <button
                         onClick={() => handleRemoveMember(member.id)}
-                        className="p-1.5 rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                        className="p-1.5 rounded-lg text-(--ink-mute) hover:text-(--crit) hover:bg-(--crit-soft) transition-colors"
                         title="Remove member"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -219,20 +219,20 @@ export const TeamPanel = () => {
 
       {/* Pending Invitations */}
       {pendingInvitations.length > 0 && (
-        <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-          <h2 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-            <Mail className="w-5 h-5 text-amber-400" />
+        <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+          <h2 className="text-lg font-bold text-(--ink) mb-4 flex items-center gap-2">
+            <Mail className="w-5 h-5 text-(--warn)" />
             Pending Invitations ({pendingInvitations.length})
           </h2>
           <div className="space-y-2">
             {pendingInvitations.map((inv) => (
-              <div key={inv.id} className="flex items-center gap-4 px-4 py-3 rounded-lg bg-navy-900/30 border border-amber-500/10">
-                <div className="w-10 h-10 rounded-full bg-amber-500/10 flex items-center justify-center">
-                  <Mail className="w-5 h-5 text-amber-400" />
+              <div key={inv.id} className="flex items-center gap-4 px-4 py-3 rounded-lg bg-(--surface) border border-(--warn-line)">
+                <div className="w-10 h-10 rounded-full bg-(--warn-soft) flex items-center justify-center">
+                  <Mail className="w-5 h-5 text-(--warn)" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-white truncate">{inv.email}</div>
-                  <div className="flex items-center gap-2 text-xs text-gray-400">
+                  <div className="text-sm font-medium text-(--ink) truncate">{inv.email}</div>
+                  <div className="flex items-center gap-2 text-xs text-(--ink-mute)">
                     <span className="capitalize">{inv.role}</span>
                     <span>&middot;</span>
                     <Clock className="w-3 h-3" />
@@ -241,7 +241,7 @@ export const TeamPanel = () => {
                 </div>
                 <button
                   onClick={() => handleRevokeInvitation(inv.id)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-400 hover:bg-red-500/10 rounded-lg border border-red-500/20 transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-(--crit) hover:bg-(--crit-soft) rounded-lg border border-(--crit-line) transition-colors"
                 >
                   <XCircle className="w-3.5 h-3.5" />
                   Revoke
@@ -263,15 +263,15 @@ export const SaaSTeamManagement = () => {
 
   return (
     <div className="min-h-screen hexagon-bg">
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50">
+      <header className="bg-(--surface) backdrop-blur-xl border-b border-(--accent-line) px-6 py-4 sticky top-0 z-50">
         <div className="max-w-5xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <button onClick={() => navigate('/saas/dashboard')} className="p-2 rounded-lg hover:bg-navy-800 transition-colors">
-              <ArrowLeft className="w-5 h-5 text-gray-400" />
+            <button onClick={() => navigate('/saas/dashboard')} className="p-2 rounded-lg hover:bg-(--surface-2) transition-colors">
+              <ArrowLeft className="w-5 h-5 text-(--ink-mute)" />
             </button>
             <div>
-              <h1 className="text-xl font-bold text-white">Team Management</h1>
-              <p className="text-sm text-gray-400">Manage members and invitations</p>
+              <h1 className="text-xl font-bold text-(--ink)">Team Management</h1>
+              <p className="text-sm text-(--ink-mute)">Manage members and invitations</p>
             </div>
           </div>
           <SaaSProfileButton />

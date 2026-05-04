@@ -14,7 +14,7 @@ Contains endpoints for:
 import re
 import uuid
 from datetime import datetime, date, timedelta
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from loguru import logger
@@ -101,6 +101,7 @@ async def _maybe_fep_dependent_retry(
     provider_name: Optional[str] = None,
     provider_npi: Optional[str] = None,
     provider_taxonomy: Optional[str] = None,
+    policy_context: Optional[Dict[str, Any]] = None,
 ):
     """
     FEP enrollment codes are family-wide, so a 'self' query returns the primary
@@ -158,7 +159,7 @@ async def _maybe_fep_dependent_retry(
             provider_npi=provider_npi,
             provider_taxonomy=provider_taxonomy,
         )
-        fep_parsed = stedi_service.parse_response(fep_resp)
+        fep_parsed = stedi_service.parse_response(fep_resp, policy_context=policy_context)
         fep_subscriber = _normalize_name_for_match(fep_parsed.get("subscriber_name") or "")
         fep_dependent = _normalize_name_for_match(fep_parsed.get("dependent_name") or "")
         # Retry is useful if we now have a dependent block matching the patient,
@@ -197,6 +198,7 @@ async def _maybe_bh_carveout_retry(
     provider_name: Optional[str] = None,
     provider_npi: Optional[str] = None,
     provider_taxonomy: Optional[str] = None,
+    policy_context: Optional[Dict[str, Any]] = None,
 ):
     """
     If the first check returned Inactive and we asked about BH codes, retry with
@@ -235,7 +237,7 @@ async def _maybe_bh_carveout_retry(
             provider_npi=provider_npi,
             provider_taxonomy=provider_taxonomy,
         )
-        fallback_parsed = stedi_service.parse_response(fallback_resp)
+        fallback_parsed = stedi_service.parse_response(fallback_resp, policy_context=policy_context)
         if fallback_parsed.get("is_active") is True:
             logger.info(
                 f"{check_label} BH carve-out confirmed: STC 30 returned Active. "
@@ -433,8 +435,17 @@ async def check_eligibility(
             provider_taxonomy=provider_taxonomy,
         )
 
+        # Policy context for the planStatus matcher (ClickUp 86e12jq67). Lets the
+        # parser resolve the honest status of the *entered* plan when the 271 returns
+        # multiple planStatus entries (member has employer-switching history, etc.).
+        policy_context = {
+            "group_number": policy.group_number,
+            "plan_name": policy.plan_name,
+            "payer_name": policy.payer_name,
+        }
+
         # Parse response
-        parsed = stedi_service.parse_response(response_payload)
+        parsed = stedi_service.parse_response(response_payload, policy_context=policy_context)
 
         # FEP family enrollment retry first — may replace `parsed` with the
         # right patient's data before we evaluate BH carve-out.
@@ -454,6 +465,7 @@ async def check_eligibility(
             provider_name=provider_name,
             provider_npi=provider_npi,
             provider_taxonomy=provider_taxonomy,
+            policy_context=policy_context,
         )
 
         parsed, response_payload, request_payload = await _maybe_bh_carveout_retry(
@@ -476,6 +488,7 @@ async def check_eligibility(
             provider_name=provider_name,
             provider_npi=provider_npi,
             provider_taxonomy=provider_taxonomy,
+            policy_context=policy_context,
         )
 
         # Extract benefits
@@ -497,6 +510,9 @@ async def check_eligibility(
         # Set summary fields
         db_check.is_active = parsed.get("is_active")
         db_check.coverage_status = parsed.get("coverage_status")
+        db_check.matched_plan_status = parsed.get("matched_plan_status")
+        db_check.matched_plan_details = parsed.get("matched_plan_details")
+        db_check.other_active_plans = parsed.get("other_active_plans")
         db_check.plan_name = parsed.get("plan_name")
         db_check.plan_type = parsed.get("plan_type")
         db_check.plan_begin_date = parsed.get("plan_begin_date")
@@ -1828,7 +1844,7 @@ async def refresh_eligibility(
     # Create eligibility request
     request = EligibilityCheckRequest(
         patient_id=patient_id,
-        policy_id=policy.id,
+        policy_id=str(policy.id),
     )
 
     # Perform check (reuse existing endpoint logic)

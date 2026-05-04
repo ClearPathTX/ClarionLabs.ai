@@ -8,10 +8,7 @@ import {
   ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest } from '../services/crmApi'
@@ -457,33 +454,21 @@ export const LeadDetailSalesforce = () => {
     )
   }
 
-  // Build VOB facilities list — prefer JSONB, fall back to legacy boolean columns
-  const vobFlags = lead.facility_vob_flags as Record<string, boolean> | null | undefined
-  const vobFacilities = vobFlags
-    ? Object.entries(vobFlags).map(([key, checked]) => ({
-        key,
-        label: FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-        checked: Boolean(checked),
-      }))
-    : FACILITIES.map(f => ({
-        key: f.key,
-        label: f.label,
-        checked: Boolean(lead[`live_vob_${f.key}` as keyof LeadDetail]),
-      }))
+  // Build VOB facilities list from JSONB flags
+  const vobFlags = (lead.facility_vob_flags ?? {}) as Record<string, boolean>
+  const vobFacilities = Object.entries(vobFlags).map(([key, checked]) => ({
+    key,
+    label: FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+    checked: Boolean(checked),
+  }))
 
-  // Build Admit Alert facilities list — prefer JSONB, fall back to legacy boolean columns
-  const admitFlags = lead.facility_admit_alerts as Record<string, boolean> | null | undefined
-  const admitAlertFacilities = admitFlags
-    ? Object.entries(admitFlags).map(([key, checked]) => ({
-        key,
-        label: ADMIT_ALERT_FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-        checked: Boolean(checked),
-      }))
-    : ADMIT_ALERT_FACILITIES.map(f => ({
-        key: f.key,
-        label: f.label,
-        checked: Boolean(lead[`admit_alert_${f.key}` as keyof LeadDetail]),
-      }))
+  // Build Admit Alert facilities list from JSONB flags
+  const admitFlags = (lead.facility_admit_alerts ?? {}) as Record<string, boolean>
+  const admitAlertFacilities = Object.entries(admitFlags).map(([key, checked]) => ({
+    key,
+    label: ADMIT_ALERT_FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+    checked: Boolean(checked),
+  }))
 
   // Status flag color
   const getFlagColor = (flag: string | null) => {
@@ -498,23 +483,19 @@ export const LeadDetailSalesforce = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
-      <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <BackButton fallback={crmBase} />
-            <HomeLogo />
-            <ModuleHeader
-              title={cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id}
-              subtitle="Lead"
-              size="sm"
-              showIcon={false}
-            />
+      <GlobalNav
+        module={{ title: 'CRM', path: crmBase }}
+        trailing={[
+          { label: 'Leads', path: `${crmBase}/leads` },
+          { label: cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id || 'Lead' },
+        ]}
+        actions={
+          <>
             {lead.is_hotlist && (
               <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
             )}
-
             {/* Status Badge */}
-            <span className={`ml-4 px-3 py-1 text-xs font-bold rounded-full border ${
+            <span className={`px-3 py-1 text-xs font-bold rounded-full border ${
               lead.admitted
                 ? 'bg-green-500/20 text-green-400 border-green-500/30'
                 : lead.vob_verified
@@ -525,14 +506,10 @@ export const LeadDetailSalesforce = () => {
             }`}>
               {lead.admitted ? 'ADMITTED' : lead.vob_verified ? 'VOB VERIFIED' : (lead.status || 'NEW').toUpperCase()}
             </span>
-
             {/* Status Flag */}
             {lead.lead_status_flag && lead.lead_status_flag !== 'none' && (
               <div className={`w-4 h-4 rounded-full ${getFlagColor(lead.lead_status_flag)} shadow-lg`} title={`Flag: ${lead.lead_status_flag}`} />
             )}
-          </div>
-
-          <div className="flex items-center gap-2">
             {/* View in Salesforce Button */}
             {lead.salesforce_lead_id && lead.salesforce_instance_url && (
               <a
@@ -564,10 +541,9 @@ export const LeadDetailSalesforce = () => {
             >
               <span className="text-sm font-medium">Back to Leads</span>
             </button>
-            <ProfileButton />
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       {/* SMS Panel (slides in below header) */}
       {showSmsPanel && (

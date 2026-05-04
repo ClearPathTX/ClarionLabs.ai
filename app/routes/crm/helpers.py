@@ -8,7 +8,6 @@ from sqlalchemy import or_
 
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import User, OrganizationMember
 from app.models.crm_models import CRMLead, CRMContact
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -111,3 +110,30 @@ def get_contact_or_403(
     if org_id and contact.organization_id != org_id:
         raise HTTPException(status_code=403, detail="Access denied")
     return contact
+
+
+# =========================================================================
+# RBAC Permission Checking
+# =========================================================================
+
+# Role hierarchy: owner > admin > member > viewer
+ROLE_HIERARCHY = {'owner': 4, 'admin': 3, 'member': 2, 'viewer': 1}
+
+
+def get_member_role(user: Optional[User], org_id: Optional[str], app_db: Session) -> str:
+    """Get the user's role in the organization. Returns 'viewer' as default."""
+    if not user or not org_id:
+        return 'viewer'
+    member = app_db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == user.id,
+        OrganizationMember.organization_id == org_id,
+        OrganizationMember.status == 'active',
+    ).first()
+    return member.role if member else 'viewer'
+
+
+def require_role(user: Optional[User], org_id: Optional[str], app_db: Session, min_role: str = 'member'):
+    """Raise 403 if the user's role is below the minimum required."""
+    role = get_member_role(user, org_id, app_db)
+    if ROLE_HIERARCHY.get(role, 0) < ROLE_HIERARCHY.get(min_role, 0):
+        raise HTTPException(status_code=403, detail=f"Requires {min_role} role or higher")

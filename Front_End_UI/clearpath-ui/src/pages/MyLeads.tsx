@@ -140,7 +140,7 @@ export default function MyLeads() {
     const body = window.prompt('Email body (plain text):') || ''
     try {
       const res = await crmApi.bulkSendLeadEmail(Array.from(selectedIds), subject, body)
-      alert(`Queued ${res.queued_count} emails (${res.skipped_no_email} skipped — no email).`)
+      alert(`Sent ${res.sent_count} emails${res.failed_count ? ` (${res.failed_count} failed)` : ''} — ${res.skipped_no_email} skipped (no email).`)
       setSelectedIds(new Set())
       loadLeads()
     } catch (e: any) {

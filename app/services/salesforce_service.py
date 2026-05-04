@@ -46,6 +46,17 @@ _token_cache: Dict[str, any] = {
     "expires_at": 0
 }
 
+# In-process cache mapping rep email → Salesforce User Id. Populated lazily
+# on first claim/keep-in-dialer submission per rep, then reused for the
+# lifetime of the worker. Email is a stable identity for the rep's SF login
+# in this org (every rep logs into Salesforce with their company email).
+_sf_user_id_cache: Dict[str, str] = {}
+
+# Salesforce Short_Call_Note__c is a 255-char field. We append timestamped
+# entries; if existing content + the new entry overflow 255, the PATCH 400s
+# with STRING_TOO_LONG and the rep silently loses their note.
+SHORT_CALL_NOTE_MAX_LEN = 255
+
 
 def is_salesforce_configured() -> bool:
     """Check if Salesforce JWT Bearer flow is configured."""
@@ -835,20 +846,24 @@ async def append_to_lead_description(
     notes: str,
     access_token: str,
     instance_url: str
-) -> bool:
+) -> Dict[str, any]:
     """
     Append notes to the Lead's Call Note field (Short_Call_Note__c) in Salesforce.
 
-    First fetches the current Call Note, then appends the new notes with a timestamp.
+    First fetches the current Call Note, then appends the new notes with a
+    timestamp. The Salesforce field is 255 chars total; if appending would
+    overflow we truncate the rep's new note (with an explicit "…(truncated)"
+    suffix) so SF still accepts the PATCH and the rep's lead-status /
+    disposition updates are not orphaned by a STRING_TOO_LONG rejection.
 
-    Args:
-        salesforce_lead_id: The Salesforce Lead ID
-        notes: Notes to append
-        access_token: Valid Salesforce access token
-        instance_url: Salesforce instance URL
-
-    Returns:
-        True if successful, False otherwise
+    Returns a structured result instead of a bare bool so the caller can
+    surface partial-write outcomes to the rep UI:
+        {
+            "success": bool,
+            "truncated": bool,    # the rep's note was shortened to fit 255
+            "chars_dropped": int, # how much was cut (0 if not truncated)
+            "error": Optional[str]  # reason on failure
+        }
     """
     # Use the custom Call Note field instead of Description (which doesn't exist)
     NOTE_FIELD = "Short_Call_Note__c"
@@ -873,10 +888,52 @@ async def append_to_lead_description(
                 data = response.json()
                 current_notes = data.get(NOTE_FIELD, "") or ""
 
-            # Append new notes with timestamp
+            # Build the candidate updated value.
             timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
-            new_note = f"\n\n--- Power Dialer Call Notes ({timestamp}) ---\n{notes}"
-            updated_notes = current_notes + new_note
+            header = f"\n\n--- Power Dialer Call Notes ({timestamp}) ---\n"
+            updated_notes = current_notes + header + notes
+            truncated = False
+            chars_dropped = 0
+
+            if len(updated_notes) > SHORT_CALL_NOTE_MAX_LEN:
+                # How much room is left after current_notes + header?
+                budget = SHORT_CALL_NOTE_MAX_LEN - len(current_notes) - len(header)
+                suffix = "…(truncated)"
+
+                if budget > len(suffix):
+                    # Trim the rep's note to fit, leaving room for the suffix.
+                    keep = budget - len(suffix)
+                    truncated_notes = notes[:keep] + suffix
+                    chars_dropped = len(notes) - keep
+                    updated_notes = current_notes + header + truncated_notes
+                    truncated = True
+                    logger.warning(
+                        f"Truncated call note for Lead {salesforce_lead_id}: "
+                        f"dropped {chars_dropped} chars to fit 255-char Short_Call_Note__c"
+                    )
+                else:
+                    # No room to append even a truncated entry alongside existing
+                    # notes — overwrite with just the rep's latest note instead of
+                    # silently failing. This is the "existing notes already at
+                    # ceiling" edge case.
+                    overwrite_budget = SHORT_CALL_NOTE_MAX_LEN - len(header) - len(suffix)
+                    if overwrite_budget <= 0:
+                        # Header itself doesn't fit — extremely unlikely (header
+                        # is ~52 chars). Bail rather than write a malformed entry.
+                        return {
+                            "success": False,
+                            "truncated": False,
+                            "chars_dropped": 0,
+                            "error": "Salesforce Call Note field cannot fit a timestamped entry",
+                        }
+                    truncated_notes = notes[:overwrite_budget] + suffix
+                    chars_dropped = len(current_notes) + (len(notes) - overwrite_budget)
+                    updated_notes = header + truncated_notes
+                    truncated = True
+                    logger.warning(
+                        f"Overwrote call note for Lead {salesforce_lead_id}: "
+                        f"existing notes plus new entry exceeded 255 chars"
+                    )
 
             # Update the Lead
             response = await client.patch(
@@ -890,13 +947,117 @@ async def append_to_lead_description(
 
             if response.status_code not in [200, 204]:
                 logger.error(f"Failed to update Lead {NOTE_FIELD}: {response.status_code} {response.text}")
-                return False
+                return {
+                    "success": False,
+                    "truncated": False,
+                    "chars_dropped": 0,
+                    "error": f"Salesforce rejected the call note update ({response.status_code})",
+                }
 
-            logger.info(f"Appended notes to Salesforce Lead {salesforce_lead_id} {NOTE_FIELD}")
-            return True
+            logger.info(
+                f"Appended notes to Salesforce Lead {salesforce_lead_id} {NOTE_FIELD}"
+                + (f" (truncated, dropped {chars_dropped} chars)" if truncated else "")
+            )
+            return {
+                "success": True,
+                "truncated": truncated,
+                "chars_dropped": chars_dropped,
+                "error": None,
+            }
 
     except Exception as e:
         logger.error(f"Error appending to Lead {NOTE_FIELD}: {e}")
+        return {
+            "success": False,
+            "truncated": False,
+            "chars_dropped": 0,
+            "error": str(e),
+        }
+
+
+async def resolve_sf_user_id_by_email(
+    email: str,
+    access_token: str,
+    instance_url: str,
+) -> Optional[str]:
+    """
+    Look up a Salesforce User Id by email. Cached in-process per worker.
+
+    Returns None if the user doesn't exist in Salesforce, is inactive, or
+    the SOQL query fails. None is also cached (negative cache) to avoid
+    repeated lookups for reps who don't have a SF login.
+    """
+    if not email:
+        return None
+
+    cache_key = email.strip().lower()
+    if cache_key in _sf_user_id_cache:
+        return _sf_user_id_cache[cache_key] or None
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            # Escape single quotes in email for SOQL.
+            soql_email = cache_key.replace("'", "\\'")
+            response = await client.get(
+                f"{instance_url}/services/data/v59.0/query",
+                params={"q": f"SELECT Id FROM User WHERE Email = '{soql_email}' AND IsActive = true LIMIT 1"},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json",
+                },
+            )
+            if response.status_code != 200:
+                logger.warning(f"SF User lookup by email failed: {response.status_code} {response.text}")
+                # Don't cache transient failures — let the next request retry.
+                return None
+
+            records = response.json().get("records") or []
+            sf_user_id = records[0]["Id"] if records else ""
+            _sf_user_id_cache[cache_key] = sf_user_id
+            if sf_user_id:
+                logger.info(f"Resolved SF User Id for {email}: {sf_user_id}")
+            else:
+                logger.info(f"No active SF User found for {email} — owner reassignment will be skipped")
+            return sf_user_id or None
+
+    except Exception as e:
+        logger.error(f"Error resolving SF User Id for {email}: {e}")
+        return None
+
+
+async def update_lead_owner(
+    salesforce_lead_id: str,
+    new_owner_user_id: str,
+    access_token: str,
+    instance_url: str,
+) -> bool:
+    """
+    Reassign a Salesforce Lead's OwnerId.
+
+    Used when a rep submits a status / disposition / call note from the
+    claim modal — they implicitly become the lead's owner so their team's
+    SF reports reflect engagement attribution correctly.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.patch(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/{salesforce_lead_id}",
+                json={"OwnerId": new_owner_user_id},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json",
+                },
+            )
+            if response.status_code not in [200, 204]:
+                logger.error(
+                    f"Salesforce Lead OwnerId update failed for {salesforce_lead_id}: "
+                    f"{response.status_code} {response.text}"
+                )
+                return False
+            logger.info(f"Updated Salesforce Lead {salesforce_lead_id} OwnerId to: {new_owner_user_id}")
+            return True
+    except Exception as e:
+        logger.error(f"Error updating Salesforce Lead OwnerId: {e}")
         return False
 
 
