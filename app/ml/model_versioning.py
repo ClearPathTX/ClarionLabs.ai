@@ -23,9 +23,30 @@ CALL_PREDICTION_DIR = MODELS_DIR / "call_prediction"
 LEAD_PREDICTION_DIR = MODELS_DIR / "lead_prediction"
 MODEL_METADATA_DIR = MODELS_DIR / "metadata"
 
-# Ensure directories exist
-for directory in [CALL_PREDICTION_DIR, LEAD_PREDICTION_DIR, MODEL_METADATA_DIR]:
-    directory.mkdir(parents=True, exist_ok=True)
+
+def _ensure_dir(directory: Path) -> bool:
+    """Best-effort directory creation. Returns True on success.
+
+    Crashing at module import time (the previous behaviour) means a single
+    permission/filesystem hiccup in the model directory takes down every
+    Celery worker that transitively imports this module — even workers that
+    have nothing to do with model storage. Log + continue instead; the
+    downstream save/load helpers already handle missing dirs.
+    """
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        return True
+    except (PermissionError, OSError) as e:
+        logger.warning(
+            "Could not create model directory {} ({}): "
+            "model versioning will be unavailable but workers will keep running.",
+            directory, e,
+        )
+        return False
+
+
+for _dir in (CALL_PREDICTION_DIR, LEAD_PREDICTION_DIR, MODEL_METADATA_DIR):
+    _ensure_dir(_dir)
 
 
 @dataclass
