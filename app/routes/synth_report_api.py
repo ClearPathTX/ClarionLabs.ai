@@ -537,11 +537,15 @@ def _load_org_for_tz(db: Session, org_id: str):
     """Cheap lookup of an org row used only by `parse_org_date_range_to_utc`.
 
     The TZ helpers read `org.settings["timezone"]` and accept either an ORM
-    object or any duck-typed `.settings` carrier. Returns `None` if the row
-    is missing — the helpers fall back to `America/New_York`.
+    object or any duck-typed `.settings` carrier. Raises 404 if the row
+    is missing — silently falling back to the default TZ would mis-bucket
+    dates without anyone noticing.
     """
     from app.models.sqlalchemy_models import Organization
-    return db.query(Organization).filter(Organization.id == org_id).first()
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return org
 
 
 def _detect_available_data(db: Session, org_id: str) -> dict:
@@ -614,6 +618,11 @@ async def get_kpis(
     """
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -965,6 +974,11 @@ async def get_campaigns(
     """
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     rows: List[CampaignRow] = []
@@ -1223,6 +1237,11 @@ async def get_leads(
     """
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     all_leads: List[LeadRow] = []
@@ -1361,6 +1380,11 @@ async def get_weekly(
     """
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -1620,6 +1644,11 @@ async def get_overview(
     """Combined executive overview pulling data from all 4 report sources."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -2010,6 +2039,11 @@ async def get_google_summary(
     + conversion goals + campaign summary + daily trend."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2177,6 +2211,11 @@ async def get_meta_summary(
     + campaign summary + daily trend."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2338,6 +2377,11 @@ async def get_meta_demographics(
     """Meta Ads audience demographics — age and gender breakdown."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2400,6 +2444,11 @@ async def get_meta_creatives(
     """Top Meta Ads creatives by spend with performance metrics."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2516,6 +2565,11 @@ async def get_meta_quality_rankings(
     """Meta Ads quality ranking distribution across ads."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2558,6 +2612,11 @@ async def get_google_keywords(
     """Top keywords by spend with performance metrics."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2619,6 +2678,11 @@ async def get_google_search_terms(
     """Top search terms by spend — what people actually search."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2767,6 +2831,11 @@ async def get_sf_leads_summary(
     """SF Leads 5-stage funnel summary."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2808,6 +2877,11 @@ async def get_sf_leads_list(
     """Paginated SF lead list with optional filters."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2920,6 +2994,11 @@ async def get_sf_leads_source_breakdown(
     """Lead source breakdown table: rows = source groups, cols = funnel stage counts."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3010,6 +3089,11 @@ async def get_sf_leads_filter_options(
     """Return available filter options for SF Leads tab."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3072,6 +3156,11 @@ async def get_sf_leads_trend(
     """Daily lead creation trend with optional filters."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3136,6 +3225,11 @@ async def get_sf_leads_owner_breakdown(
     """Per-owner lead breakdown with funnel stage counts."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3226,6 +3320,11 @@ async def get_sf_leads_stage_distribution(
     """Raw SF stage_status distribution — every unique status with count."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3286,6 +3385,11 @@ async def get_sf_leads_source_performance(
     """Source group performance — total, admitted, admit rate per source group."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3355,6 +3459,11 @@ async def get_sf_opps_stage_distribution(
     """Raw SF stage_name distribution for opportunities."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3513,6 +3622,11 @@ async def get_sf_opps_summary(
     """SF Opportunities 5-stage funnel summary with amounts."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3564,6 +3678,11 @@ async def get_sf_opps_list(
     """Paginated SF opportunity list with optional filters."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3684,6 +3803,11 @@ async def get_sf_opps_source_breakdown(
     """Opportunity source breakdown table: rows = source groups, cols = funnel stage counts + amounts."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3779,6 +3903,11 @@ async def get_sf_opps_filter_options(
     """Return available filter options for SF Opps tab."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3837,6 +3966,11 @@ async def get_sf_opps_trend(
     """Daily opportunity creation trend with optional filters."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3912,6 +4046,11 @@ async def get_sf_opps_owner_breakdown(
     """Per-owner opportunity breakdown with funnel stage counts and amounts."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -4038,6 +4177,11 @@ async def get_sf_leads_batch(
     """
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -4664,6 +4808,11 @@ async def get_sf_opps_batch(
     """Batch endpoint — returns all SF Opportunities tab data in a single request."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -5152,6 +5301,11 @@ async def get_sf_leads_source_group_detail(
     """Detailed per-lead-source analytics for a source group."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -5518,6 +5672,11 @@ async def get_sf_opps_source_group_detail(
     """Detailed per-lead-source analytics for an opp source group."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -5757,6 +5916,11 @@ async def get_sf_leads_admits(
     """Leads admitted within the date range, grouped by actual admit date."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -5856,6 +6020,11 @@ async def get_sf_opps_admits(
     """Opps admitted within the date range, grouped by actual admit date."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 

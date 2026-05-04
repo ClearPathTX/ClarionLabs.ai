@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { X, ChevronLeft, ChevronRight, Compass, Sparkles } from 'lucide-react'
+import { X, ChevronLeft, ChevronRight, Compass, Sparkles, Loader2 } from 'lucide-react'
 
 // =============================================================================
 // Types
@@ -105,6 +105,11 @@ export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss
   const [arrowStyle, setArrowStyle] = useState<React.CSSProperties>({})
   const [arrowDirection, setArrowDirection] = useState<'top' | 'bottom' | 'left' | 'right'>('top')
   const [isVisible, setIsVisible] = useState(false)
+  // True while we're polling for the step's target anchor (or have just
+  // navigated and are waiting for the new route to mount). Drives the
+  // small "Loading next step…" pill so the user sees we're still working
+  // instead of staring at an empty overlay.
+  const [isResolving, setIsResolving] = useState(false)
   const tooltipRef = useRef<HTMLDivElement>(null)
   // Bumped each time we kick off a fresh resolution pass. Lets in-flight
   // pollers detect that they've been superseded (step changed, route changed)
@@ -125,11 +130,14 @@ export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss
     if (!step) return
 
     const token = ++resolveTokenRef.current
+    setIsResolving(true)
 
     if (step.route && !isOnStepRoute(step, location.pathname, location.search)) {
       navigate(step.route)
       // Bail — the location change will retrigger this effect, and the
-      // next pass will fall through to the polling branch.
+      // next pass will fall through to the polling branch. Stay in the
+      // "resolving" state so the loading pill keeps showing while the
+      // new route mounts.
       return
     }
 
@@ -147,13 +155,16 @@ export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss
         requestAnimationFrame(() => {
           if (token !== resolveTokenRef.current) return
           setTargetRect(el.getBoundingClientRect())
+          setIsResolving(false)
         })
         return
       }
 
       if (performance.now() - startedAt > TARGET_POLL_TIMEOUT_MS) {
         // Give up — leave targetRect null so the tooltip renders centered
-        // without a spotlight. The user is in control from here.
+        // without a spotlight, and clear the resolving state so the user
+        // sees the fallback copy instead of a stuck loading pill.
+        if (token === resolveTokenRef.current) setIsResolving(false)
         return
       }
 
@@ -400,10 +411,23 @@ export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss
         </div>
       )}
 
-      {/* Tooltip */}
+      {/* Loading pill — shown while we're navigating and/or polling for the
+          step's anchor. Without it, slow page mounts look like the tour froze. */}
+      {isResolving && !targetRect && (
+        <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[202] flex items-center gap-2 px-4 py-2 rounded-full bg-navy-800/90 border border-navy-600/60 shadow-xl shadow-black/40 text-xs text-gray-300">
+          <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+          <span>Loading next step…</span>
+        </div>
+      )}
+
+      {/* Tooltip — kept mounted so refs/dimensions stay valid, but hidden
+          while we're still resolving the target (no spotlight to anchor to,
+          and the loading pill is what the user should see instead). */}
       <div
         ref={tooltipRef}
-        className="fixed z-[201] w-80 max-w-[calc(100vw-24px)] transition-all duration-300"
+        className={`fixed z-[201] w-80 max-w-[calc(100vw-24px)] transition-all duration-300 ${
+          isResolving && !targetRect ? 'opacity-0 pointer-events-none' : ''
+        }`}
         style={{
           ...tooltipStyle,
           transform: isVisible ? 'translateY(0)' : 'translateY(8px)',
@@ -438,6 +462,11 @@ export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss
           {/* Content */}
           <div className="px-5 pb-3">
             <p className="text-xs text-gray-300 leading-relaxed">{step.content}</p>
+            {!isResolving && !targetRect && (
+              <p className="mt-2 text-[11px] text-amber-300/80 leading-relaxed">
+                We couldn't find this section on the page — click Next to continue or Skip to exit.
+              </p>
+            )}
           </div>
 
           {/* Action button (optional) */}
