@@ -73,6 +73,45 @@ async function fetchTwilioToken(): Promise<{ token: string; identity: string }> 
   return res.json()
 }
 
+/**
+ * Forensic breadcrumb. Posts Twilio Voice SDK lifecycle / error / quality
+ * events to the backend so we have server-side evidence when reps report
+ * mid-call disconnects. Best-effort — never throws, never blocks.
+ *
+ * `keepalive: true` ensures the request survives page teardown (rep closing
+ * tab, navigating away) the same way the /my/stop pagehide handler does.
+ */
+function postClientEvent(payload: Record<string, unknown>): void {
+  const authToken = authApi.getToken()
+  if (!authToken) return
+  // Augment with cheap environment context so we don't need to thread it
+  // through every call site.
+  const enriched: Record<string, unknown> = {
+    user_agent: navigator.userAgent,
+    page_visible: !document.hidden,
+    ...payload,
+  }
+  // navigator.connection is non-standard but available in Chromium.
+  const conn = (navigator as unknown as { connection?: { effectiveType?: string; downlink?: number } }).connection
+  if (conn) {
+    if (conn.effectiveType) enriched.network_type = conn.effectiveType
+    if (typeof conn.downlink === 'number') enriched.network_downlink_mbps = conn.downlink
+  }
+  try {
+    fetch(`${API_BASE_URL}/auto-dialer/my/client-event`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify(enriched),
+      keepalive: true,
+    }).catch(() => {})
+  } catch {
+    // Never let breadcrumb posting throw into the SDK event loop.
+  }
+}
+
 export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
   const [isRegistered, setIsRegistered] = useState(false)
   const [activeCall, setActiveCall] = useState<Call | null>(null)
@@ -221,6 +260,7 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
           if (destroyed) return
           console.log('[TwilioDevice] Device unregistered')
           setIsRegistered(false)
+          postClientEvent({ event_type: 'device_unregistered' })
         })
 
         // Device error — retry registration
@@ -228,6 +268,11 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
           if (destroyed) return
           console.error('[TwilioDevice] Device error:', err)
           setError(err.message || 'Device error')
+          postClientEvent({
+            event_type: 'device_error',
+            error_code: (err as { code?: number }).code,
+            error_message: err.message,
+          })
           // Retry after 5s on device errors
           retryTimeout = setTimeout(() => init(attempt + 1), 5000)
         })
@@ -263,6 +308,17 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
           setActiveCall(call)
           setIsMuted(false)
 
+          // Helper: snapshot the call's perceived duration for forensic events.
+          const snapshotDuration = () =>
+            callStartTimeRef.current
+              ? Math.floor((Date.now() - callStartTimeRef.current) / 1000)
+              : null
+
+          // The Twilio Call object carries the parent call SID from <Dial>;
+          // use it as `call_sid` on breadcrumbs so backend logs can correlate
+          // browser events with the Twilio call leg.
+          const breadcrumbCallSid = (call.parameters?.CallSid as string | undefined) || null
+
           // Listen for call events
           call.on('accept', () => {
             if (destroyed) return
@@ -273,6 +329,12 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
           call.on('disconnect', () => {
             if (destroyed) return
             console.log('[TwilioDevice] Call disconnected')
+            postClientEvent({
+              event_type: 'call_disconnect',
+              call_sid: breadcrumbCallSid,
+              call_state: (call as unknown as { status?: () => string }).status?.() ?? null,
+              call_duration_seconds: snapshotDuration(),
+            })
             setActiveCall(null)
             setIsMuted(false)
             setCallerPhone(null)
@@ -282,6 +344,11 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
           call.on('cancel', () => {
             if (destroyed) return
             console.log('[TwilioDevice] Call cancelled')
+            postClientEvent({
+              event_type: 'call_cancel',
+              call_sid: breadcrumbCallSid,
+              call_duration_seconds: snapshotDuration(),
+            })
             setActiveCall(null)
             setIsMuted(false)
             setCallerPhone(null)
@@ -292,7 +359,73 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
             if (destroyed) return
             console.error('[TwilioDevice] Call error:', err)
             setError(err.message || 'Call error')
+            postClientEvent({
+              event_type: 'call_error',
+              call_sid: breadcrumbCallSid,
+              error_code: (err as { code?: number }).code,
+              error_message: err.message,
+              call_duration_seconds: snapshotDuration(),
+            })
           })
+
+          // Quality / connectivity diagnostics. The SDK fires these for
+          // ice-connectivity-lost-on-network, low-mos, high-jitter, high-rtt,
+          // high-packet-loss, etc. — exactly the signals we want when a rep
+          // reports "lost connection mid-call".
+          ;(call as unknown as { on: (e: string, cb: (...args: unknown[]) => void) => void }).on(
+            'warning',
+            (warningName: unknown, warningData: unknown) => {
+              if (destroyed) return
+              console.warn('[TwilioDevice] Call warning:', warningName, warningData)
+              const data = warningData as { threshold?: Record<string, unknown>; values?: Record<string, unknown> } | undefined
+              postClientEvent({
+                event_type: 'call_warning',
+                call_sid: breadcrumbCallSid,
+                warning_name: typeof warningName === 'string' ? warningName : String(warningName),
+                warning_threshold: data?.threshold,
+                warning_values: data?.values,
+                call_duration_seconds: snapshotDuration(),
+              })
+            }
+          )
+          ;(call as unknown as { on: (e: string, cb: (...args: unknown[]) => void) => void }).on(
+            'warning-cleared',
+            (warningName: unknown) => {
+              if (destroyed) return
+              postClientEvent({
+                event_type: 'call_warning_cleared',
+                call_sid: breadcrumbCallSid,
+                warning_name: typeof warningName === 'string' ? warningName : String(warningName),
+              })
+            }
+          )
+          ;(call as unknown as { on: (e: string, cb: (...args: unknown[]) => void) => void }).on(
+            'reconnecting',
+            (err: unknown) => {
+              if (destroyed) return
+              console.warn('[TwilioDevice] Call reconnecting', err)
+              const e = err as { code?: number; message?: string } | undefined
+              postClientEvent({
+                event_type: 'call_reconnecting',
+                call_sid: breadcrumbCallSid,
+                error_code: e?.code,
+                error_message: e?.message,
+                call_duration_seconds: snapshotDuration(),
+              })
+            }
+          )
+          ;(call as unknown as { on: (e: string, cb: (...args: unknown[]) => void) => void }).on(
+            'reconnected',
+            () => {
+              if (destroyed) return
+              console.log('[TwilioDevice] Call reconnected')
+              postClientEvent({
+                event_type: 'call_reconnected',
+                call_sid: breadcrumbCallSid,
+                call_duration_seconds: snapshotDuration(),
+              })
+            }
+          )
 
           // Auto-accept the call
           call.accept()
