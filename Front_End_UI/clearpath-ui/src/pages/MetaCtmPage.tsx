@@ -73,6 +73,12 @@ export const MetaCtmPage = () => {
 
   const handleOpenManualSync = (formId: string) => {
     setSyncModalFormId(formId)
+    // Refresh form metadata in the background so the modal sees the latest
+    // forwarding_enabled / ctm_receiver_url state. Without this, toggling
+    // forwarding ON in Configuration and then clicking Manual sync from the
+    // Monitoring tab would render the "Override disabled forwarding" prompt
+    // even though forwarding is actually on.
+    loadForms()
   }
 
   const syncModalForm = formById(syncModalFormId)
@@ -132,7 +138,12 @@ export const MetaCtmPage = () => {
         {/* Tab content */}
         {activeTab === 'configuration' && (
           <MetaFormsSettings
-            onFlash={(kind, text) => setFlash({ kind, text })}
+            onFlash={(kind, text) => {
+              setFlash({ kind, text })
+              // Configuration just changed something (toggle, link, URL) —
+              // refresh parent's forms list so other tabs read the new state.
+              if (kind === 'success') loadForms()
+            }}
           />
         )}
 
