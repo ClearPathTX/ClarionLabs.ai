@@ -241,6 +241,7 @@ export const MetaFormsSettings = ({
   const [addFormsReactor, setAddFormsReactor] = useState<CtmReactor | null>(null)
   const [editingCustomUrlFor, setEditingCustomUrlFor] = useState<string | null>(null)
   const [customUrlDraft, setCustomUrlDraft] = useState('')
+  const [search, setSearch] = useState('')
 
   const flash = (kind: 'success' | 'error', text: string) => {
     if (onFlash) onFlash(kind, text)
@@ -532,6 +533,62 @@ export const MetaFormsSettings = ({
     [forms],
   )
 
+  // Search-aware filtering: case-insensitive match on form name, page name, or
+  // form_id. When search is empty, returns the full list unchanged.
+  const matchesSearch = (q: string) => (f: MetaForm) => {
+    if (!q) return true
+    return (
+      (f.form_name || '').toLowerCase().includes(q) ||
+      (f.page_name || '').toLowerCase().includes(q) ||
+      f.form_id.toLowerCase().includes(q)
+    )
+  }
+
+  const reactorMatchesSearch = (q: string) => (r: CtmReactor) => {
+    if (!q) return true
+    return (
+      (r.name || '').toLowerCase().includes(q) ||
+      r.ctm_reactor_id.toLowerCase().includes(q)
+    )
+  }
+
+  const filteredUnassigned = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return unassignedForms.filter(matchesSearch(q))
+  }, [unassignedForms, search])
+
+  const filteredCustomUrlForms = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return customUrlForms.filter(matchesSearch(q))
+  }, [customUrlForms, search])
+
+  // Reactors are visible if their name matches OR they have any linked form
+  // that matches. With no search, every reactor is visible.
+  const visibleReactors = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return reactors
+    const formMatch = matchesSearch(q)
+    const reactorMatch = reactorMatchesSearch(q)
+    return reactors.filter((r) => {
+      if (reactorMatch(r)) return true
+      const linked = formsByReactor.get(r.id) || []
+      return linked.some(formMatch)
+    })
+  }, [reactors, formsByReactor, search])
+
+  // Per-reactor linked-form filter: when search is active, show only the
+  // matching linked forms inside each reactor card. When the reactor itself
+  // matches but no forms do, show all linked forms (so admin can still act).
+  const linkedFormsForReactor = (r: CtmReactor): MetaForm[] => {
+    const all = formsByReactor.get(r.id) || []
+    const q = search.trim().toLowerCase()
+    if (!q) return all
+    if (reactorMatchesSearch(q)(r)) return all
+    return all.filter(matchesSearch(q))
+  }
+
+  const searchActive = search.trim().length > 0
+
   const stats = useMemo(() => {
     const reactorsWithUrl = reactors.filter((r) => !!r.receiver_url).length
     const formsLinked = forms.filter((f) => !!f.ctm_form_reactor_id).length
@@ -758,7 +815,7 @@ export const MetaFormsSettings = ({
   // ==========================================================================
   return (
     <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
             <Zap className="w-6 h-6 text-(--ink)" />
@@ -792,6 +849,27 @@ export const MetaFormsSettings = ({
             Sync from CTM
           </button>
         </div>
+      </div>
+
+      {/* Search across forms (name, page, form_id) and reactors (name, id). */}
+      <div className="mb-5 relative">
+        <Search className="w-4 h-4 text-(--ink-mute) absolute left-3 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by form name, page, form_id, or reactor name…"
+          className="w-full pl-9 pr-9 py-2 bg-(--surface-2) border border-(--hairline) rounded-xl text-sm text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
+        />
+        {search && (
+          <button
+            onClick={() => setSearch('')}
+            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-(--ink-mute) hover:text-(--ink) hover:bg-(--surface-3)"
+            title="Clear search"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {/* Stat strip */}
@@ -833,21 +911,25 @@ export const MetaFormsSettings = ({
       </div>
 
       {/* Unassigned forms */}
-      {unassignedForms.length > 0 && (
+      {unassignedForms.length > 0 && filteredUnassigned.length > 0 && (
         <div className="mb-6 rounded-2xl border border-(--warn-line) bg-(--warn-soft)">
           <button
             onClick={() => setUnassignedOpen((v) => !v)}
             className="w-full flex items-center justify-between px-4 py-3 text-left"
           >
             <div className="flex items-center gap-2">
-              {unassignedOpen ? (
+              {(unassignedOpen || searchActive) ? (
                 <ChevronDown className="w-4 h-4 text-(--warn)" />
               ) : (
                 <ChevronRight className="w-4 h-4 text-(--warn)" />
               )}
               <AlertCircle className="w-4 h-4 text-(--warn)" />
               <span className="font-medium text-(--warn)">
-                Unassigned Meta forms ({unassignedForms.length})
+                Unassigned Meta forms (
+                {searchActive
+                  ? `${filteredUnassigned.length} of ${unassignedForms.length}`
+                  : unassignedForms.length}
+                )
               </span>
             </div>
             <span className="text-[11px] text-(--warn)/60">
@@ -855,9 +937,9 @@ export const MetaFormsSettings = ({
             </span>
           </button>
 
-          {unassignedOpen && (
+          {(unassignedOpen || searchActive) && (
             <div className="border-t border-(--warn-line) p-3 space-y-2">
-              {unassignedForms.map((f) =>
+              {filteredUnassigned.map((f) =>
                 renderFormRow(f, { showReactorPicker: true }),
               )}
             </div>
@@ -877,12 +959,23 @@ export const MetaFormsSettings = ({
           <p className="text-sm">No CTM FormReactors synced yet</p>
           <p className="text-xs mt-1">Click "Sync from CTM" to pull the list.</p>
         </div>
+      ) : visibleReactors.length === 0 ? (
+        <div className="py-12 text-center text-(--ink-mute) rounded-2xl border border-(--hairline)">
+          <Search className="w-10 h-10 mx-auto mb-3 opacity-30" />
+          <p className="text-sm">No reactors or forms match "{search}"</p>
+          <button
+            onClick={() => setSearch('')}
+            className="text-xs text-(--accent) hover:underline mt-1"
+          >
+            Clear search
+          </button>
+        </div>
       ) : (
         <div className="space-y-3">
-          {reactors.map((r) => {
+          {visibleReactors.map((r) => {
             const isEditing = editingReactorId === r.id
             const isReactorSaving = savingReactorId === r.id
-            const linkedForms = formsByReactor.get(r.id) || []
+            const linkedForms = linkedFormsForReactor(r)
 
             return (
               <div
@@ -1015,20 +1108,24 @@ export const MetaFormsSettings = ({
       )}
 
       {/* Custom URL overrides (rare) */}
-      {customUrlForms.length > 0 && (
+      {customUrlForms.length > 0 && filteredCustomUrlForms.length > 0 && (
         <div className="mt-6 rounded-2xl border border-(--hairline) bg-(--surface-2)">
           <button
             onClick={() => setCustomOpen((v) => !v)}
             className="w-full flex items-center justify-between px-4 py-3 text-left"
           >
             <div className="flex items-center gap-2">
-              {customOpen ? (
+              {(customOpen || searchActive) ? (
                 <ChevronDown className="w-4 h-4 text-(--ink-mute)" />
               ) : (
                 <ChevronRight className="w-4 h-4 text-(--ink-mute)" />
               )}
               <span className="font-medium text-(--ink-soft)">
-                Custom URL overrides ({customUrlForms.length})
+                Custom URL overrides (
+                {searchActive
+                  ? `${filteredCustomUrlForms.length} of ${customUrlForms.length}`
+                  : customUrlForms.length}
+                )
               </span>
             </div>
             <span className="text-[11px] text-(--ink-mute)">
@@ -1036,9 +1133,9 @@ export const MetaFormsSettings = ({
             </span>
           </button>
 
-          {customOpen && (
+          {(customOpen || searchActive) && (
             <div className="border-t border-(--hairline) p-3 space-y-2">
-              {customUrlForms.map((f) =>
+              {filteredCustomUrlForms.map((f) =>
                 renderFormRow(f, {
                   showReactorPicker: true,
                   showCustomUrlEditor: true,

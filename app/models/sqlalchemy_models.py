@@ -2526,6 +2526,15 @@ class PowerDialerLead(Base):
     phone_raw_hash = Column(String(64), nullable=True)
     contact_email_hash = Column(String(64), nullable=True)
 
+    # Per-lead CTM forwarding state. Aggregate state still lives on MetaLeadForm;
+    # these columns are the source of truth for whether *this* lead reached CTM.
+    ctm_forward_status = Column(String(20), nullable=True)  # queued|success|failed|skipped|NULL(pre-feature) — covered by ix_pdl_form_status_created
+    ctm_forwarded_at = Column(DateTime(timezone=True), nullable=True)
+    ctm_last_error = Column(String(2000), nullable=True)
+    ctm_last_status_code = Column(Integer, nullable=True)
+    ctm_attempt_count = Column(Integer, default=0, server_default='0', nullable=False)
+    ctm_last_attempt_at = Column(DateTime(timezone=True), nullable=True)
+
     __table_args__ = (
         # Unique constraint for deduplication (same lead from same form)
         UniqueConstraint('meta_lead_id', 'form_id', name='uq_power_dialer_lead_source'),
@@ -2538,6 +2547,9 @@ class PowerDialerLead(Base):
         Index('ix_pdl_phone_number_hash', 'phone_number_hash'),
         Index('ix_pdl_phone_raw_hash', 'phone_raw_hash'),
         Index('ix_pdl_contact_email_hash', 'contact_email_hash'),
+        # CTM monitoring: per-form leads listing with status filter + recent transfer counts
+        Index('ix_pdl_form_status_created', 'organization_id', 'form_id', 'ctm_forward_status', 'created_at'),
+        Index('ix_pdl_form_forwarded_at', 'form_id', 'ctm_forwarded_at'),
     )
 
 

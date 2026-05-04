@@ -74,6 +74,7 @@ import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { MLVersioning } from './pages/MLVersioning'
+import { MetaCtmPage } from './pages/MetaCtmPage'
 import { authApi } from './services/authApi'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
@@ -294,6 +295,9 @@ function App() {
 
         {/* ML Model Versioning - admin only */}
         <Route path="/ml-versioning" element={<ProtectedRoute><AdminOnlyGuard><MLVersioning /></AdminOnlyGuard></ProtectedRoute>} />
+
+        {/* Meta → CTM forwarding (ClearPath internal admins only) */}
+        <Route path="/meta-ctm" element={<ProtectedRoute><AdminOnlyGuard><MetaCtmPage /></AdminOnlyGuard></ProtectedRoute>} />
 
         {/* Help center — accessible from both staff (/home) and SaaS (/saas/dashboard)
             surfaces. SaaSHelpCenter is content-only (no SaaS-specific guards in
