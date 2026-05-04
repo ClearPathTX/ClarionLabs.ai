@@ -7,7 +7,10 @@ export type BlockType =
   | 'table'
   | 'chart'
   | 'recommendations'
-  | 'data_summary';
+  | 'data_summary'
+  | 'methodology_callout';
+
+export type MethodologySeverity = 'info' | 'warn' | 'critical';
 
 export type DeltaDirection = 'up' | 'down' | 'flat';
 export type Severity = 'high' | 'medium' | 'low';
@@ -25,6 +28,10 @@ export interface KpiItem {
   delta_direction?: DeltaDirection;
   delta_is_good?: boolean;
   format?: ValueFormat;
+  /** Phase 1 Track C — one-line reasoning rendered by ConfidenceChip's
+   *  hover tooltip next to the value. Built from sample size, freshness,
+   *  and classify() band on the backend. Optional / additive. */
+  confidence_reasoning?: string;
 }
 
 export interface TableColumn {
@@ -72,6 +79,9 @@ export interface HeadlineBlock extends BlockEnvelopeBase {
   sentiment: Sentiment;
   confidence: Confidence;
   date_range?: string;
+  /** Phase 1 Track C — reasoning rendered next to the highlight by
+   *  ConfidenceChip. Optional / additive. */
+  confidence_reasoning?: string;
 }
 
 export interface KpiBlock extends BlockEnvelopeBase {
@@ -109,13 +119,25 @@ export interface DataSummaryBlock extends BlockEnvelopeBase {
   freshness?: Record<string, unknown>;
 }
 
+// Auto-surfaced data-quality caveat fired by app/llm/methodology_rules.py.
+// Phase 1 Track B. Field names mirror MethodologyCalloutBlock in
+// app/llm/block_schemas.py.
+export interface MethodologyCalloutBlock extends BlockEnvelopeBase {
+  block_type: 'methodology_callout';
+  severity: MethodologySeverity;
+  platform: string;
+  body: string;
+  trigger_rule: string;
+}
+
 export type AnalystBlock =
   | HeadlineBlock
   | KpiBlock
   | TableBlock
   | ChartBlock
   | RecommendationsBlock
-  | DataSummaryBlock;
+  | DataSummaryBlock
+  | MethodologyCalloutBlock;
 
 // ---------- SSE event shapes ----------
 

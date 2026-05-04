@@ -65,6 +65,18 @@ function normalizeMessageParts(msg: {
   return msg.content ? [{ kind: 'text', text: msg.content }] : []
 }
 
+/** Shape of the persisted `time_window` JSON column on Message rows. */
+function normalizeDateRange(value: unknown):
+  | { start: string; end: string }
+  | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const obj = value as { start?: unknown; end?: unknown }
+  if (typeof obj.start === 'string' && typeof obj.end === 'string') {
+    return { start: obj.start, end: obj.end }
+  }
+  return undefined
+}
+
 // Collapse-state preference keys. Two booleans persisted to localStorage so
 // the user's last layout preference survives reloads. Read once at module
 // init via the lazy-state initializer pattern below.
@@ -207,15 +219,34 @@ export function AnalystV3() {
         const { messages: _msgs, ...meta } = conv
         void _msgs
         setCurrentConversation(meta as Conversation)
-        setMessages(
-          conv.messages.map((m) => ({
-            id: m.id ?? newMessageId('msg'),
-            role: m.role,
-            parts: normalizeMessageParts(m),
-            error: m.error,
-            timestamp: m.created_at,
-          }))
-        )
+        // Phase 1 Track C — `time_window` is persisted on the
+        // assistant message (since the date range is resolved by the
+        // analyst at tool-call time), but the chip renders under the
+        // preceding user message. Walk pairs and propagate the range
+        // backward so the chip survives a page refresh.
+        const restored = conv.messages.map((m) => ({
+          id: m.id ?? newMessageId('msg'),
+          role: m.role,
+          parts: normalizeMessageParts(m),
+          error: m.error,
+          timestamp: m.created_at,
+          dateRange: normalizeDateRange(
+            (m as { time_window?: unknown }).time_window
+          ),
+        }))
+        for (let i = 0; i < restored.length; i++) {
+          const cur = restored[i]
+          if (cur.role !== 'assistant' || !cur.dateRange) continue
+          for (let j = i - 1; j >= 0; j--) {
+            if (restored[j].role === 'user') {
+              if (!restored[j].dateRange) {
+                restored[j] = { ...restored[j], dateRange: cur.dateRange }
+              }
+              break
+            }
+          }
+        }
+        setMessages(restored)
       })
       .catch((err) => {
         // eslint-disable-next-line no-console
@@ -293,6 +324,80 @@ export function AnalystV3() {
     )
   }
 
+  /** Phase 1 Track C — record a tool phase transition on an assistant
+   *  message. `executing` appends a new active phase (or keeps the
+   *  existing one if the same tool is already pending). `done` flips
+   *  the matching phase's `done` flag to true. Falls back to mutating
+   *  the legacy `toolsStatus` so the strip stays in sync if anything
+   *  reads it. */
+  const recordToolPhase = (
+    assistantId: string | number,
+    tool: string,
+    status: 'executing' | 'done'
+  ) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== assistantId) return msg
+        const phases = msg.toolPhases ? [...msg.toolPhases] : []
+        if (status === 'executing') {
+          const idx = phases.findIndex((p) => p.tool === tool && !p.done)
+          if (idx === -1) phases.push({ tool, done: false })
+        } else {
+          const idx = phases.findIndex((p) => p.tool === tool && !p.done)
+          if (idx >= 0) phases[idx] = { ...phases[idx], done: true }
+          else phases.push({ tool, done: true })
+        }
+        return {
+          ...msg,
+          toolPhases: phases,
+          // Clear the legacy strip — the new chip subsumes it.
+          toolsStatus: null,
+        }
+      })
+    )
+  }
+
+  /** Flip the assistant message into "Analyzing..." mode after all tool
+   *  fetches resolve and the LLM begins streaming text. */
+  const setAssistantAnalyzing = (
+    assistantId: string | number,
+    analyzing: boolean
+  ) => {
+    setMessages((prev) =>
+      prev.map((msg) =>
+        msg.id === assistantId
+          ? { ...msg, analyzing, toolsStatus: null }
+          : msg
+      )
+    )
+  }
+
+  /** Attach the resolved `time_window` to the most-recent user message
+   *  so the TimeWindowChip can render under it. We walk the array
+   *  backwards because the user message immediately precedes the
+   *  in-flight assistant shell. */
+  const attachUserDateRange = (
+    assistantId: string | number,
+    range: { start: string; end: string }
+  ) => {
+    setMessages((prev) => {
+      const idx = prev.findIndex((m) => m.id === assistantId)
+      if (idx === -1) return prev
+      // Find the user message immediately before the assistant.
+      let userIdx = -1
+      for (let i = idx - 1; i >= 0; i--) {
+        if (prev[i].role === 'user') {
+          userIdx = i
+          break
+        }
+      }
+      if (userIdx === -1) return prev
+      const next = [...prev]
+      next[userIdx] = { ...next[userIdx], dateRange: range }
+      return next
+    })
+  }
+
   /**
    * Run a stream against the analyst endpoint. Shared by `handleSend` (new
    * turn) and `regenerateLastTurn` (replay) — the only difference is whether
@@ -322,6 +427,11 @@ export function AnalystV3() {
       setLastError(null)
 
       try {
+        // Capture the resolved time-window for the user message AND so we
+        // can persist it to Message.time_window when the assistant turn
+        // saves. Holds null until the first tool resolves a date range.
+        let resolvedRange: { start: string; end: string } | null = null
+
         await analystApi.streamChat(
           {
             message: userText,
@@ -333,16 +443,23 @@ export function AnalystV3() {
           {
             onToolCall: (toolName, status) => {
               if (status === 'executing') {
-                const label = toolName.replace(/^fetch_/, '').replace(/_/g, ' ')
-                setAssistantTools(assistantId, `Fetching ${label}…`)
+                recordToolPhase(assistantId, toolName, 'executing')
               } else if (status === 'done') {
-                setAssistantTools(assistantId, 'Analyzing…')
+                recordToolPhase(assistantId, toolName, 'done')
+                setAssistantAnalyzing(assistantId, true)
               }
             },
             onDataSummary: () => {
               /* Data summary also arrives as a block; ignore legacy event. */
             },
+            onTimeWindow: (start, end) => {
+              resolvedRange = { start, end }
+              attachUserDateRange(assistantId, { start, end })
+            },
             onChunk: (text) => {
+              // First text chunk implies fetches are done — stay in
+              // analyzing mode until onDone clears it.
+              setAssistantAnalyzing(assistantId, true)
               appendAssistantText(assistantId, text)
             },
             onBlock: (block) => {
@@ -350,6 +467,7 @@ export function AnalystV3() {
             },
             onDone: () => {
               setIsStreaming(false)
+              setAssistantAnalyzing(assistantId, false)
               setAssistantTools(assistantId, null)
               abortRef.current = null
 
@@ -364,11 +482,47 @@ export function AnalystV3() {
                   .join('')
 
                 if (conversationId != null) {
+                  // Phase 1 Track C — collect any per-block confidence
+                  // reasoning so the chip survives a page refresh.
+                  const reasoningMap: Record<string, string> = {}
+                  for (const part of finalMsg.parts) {
+                    if (part.kind !== 'block') continue
+                    const blk = part.block as
+                      | (AnalystBlock & {
+                          confidence_reasoning?: string
+                          items?: Array<{
+                            label: string
+                            confidence_reasoning?: string
+                          }>
+                        })
+                    if (blk.confidence_reasoning) {
+                      reasoningMap[blk.block_id] = blk.confidence_reasoning
+                    }
+                    // KPI items also carry per-item reasoning; store under
+                    // a `${block_id}:${label}` composite key so the chip
+                    // can be looked up on rehydrate (out of scope for
+                    // Phase 1 — we just persist for future use).
+                    if (Array.isArray(blk.items)) {
+                      for (const item of blk.items) {
+                        if (item.confidence_reasoning) {
+                          reasoningMap[
+                            `${blk.block_id}:${item.label}`
+                          ] = item.confidence_reasoning
+                        }
+                      }
+                    }
+                  }
+
                   conversationApi
                     .addMessage(conversationId, {
                       role: 'assistant',
                       content: body,
                       data_summary: { parts: finalMsg.parts },
+                      time_window: resolvedRange ?? undefined,
+                      confidence_reasoning:
+                        Object.keys(reasoningMap).length > 0
+                          ? reasoningMap
+                          : undefined,
                     })
                     .catch(() => {
                       /* best-effort */
@@ -386,6 +540,7 @@ export function AnalystV3() {
               // Server-emitted SSE error event. Leave the partial bubble
               // intact — surface the failure in the composer banner.
               setLastError({ kind: 'server', message: errMsg })
+              setAssistantAnalyzing(assistantId, false)
               setAssistantTools(assistantId, null)
               setIsStreaming(false)
               abortRef.current = null
@@ -436,6 +591,8 @@ export function AnalystV3() {
       role: 'assistant',
       parts: [],
       timestamp: new Date().toISOString(),
+      toolPhases: [],
+      analyzing: false,
       toolsStatus: 'Thinking…',
     }
     setMessages((prev) => [...prev, userMsg, assistantMsg])
@@ -529,6 +686,8 @@ export function AnalystV3() {
       role: 'assistant',
       parts: [],
       timestamp: new Date().toISOString(),
+      toolPhases: [],
+      analyzing: false,
       toolsStatus: 'Thinking…',
     }
     setMessages((prev) => [...prev, assistantMsg])
@@ -623,6 +782,84 @@ export function AnalystV3() {
     setIsStreaming(false)
   }, [])
 
+  /**
+   * Phase 1 Track C — adjust the time window on a previous user message.
+   * Replaces everything after that user message with a fresh assistant
+   * shell and re-runs the stream. The user message is rewritten with
+   * the new dateRange so the chip immediately reflects the request.
+   *
+   * The new range is appended to the message text as a hint to Claude —
+   * the analyst's tools accept `start_date` / `end_date` per call but
+   * the LLM picks them via tool inputs, so the surest way to nudge it
+   * is in the prompt itself.
+   */
+  const handleChangeTimeWindow = useCallback(
+    async (
+      messageId: string | number,
+      start: string,
+      end: string
+    ) => {
+      if (isStreaming) return
+      const idx = messages.findIndex((m) => m.id === messageId)
+      if (idx === -1) return
+      const userMsg = messages[idx]
+      if (userMsg.role !== 'user') return
+
+      const baseText = userMsg.parts
+        .filter((p) => p.kind === 'text')
+        .map((p) => (p as { kind: 'text'; text: string }).text)
+        .join('\n')
+        .trim()
+      if (!baseText) return
+
+      const promptText = `${baseText}\n\n(Use the date range ${start} to ${end} for this analysis.)`
+
+      // Rewrite the user message with the adjusted dateRange chip and
+      // drop everything after it.
+      const trimmed = messages.slice(0, idx + 1).map((m, i) =>
+        i === idx ? { ...m, dateRange: { start, end } } : m
+      )
+      const assistantMsg: AnalystMessage = {
+        id: newMessageId('asst'),
+        role: 'assistant',
+        parts: [],
+        timestamp: new Date().toISOString(),
+        toolPhases: [],
+        analyzing: false,
+        toolsStatus: 'Thinking…',
+      }
+      setMessages([...trimmed, assistantMsg])
+      setIsStreaming(true)
+      setLastError(null)
+
+      const history = trimmed
+        .slice(0, idx)
+        .slice(-10)
+        .flatMap<{ role: string; content: string }>((m) => {
+          const text = m.parts
+            .filter((p) => p.kind === 'text')
+            .map((p) => (p as { kind: 'text'; text: string }).text)
+            .join('\n')
+          if (!text) return []
+          return [{ role: m.role, content: text }]
+        })
+
+      lastTurnRef.current = {
+        message: promptText,
+        conversation_history: history,
+        conversation_id: activeConversationId ?? undefined,
+      }
+
+      await runStream({
+        assistantId: assistantMsg.id as string,
+        userText: promptText,
+        conversationHistory: history,
+        conversationId: activeConversationId ?? undefined,
+      })
+    },
+    [isStreaming, messages, activeConversationId, runStream]
+  )
+
   const handleChipClick = (chip: string) => {
     setInput(chip)
   }
@@ -681,6 +918,7 @@ export function AnalystV3() {
           suggestionChips={SUGGESTION_CHIPS}
           onChipClick={handleChipClick}
           onRegenerate={handleRegenerateMessage}
+          onChangeTimeWindow={handleChangeTimeWindow}
           composerBanner={errorBanner}
           onConversationUpdated={refreshCurrentConversation}
         />

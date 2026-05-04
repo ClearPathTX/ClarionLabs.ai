@@ -5,6 +5,7 @@ import { TableBlockView } from './TableBlockView'
 import { ChartBlockView } from './ChartBlockView'
 import { RecommendationsBlockView } from './RecommendationsBlockView'
 import { DataSummaryBlockView } from './DataSummaryBlockView'
+import { MethodologyCalloutBlockView } from './MethodologyCalloutBlockView'
 
 interface BlockDispatcherProps {
   block: AnalystBlock
@@ -27,6 +28,8 @@ export function BlockDispatcher(props: BlockDispatcherProps) {
       return <RecommendationsBlockView {...props} block={props.block} />
     case 'data_summary':
       return <DataSummaryBlockView {...props} block={props.block} />
+    case 'methodology_callout':
+      return <MethodologyCalloutBlockView {...props} block={props.block} />
     default:
       return null
   }

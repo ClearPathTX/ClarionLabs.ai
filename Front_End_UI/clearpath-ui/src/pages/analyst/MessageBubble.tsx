@@ -3,6 +3,12 @@ import remarkGfm from 'remark-gfm'
 import type { AnalystBlock, MessagePart } from '../../types/analystBlocks'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { MessageActionRow } from './MessageActionRow'
+import { MessageChipRow } from './MessageChipRow'
+import { TimeWindowChip } from './TimeWindowChip'
+import {
+  ToolsProgressChip,
+  type ToolPhase,
+} from './ToolsProgressChip'
 
 export interface AnalystMessage {
   id: string | number
@@ -12,6 +18,16 @@ export interface AnalystMessage {
   error?: boolean
   timestamp?: string
   toolsStatus?: string | null
+  /** Phase 1 Track C — phased tool-call states for the assistant message
+   *  while the SSE stream is in-flight. Drives ToolsProgressChip. */
+  toolPhases?: ToolPhase[]
+  /** Phase 1 Track C — true while the LLM is streaming text (after all
+   *  tool fetches complete). Drives the "Analyzing..." pill. */
+  analyzing?: boolean
+  /** Phase 1 Track C — resolved date range for this user turn, echoed
+   *  by the analyst via the time_window SSE event. Drives the
+   *  TimeWindowChip under the user message. */
+  dateRange?: { start: string; end: string }
   /** Contextual follow-up chips populated after the assistant turn finishes. */
   followUpChips?: string[]
 }
@@ -26,6 +42,15 @@ interface MessageBubbleProps {
   regenerateDisabled?: boolean
   /** Click handler for follow-up chips — drops chip text into the composer. */
   onChipClick?: (text: string) => void
+  /** Phase 1 Track C — fired when the user adjusts the time-window chip
+   *  on a user message; parent re-runs the stream with the new range. */
+  onChangeTimeWindow?: (
+    messageId: string | number,
+    start: string,
+    end: string
+  ) => void
+  /** Disable time-window chip while another stream is in flight. */
+  timeWindowDisabled?: boolean
 }
 
 function formatTime(ts?: string): string {
@@ -54,9 +79,20 @@ export function MessageBubble({
   onRegenerate,
   regenerateDisabled,
   onChipClick,
+  onChangeTimeWindow,
+  timeWindowDisabled,
 }: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isAssistant = message.role === 'assistant'
+
+  // Phase 1 Track C — if the assistant message has tool phases or an
+  // analyzing flag, render the new ToolsProgressChip in place of the
+  // legacy single-string strip. Falls back to the legacy strip whenever
+  // the new fields are absent (e.g. replay-from-DB messages).
+  const hasProgressChip =
+    isAssistant &&
+    ((message.toolPhases && message.toolPhases.length > 0) ||
+      message.analyzing === true)
 
   return (
     <div className={`cla-msg ${isUser ? 'cla-msg-user' : 'cla-msg-assistant'}`}>
@@ -70,7 +106,12 @@ export function MessageBubble({
             <span className="cla-msg-time">{formatTime(message.timestamp)}</span>
           ) : null}
         </div>
-        {isAssistant && message.toolsStatus ? (
+        {hasProgressChip ? (
+          <ToolsProgressChip
+            phases={message.toolPhases ?? []}
+            analyzing={message.analyzing === true}
+          />
+        ) : isAssistant && message.toolsStatus ? (
           <div className="cla-tools-strip">
             <span className="spin" />
             {message.toolsStatus}
@@ -98,6 +139,18 @@ export function MessageBubble({
             )
           })}
         </div>
+        {isUser && message.dateRange ? (
+          <MessageChipRow align="end">
+            <TimeWindowChip
+              start={message.dateRange.start}
+              end={message.dateRange.end}
+              onChangeRange={(start, end) =>
+                onChangeTimeWindow?.(message.id, start, end)
+              }
+              disabled={timeWindowDisabled || !onChangeTimeWindow}
+            />
+          </MessageChipRow>
+        ) : null}
         {isAssistant && onRegenerate ? (
           <MessageActionRow
             messageText={partsToPlainText(message.parts)}

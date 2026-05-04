@@ -48,6 +48,7 @@ google-analytics-data>=0.18.0
 elevenlabs==1.50.0
 pgvector>=0.2.0
 tenacity>=8.2.0
+PyYAML>=6.0
 cachetools>=5.3
 paramiko>=3.4.0
 # Load testing

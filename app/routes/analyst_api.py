@@ -331,6 +331,28 @@ async def analyst_chat_stream(
             blocks_consumed_index = 0
             headline_emitted = False
             data_summary_block_emitted = False
+            # Phase 1 Track C — emit a single "time_window" SSE event the
+            # moment any tool resolves a date range, so the chat surface
+            # can render the resolved-window chip under the user message
+            # mid-stream. Only fired once per turn.
+            time_window_emitted = False
+
+            def _emit_time_window_if_ready():
+                nonlocal time_window_emitted
+                if time_window_emitted:
+                    return []
+                for s in executor.fetched_summaries:
+                    dr = s.get("date_range")
+                    if not isinstance(dr, dict):
+                        continue
+                    start = dr.get("start")
+                    end = dr.get("end")
+                    if start and end:
+                        time_window_emitted = True
+                        return [
+                            f"data: {json.dumps({'type': 'time_window', 'start': start, 'end': end})}\n\n"
+                        ]
+                return []
 
             def _flush_block_events():
                 """Yield all SSE events for any new raw tool outputs. Called
@@ -415,6 +437,8 @@ async def analyst_chat_stream(
 
                     # ADDITIVE: after a tool finishes, flush its adapted blocks.
                     if status == "done":
+                        for line in _emit_time_window_if_ready():
+                            yield line
                         for line in _flush_block_events():
                             yield line
                         for line in _emit_data_summary_block_if_ready():
@@ -431,6 +455,8 @@ async def analyst_chat_stream(
 
                     # ADDITIVE: ensure any late-arriving blocks are emitted before
                     # narration and that the headline appears first.
+                    for line in _emit_time_window_if_ready():
+                        yield line
                     for line in _flush_block_events():
                         yield line
                     for line in _emit_headline_if_ready():
@@ -442,6 +468,8 @@ async def analyst_chat_stream(
                     yield f"data: {json.dumps({'type': 'content', 'text': event})}\n\n"
 
             # Final flush in case any tools finished after the last content chunk.
+            for line in _emit_time_window_if_ready():
+                yield line
             for line in _flush_block_events():
                 yield line
             for line in _emit_headline_if_ready():
