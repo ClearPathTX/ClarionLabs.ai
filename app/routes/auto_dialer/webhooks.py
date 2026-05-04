@@ -854,6 +854,35 @@ async def webhook_rep_dial_status(
     sys.stderr.flush()
     logger.info(f"Rep dial status: {CallStatus} for rep call {CallSid}, original call {original_sid}")
 
+    # When the rep's softphone answers (CallStatus=in-progress fires the moment
+    # the WebRTC leg accepts), stamp rep_picked_up_at on the parent call_record
+    # so the watchdog can tell this is a live conversation. Without this stamp
+    # the watchdog cannot distinguish "rep talking to a lead" from "voicemail
+    # bleeding into a dead browser" while heartbeat is stale, and ends up
+    # hanging up live calls when the rep's tab is backgrounded (e.g., switched
+    # to BEN to enter insurance info).
+    if CallStatus == "in-progress" and original_sid:
+        try:
+            from app.services.dialer_redis_store import get_dialer_store
+            from datetime import datetime
+            store = get_dialer_store()
+            redis_result = store.get_active_call(original_sid)
+            if redis_result:
+                _rep_id, parent_call = redis_result
+                # Idempotent: only set on first transition to in-progress.
+                if getattr(parent_call, "rep_picked_up_at", None) is None:
+                    parent_call.rep_picked_up_at = datetime.utcnow()
+                    if not parent_call.rep_call_sid:
+                        parent_call.rep_call_sid = CallSid
+                    store.update_active_call(original_sid, parent_call)
+                    sys.stderr.write(
+                        f"[REP-DIAL-STATUS] Marked rep_picked_up_at for {original_sid} "
+                        f"(rep leg {CallSid})\n"
+                    )
+                    sys.stderr.flush()
+        except Exception as e:
+            logger.warning(f"[REP-DIAL-STATUS] Failed to stamp rep_picked_up_at for {original_sid}: {e}")
+
     # If rep didn't answer (no-answer, busy, failed), the lead is still in queue
     # They'll hear hold music until the queue times out
     # We could optionally hang up the queued lead here, but letting queue timeout
