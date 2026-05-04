@@ -283,6 +283,124 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "required": ["start_date", "end_date"],
         },
     },
+    # ── Phase 2: synthesis tool ─────────────────────────────────────────────
+    # `emit_takeaways` does NOT fetch data. It is the structured-output gate
+    # the model passes through after data fetches and before narration. The
+    # executor handler is a no-op; the block adapter reads the tool_input
+    # off `executor.raw_tool_outputs` and projects it into a KeyTakeawaysBlock
+    # (plus optionally ComparisonSummaryBlock or TrendSummaryBlock for the
+    # hero card).
+    {
+        "name": "emit_takeaways",
+        "description": (
+            "Emit the structured Key Takeaways block that leads the response. "
+            "Call this AFTER any data fetches and BEFORE writing the narrative. "
+            "Provide 3-5 short, scannable bullets capturing the headline story. "
+            "Optionally include a verdict (one-line headline), comparison data "
+            "(for comparison intents), or trend data (for trend intents). "
+            "These structured fields drive the hero card."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "takeaways": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": 6,
+                    "description": "3-5 short bullet takeaways (max 6).",
+                },
+                "verdict": {
+                    "type": "string",
+                    "description": (
+                        "Optional one-line verdict (e.g. 'Meta CPL beats "
+                        "Google by $48')."
+                    ),
+                },
+                "intent": {
+                    "type": "string",
+                    "enum": [
+                        "comparison",
+                        "trend",
+                        "diagnostic",
+                        "kpi_check",
+                        "how_to",
+                        "unknown",
+                    ],
+                    "description": (
+                        "Echo the query intent so the hero renders correctly."
+                    ),
+                },
+                "comparison": {
+                    "type": "object",
+                    "description": (
+                        "Optional: provide for comparison-intent queries."
+                    ),
+                    "properties": {
+                        "metric": {"type": "string"},
+                        "winner_label": {"type": "string"},
+                        "verdict": {"type": "string"},
+                        "sides": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 4,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "value": {"type": "string"},
+                                    "metrics": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "label": {"type": "string"},
+                                                "value": {"type": "string"},
+                                            },
+                                            "required": ["label", "value"],
+                                        },
+                                    },
+                                },
+                                "required": ["label", "value"],
+                            },
+                        },
+                    },
+                    "required": ["sides", "verdict"],
+                },
+                "trend": {
+                    "type": "object",
+                    "description": (
+                        "Optional: provide for trend-intent queries."
+                    ),
+                    "properties": {
+                        "metric": {"type": "string"},
+                        "direction": {
+                            "type": "string",
+                            "enum": ["up", "down", "flat", "mixed"],
+                        },
+                        "magnitude": {"type": "string"},
+                        "inflection_points": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "x": {"type": ["string", "number"]},
+                                    "label": {"type": "string"},
+                                    "direction": {
+                                        "type": "string",
+                                        "enum": ["up", "down", "flat"],
+                                    },
+                                },
+                                "required": ["x", "label"],
+                            },
+                        },
+                    },
+                    "required": ["direction"],
+                },
+            },
+            "required": ["takeaways"],
+        },
+    },
 ]
 
 
@@ -460,6 +578,7 @@ class AnalystToolExecutor:
             "get_available_ad_accounts": self._handle_get_ad_accounts,
             "fetch_salesforce_data": self._handle_salesforce,
             "fetch_dialer_analytics": self._handle_dialer_analytics,
+            "emit_takeaways": self._handle_emit_takeaways,
         }
 
         handler = handlers.get(name)
@@ -905,6 +1024,39 @@ class AnalystToolExecutor:
             payload, "Power Dialer",
             max_chars=self._parallel_max_chars or 200_000,
         )
+
+    async def _handle_emit_takeaways(self, params: Dict[str, Any]) -> str:
+        """
+        Synthesis tool — does NOT fetch data.
+
+        `emit_takeaways` is the structured-output gate the model passes
+        through after data fetches and before narration. The block adapter
+        reads `tool_input` directly off `executor.raw_tool_outputs`; this
+        handler simply records the call so the adapter can find it, then
+        returns a tiny acknowledgement string so Claude proceeds straight
+        to text streaming.
+        """
+        # Capture for the block adapter. `data` is intentionally a copy of
+        # the inputs so adapters can rely on `tool_input` even if upstream
+        # mutates the params dict later.
+        self.fetched_summaries.append({
+            "tool": "emit_takeaways",
+            "platform": "synthesis",
+            "summary": {"intent": params.get("intent", "unknown")},
+        })
+        self.raw_tool_outputs.append({
+            "tool": "emit_takeaways",
+            "tool_input": dict(params),
+            "data": {"status": "emitted"},
+        })
+
+        logger.info(
+            f"emit_takeaways called for org={self.organization_id} "
+            f"intent={params.get('intent', 'unknown')} "
+            f"takeaways={len(params.get('takeaways') or [])}"
+        )
+
+        return "Takeaways emitted. Proceed to narration."
 
     # ----- Helpers -----
 

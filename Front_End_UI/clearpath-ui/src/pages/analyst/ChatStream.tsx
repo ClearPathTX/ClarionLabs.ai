@@ -2,12 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { Folder, Share2, Pin } from 'lucide-react'
 import type { Project } from '../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../services/conversationApi'
-import type { AnalystBlock, HeadlineBlock, MessagePart } from '../../types/analystBlocks'
+import type {
+  AnalystBlock,
+  HeadlineBlock,
+  ComparisonSummaryBlock,
+  TrendSummaryBlock,
+  MessagePart,
+} from '../../types/analystBlocks'
 import { LensMark } from '../../components/auth/LensMark'
 import { MessageBubble, type AnalystMessage } from './MessageBubble'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { Composer } from './Composer'
 import { ShareConversationModal } from '../../components/messaging/ShareConversationModal'
+import { featureFlags } from '../../lib/featureFlags'
 
 interface ChatStreamProps {
   project: Project | null
@@ -58,6 +65,52 @@ function findHeroHeadline(messages: AnalystMessage[]): {
   return null
 }
 
+/**
+ * Phase 2 — intent-aware hero selection. Walks the latest assistant
+ * message's blocks and prefers, in order:
+ *   1. comparison_summary
+ *   2. trend_summary
+ *   3. headline (legacy hero behavior)
+ *
+ * KeyTakeaways is intentionally NOT hoisted — the slab + bullet eyebrow
+ * IS its own visual focal point, and lifting it out of the message body
+ * breaks the "Clarion's read first, then receipts" rhythm we want.
+ *
+ * Walks message-by-message most-recent → oldest, but within a single
+ * message returns the FIRST priority match — so a comparison hero
+ * always beats a trend hero in the same message.
+ */
+function findHeroBlock(messages: AnalystMessage[]): {
+  block: HeadlineBlock | ComparisonSummaryBlock | TrendSummaryBlock
+  messageId: string | number
+} | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
+    if (msg.role !== 'assistant') continue
+
+    let comparison: ComparisonSummaryBlock | null = null
+    let trend: TrendSummaryBlock | null = null
+    let headline: HeadlineBlock | null = null
+
+    for (const part of msg.parts) {
+      if (part.kind !== 'block') continue
+      const block = part.block as AnalystBlock
+      if (block.block_type === 'comparison_summary' && !comparison) {
+        comparison = block as ComparisonSummaryBlock
+      } else if (block.block_type === 'trend_summary' && !trend) {
+        trend = block as TrendSummaryBlock
+      } else if (block.block_type === 'headline' && !headline) {
+        headline = block as HeadlineBlock
+      }
+    }
+
+    if (comparison) return { block: comparison, messageId: msg.id }
+    if (trend) return { block: trend, messageId: msg.id }
+    if (headline) return { block: headline, messageId: msg.id }
+  }
+  return null
+}
+
 function extractPartsExcludingHero(
   msg: AnalystMessage,
   heroBlockId?: string
@@ -99,7 +152,9 @@ export function ChatStream({
     el.scrollTop = el.scrollHeight
   }, [messages])
 
-  const hero = findHeroHeadline(messages)
+  const hero = featureFlags.analystPhase2
+    ? findHeroBlock(messages)
+    : findHeroHeadline(messages)
   const heroBlockId = hero?.block.block_id
   const isPinned = currentConversation?.is_pinned ?? false
 

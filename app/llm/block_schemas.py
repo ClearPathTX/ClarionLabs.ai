@@ -25,6 +25,22 @@ BlockType = Literal[
     "recommendations",
     "data_summary",
     "methodology_callout",
+    "takeaways",
+    "comparison_summary",
+    "trend_summary",
+]
+
+
+# Phase 2: response-template intents. Keep in lockstep with
+# QueryIntent in app/llm/query_classifier.py and TS QueryIntent in
+# Front_End_UI/src/types/analystBlocks.ts.
+QueryIntent = Literal[
+    "comparison",
+    "trend",
+    "diagnostic",
+    "kpi_check",
+    "how_to",
+    "unknown",
 ]
 
 
@@ -152,6 +168,60 @@ class MethodologyCalloutBlock(BlockEnvelope):
     trigger_rule: str  # rule id for telemetry — never shown to users
 
 
+# ---------- Phase 2 blocks ----------
+
+class ComparisonSide(BaseModel):
+    """One side of a head-to-head comparison (e.g. Google vs Meta)."""
+    label: str
+    value: str  # rendered string; the comparison's headline number
+    metrics: List[KpiItem] = Field(default_factory=list)  # supporting numbers
+
+
+class TrendInflectionPoint(BaseModel):
+    """A notable shift the analyst flagged on the trend line."""
+    x: Any  # date string typically
+    label: str  # short callout, e.g. "spend cut"
+    direction: Optional[Literal["up", "down", "flat"]] = None
+
+
+class KeyTakeawaysBlock(BlockEnvelope):
+    """Inverted-pyramid lead block. Rendered above narration in the UI.
+
+    Always populated by the `emit_takeaways` tool the model calls after data
+    fetches. The companion comparison/trend blocks are emitted as separate
+    blocks (not nested) so each can be hoisted to the hero independently.
+    """
+    block_type: Literal["takeaways"] = "takeaways"
+    takeaways: List[str] = Field(..., min_length=1, max_length=6)
+    # Optional one-line verdict shown above the bullets (used by comparison /
+    # diagnostic intents). Empty when the takeaways stand on their own.
+    verdict: Optional[str] = None
+    # Echoes the classifier intent so the frontend can pick the right hero
+    # without re-classifying. Defaults to "unknown" when caller didn't supply.
+    intent: QueryIntent = "unknown"
+
+
+class ComparisonSummaryBlock(BlockEnvelope):
+    """Side-by-side comparison shown in the hero slot for comparison queries."""
+    block_type: Literal["comparison_summary"] = "comparison_summary"
+    sides: List[ComparisonSide] = Field(..., min_length=2, max_length=4)
+    winner_label: Optional[str] = None  # label of the winning side, or None for "tie"
+    verdict: str  # one-line headline, e.g. "Meta CPL beats Google by $48"
+    metric: Optional[str] = None  # the metric being compared (e.g. "CPL")
+    date_range: Optional[str] = None
+
+
+class TrendSummaryBlock(BlockEnvelope):
+    """Trend hero: chart-led summary with inflection points and direction."""
+    block_type: Literal["trend_summary"] = "trend_summary"
+    direction: Literal["up", "down", "flat", "mixed"]
+    magnitude: Optional[str] = None  # rendered, e.g. "+34%" or "-$2,400"
+    series: List[ChartSeries] = Field(..., min_length=1)
+    inflection_points: List[TrendInflectionPoint] = Field(default_factory=list)
+    metric: Optional[str] = None  # what's being trended
+    date_range: Optional[str] = None
+
+
 Block = (
     HeadlineBlock
     | KpiBlock
@@ -160,6 +230,9 @@ Block = (
     | RecommendationsBlock
     | DataSummaryBlock
     | MethodologyCalloutBlock
+    | KeyTakeawaysBlock
+    | ComparisonSummaryBlock
+    | TrendSummaryBlock
 )
 
 

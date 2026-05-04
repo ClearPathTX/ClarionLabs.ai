@@ -1767,3 +1767,252 @@
   text-transform: none;
   pointer-events: none;
 }
+
+
+/* --------------------------------------------------------------------------
+   19. Phase 2 — Key Takeaways slab + Comparison/Trend hero variants
+   --------------------------------------------------------------------------
+   The takeaways slab is the inverted-pyramid lead — it inherits `.cla-block`
+   chrome but takes a stronger left-border accent and a louder eyebrow with
+   a literal bullet glyph. Comparison and Trend heroes inherit `.cla-headline`
+   so they share the luminous slab with the legacy headline hero.
+   -------------------------------------------------------------------------- */
+
+/* Key Takeaways slab — extends `.cla-block` */
+.cla .cla-takeaways {
+  border-left: 2px solid var(--accent);
+  background: linear-gradient(
+    180deg,
+    var(--accent-soft) 0%,
+    var(--surface) 60%
+  );
+  box-shadow:
+    inset 0 0 0 1px var(--accent-line),
+    0 1px 0 0 rgba(0, 0, 0, 0.04);
+}
+.cla .cla-takeaways:hover {
+  border-color: var(--accent-line);
+  border-left-color: var(--accent);
+}
+
+/* Louder eyebrow variant for the takeaways slab. Bullet glyph (●) is
+ * pinned in CSS `content`; the JSX just says CLARION'S READ. */
+.cla .cla-takeaways-eyebrow {
+  position: relative;
+  padding-left: 16px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+.cla .cla-takeaways-eyebrow::before {
+  content: '\25CF'; /* ● */
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 8px;
+  color: var(--accent);
+  text-shadow: 0 0 6px var(--accent-soft);
+  line-height: 1;
+}
+
+.cla .cla-takeaways-verdict {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.cla .cla-takeaways-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-takeaways-list > li {
+  position: relative;
+  padding-left: 20px;
+  font-family: 'Inter', sans-serif;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+.cla .cla-takeaways-list > li::before {
+  content: '\25CF'; /* ● */
+  position: absolute;
+  left: 4px;
+  top: 0.55em;
+  font-size: 7px;
+  color: var(--accent);
+  text-shadow: 0 0 4px var(--accent-soft);
+  line-height: 1;
+}
+
+/* Comparison hero — inherits `.cla-headline`, adds side-by-side card row */
+.cla .cla-comparison-summary {
+  /* hero chrome already provided by `.cla-headline` */
+}
+.cla .cla-comparison-sides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 18px;
+}
+.cla .cla-comparison-side {
+  flex: 1 1 220px;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+.cla .cla-comparison-side:hover {
+  border-color: var(--hairline-2);
+}
+.cla .cla-comparison-side-winner {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent-line),
+    inset 0 0 32px -16px var(--accent-soft);
+}
+.cla .cla-comparison-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cla .cla-comparison-side-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.cla .cla-comparison-side-winner .cla-comparison-side-label {
+  color: var(--accent);
+}
+.cla .cla-comparison-side-badge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  line-height: 1.2;
+}
+.cla .cla-comparison-side-value {
+  font-family: 'Inter', sans-serif;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cla .cla-comparison-side-metrics {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 10px;
+}
+.cla .cla-comparison-side-metrics > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+}
+.cla .cla-comparison-metric-label {
+  color: var(--ink-mute);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.cla .cla-comparison-metric-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* Trend hero — inherits `.cla-headline`, adds a compact chart + callouts */
+.cla .cla-trend-summary {
+  /* hero chrome already provided by `.cla-headline` */
+}
+.cla .cla-trend-summary-chart {
+  width: 100%;
+  height: 160px;
+  margin-top: 14px;
+  padding: 4px 0 0;
+}
+.cla .cla-trend-summary-callouts {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+.cla .cla-trend-summary-callouts > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+.cla .cla-trend-callout-x {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  min-width: 72px;
+  flex-shrink: 0;
+}
+.cla .cla-trend-callout-arrow {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.cla .cla-trend-callout-label {
+  flex: 1;
+  min-width: 0;
+}
+
