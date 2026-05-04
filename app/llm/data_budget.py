@@ -26,6 +26,7 @@ from loguru import logger
 SOURCE_TOKEN_PROFILES: Dict[str, Dict[str, float]] = {
     # source_name → { tokens_per_row, avg_columns }
     "campaign_performance":   {"tokens_per_row": 85,  "avg_columns": 12},
+    "campaign_daily_breakdown": {"tokens_per_row": 50,  "avg_columns": 8},
     "keyword_performance":    {"tokens_per_row": 75,  "avg_columns": 10},
     "search_term_performance":{"tokens_per_row": 70,  "avg_columns": 11},
     "ad_group_performance":   {"tokens_per_row": 70,  "avg_columns": 10},
@@ -128,6 +129,11 @@ INTENT_RELEVANCE: Dict[str, Dict[str, float]] = {
         "ads_performance": RELEVANCE_PRIMARY,
         "ad_group_performance": RELEVANCE_SECONDARY,
         "campaign_performance": RELEVANCE_TERTIARY,
+    },
+    "daily_analysis": {
+        "campaign_daily_breakdown": RELEVANCE_PRIMARY,
+        "meta_daily_trends": RELEVANCE_PRIMARY,
+        "campaign_performance": RELEVANCE_SECONDARY,
     },
     "cost_analysis": {
         "campaign_performance": RELEVANCE_PRIMARY,
@@ -348,8 +354,15 @@ def _infer_intent(metrics_focus: List[str]) -> str:
         "roi": "admission_analysis",
         "geographic": "geographic_analysis",
         "state": "geographic_analysis",
+        "states": "geographic_analysis",
         "city": "geographic_analysis",
+        "cities": "geographic_analysis",
         "location": "geographic_analysis",
+        "locations": "geographic_analysis",
+        "region": "geographic_analysis",
+        "regions": "geographic_analysis",
+        "dma": "geographic_analysis",
+        "where": "geographic_analysis",
         "ad_copy": "ad_copy_analysis",
         "ads": "ad_copy_analysis",
         "changes": "change_analysis",
@@ -381,6 +394,12 @@ def _infer_intent(metrics_focus: List[str]) -> str:
         "hourly_patterns": "engagement_analysis",
         "engagement": "engagement_analysis",
         "acquisition": "acquisition_analysis",
+        # Daily / per-day breakdown intents
+        "daily": "daily_analysis",
+        "daily_breakdown": "daily_analysis",
+        "daily_trends": "daily_analysis",
+        "day_by_day": "daily_analysis",
+        "per_day": "daily_analysis",
         "new_users": "acquisition_analysis",
         "site_search": "website_analysis",
         "video": "engagement_analysis",

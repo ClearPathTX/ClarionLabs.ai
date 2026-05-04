@@ -19,6 +19,7 @@ import {
   Brain,
   TrendingUp,
   Sparkles,
+  Webhook,
 } from 'lucide-react'
 import { authApi } from '../services/authApi'
 
@@ -76,6 +77,15 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         icon: Facebook,
         path: '/meta-dashboard',
         gradient: 'from-blue-600 to-indigo-700',
+        requiresAdmin: true,
+      },
+      {
+        id: 'meta-ctm',
+        title: 'Meta → CTM',
+        description: 'Lead forwarding configuration & monitoring',
+        icon: Webhook,
+        path: '/meta-ctm',
+        gradient: 'from-blue-500 to-cyan-600',
         requiresAdmin: true,
       },
       {

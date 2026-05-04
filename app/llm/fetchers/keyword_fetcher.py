@@ -4,7 +4,7 @@ Keyword performance data fetcher mixin.
 Handles: fetch_keyword_performance.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 from datetime import date as date_type
 from loguru import logger
 
@@ -16,6 +16,12 @@ from app.llm.fetchers._outlier_thresholds import (
 )
 
 
+# Ranking array size — Claude only shows top-N samples in context, and
+# re-ranking by a different metric (e.g. CPC) needs enough headroom to
+# find the true leaders even if they fall outside cost-DESC's top slice.
+_RANKING_TOP_N = 20
+
+
 class KeywordFetcherMixin:
     """Mixin providing keyword performance data fetching methods."""
 
@@ -24,8 +30,9 @@ class KeywordFetcherMixin:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 10000
-    ) -> Tuple[List[Dict], int]:
+        limit: int = 10000,
+        include_rankings: bool = True,
+    ) -> Union[Tuple[List[Dict], int], Tuple[List[Dict], int, Dict[str, List[Dict]]]]:
         """Fetch keyword performance data aggregated by keyword text.
 
         IMPORTANT: This now aggregates metrics across all dates for each keyword,
@@ -53,6 +60,12 @@ class KeywordFetcherMixin:
 
             if campaign_ids:
                 query = query.filter(KeywordPerformance.campaign_id.in_(campaign_ids))
+
+            # Order by date ASC so the aggregation loop sees the earliest row
+            # first and the latest row last. This makes the QS trend
+            # (first_quality_score → quality_score) a true first→last delta
+            # instead of an arbitrary-order-dependent value. PR #183, bug 7.
+            query = query.order_by(KeywordPerformance.date.asc())
 
             all_keywords = query.all()
 
@@ -169,6 +182,13 @@ class KeywordFetcherMixin:
             # Capture true unique count BEFORE applying the row limit
             total_unique = len(results)
 
+            # Compute pre-sorted top-N rankings BEFORE truncation so Claude
+            # never has to re-rank the truncated list. Each ranking includes
+            # up to _RANKING_TOP_N entries taken from the FULL aggregation.
+            # See ClickUp 86e0tac6e — the analyst was scrambling CPC ranking
+            # because it was re-sorting the cost-DESC truncated slice.
+            rankings = self._build_keyword_rankings(results)
+
             # Apply limit
             results = results[:limit]
 
@@ -181,9 +201,73 @@ class KeywordFetcherMixin:
                     logger.info(f"    - {kw['keyword_text']}: ${kw['cost']:,.2f} ({kw['conversions']} conv)")
 
             logger.info("=" * 80)
+            if include_rankings:
+                return results, total_unique, rankings
             return results, total_unique
 
         except Exception as e:
             logger.error(f"Error fetching keyword performance: {str(e)}")
             self.db.rollback()
+            if include_rankings:
+                return [], 0, {}
             return [], 0
+
+    @staticmethod
+    def _build_keyword_rankings(all_keywords: List[Dict]) -> Dict[str, List[Dict]]:
+        """Compute five pre-sorted top-N rankings from the FULL keyword list.
+
+        Each ranking returns the top ``_RANKING_TOP_N`` entries sorted by a
+        specific metric. NULL/None values are pushed to the end so they
+        never displace a real leader.
+        """
+        if not all_keywords:
+            return {
+                '_top_by_cost': [],
+                '_top_by_cpc': [],
+                '_top_by_cpa': [],
+                '_top_by_clicks': [],
+                '_top_by_conversions': [],
+            }
+
+        # Cost DESC (highest spend first). Non-null/numeric expected.
+        top_by_cost = sorted(
+            all_keywords,
+            key=lambda k: k.get('cost') or 0,
+            reverse=True,
+        )[:_RANKING_TOP_N]
+
+        # Average CPC DESC, nulls last.
+        def _cpc_key(k: Dict) -> Tuple[int, float]:
+            v = k.get('average_cpc')
+            return (1, 0.0) if v is None else (0, -float(v))
+
+        top_by_cpc = sorted(all_keywords, key=_cpc_key)[:_RANKING_TOP_N]
+
+        # Cost-per-conversion ASC (LOWER CPA is better), nulls last.
+        def _cpa_key(k: Dict) -> Tuple[int, float]:
+            v = k.get('cost_per_conversion')
+            return (1, 0.0) if v is None else (0, float(v))
+
+        top_by_cpa = sorted(all_keywords, key=_cpa_key)[:_RANKING_TOP_N]
+
+        # Clicks DESC.
+        top_by_clicks = sorted(
+            all_keywords,
+            key=lambda k: k.get('clicks') or 0,
+            reverse=True,
+        )[:_RANKING_TOP_N]
+
+        # Conversions DESC.
+        top_by_conversions = sorted(
+            all_keywords,
+            key=lambda k: k.get('conversions') or 0,
+            reverse=True,
+        )[:_RANKING_TOP_N]
+
+        return {
+            '_top_by_cost': top_by_cost,
+            '_top_by_cpc': top_by_cpc,
+            '_top_by_cpa': top_by_cpa,
+            '_top_by_clicks': top_by_clicks,
+            '_top_by_conversions': top_by_conversions,
+        }

@@ -44,7 +44,7 @@ from app.core.security import get_current_user, get_current_active_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
-from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest
+from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest, ClientEventPayload
 from .helpers import get_dialer_service, _clear_active_calls_for_lead
 
 logger = logging.getLogger(__name__)
@@ -182,6 +182,39 @@ async def get_my_dialer_status(
         organization_id=ctx.org_id,
     )
     return session.get_state()
+
+
+@router.post("/my/client-event")
+async def post_my_client_event(
+    payload: ClientEventPayload,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Forensic breadcrumb endpoint. Browser POSTs Twilio Voice SDK lifecycle /
+    error / quality events here so we have server-side evidence the next time
+    a rep reports a mid-call disconnect.
+
+    Best-effort: never raises, always returns 200 so a misbehaving client
+    can't get stuck retrying.
+    """
+    from loguru import logger as loguru_logger
+    try:
+        loguru_logger.warning(
+            f"[CLIENT-EVENT] rep_id={current_user.id} event={payload.event_type} "
+            f"call_sid={payload.call_sid or '-'} "
+            f"error_code={payload.error_code} error_message={payload.error_message!r} "
+            f"warning={payload.warning_name} "
+            f"warning_threshold={payload.warning_threshold} warning_values={payload.warning_values} "
+            f"network={payload.network_type} downlink_mbps={payload.network_downlink_mbps} "
+            f"page_visible={payload.page_visible} call_state={payload.call_state} "
+            f"call_duration={payload.call_duration_seconds} "
+            f"ua={(payload.user_agent or '')[:140]!r} "
+            f"extra={payload.extra}"
+        )
+    except Exception as e:
+        # Last-resort fallback so logging never breaks the endpoint
+        logger.warning(f"[CLIENT-EVENT] rep_id={current_user.id} log-format failed: {e}")
+    return {"ok": True}
 
 
 # =============================================================================

@@ -1615,10 +1615,18 @@ class ClaudeService:
                         )
                     context_parts.append("\n")
 
-                # Show top 10 keywords by conversions (with spend)
-                keywords_with_conv = [k for k in keywords if k.get('conversions', 0) > 0]
-                if keywords_with_conv:
+                # Show top 10 keywords by conversions — prefer pre-computed
+                # rankings from the fetcher (built from FULL aggregation before
+                # truncation) to avoid re-ranking the already-truncated sample.
+                # See ClickUp 86e0tac6e.
+                kw_rankings = context_data.get("keyword_performance_rankings") or {}
+                pre_top_conv = kw_rankings.get('_top_by_conversions') or []
+                if pre_top_conv:
+                    top_keywords_conv = [k for k in pre_top_conv if k.get('conversions', 0) > 0][:10]
+                else:
+                    keywords_with_conv = [k for k in keywords if k.get('conversions', 0) > 0]
                     top_keywords_conv = sorted(keywords_with_conv, key=lambda k: k.get('conversions', 0), reverse=True)[:10]
+                if top_keywords_conv:
                     context_parts.append("**Top 10 Keywords by Conversions:**\n")
                     for kw in top_keywords_conv:
                         cpa = kw.get('cost_per_conversion')

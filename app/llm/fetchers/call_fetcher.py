@@ -8,10 +8,63 @@ and full attribution chains (keyword -> click -> call -> lead -> admit).
 from typing import Dict, List, Optional
 from datetime import date as date_type, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from loguru import logger
 
 from app.models.sqlalchemy_models import CallLevelData
+
+
+# Accepted values for the ``source_filter`` kwarg on ``fetch_call_data``.
+# ``None`` is also valid (no filter applied).
+_ALLOWED_SOURCE_FILTERS = {None, "google_ads", "meta"}
+
+# Accepted values for ``state_sort_by``. ``call_count`` is the default —
+# state ranking was previously sorted by avg_duration_seconds, which
+# surfaced statistically-noisy low-volume states. See ClickUp 86e0tmned.
+_ALLOWED_STATE_SORTS = {"call_count", "avg_duration"}
+
+
+def _apply_source_filter(query, source_filter: Optional[str]):
+    """Apply a source_filter clause to a call-level query.
+
+    Valid values:
+      - None           → no filter (default behaviour).
+      - "google_ads"   → gclid IS NOT NULL
+                         OR utm_source ILIKE 'google%'
+                         OR tracking_source ILIKE '%google%'.
+      - "meta"         → utm_source ILIKE 'facebook%'/'meta%'/'instagram%'
+                         OR tracking_source ILIKE '%facebook%'
+                         OR source ILIKE '%facebook%'/'%meta%'/'%instagram%'.
+    """
+    if source_filter is None:
+        return query
+    if source_filter == "google_ads":
+        return query.filter(
+            or_(
+                CallLevelData.gclid.isnot(None),
+                CallLevelData.utm_source.ilike("google%"),
+                CallLevelData.tracking_source.ilike("%google%"),
+            )
+        )
+    if source_filter == "meta":
+        return query.filter(
+            or_(
+                CallLevelData.utm_source.ilike("facebook%"),
+                CallLevelData.utm_source.ilike("meta%"),
+                CallLevelData.utm_source.ilike("instagram%"),
+                CallLevelData.tracking_source.ilike("%facebook%"),
+                CallLevelData.tracking_source.ilike("%meta%"),
+                CallLevelData.tracking_source.ilike("%instagram%"),
+                CallLevelData.source.ilike("%facebook%"),
+                CallLevelData.source.ilike("%meta%"),
+                CallLevelData.source.ilike("%instagram%"),
+            )
+        )
+    logger.warning(
+        f"[call_fetcher] Unknown source_filter={source_filter!r}; "
+        f"skipping filter. Allowed: {_ALLOWED_SOURCE_FILTERS}"
+    )
+    return query
 
 
 class CallFetcherMixin:
@@ -26,12 +79,28 @@ class CallFetcherMixin:
         filters: Optional[Dict] = None,
         aggregation: str = 'average',
         dimensions: List[str] = None,
-        comparisons: List[Dict] = None
+        comparisons: List[Dict] = None,
+        source_filter: Optional[str] = None,
+        state_sort_by: str = "call_count",
     ) -> Dict:
         """
         Fetch call tracking data with enhanced filtering, aggregations, and grouping.
         """
         try:
+            # Validate knobs up-front for fast, clear failure.
+            if source_filter not in _ALLOWED_SOURCE_FILTERS:
+                logger.warning(
+                    f"[call_fetcher] Ignoring unknown source_filter={source_filter!r}. "
+                    f"Allowed: {_ALLOWED_SOURCE_FILTERS}"
+                )
+                source_filter = None
+            if state_sort_by not in _ALLOWED_STATE_SORTS:
+                logger.warning(
+                    f"[call_fetcher] Unknown state_sort_by={state_sort_by!r}; "
+                    f"falling back to 'call_count'"
+                )
+                state_sort_by = "call_count"
+
             base_date_filter = [
                 CallLevelData.call_datetime >= start_date,
                 CallLevelData.call_datetime < end_date + timedelta(days=1)
@@ -45,6 +114,7 @@ class CallFetcherMixin:
             raw_query = self.db.query(func.count(CallLevelData.call_id)).filter(*base_date_filter)
             if campaign_ids:
                 raw_query = raw_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+            raw_query = _apply_source_filter(raw_query, source_filter)
             raw_total_calls = raw_query.scalar() or 0
 
             # Qualified call definition: inbound phone call with meaningful duration
@@ -57,6 +127,7 @@ class CallFetcherMixin:
             )
             if campaign_ids:
                 query = query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+            query = _apply_source_filter(query, source_filter)
             if filters:
                 if filters.get('states'):
                     query = query.filter(CallLevelData.state.in_(filters['states']))
@@ -103,6 +174,7 @@ class CallFetcherMixin:
             )
             if campaign_ids:
                 total_calls_query = total_calls_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+            total_calls_query = _apply_source_filter(total_calls_query, source_filter)
             if filters:
                 if filters.get('states'):
                     total_calls_query = total_calls_query.filter(CallLevelData.state.in_(filters['states']))
@@ -142,6 +214,7 @@ class CallFetcherMixin:
             )
             if campaign_ids:
                 outcome_query = outcome_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+            outcome_query = _apply_source_filter(outcome_query, source_filter)
             if filters:
                 if filters.get('states'):
                     outcome_query = outcome_query.filter(CallLevelData.state.in_(filters['states']))
@@ -178,6 +251,7 @@ class CallFetcherMixin:
             )
             if campaign_ids:
                 state_query = state_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+            state_query = _apply_source_filter(state_query, source_filter)
             state_metrics_raw = state_query.group_by(CallLevelData.state).all()
             state_metrics = [
                 {
@@ -188,7 +262,14 @@ class CallFetcherMixin:
                 }
                 for row in state_metrics_raw
             ]
-            state_metrics.sort(key=lambda x: x['avg_duration_seconds'], reverse=True)
+            # ClickUp 86e0tmned — default rank by call volume, not avg duration.
+            # Avg duration is noisy for low-volume states (one long call skews
+            # a state with 2 total calls above NY/TX). Call volume is a better
+            # default signal for "which states are driving traffic?".
+            if state_sort_by == "avg_duration":
+                state_metrics.sort(key=lambda x: x['avg_duration_seconds'], reverse=True)
+            else:
+                state_metrics.sort(key=lambda x: x['call_count'], reverse=True)
 
             city_query = self.db.query(
                 CallLevelData.city,
@@ -204,6 +285,7 @@ class CallFetcherMixin:
             )
             if campaign_ids:
                 city_query = city_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+            city_query = _apply_source_filter(city_query, source_filter)
             city_metrics_raw = city_query.group_by(
                 CallLevelData.city, CallLevelData.state
             ).order_by(
@@ -224,7 +306,8 @@ class CallFetcherMixin:
             # Used as ad copy intent proxy when RSA headline text is unavailable
             # ----------------------------------------------------------------
             keyword_quality = self._fetch_keyword_call_quality(
-                base_date_filter, campaign_ids, QUALIFIED_DURATION_THRESHOLD
+                base_date_filter, campaign_ids, QUALIFIED_DURATION_THRESHOLD,
+                source_filter=source_filter,
             )
 
             return {
@@ -278,6 +361,7 @@ class CallFetcherMixin:
         base_date_filter: list,
         campaign_ids: Optional[List[int]],
         duration_threshold: int,
+        source_filter: Optional[str] = None,
     ) -> Dict:
         """
         Aggregate call quality metrics by keyword and utm_content.
@@ -321,6 +405,7 @@ class CallFetcherMixin:
                 )
                 if campaign_ids:
                     q = q.filter(CallLevelData.campaign_id.in_(campaign_ids))
+                q = _apply_source_filter(q, source_filter)
                 rows = (
                     q.group_by(group_col)
                     .having(func.count(CallLevelData.call_id) >= min_calls)

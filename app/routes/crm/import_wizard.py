@@ -146,7 +146,7 @@ class ConfirmedFieldMapping(BaseModel):
 class ObjectImportConfig(BaseModel):
     object_type: str = Field(
         ...,
-        pattern="^(lead|contact|account|opportunity|vob|pre_screen|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
+        pattern="^(lead|contact|account|opportunity|vob|pre_screen|pitch_note|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
     )
     filename: str
     mode: str = Field(default="upsert", pattern="^(insert|upsert)$")
@@ -763,6 +763,7 @@ async def execute_import(
     is_production = os.environ.get("ENVIRONMENT") == "production"
 
     if is_production:
+        celery_dispatched = False
         try:
             from app.workers.crm_import_tasks import run_crm_import
             run_crm_import.delay(
@@ -777,9 +778,27 @@ async def execute_import(
                 source_crm=session.get("source_crm", "unknown"),
                 original_filename=session.get("original_filename", "upload"),
             )
+            celery_dispatched = True
         except Exception as e:
-            logger.error(f"Celery dispatch failed: {e}")
-            raise HTTPException(status_code=500, detail="Failed to start import job")
+            logger.error(f"Celery dispatch failed — falling back to thread: {e}")
+
+        if not celery_dispatched:
+            # Celery unavailable: run in background thread so the import still proceeds
+            import threading
+            thread = threading.Thread(
+                target=_run_import_sync,
+                args=(
+                    job_id, data.session_id, org_id,
+                    user.id if user else None,
+                    s3_key, session.get("is_zip", False),
+                    session.get("zip_entries", {}), configs,
+                    session.get("source_crm", "unknown"),
+                    session.get("original_filename", "upload"),
+                ),
+                daemon=True,
+            )
+            thread.start()
+            logger.warning(f"Import job {job_id} running in fallback thread (Celery unavailable)")
     else:
         # Dev mode: run in background thread (Celery worker may not have the task)
         logger.info(f"Running import in background thread (dev mode): job_id={job_id}")
@@ -1028,12 +1047,212 @@ async def get_import_status(
     return ImportJobProgress(**progress)
 
 
+# =============================================================================
+# IMPORT JOB HISTORY
+# =============================================================================
+
+@router.get("/import-wizard/jobs")
+async def list_import_jobs(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    app_db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """List recent import jobs for the current org, newest first.
+
+    Zombie detection: jobs stuck in 'running' or 'queued' for more than 4 hours
+    are marked failed automatically — Celery workers have a 3-hour hard limit,
+    so anything older than that is a dead worker that never updated the DB.
+    """
+    from datetime import timedelta
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        return {"jobs": [], "total": 0, "page": page, "page_size": page_size, "total_pages": 0}
+
+    # Mark zombie jobs (running/queued for > 4 hours) as failed before returning
+    zombie_cutoff = datetime.utcnow() - timedelta(hours=4)
+    try:
+        zombie_count = (
+            app_db.query(CRMImportJob)
+            .filter(
+                CRMImportJob.organization_id == org_id,
+                CRMImportJob.status.in_(["running", "queued"]),
+                CRMImportJob.created_at < zombie_cutoff,
+            )
+            .update(
+                {
+                    "status": "failed",
+                    "error_message": "Import timed out — worker was killed or restarted. Please re-run.",
+                    "completed_at": datetime.utcnow(),
+                },
+                synchronize_session=False,
+            )
+        )
+        if zombie_count:
+            app_db.commit()
+            logger.info(f"Marked {zombie_count} zombie import job(s) as failed for org {org_id}")
+    except Exception as e:
+        logger.warning(f"Zombie import job cleanup failed: {e}")
+        try:
+            app_db.rollback()
+        except Exception:
+            pass
+
+    q = (
+        app_db.query(CRMImportJob)
+        .filter(CRMImportJob.organization_id == org_id)
+        .order_by(CRMImportJob.created_at.desc())
+    )
+    total = q.count()
+    jobs = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return {
+        "jobs": [
+            {
+                "id": j.id,
+                "status": j.status,
+                "source_crm": j.source_crm,
+                "original_filename": j.original_filename,
+                "rows_processed": j.rows_processed or 0,
+                "rows_total": j.rows_total or 0,
+                "error_message": j.error_message,
+                "results": j.results,
+                "created_at": j.created_at.isoformat() if j.created_at else None,
+                "started_at": j.started_at.isoformat() if j.started_at else None,
+                "completed_at": j.completed_at.isoformat() if j.completed_at else None,
+            }
+            for j in jobs
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    }
+
+
+# =============================================================================
+# MAPPING TEMPLATES
+# =============================================================================
+
+@router.get("/import-wizard/templates")
+async def list_mapping_templates(
+    request: Request,
+    app_db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """List saved field-mapping templates for the current org."""
+    from app.models.sqlalchemy_models import CRMImportMappingTemplate
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        return []
+
+    templates = (
+        app_db.query(CRMImportMappingTemplate)
+        .filter(CRMImportMappingTemplate.organization_id == org_id)
+        .order_by(CRMImportMappingTemplate.created_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": t.id,
+            "name": t.name,
+            "source_crm": t.source_crm,
+            "mappings": t.mappings,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+            "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+        }
+        for t in templates
+    ]
+
+
+class MappingTemplateSaveRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    source_crm: Optional[str] = None
+    # keyed by object_type → list of ConfirmedFieldMapping dicts
+    mappings: dict
+
+
+@router.post("/import-wizard/templates")
+async def save_mapping_template(
+    request: Request,
+    body: MappingTemplateSaveRequest,
+    app_db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Create or replace a saved field-mapping template (upsert by name within org)."""
+    from app.models.sqlalchemy_models import CRMImportMappingTemplate
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=403, detail="No org context")
+
+    existing = (
+        app_db.query(CRMImportMappingTemplate)
+        .filter(
+            CRMImportMappingTemplate.organization_id == org_id,
+            CRMImportMappingTemplate.name == body.name,
+        )
+        .first()
+    )
+
+    if existing:
+        existing.source_crm = body.source_crm
+        existing.mappings = body.mappings
+        existing.updated_at = datetime.utcnow()
+        app_db.commit()
+        app_db.refresh(existing)
+        t = existing
+    else:
+        t = CRMImportMappingTemplate(
+            id=str(uuid.uuid4()),
+            organization_id=org_id,
+            name=body.name,
+            source_crm=body.source_crm,
+            mappings=body.mappings,
+            created_by_user_id=user.id if user else None,
+            created_at=datetime.utcnow(),
+        )
+        app_db.add(t)
+        app_db.commit()
+        app_db.refresh(t)
+
+    return {
+        "id": t.id,
+        "name": t.name,
+        "source_crm": t.source_crm,
+        "mappings": t.mappings,
+        "created_at": t.created_at.isoformat() if t.created_at else None,
+        "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+    }
+
+
+@router.delete("/import-wizard/templates/{template_id}")
+async def delete_mapping_template(
+    request: Request,
+    template_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Delete a saved field-mapping template."""
+    from app.models.sqlalchemy_models import CRMImportMappingTemplate
+    org_id = get_org_id_for_user(user, app_db)
+    t = app_db.query(CRMImportMappingTemplate).filter(
+        CRMImportMappingTemplate.id == template_id,
+        CRMImportMappingTemplate.organization_id == org_id,
+    ).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="Template not found")
+    app_db.delete(t)
+    app_db.commit()
+    return {"ok": True}
+
+
 @router.get("/import-wizard/target-fields/{object_type}", response_model=List[TargetFieldInfo])
 async def get_target_fields(
     request: Request,
     object_type: str = Path(
         ...,
-        pattern="^(lead|contact|account|opportunity|vob|pre_screen|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
+        pattern="^(lead|contact|account|opportunity|vob|pre_screen|pitch_note|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
     ),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),

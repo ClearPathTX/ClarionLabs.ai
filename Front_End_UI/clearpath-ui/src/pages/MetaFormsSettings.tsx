@@ -26,6 +26,43 @@ interface TestState {
   body: string | null
 }
 
+// Reactor list sorting + filtering. CTM's FormReactor API does not return a
+// creation timestamp (verified against both list and detail endpoints), so we
+// don't offer a "newest first" sort here — there's no truthful field to drive
+// it. Sort is health-first by default; date-driven grouping lives on the Meta
+// forms list instead, where Meta's Graph API exposes a real created_time.
+type ReactorSortKey =
+  | 'health'         // active+URL → active no URL → inactive, alpha within (default)
+  | 'name'           // A → Z
+  | 'synced_desc'    // most recently re-synced from CTM
+  | 'most_linked'    // most linked Meta forms first
+  | 'least_linked'   // fewest linked first (find unused reactors)
+
+type ReactorFilterKey =
+  | 'all'
+  | 'active'        // is_active === true
+  | 'with_url'      // is_active && receiver_url
+  | 'no_url'        // missing receiver_url (orphaned)
+  | 'has_forms'     // linked_forms_count > 0
+  | 'unused'        // linked_forms_count === 0
+
+const REACTOR_SORT_OPTIONS: { id: ReactorSortKey; label: string }[] = [
+  { id: 'health', label: 'Health (default)' },
+  { id: 'name', label: 'Name (A → Z)' },
+  { id: 'synced_desc', label: 'Recently synced' },
+  { id: 'most_linked', label: 'Most linked forms' },
+  { id: 'least_linked', label: 'Fewest linked forms' },
+]
+
+const REACTOR_FILTER_OPTIONS: { id: ReactorFilterKey; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'with_url', label: 'With URL' },
+  { id: 'no_url', label: 'No URL set' },
+  { id: 'has_forms', label: 'Has forms' },
+  { id: 'unused', label: 'Unused' },
+]
+
 const formatTimestamp = (value: string | null | undefined): string => {
   if (!value) return '—'
   try {
@@ -33,6 +70,49 @@ const formatTimestamp = (value: string | null | undefined): string => {
   } catch {
     return value
   }
+}
+
+const formatDay = (value: string | null | undefined): string => {
+  if (!value) return 'Unknown date'
+  const d = new Date(value)
+  if (isNaN(d.getTime())) return 'Unknown date'
+  return d.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  })
+}
+
+/**
+ * Sort Meta forms by Meta's own created_time (newest first) and group by day.
+ * Forms missing meta_created_time bucket into "Unknown date" at the end.
+ *
+ * Used by every form list in this page — the AddFormsModal picker, the
+ * unassigned-forms section, the linked-forms-in-reactor list, and the
+ * custom-URL overrides list. The grouping makes it obvious when the user
+ * is looking at a recently-added form vs a legacy one.
+ */
+function sortAndGroupFormsByCreated(
+  forms: MetaForm[],
+): { label: string; items: MetaForm[] }[] {
+  const ts = (s: string | null) => (s ? new Date(s).getTime() : 0)
+  const sorted = [...forms].sort((a, b) => {
+    const diff = ts(b.meta_created_time) - ts(a.meta_created_time)
+    if (diff !== 0) return diff
+    // Stable secondary: name ascending so within-day order is predictable
+    return (a.form_name || a.form_id).localeCompare(b.form_name || b.form_id)
+  })
+  const groups: { label: string; items: MetaForm[] }[] = []
+  let current: { label: string; items: MetaForm[] } | null = null
+  for (const f of sorted) {
+    const label = formatDay(f.meta_created_time)
+    if (!current || current.label !== label) {
+      current = { label, items: [] }
+      groups.push(current)
+    }
+    current.items.push(f)
+  }
+  return groups
 }
 
 // ============================================================================
@@ -65,19 +145,26 @@ const AddFormsModal = ({
     return m
   }, [allReactors])
 
-  const candidates = useMemo(() => {
+  const candidateGroups = useMemo(() => {
     // Show every form NOT already linked to this reactor.
     // Includes forms currently linked elsewhere — selecting them re-assigns.
-    const pool = allForms.filter((f) => f.ctm_form_reactor_id !== reactor.id)
-    if (!query.trim()) return pool
+    let pool = allForms.filter((f) => f.ctm_form_reactor_id !== reactor.id)
     const q = query.trim().toLowerCase()
-    return pool.filter(
-      (f) =>
-        (f.form_name || '').toLowerCase().includes(q) ||
-        (f.page_name || '').toLowerCase().includes(q) ||
-        f.form_id.toLowerCase().includes(q),
-    )
+    if (q) {
+      pool = pool.filter(
+        (f) =>
+          (f.form_name || '').toLowerCase().includes(q) ||
+          (f.page_name || '').toLowerCase().includes(q) ||
+          f.form_id.toLowerCase().includes(q),
+      )
+    }
+    return sortAndGroupFormsByCreated(pool)
   }, [allForms, reactor.id, query])
+
+  const candidateCount = useMemo(
+    () => candidateGroups.reduce((acc, g) => acc + g.items.length, 0),
+    [candidateGroups],
+  )
 
   const toggle = (formId: string) => {
     setSelected((prev) => {
@@ -131,22 +218,33 @@ const AddFormsModal = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-2">
-          {candidates.length === 0 ? (
+          {candidateCount === 0 ? (
             <p className="text-sm text-(--ink-mute) text-center py-8">
               {query ? 'No forms match your search.' : 'All forms are already linked to this reactor.'}
             </p>
           ) : (
-            <ul className="space-y-1">
-              {candidates.map((form) => {
-                const isChecked = selected.has(form.form_id)
-                const currentReactor = form.ctm_form_reactor_id
-                  ? reactorNameById.get(form.ctm_form_reactor_id)
-                  : null
-                const hasCustomUrl =
-                  !form.ctm_form_reactor_id && !!form.ctm_receiver_url
+            <div className="space-y-3">
+              {candidateGroups.map((group) => (
+                <div key={group.label}>
+                  <div className="px-2 mb-1 flex items-baseline gap-2">
+                    <span className="text-[11px] uppercase tracking-wide text-(--ink-mute)">
+                      Created {group.label}
+                    </span>
+                    <span className="text-[10px] text-(--ink-mute) opacity-70">
+                      · {group.items.length} form{group.items.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <ul className="space-y-1">
+                    {group.items.map((form) => {
+                      const isChecked = selected.has(form.form_id)
+                      const currentReactor = form.ctm_form_reactor_id
+                        ? reactorNameById.get(form.ctm_form_reactor_id)
+                        : null
+                      const hasCustomUrl =
+                        !form.ctm_form_reactor_id && !!form.ctm_receiver_url
 
-                return (
-                  <li key={form.id}>
+                      return (
+                        <li key={form.id}>
                     <button
                       onClick={() => toggle(form.form_id)}
                       className={`w-full flex items-start gap-3 px-3 py-2 rounded-xl text-left transition-all ${
@@ -184,15 +282,18 @@ const AddFormsModal = ({
                     </button>
                   </li>
                 )
-              })}
-            </ul>
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
           )}
         </div>
 
         <div className="p-4 border-t border-(--hairline) flex items-center justify-between">
           <span className="text-xs text-(--ink-mute)">
             {selected.size} selected
-            {selected.size > 0 && ` of ${candidates.length} visible`}
+            {selected.size > 0 && ` of ${candidateCount} visible`}
           </span>
           <div className="flex items-center gap-2">
             <Button onClick={onClose} variant="secondary" size="sm" disabled={saving}>
@@ -241,6 +342,9 @@ export const MetaFormsSettings = ({
   const [addFormsReactor, setAddFormsReactor] = useState<CtmReactor | null>(null)
   const [editingCustomUrlFor, setEditingCustomUrlFor] = useState<string | null>(null)
   const [customUrlDraft, setCustomUrlDraft] = useState('')
+  const [search, setSearch] = useState('')
+  const [reactorSort, setReactorSort] = useState<ReactorSortKey>('health')
+  const [reactorFilter, setReactorFilter] = useState<ReactorFilterKey>('all')
 
   const flash = (kind: 'success' | 'error', text: string) => {
     if (onFlash) onFlash(kind, text)
@@ -532,6 +636,108 @@ export const MetaFormsSettings = ({
     [forms],
   )
 
+  // Search-aware filtering: case-insensitive match on form name, page name, or
+  // form_id. When search is empty, returns the full list unchanged.
+  const matchesSearch = (q: string) => (f: MetaForm) => {
+    if (!q) return true
+    return (
+      (f.form_name || '').toLowerCase().includes(q) ||
+      (f.page_name || '').toLowerCase().includes(q) ||
+      f.form_id.toLowerCase().includes(q)
+    )
+  }
+
+  const reactorMatchesSearch = (q: string) => (r: CtmReactor) => {
+    if (!q) return true
+    return (
+      (r.name || '').toLowerCase().includes(q) ||
+      r.ctm_reactor_id.toLowerCase().includes(q)
+    )
+  }
+
+  const filteredUnassigned = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return unassignedForms.filter(matchesSearch(q))
+  }, [unassignedForms, search])
+
+  const filteredCustomUrlForms = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return customUrlForms.filter(matchesSearch(q))
+  }, [customUrlForms, search])
+
+  // Reactors are visible if their name matches OR they have any linked form
+  // that matches. With no search, every reactor is visible. Filter chips +
+  // sort dropdown apply on top of the search-filtered set.
+  const visibleReactors = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const formMatch = matchesSearch(q)
+    const reactorMatch = reactorMatchesSearch(q)
+
+    // 1. Search filter
+    let list = !q
+      ? reactors
+      : reactors.filter((r) => {
+          if (reactorMatch(r)) return true
+          const linked = formsByReactor.get(r.id) || []
+          return linked.some(formMatch)
+        })
+
+    // 2. Status filter
+    list = list.filter((r) => {
+      switch (reactorFilter) {
+        case 'all':       return true
+        case 'active':    return !!r.is_active
+        case 'with_url':  return !!r.is_active && !!r.receiver_url
+        case 'no_url':    return !r.receiver_url
+        case 'has_forms': return r.linked_forms_count > 0
+        case 'unused':    return r.linked_forms_count === 0
+      }
+    })
+
+    // 3. Sort. Use a fresh array since the parent passes a frozen state ref.
+    const ts = (s: string | null): number => (s ? new Date(s).getTime() : 0)
+    const cmpName = (a: CtmReactor, b: CtmReactor) =>
+      (a.name || a.ctm_reactor_id).localeCompare(b.name || b.ctm_reactor_id)
+
+    const sorted = [...list]
+    switch (reactorSort) {
+      case 'health':
+        // Active+URL first → active-no-URL → inactive, alpha within each band.
+        sorted.sort((a, b) => {
+          const score = (r: CtmReactor) => (r.is_active ? (r.receiver_url ? 0 : 1) : 2)
+          return score(a) - score(b) || cmpName(a, b)
+        })
+        break
+      case 'name':
+        sorted.sort(cmpName)
+        break
+      case 'synced_desc':
+        sorted.sort((a, b) => ts(b.last_synced_at) - ts(a.last_synced_at) || cmpName(a, b))
+        break
+      case 'most_linked':
+        sorted.sort((a, b) => b.linked_forms_count - a.linked_forms_count || cmpName(a, b))
+        break
+      case 'least_linked':
+        sorted.sort((a, b) => a.linked_forms_count - b.linked_forms_count || cmpName(a, b))
+        break
+    }
+    return sorted
+  }, [reactors, formsByReactor, search, reactorFilter, reactorSort])
+
+
+  // Per-reactor linked-form filter: when search is active, show only the
+  // matching linked forms inside each reactor card. When the reactor itself
+  // matches but no forms do, show all linked forms (so admin can still act).
+  const linkedFormsForReactor = (r: CtmReactor): MetaForm[] => {
+    const all = formsByReactor.get(r.id) || []
+    const q = search.trim().toLowerCase()
+    if (!q) return all
+    if (reactorMatchesSearch(q)(r)) return all
+    return all.filter(matchesSearch(q))
+  }
+
+  const searchActive = search.trim().length > 0
+
   const stats = useMemo(() => {
     const reactorsWithUrl = reactors.filter((r) => !!r.receiver_url).length
     const formsLinked = forms.filter((f) => !!f.ctm_form_reactor_id).length
@@ -600,8 +806,13 @@ export const MetaFormsSettings = ({
                 {form.form_id}
                 <Copy className="w-3 h-3" />
               </button>
+              {form.meta_created_time && (
+                <span title={`Form created in Meta on ${new Date(form.meta_created_time).toLocaleString()}`}>
+                  Created {formatDay(form.meta_created_time)}
+                </span>
+              )}
               {form.last_forwarded_at && (
-                <span>Last: {formatTimestamp(form.last_forwarded_at)}</span>
+                <span>Last forward: {formatTimestamp(form.last_forwarded_at)}</span>
               )}
             </div>
           </div>
@@ -758,7 +969,7 @@ export const MetaFormsSettings = ({
   // ==========================================================================
   return (
     <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
             <Zap className="w-6 h-6 text-(--ink)" />
@@ -792,6 +1003,27 @@ export const MetaFormsSettings = ({
             Sync from CTM
           </button>
         </div>
+      </div>
+
+      {/* Search across forms (name, page, form_id) and reactors (name, id). */}
+      <div className="mb-5 relative">
+        <Search className="w-4 h-4 text-(--ink-mute) absolute left-3 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by form name, page, form_id, or reactor name…"
+          className="w-full pl-9 pr-9 py-2 bg-(--surface-2) border border-(--hairline) rounded-xl text-sm text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
+        />
+        {search && (
+          <button
+            onClick={() => setSearch('')}
+            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-(--ink-mute) hover:text-(--ink) hover:bg-(--surface-3)"
+            title="Clear search"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {/* Stat strip */}
@@ -833,21 +1065,25 @@ export const MetaFormsSettings = ({
       </div>
 
       {/* Unassigned forms */}
-      {unassignedForms.length > 0 && (
+      {unassignedForms.length > 0 && filteredUnassigned.length > 0 && (
         <div className="mb-6 rounded-2xl border border-(--warn-line) bg-(--warn-soft)">
           <button
             onClick={() => setUnassignedOpen((v) => !v)}
             className="w-full flex items-center justify-between px-4 py-3 text-left"
           >
             <div className="flex items-center gap-2">
-              {unassignedOpen ? (
+              {(unassignedOpen || searchActive) ? (
                 <ChevronDown className="w-4 h-4 text-(--warn)" />
               ) : (
                 <ChevronRight className="w-4 h-4 text-(--warn)" />
               )}
               <AlertCircle className="w-4 h-4 text-(--warn)" />
               <span className="font-medium text-(--warn)">
-                Unassigned Meta forms ({unassignedForms.length})
+                Unassigned Meta forms (
+                {searchActive
+                  ? `${filteredUnassigned.length} of ${unassignedForms.length}`
+                  : unassignedForms.length}
+                )
               </span>
             </div>
             <span className="text-[11px] text-(--warn)/60">
@@ -855,15 +1091,62 @@ export const MetaFormsSettings = ({
             </span>
           </button>
 
-          {unassignedOpen && (
-            <div className="border-t border-(--warn-line) p-3 space-y-2">
-              {unassignedForms.map((f) =>
-                renderFormRow(f, { showReactorPicker: true }),
-              )}
+          {(unassignedOpen || searchActive) && (
+            <div className="border-t border-(--warn-line) p-3 space-y-3">
+              {sortAndGroupFormsByCreated(filteredUnassigned).map((group) => (
+                <div key={group.label} className="space-y-2">
+                  <div className="px-1 flex items-baseline gap-2">
+                    <span className="text-[11px] uppercase tracking-wide text-(--warn)/80">
+                      Created {group.label}
+                    </span>
+                    <span className="text-[10px] text-(--warn)/60">
+                      · {group.items.length} form{group.items.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  {group.items.map((f) => renderFormRow(f, { showReactorPicker: true }))}
+                </div>
+              ))}
             </div>
           )}
         </div>
       )}
+
+      {/* Reactor list filter chips + sort */}
+      {!reactorsLoading && !loading && reactors.length > 0 && (
+        <div className="mb-3 flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-1 flex-wrap">
+            {REACTOR_FILTER_OPTIONS.map((opt) => {
+              const active = reactorFilter === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() => setReactorFilter(opt.id)}
+                  className={`px-3 py-1 rounded-full text-xs ${
+                    active
+                      ? 'bg-(--accent-soft) text-(--accent) border border-(--accent-line)'
+                      : 'text-(--ink-mute) hover:text-(--ink) border border-transparent hover:bg-(--surface-2)'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <label className="text-[11px] text-(--ink-mute)">Sort</label>
+            <select
+              value={reactorSort}
+              onChange={(e) => setReactorSort(e.target.value as ReactorSortKey)}
+              className="px-2 py-1 bg-(--surface-2) border border-(--hairline) rounded-lg text-xs text-(--ink) focus:outline-none focus:border-(--accent)"
+            >
+              {REACTOR_SORT_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
 
       {/* Reactors list */}
       {reactorsLoading || loading ? (
@@ -877,12 +1160,30 @@ export const MetaFormsSettings = ({
           <p className="text-sm">No CTM FormReactors synced yet</p>
           <p className="text-xs mt-1">Click "Sync from CTM" to pull the list.</p>
         </div>
+      ) : visibleReactors.length === 0 ? (
+        <div className="py-12 text-center text-(--ink-mute) rounded-2xl border border-(--hairline)">
+          <Search className="w-10 h-10 mx-auto mb-3 opacity-30" />
+          <p className="text-sm">
+            {searchActive
+              ? `No reactors or forms match "${search}"`
+              : `No reactors match the "${REACTOR_FILTER_OPTIONS.find((o) => o.id === reactorFilter)?.label || reactorFilter}" filter`}
+          </p>
+          <button
+            onClick={() => {
+              setSearch('')
+              setReactorFilter('all')
+            }}
+            className="text-xs text-(--accent) hover:underline mt-1"
+          >
+            Clear filters
+          </button>
+        </div>
       ) : (
         <div className="space-y-3">
-          {reactors.map((r) => {
+          {visibleReactors.map((r) => {
             const isEditing = editingReactorId === r.id
             const isReactorSaving = savingReactorId === r.id
-            const linkedForms = formsByReactor.get(r.id) || []
+            const linkedForms = linkedFormsForReactor(r)
 
             return (
               <div
@@ -987,12 +1288,22 @@ export const MetaFormsSettings = ({
                   </div>
                 </div>
 
-                {/* Linked forms list */}
+                {/* Linked forms list — grouped by Meta-side created_time */}
                 {linkedForms.length > 0 && (
-                  <div className="px-4 pb-3 space-y-2">
-                    {linkedForms.map((f) =>
-                      renderFormRow(f, { showUnlinkButton: true }),
-                    )}
+                  <div className="px-4 pb-3 space-y-3">
+                    {sortAndGroupFormsByCreated(linkedForms).map((group) => (
+                      <div key={group.label} className="space-y-2">
+                        <div className="px-1 flex items-baseline gap-2">
+                          <span className="text-[11px] uppercase tracking-wide text-(--ink-mute)">
+                            Created {group.label}
+                          </span>
+                          <span className="text-[10px] text-(--ink-mute) opacity-70">
+                            · {group.items.length} form{group.items.length === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        {group.items.map((f) => renderFormRow(f, { showUnlinkButton: true }))}
+                      </div>
+                    ))}
                   </div>
                 )}
 
@@ -1015,20 +1326,24 @@ export const MetaFormsSettings = ({
       )}
 
       {/* Custom URL overrides (rare) */}
-      {customUrlForms.length > 0 && (
+      {customUrlForms.length > 0 && filteredCustomUrlForms.length > 0 && (
         <div className="mt-6 rounded-2xl border border-(--hairline) bg-(--surface-2)">
           <button
             onClick={() => setCustomOpen((v) => !v)}
             className="w-full flex items-center justify-between px-4 py-3 text-left"
           >
             <div className="flex items-center gap-2">
-              {customOpen ? (
+              {(customOpen || searchActive) ? (
                 <ChevronDown className="w-4 h-4 text-(--ink-mute)" />
               ) : (
                 <ChevronRight className="w-4 h-4 text-(--ink-mute)" />
               )}
               <span className="font-medium text-(--ink-soft)">
-                Custom URL overrides ({customUrlForms.length})
+                Custom URL overrides (
+                {searchActive
+                  ? `${filteredCustomUrlForms.length} of ${customUrlForms.length}`
+                  : customUrlForms.length}
+                )
               </span>
             </div>
             <span className="text-[11px] text-(--ink-mute)">
@@ -1036,14 +1351,26 @@ export const MetaFormsSettings = ({
             </span>
           </button>
 
-          {customOpen && (
-            <div className="border-t border-(--hairline) p-3 space-y-2">
-              {customUrlForms.map((f) =>
-                renderFormRow(f, {
-                  showReactorPicker: true,
-                  showCustomUrlEditor: true,
-                }),
-              )}
+          {(customOpen || searchActive) && (
+            <div className="border-t border-(--hairline) p-3 space-y-3">
+              {sortAndGroupFormsByCreated(filteredCustomUrlForms).map((group) => (
+                <div key={group.label} className="space-y-2">
+                  <div className="px-1 flex items-baseline gap-2">
+                    <span className="text-[11px] uppercase tracking-wide text-(--ink-mute)">
+                      Created {group.label}
+                    </span>
+                    <span className="text-[10px] text-(--ink-mute) opacity-70">
+                      · {group.items.length} form{group.items.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  {group.items.map((f) =>
+                    renderFormRow(f, {
+                      showReactorPicker: true,
+                      showCustomUrlEditor: true,
+                    }),
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>

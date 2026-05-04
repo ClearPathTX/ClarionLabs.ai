@@ -354,15 +354,18 @@ class TestFetchKeywordPerformance:
         db = MagicMock()
         query_mock = MagicMock()
         query_mock.filter.return_value = query_mock
+        query_mock.order_by.return_value = query_mock
         query_mock.all.return_value = kw_rows
         db.query.return_value = query_mock
 
         fetcher = _make_fetcher(db)
+        # include_rankings=False keeps the legacy 2-tuple shape for this test.
         results, _ = asyncio.run(
             fetcher.fetch_keyword_performance(
                 campaign_ids=None,
                 start_date=date(2026, 2, 1),
                 end_date=date(2026, 2, 28),
+                include_rankings=False,
             )
         )
         return results
