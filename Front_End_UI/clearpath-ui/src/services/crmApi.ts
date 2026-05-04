@@ -64,6 +64,98 @@ export interface LeadsListResponse {
   total_pages: number
 }
 
+// ---------------------------------------------------------------------------
+// Opportunity types
+// ---------------------------------------------------------------------------
+
+export interface OpportunityItem {
+  id: string
+  organization_id: string
+  lead_id: number | null
+  contact_id: string | null
+  account_id: string | null
+  name: string
+  stage_name: string | null
+  amount: number | null
+  probability: number | null
+  expected_revenue: number | null
+  close_date: string | null
+  is_closed: boolean
+  is_won: boolean
+  opportunity_type: string | null
+  lead_source: string | null
+  next_step: string | null
+  description: string | null
+  contact_name: string | null
+  contact_phone: string | null
+  contact_email: string | null
+  facility_name: string | null
+  gclid: string | null
+  utm_source: string | null
+  utm_medium: string | null
+  utm_campaign: string | null
+  salesforce_id: string | null
+  source_crm: string | null
+  custom_fields: Record<string, unknown>
+  owner_user_id: number | null
+  created_by_user_id: number | null
+  is_deleted: boolean
+  deleted_at: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface OpportunitiesListResponse {
+  opportunities: OpportunityItem[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface OpportunitiesFilters {
+  page?: number
+  page_size?: number
+  search?: string
+  stage_name?: string
+  is_closed?: boolean
+  is_won?: boolean
+  lead_source?: string
+  owner_user_id?: number
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
+}
+
+export interface OpportunityCreate {
+  name: string
+  stage_name?: string
+  amount?: number
+  probability?: number
+  expected_revenue?: number
+  close_date?: string
+  is_closed?: boolean
+  is_won?: boolean
+  opportunity_type?: string
+  lead_source?: string
+  next_step?: string
+  description?: string
+  contact_name?: string
+  contact_phone?: string
+  contact_email?: string
+  facility_name?: string
+  owner_user_id?: number
+}
+
+export interface OpportunityUpdate extends Partial<OpportunityCreate> {
+  custom_fields?: Record<string, unknown>
+}
+
+export interface OppStageStats {
+  stage_name: string
+  count: number
+  total_amount: number
+}
+
 export interface LeadsFilters {
   page?: number
   page_size?: number
@@ -1375,6 +1467,85 @@ class CRMApiService {
       throw new Error('Failed to fetch call outcomes')
     }
 
+    return response.json()
+  }
+
+  // =========================================================================
+  // OPPORTUNITIES
+  // =========================================================================
+
+  async getOpportunities(filters: OpportunitiesFilters = {}): Promise<OpportunitiesListResponse> {
+    const params = new URLSearchParams()
+    if (filters.page) params.append('page', String(filters.page))
+    if (filters.page_size) params.append('page_size', String(filters.page_size))
+    if (filters.search) params.append('search', filters.search)
+    if (filters.stage_name) params.append('stage_name', filters.stage_name)
+    if (filters.is_closed !== undefined) params.append('is_closed', String(filters.is_closed))
+    if (filters.is_won !== undefined) params.append('is_won', String(filters.is_won))
+    if (filters.lead_source) params.append('lead_source', filters.lead_source)
+    if (filters.owner_user_id) params.append('owner_user_id', String(filters.owner_user_id))
+    if (filters.sort_by) params.append('sort_by', filters.sort_by)
+    if (filters.sort_order) params.append('sort_order', filters.sort_order)
+    const response = await apiFetch(`${this.baseUrl}/opportunities/?${params}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to fetch opportunities: ${response.status}`)
+    return response.json()
+  }
+
+  async createOpportunity(body: OpportunityCreate): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error(err?.detail || `Failed to create opportunity: ${response.status}`)
+    }
+    return response.json()
+  }
+
+  async getOpportunity(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Opportunity not found: ${response.status}`)
+    return response.json()
+  }
+
+  async updateOpportunity(id: string, body: OpportunityUpdate): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`Failed to update opportunity: ${response.status}`)
+    return response.json()
+  }
+
+  async deleteOpportunity(id: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to delete opportunity: ${response.status}`)
+  }
+
+  async restoreOpportunity(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}/restore`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to restore opportunity: ${response.status}`)
+    return response.json()
+  }
+
+  async getOpportunitiesByStage(): Promise<OppStageStats[]> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/stats/by-stage`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
     return response.json()
   }
 
@@ -2980,6 +3151,38 @@ export interface ImportJobStatus {
   results: ImportExecuteResponse | null
 }
 
+export interface ImportJobSummary {
+  id: string
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  source_crm: string | null
+  original_filename: string | null
+  rows_processed: number
+  rows_total: number
+  error_message: string | null
+  results: ImportExecuteResponse | null
+  created_at: string | null
+  started_at: string | null
+  completed_at: string | null
+}
+
+export interface ImportJobsResponse {
+  jobs: ImportJobSummary[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface MappingTemplate {
+  id: string
+  name: string
+  source_crm: string | null
+  // keyed by object_type → ConfirmedFieldMapping[]
+  mappings: Record<string, ConfirmedFieldMapping[]>
+  created_at: string | null
+  updated_at: string | null
+}
+
 export const importWizardApi = {
   /**
    * Upload a ZIP/CSV file and poll for analysis results.
@@ -3069,7 +3272,7 @@ export const importWizardApi = {
       xhr.ontimeout = () => reject(new Error('Upload timed out'))
 
       xhr.open('POST', `${API_BASE_URL}/crm/import-wizard/analyze`)
-      xhr.timeout = 120000 // 2 min for the upload phase only; polling is separate
+      xhr.timeout = 0 // no timeout — upload speed is the only constraint; nginx/ALB handle server-side limits
       xhr.setRequestHeader('Authorization', token ? `Bearer ${token}` : '')
       xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
       xhr.send(formData)
@@ -3084,7 +3287,11 @@ export const importWizardApi = {
     })
     if (!r.ok) {
       const err = await r.json().catch(() => ({}))
-      throw new Error(err.detail || 'Import failed')
+      const detail = err.detail
+      if (Array.isArray(detail)) {
+        throw new Error(detail.map((d: any) => d.msg || JSON.stringify(d)).join('; '))
+      }
+      throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail) || 'Import failed')
     }
     return r.json()
   },
@@ -3106,6 +3313,55 @@ export const importWizardApi = {
     })
     if (!r.ok) return []
     return r.json()
+  },
+
+  // ---------------------------------------------------------------------------
+  // Job history
+  // ---------------------------------------------------------------------------
+
+  async listJobs(page = 1, pageSize = 20): Promise<ImportJobsResponse> {
+    const r = await apiFetch(
+      `${API_BASE_URL}/crm/import-wizard/jobs?page=${page}&page_size=${pageSize}`,
+      { headers: _authHeaders() },
+    )
+    if (!r.ok) return { jobs: [], total: 0, page, page_size: pageSize, total_pages: 0 }
+    return r.json()
+  },
+
+  // ---------------------------------------------------------------------------
+  // Mapping templates
+  // ---------------------------------------------------------------------------
+
+  async listTemplates(): Promise<MappingTemplate[]> {
+    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates`, {
+      headers: _authHeaders(),
+    })
+    if (!r.ok) return []
+    return r.json()
+  },
+
+  async saveTemplate(
+    name: string,
+    sourceCrm: string | null,
+    mappings: Record<string, ConfirmedFieldMapping[]>,
+  ): Promise<MappingTemplate> {
+    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates`, {
+      method: 'POST',
+      headers: _authHeaders(),
+      body: JSON.stringify({ name, source_crm: sourceCrm, mappings }),
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to save template')
+    }
+    return r.json()
+  },
+
+  async deleteTemplate(templateId: string): Promise<void> {
+    await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates/${templateId}`, {
+      method: 'DELETE',
+      headers: _authHeaders(),
+    })
   },
 }
 

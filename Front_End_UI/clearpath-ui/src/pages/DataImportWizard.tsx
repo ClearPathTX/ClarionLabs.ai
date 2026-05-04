@@ -4,6 +4,7 @@ import {
   Upload, FileArchive, FileSpreadsheet, CheckCircle2, AlertTriangle,
   ChevronRight, ArrowLeft, ArrowRight, Loader2, X, Info, Database,
   Users, Building2, UserCircle, Download, RotateCcw, Briefcase, Clock,
+  BookOpen, Save, Trash2, History,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, GlassCard } from '../components/crm'
 import {
@@ -16,6 +17,8 @@ import type {
   ImportExecuteResponse,
   ObjectImportResult,
   ImportJobStatus,
+  ImportJobSummary,
+  MappingTemplate,
 } from '../services/crmApi'
 
 // =============================================================================
@@ -88,6 +91,23 @@ export default function DataImportWizard() {
   // Elapsed time counter
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const elapsedRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Job history + mapping templates
+  const [recentJobs, setRecentJobs] = useState<ImportJobSummary[]>([])
+  const [templates, setTemplates] = useState<MappingTemplate[]>([])
+  const [showSaveTemplate, setShowSaveTemplate] = useState(false)
+  const [templateName, setTemplateName] = useState('')
+  const [savingTemplate, setSavingTemplate] = useState(false)
+
+  // Load job history + templates on mount
+  useEffect(() => {
+    importWizardApi.listJobs(1, 10).then(r => setRecentJobs(r.jobs)).catch(() => {})
+    importWizardApi.listTemplates().then(setTemplates).catch(() => {})
+  }, [])
+
+  const refreshHistory = useCallback(() => {
+    importWizardApi.listJobs(1, 10).then(r => setRecentJobs(r.jobs)).catch(() => {})
+  }, [])
 
   // Clean up intervals on unmount
   useEffect(() => {
@@ -196,6 +216,7 @@ export default function DataImportWizard() {
         if (status.status === 'completed') {
           stopPolling()
           setIsImporting(false)
+          refreshHistory()
           if (status.results) {
             setResults(status.results)
             setStep(3)
@@ -203,6 +224,7 @@ export default function DataImportWizard() {
         } else if (status.status === 'failed') {
           stopPolling()
           setIsImporting(false)
+          refreshHistory()
           setError(status.error_message || 'Import failed')
         }
       } catch (e: any) {
@@ -242,6 +264,66 @@ export default function DataImportWizard() {
       setExecuting(false)
     }
   }, [analysis, includedObjects, modes, mappings, startPolling])
+
+  // -------------------------------------------------------------------------
+  // TEMPLATE HELPERS
+  // -------------------------------------------------------------------------
+
+  const handleSaveTemplate = useCallback(async () => {
+    if (!analysis || !templateName.trim()) return
+    setSavingTemplate(true)
+    try {
+      // Build mappings keyed by object_type
+      const byType: Record<string, ConfirmedFieldMapping[]> = {}
+      for (const obj of analysis.detected_objects) {
+        if (includedObjects[obj.filename]) {
+          byType[obj.object_type] = mappings[obj.filename] || []
+        }
+      }
+      const saved = await importWizardApi.saveTemplate(
+        templateName.trim(),
+        analysis.source_crm || null,
+        byType,
+      )
+      setTemplates(prev => {
+        const filtered = prev.filter(t => t.id !== saved.id && t.name !== saved.name)
+        return [saved, ...filtered]
+      })
+      setShowSaveTemplate(false)
+      setTemplateName('')
+    } catch (e: any) {
+      setError(e.message || 'Failed to save template')
+    } finally {
+      setSavingTemplate(false)
+    }
+  }, [analysis, includedObjects, mappings, templateName])
+
+  const handleLoadTemplate = useCallback((template: MappingTemplate) => {
+    if (!analysis) return
+    // Apply template mappings: match source_column within each object's mappings
+    setMappings(prev => {
+      const updated = { ...prev }
+      for (const obj of analysis.detected_objects) {
+        const tplMaps = template.mappings[obj.object_type]
+        if (!tplMaps?.length) continue
+        const tplByCol = Object.fromEntries(tplMaps.map(m => [m.source_column, m]))
+        updated[obj.filename] = (prev[obj.filename] || []).map(m => {
+          const tpl = tplByCol[m.source_column]
+          return tpl ? { ...m, ...tpl } : m
+        })
+      }
+      return updated
+    })
+  }, [analysis])
+
+  const handleDeleteTemplate = useCallback(async (id: string) => {
+    try {
+      await importWizardApi.deleteTemplate(id)
+      setTemplates(prev => prev.filter(t => t.id !== id))
+    } catch (e: any) {
+      setError(e.message || 'Failed to delete template')
+    }
+  }, [])
 
   // -------------------------------------------------------------------------
   // MAPPING HELPERS
@@ -311,6 +393,9 @@ export default function DataImportWizard() {
       {step === 1 && analysis && renderObjectOverview()}
       {step === 2 && analysis && renderFieldMapping()}
       {step === 3 && results && renderResults()}
+
+      {/* Modals */}
+      {renderSaveTemplateModal()}
     </CRMLayout>
   )
 
@@ -367,6 +452,22 @@ export default function DataImportWizard() {
           </div>
 
           {/* Progress bar or Analyze button */}
+          {/* Recent imports hint */}
+          {recentJobs.length > 0 && !file && (
+            <div className="mt-4 p-3 bg-navy-700/30 rounded-lg border border-navy-600/30 flex items-center gap-2 text-xs text-gray-400">
+              <History size={13} className="text-cyan-400 shrink-0" />
+              Last import: <span className={`font-medium ${
+                recentJobs[0].status === 'completed' ? 'text-emerald-400'
+                : recentJobs[0].status === 'failed' ? 'text-rose-400'
+                : 'text-amber-400'
+              }`}>{recentJobs[0].status}</span>
+              &mdash; {recentJobs[0].original_filename || 'unknown file'}
+              {recentJobs[0].results && (
+                <span className="ml-1">({recentJobs[0].results.total_created.toLocaleString()} records)</span>
+              )}
+            </div>
+          )}
+
           {analyzing ? (
             <div className="mt-6 space-y-3">
               <div className="flex items-center justify-between text-sm">
@@ -401,6 +502,58 @@ export default function DataImportWizard() {
             </div>
           )}
         </GlassCard>
+
+        {/* Recent Import Jobs */}
+        {recentJobs.length > 0 && (
+          <GlassCard title="Recent Imports" icon={History} accent="cyan">
+            <div className="space-y-2">
+              {recentJobs.map(job => {
+                const statusColor = job.status === 'completed' ? 'text-emerald-400'
+                  : job.status === 'failed' ? 'text-rose-400'
+                  : job.status === 'running' ? 'text-cyan-400'
+                  : 'text-amber-400'
+                const pct = job.rows_total > 0
+                  ? Math.round((job.rows_processed / job.rows_total) * 100) : null
+                return (
+                  <div
+                    key={job.id}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg bg-navy-800/40 border border-navy-700/30"
+                  >
+                    <div className={`w-2 h-2 rounded-full shrink-0 ${
+                      job.status === 'completed' ? 'bg-emerald-400'
+                      : job.status === 'failed' ? 'bg-rose-400'
+                      : job.status === 'running' ? 'bg-cyan-400 animate-pulse'
+                      : 'bg-amber-400'
+                    }`} />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs text-gray-200 truncate">
+                        {job.original_filename || 'Unknown file'}
+                      </p>
+                      <p className="text-[10px] text-gray-500">
+                        {job.source_crm || 'unknown'} &middot;{' '}
+                        {job.created_at ? new Date(job.created_at).toLocaleDateString() : '—'}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className={`text-xs font-medium ${statusColor}`}>
+                        {job.status === 'completed' && job.results
+                          ? `${job.results.total_created.toLocaleString()} imported`
+                          : job.status === 'failed' ? 'Failed'
+                          : job.status === 'running' && pct !== null ? `${pct}%`
+                          : job.status}
+                      </span>
+                      {job.status === 'failed' && job.error_message && (
+                        <p className="text-[9px] text-rose-400 truncate max-w-[140px]">
+                          {job.error_message}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </GlassCard>
+        )}
       </div>
     )
   }
@@ -522,8 +675,9 @@ export default function DataImportWizard() {
 
     return (
       <div className="space-y-4">
-        {/* Tabs */}
-        <div className="flex gap-2 border-b border-gray-700/50 pb-2">
+        {/* Tabs + template actions */}
+        <div className="flex items-center justify-between border-b border-gray-700/50 pb-2">
+          <div className="flex gap-2">
           {included.map(obj => {
             const Icon = OBJECT_ICONS[obj.object_type] || Database
             return (
@@ -538,6 +692,43 @@ export default function DataImportWizard() {
               </button>
             )
           })}
+          </div>
+
+          {/* Template actions */}
+          <div className="flex items-center gap-2">
+            {templates.length > 0 && (
+              <div className="relative group">
+                <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-700/50 border border-navy-600/40 text-gray-300 hover:text-white text-xs transition">
+                  <BookOpen size={13} /> Load Template
+                </button>
+                <div className="absolute right-0 top-full mt-1 w-56 bg-navy-800 border border-navy-600/50 rounded-lg shadow-xl z-20 hidden group-hover:block">
+                  {templates.map(t => (
+                    <div key={t.id} className="flex items-center justify-between px-3 py-2 hover:bg-navy-700/50 group/item">
+                      <button
+                        onClick={() => handleLoadTemplate(t)}
+                        className="flex-1 text-left text-xs text-gray-200 hover:text-white truncate"
+                      >
+                        {t.name}
+                        {t.source_crm && <span className="ml-1 text-gray-500">({t.source_crm})</span>}
+                      </button>
+                      <button
+                        onClick={() => handleDeleteTemplate(t.id)}
+                        className="ml-2 text-gray-600 hover:text-rose-400 opacity-0 group-hover/item:opacity-100 transition"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <button
+              onClick={() => { setTemplateName(''); setShowSaveTemplate(true) }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-700/50 border border-navy-600/40 text-gray-300 hover:text-white text-xs transition"
+            >
+              <Save size={13} /> Save Template
+            </button>
+          </div>
         </div>
 
         {/* Mapping table */}
@@ -796,11 +987,11 @@ export default function DataImportWizard() {
                   <p className="text-xs text-gray-400">Updated</p>
                 </div>
                 <div className="text-center">
-                  <p className="text-2xl font-bold text-gray-400">{r.skipped}</p>
-                  <p className="text-xs text-gray-400">Skipped (dupes)</p>
+                  <p className={`text-2xl font-bold ${r.skipped > 0 ? 'text-amber-400' : 'text-gray-400'}`}>{r.skipped}</p>
+                  <p className="text-xs text-gray-400">Skipped</p>
                 </div>
                 <div className="text-center">
-                  <p className="text-2xl font-bold text-rose-400">{r.errors.length}</p>
+                  <p className={`text-2xl font-bold ${r.errors.length > 0 ? 'text-rose-400' : 'text-gray-400'}`}>{r.errors.length}</p>
                   <p className="text-xs text-gray-400">Errors</p>
                 </div>
               </div>
@@ -808,6 +999,14 @@ export default function DataImportWizard() {
                 <p className="text-cyan-400 text-xs mb-2">
                   Custom fields created: {r.custom_fields_created.join(', ')}
                 </p>
+              )}
+              {r.skipped > 0 && r.errors.some(e => e.includes('unresolvable SF ref')) && (
+                <div className="mb-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded text-amber-300 text-xs">
+                  <AlertTriangle size={11} className="inline mr-1" />
+                  {r.errors.filter(e => e.includes('unresolvable SF ref')).length} row(s) skipped because their
+                  Salesforce parent record (Lead or Opportunity) wasn't found in the import.
+                  Import Leads and Opportunities first, then re-import this file.
+                </div>
               )}
               {r.errors.length > 0 && (
                 <details className="mt-2">
@@ -847,6 +1046,70 @@ export default function DataImportWizard() {
           >
             View Opportunities <ArrowRight size={16} />
           </button>
+        </div>
+      </div>
+    )
+  }
+
+  // =========================================================================
+  // SAVE TEMPLATE MODAL
+  // =========================================================================
+  function renderSaveTemplateModal() {
+    if (!showSaveTemplate) return null
+    return (
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+        onClick={() => !savingTemplate && setShowSaveTemplate(false)}
+      >
+        <div
+          onClick={e => e.stopPropagation()}
+          className="w-full max-w-sm rounded-xl border border-navy-700/50 bg-navy-800/90 shadow-2xl"
+        >
+          <div className="px-5 py-4 border-b border-navy-700/50 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Save size={16} className="text-cyan-400" />
+              <h3 className="text-sm font-bold text-white">Save Mapping Template</h3>
+            </div>
+            <button onClick={() => setShowSaveTemplate(false)} className="text-gray-400 hover:text-white">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="p-5 space-y-3">
+            <p className="text-xs text-gray-400">
+              Save your current field mappings so you can load them on the next import
+              without reconfiguring from scratch.
+            </p>
+            <input
+              autoFocus
+              value={templateName}
+              onChange={e => setTemplateName(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleSaveTemplate()}
+              placeholder="e.g. Salesforce Weekly Export"
+              maxLength={255}
+              className="w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/30 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/20 transition"
+            />
+            {templates.some(t => t.name === templateName.trim()) && (
+              <p className="text-amber-400 text-xs flex items-center gap-1">
+                <AlertTriangle size={11} /> A template with this name exists — it will be overwritten.
+              </p>
+            )}
+          </div>
+          <div className="px-5 py-4 border-t border-navy-700/50 flex justify-end gap-2">
+            <button
+              onClick={() => setShowSaveTemplate(false)}
+              className="px-4 py-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSaveTemplate}
+              disabled={savingTemplate || !templateName.trim()}
+              className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+            >
+              {savingTemplate ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+              Save
+            </button>
+          </div>
         </div>
       </div>
     )

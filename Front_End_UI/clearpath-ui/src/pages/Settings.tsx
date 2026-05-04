@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
-import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, UserCog, Webhook } from 'lucide-react'
-import { MetaFormsSettings } from './MetaFormsSettings'
+import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, UserCog } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -21,7 +20,7 @@ import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
 import { DEFAULT_TIMEZONE } from '../constants/timezones'
 import { usePreferences } from '../hooks/usePreferences'
 
-type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'my-groups' | 'lead-transfer' | 'meta-forms'
+type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'my-groups' | 'lead-transfer'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -720,7 +719,6 @@ export const Settings = () => {
     { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
     { id: 'my-groups' as TabType, label: 'My Groups', icon: UserCog },
     ...(authApi.isAdmin() ? [{ id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft }] : []),
-    ...(authApi.isAdmin() ? [{ id: 'meta-forms' as TabType, label: 'Meta Forms → CTM', icon: Webhook }] : []),
   ]
 
   return (
@@ -2124,22 +2122,6 @@ export const Settings = () => {
               </>
             )}
 
-            {/* Meta Forms → CTM Tab (Admin Only) */}
-            {activeTab === 'meta-forms' && (
-              <MetaFormsSettings
-                onFlash={(kind, text) => {
-                  if (kind === 'success') {
-                    setSuccessMessage(text)
-                    setErrorMessage(null)
-                    setTimeout(() => setSuccessMessage(null), 4000)
-                  } else {
-                    setErrorMessage(text)
-                    setSuccessMessage(null)
-                    setTimeout(() => setErrorMessage(null), 6000)
-                  }
-                }}
-              />
-            )}
           </div>
         </div>
       </main>

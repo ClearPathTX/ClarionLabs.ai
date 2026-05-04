@@ -31,6 +31,7 @@ from app.models.sqlalchemy_models import (
     CRMLeadNote as CRMNote,
     CRMListView,
     CRMNotificationPref,
+    CRMOpportunity,
     CRMPicklistValue,
     CRMVOBRecord,
     CRMPreScreenRecord,
