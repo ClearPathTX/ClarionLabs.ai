@@ -90,7 +90,10 @@ async def get_crm_analytics(
         # Build the org + date filter once; reused across all queries so
         # each one is a single predicate-pushdown pass over the created-at index.
         seven_days_ago = datetime.now() - timedelta(days=7)
-        base_filters = []
+        # Terminal statuses excluded from the active pipeline count so that
+        # bulk-imported historical data doesn't inflate the KPI numbers.
+        _TERMINAL_STATUSES = ('closed_lost', 'disqualified', 'closed_won', 'inactive', 'deleted')
+        base_filters = [CRMLead.status.notin_(_TERMINAL_STATUSES)]
         if org_id:
             base_filters.append(CRMLead.organization_id == org_id)
         if date_from:
