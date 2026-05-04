@@ -103,6 +103,55 @@ class MetaCampaignFetcherMixin:
             logger.error(f"Error batch fetching campaign leads: {e}")
             return {}
 
+    def _batch_fetch_leads_by_adset(
+        self,
+        account_ids: Optional[List[str]],
+        campaign_ids: Optional[List[str]],
+        start_date: datetime,
+        end_date: datetime
+    ) -> Dict[str, int]:
+        """
+        Batch fetch leads for all ad sets in ONE query (fixes N+1 problem).
+
+        Mirrors ``_batch_fetch_leads_by_campaign`` but groups by
+        ``MetaAdsAd.adset_id`` so ad-set-level performance can surface
+        leads and cost-per-lead. See ClickUp 86e0va88c.
+
+        Performance: O(N) queries → O(1) query.
+        """
+        try:
+            query = self.db.query(
+                MetaAdsAd.adset_id,
+                MetaAdsInsightsDaily.actions
+            ).join(
+                MetaAdsInsightsDaily, and_(
+                    MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+                    MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+                )
+            ).filter(
+                and_(
+                    MetaAdsInsightsDaily.date >= start_date.date(),
+                    MetaAdsInsightsDaily.date <= end_date.date()
+                )
+            )
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
+            if account_ids:
+                query = query.filter(MetaAdsAd.account_id.in_(account_ids))
+            if campaign_ids:
+                query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
+
+            adset_leads: Dict[str, int] = {}
+            for row in query.all():
+                if not row.adset_id:
+                    continue
+                leads = self._extract_leads_from_actions(row.actions)
+                adset_leads[row.adset_id] = adset_leads.get(row.adset_id, 0) + leads
+            return adset_leads
+        except Exception as e:
+            logger.error(f"Error batch fetching ad-set leads: {e}")
+            return {}
+
     def _fetch_campaign_performance(
         self,
         account_ids: Optional[List[str]],
@@ -239,6 +288,13 @@ class MetaCampaignFetcherMixin:
     ) -> List[Dict]:
         """Fetch ad set level performance with targeting info."""
         try:
+            # OPTIMIZATION: Batch fetch ad-set leads in ONE query (mirrors
+            # campaign-level batching). ClickUp 86e0va88c — without this,
+            # leads/CPL were missing from ad-set output.
+            adset_leads_map = self._batch_fetch_leads_by_adset(
+                account_ids, campaign_ids, start_date, end_date
+            )
+
             query = self.db.query(
                 MetaAdsAdSet.adset_id,
                 MetaAdsAdSet.name,
@@ -292,6 +348,8 @@ class MetaCampaignFetcherMixin:
             ad_sets = []
             for row in rows:
                 targeting_summary = self._summarize_targeting(row.targeting)
+                spend = float(row.spend or 0)
+                leads = adset_leads_map.get(row.adset_id, 0)
 
                 ad_sets.append({
                     "adset_id": row.adset_id,
@@ -301,10 +359,12 @@ class MetaCampaignFetcherMixin:
                     "billing_event": row.billing_event,
                     "status": row.status,
                     "targeting_summary": targeting_summary,
-                    "spend": round(float(row.spend or 0), 2),
+                    "spend": round(spend, 2),
                     "impressions": int(row.impressions or 0),
                     "clicks": int(row.clicks or 0),
-                    "reach": int(row.reach or 0)
+                    "reach": int(row.reach or 0),
+                    "leads": leads,
+                    "cpl": round(spend / leads, 2) if leads > 0 else None,
                 })
 
             return ad_sets

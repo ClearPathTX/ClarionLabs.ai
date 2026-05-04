@@ -159,6 +159,45 @@ class OrgSFContext:
         return [sv for sv, fs in self.opp_value_to_funnel.items() if fs == "admitted"]
 
 
+# Ordering of funnel stages — higher value = more advanced. Matches
+# SYNTH_FUNNEL_STAGES order (new → pending_vob → viable_vob → pitched → admitted).
+# Used to break ties when a single lead has both a `status` and `stage_status`
+# that each map to a different funnel stage (PR #183 §2.1).
+_FUNNEL_STAGE_RANK = {
+    "new": 0,
+    "pending_vob": 1,
+    "viable_vob": 2,
+    "pitched": 3,
+    "admitted": 4,
+}
+
+
+def resolve_lead_funnel_stage(
+    lead_value_to_funnel: Dict[str, str],
+    status: Optional[str],
+    stage_status: Optional[str],
+) -> Optional[str]:
+    """Pick the more-advanced funnel stage between `status` and `stage_status`.
+
+    Both SF fields can map to a funnel stage via the org's stage mappings. When
+    both map, a short-circuit `status or stage_status` (the legacy pattern)
+    would incorrectly drop a lead whose `status` maps to an early stage (e.g.
+    "Open" → `new`) while `stage_status` maps to a later stage (e.g. "Closed"
+    → `admitted`). Returns the stage with the higher rank; None if neither
+    maps (or if both values are falsy).
+    """
+    fs_status = lead_value_to_funnel.get(status) if status else None
+    fs_stage = lead_value_to_funnel.get(stage_status) if stage_status else None
+
+    if fs_status and fs_stage:
+        # Tie-break: take the more-advanced stage. Unknown stages (not in the
+        # rank table) fall back to a rank of -1 so known stages win.
+        if _FUNNEL_STAGE_RANK.get(fs_status, -1) >= _FUNNEL_STAGE_RANK.get(fs_stage, -1):
+            return fs_status
+        return fs_stage
+    return fs_status or fs_stage
+
+
 def apply_cumulative_funnel(funnel: dict) -> dict:
     """Apply cumulative funnel logic: new → pending_vob → viable_vob → pitched → admitted."""
     raw = {k: v for k, v in funnel.items()}

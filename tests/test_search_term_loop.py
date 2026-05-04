@@ -622,5 +622,150 @@ class TestIntegration:
         assert "industry" in params
 
 
+# ===================================================================
+# 6. SEARCH TERM FETCHER RANKINGS (ClickUp 86e0tac6e / bug 1)
+# ===================================================================
+class TestSearchTermFetcherRankings:
+    """
+    fetch_search_term_performance now returns pre-computed rankings
+    built from the FULL aggregation before truncation.
+
+    These tests don't need a real DB — they mock the session and
+    feed MagicMock rows through the mixin. Kept in this file per the
+    workstream spec which calls out extending test_search_term_loop.py.
+    """
+
+    @staticmethod
+    def _make_row(
+        search_term="term",
+        campaign_id=1,
+        campaign_name="Test",
+        keyword_text="kw",
+        search_term_match_type="BROAD",
+        keyword_match_type="BROAD",
+        ad_network_type="SEARCH",
+        impressions=500,
+        clicks=20,
+        cost_micros=20_000_000,
+        conversions=0.5,
+        conversions_value=0.0,
+    ):
+        from unittest.mock import MagicMock
+
+        row = MagicMock()
+        row.search_term = search_term
+        row.campaign_id = campaign_id
+        row.campaign_name = campaign_name
+        row.keyword_text = keyword_text
+        row.search_term_match_type = search_term_match_type
+        row.keyword_match_type = keyword_match_type
+        row.ad_network_type = ad_network_type
+        row.impressions = impressions
+        row.clicks = clicks
+        row.cost_micros = cost_micros
+        row.conversions = conversions
+        row.conversions_value = conversions_value
+        row.date = datetime.utcnow().date()
+        return row
+
+    @staticmethod
+    def _make_fetcher(rows):
+        from unittest.mock import MagicMock
+
+        from app.llm.fetchers.search_term_fetcher import SearchTermFetcherMixin
+
+        class _F(SearchTermFetcherMixin):
+            def __init__(self, d):
+                self.db = d
+
+        db = MagicMock()
+        q = MagicMock()
+        q.filter.return_value = q
+        q.all.return_value = rows
+        db.query.return_value = q
+        return _F(db)
+
+    def _run(self, fetcher, limit=10000, include_rankings=True):
+        import asyncio
+        from datetime import date
+
+        return asyncio.run(
+            fetcher.fetch_search_term_performance(
+                campaign_ids=None,
+                start_date=date(2026, 2, 1),
+                end_date=date(2026, 2, 28),
+                limit=limit,
+                include_rankings=include_rankings,
+            )
+        )
+
+    def test_returns_3_tuple_by_default(self):
+        fetcher = self._make_fetcher([self._make_row()])
+        result = self._run(fetcher)
+        assert isinstance(result, tuple)
+        assert len(result) == 3
+
+    def test_opt_out_returns_2_tuple(self):
+        fetcher = self._make_fetcher([self._make_row()])
+        result = self._run(fetcher, include_rankings=False)
+        assert isinstance(result, tuple)
+        assert len(result) == 2
+
+    def test_rankings_dict_has_five_keys(self):
+        fetcher = self._make_fetcher([self._make_row()])
+        _, _, rankings = self._run(fetcher)
+        assert set(rankings.keys()) == {
+            "_top_by_cost",
+            "_top_by_cpa",
+            "_top_by_conversion_rate",
+            "_top_by_clicks",
+            "_top_by_conversions",
+        }
+
+    def test_top_by_cost_sorted_desc(self):
+        rows = [
+            self._make_row(search_term="cheap", cost_micros=1_000_000),
+            self._make_row(search_term="pricey", cost_micros=100_000_000),
+            self._make_row(search_term="mid", cost_micros=30_000_000),
+        ]
+        _, _, rankings = self._run(self._make_fetcher(rows))
+        costs = [r["cost"] for r in rankings["_top_by_cost"]]
+        assert costs == sorted(costs, reverse=True)
+        assert rankings["_top_by_cost"][0]["search_term"] == "pricey"
+
+    def test_top_by_cpa_ascending_nulls_last(self):
+        rows = [
+            self._make_row(search_term="bad", cost_micros=100_000_000, conversions=1.0),     # $100
+            self._make_row(search_term="good", cost_micros=10_000_000, conversions=2.0),     # $5
+            self._make_row(search_term="zero", cost_micros=10_000_000, conversions=0.0),     # CPA=None
+        ]
+        _, _, rankings = self._run(self._make_fetcher(rows))
+        assert rankings["_top_by_cpa"][0]["search_term"] == "good"
+        zero_entry = [r for r in rankings["_top_by_cpa"] if r["search_term"] == "zero"]
+        assert zero_entry
+        assert rankings["_top_by_cpa"].index(zero_entry[0]) >= 2
+
+    def test_top_by_conversion_rate_sorted_desc(self):
+        rows = [
+            self._make_row(search_term="a", clicks=100, conversions=1.0),   # 1%
+            self._make_row(search_term="b", clicks=10, conversions=5.0),    # 50%
+            self._make_row(search_term="c", clicks=50, conversions=10.0),   # 20%
+        ]
+        _, _, rankings = self._run(self._make_fetcher(rows))
+        rates = [r["conversion_rate"] for r in rankings["_top_by_conversion_rate"]]
+        assert rates == sorted(rates, reverse=True)
+        assert rankings["_top_by_conversion_rate"][0]["search_term"] == "b"
+
+    def test_rankings_built_before_row_limit(self):
+        rows = [
+            self._make_row(search_term=f"t-{i}", cost_micros=(50 - i) * 1_000_000)
+            for i in range(25)
+        ]
+        results, total, rankings = self._run(self._make_fetcher(rows), limit=5)
+        assert len(results) == 5
+        assert total == 25
+        assert len(rankings["_top_by_cost"]) == 20
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-s"])
