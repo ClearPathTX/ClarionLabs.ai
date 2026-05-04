@@ -128,6 +128,13 @@ export function AnalystV3() {
     context_brief_id?: number
     context_takeaway_id?: number
   } | null>(null)
+  // Phase 3 (Track FE-C) — message-scroll deep-link target. When the user
+  // clicks a search-result row, the sidebar passes us the conversation id
+  // AND the message id; we stash the message id here so ChatStream can
+  // scroll-into-view + flash once it has finished hydrating the messages
+  // for that conversation. Single-shot: ChatStream clears the ref after
+  // consumption so subsequent re-renders don't re-trigger the scroll.
+  const pendingScrollMessageIdRef = useRef<number | null>(null)
   const seededRef = useRef(false)
   const [searchParams, setSearchParams] = useSearchParams()
 
@@ -280,9 +287,17 @@ export function AnalystV3() {
     setConversationTitle(null)
   }, [])
 
-  const onSelectConversation = useCallback((conversationId: number | null) => {
-    setActiveConversationId(conversationId)
-  }, [])
+  const onSelectConversation = useCallback(
+    (conversationId: number | null, messageId?: number) => {
+      // Search-result rows pass a target messageId. Stash it so ChatStream
+      // can scroll-into-view + flash after the conversation hydrates.
+      if (messageId != null) {
+        pendingScrollMessageIdRef.current = messageId
+      }
+      setActiveConversationId(conversationId)
+    },
+    []
+  )
 
   const onNewThread = useCallback(() => {
     setActiveConversationId(null)
@@ -921,6 +936,7 @@ export function AnalystV3() {
           onChangeTimeWindow={handleChangeTimeWindow}
           composerBanner={errorBanner}
           onConversationUpdated={refreshCurrentConversation}
+          pendingScrollMessageIdRef={pendingScrollMessageIdRef}
         />
         <KnowledgeCanvas
           project={activeProject}

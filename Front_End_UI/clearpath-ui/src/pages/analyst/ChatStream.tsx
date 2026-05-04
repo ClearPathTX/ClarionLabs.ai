@@ -43,6 +43,12 @@ interface ChatStreamProps {
   composerBanner?: React.ReactNode
   /** Fired after a successful conversation patch so the parent can refresh sidebar lists. */
   onConversationUpdated?: () => void
+  /**
+   * Phase 3 (FE-C) deep-link target. When set (typically by a search-result
+   * click), ChatStream scrolls the matching `[data-message-id]` node into
+   * view, flashes it, and clears the ref. One-shot.
+   */
+  pendingScrollMessageIdRef?: React.MutableRefObject<number | null>
 }
 
 function findHeroHeadline(messages: AnalystMessage[]): {
@@ -140,17 +146,54 @@ export function ChatStream({
   onChangeTimeWindow,
   composerBanner,
   onConversationUpdated,
+  pendingScrollMessageIdRef,
 }: ChatStreamProps) {
   const streamRef = useRef<HTMLDivElement>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [pinBusy, setPinBusy] = useState(false)
 
-  // Auto-scroll to the bottom as new content streams in.
+  // Auto-scroll to the bottom as new content streams in. Suppressed when a
+  // deep-link message scroll is pending so the user lands on the matched
+  // message instead of getting yanked to the bottom.
   useEffect(() => {
     const el = streamRef.current
     if (!el) return
+    if (pendingScrollMessageIdRef?.current != null) return
     el.scrollTop = el.scrollHeight
-  }, [messages])
+  }, [messages, pendingScrollMessageIdRef])
+
+  // ── Deep-link scroll-to-message (FE-C) ──────────────────────────────
+  // After messages render for the active conversation, if a target id was
+  // stashed by AnalystV3, find the matching `[data-message-id]` node,
+  // scroll it into view, and flash it briefly. The ref is cleared after
+  // consumption so subsequent renders don't re-trigger the scroll. The
+  // small setTimeout gives the DOM a beat to lay out blocks/markdown
+  // before we measure positions.
+  useEffect(() => {
+    const target = pendingScrollMessageIdRef?.current
+    if (target == null) return
+    if (messages.length === 0) return
+    // Only consume when the target message is actually present in the
+    // current message list — otherwise the conversation might still be
+    // loading and we should wait one more render.
+    const exists = messages.some((m) => m.id === target)
+    if (!exists) return
+    const handle = window.setTimeout(() => {
+      const node = streamRef.current?.querySelector<HTMLElement>(
+        `[data-message-id="${target}"]`
+      )
+      if (!node) return
+      node.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      node.classList.add('cla-msg-flash')
+      window.setTimeout(() => {
+        node.classList.remove('cla-msg-flash')
+      }, 1500)
+    }, 100)
+    if (pendingScrollMessageIdRef) {
+      pendingScrollMessageIdRef.current = null
+    }
+    return () => window.clearTimeout(handle)
+  }, [messages, pendingScrollMessageIdRef])
 
   const hero = featureFlags.analystPhase2
     ? findHeroBlock(messages)
@@ -264,6 +307,7 @@ export function ChatStream({
             <MessageBubble
               key={msg.id}
               message={{ ...msg, parts: partsToRender }}
+              messageId={typeof msg.id === 'number' ? msg.id : undefined}
               projectId={project?.id ?? null}
               conversationId={conversationId}
               onRegenerate={onRegenerate}

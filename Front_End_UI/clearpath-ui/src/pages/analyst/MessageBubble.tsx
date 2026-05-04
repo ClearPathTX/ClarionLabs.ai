@@ -9,6 +9,8 @@ import {
   ToolsProgressChip,
   type ToolPhase,
 } from './ToolsProgressChip'
+import { sortPartsByPyramid } from './blockOrdering'
+import { featureFlags } from '../../lib/featureFlags'
 
 export interface AnalystMessage {
   id: string | number
@@ -36,6 +38,13 @@ interface MessageBubbleProps {
   message: AnalystMessage
   projectId: number | null
   conversationId?: number | null
+  /**
+   * Persistent (DB) message id. Applied as `data-message-id` to the outer
+   * wrapper so ChatStream's deep-link scroll handler can locate the node.
+   * Streaming-in-progress messages (string ids) leave this undefined,
+   * which is fine — the attribute simply won't render.
+   */
+  messageId?: number
   /** Callback for the per-message Regenerate button. Only invoked on assistant messages. */
   onRegenerate?: (messageId: string | number) => void
   /** Disabled state for Regenerate (e.g. while a stream is in flight). */
@@ -76,6 +85,7 @@ export function MessageBubble({
   message,
   projectId,
   conversationId,
+  messageId,
   onRegenerate,
   regenerateDisabled,
   onChipClick,
@@ -95,7 +105,10 @@ export function MessageBubble({
       message.analyzing === true)
 
   return (
-    <div className={`cla-msg ${isUser ? 'cla-msg-user' : 'cla-msg-assistant'}`}>
+    <div
+      className={`cla-msg ${isUser ? 'cla-msg-user' : 'cla-msg-assistant'}`}
+      data-message-id={messageId}
+    >
       <div className={`cla-av ${isAssistant ? 'cla-av-clarion' : 'cla-av-user'}`}>
         {isAssistant ? 'C' : 'You'.charAt(0)}
       </div>
@@ -118,7 +131,10 @@ export function MessageBubble({
           </div>
         ) : null}
         <div className="cla-msg-prose">
-          {message.parts.map((part, idx) => {
+          {(featureFlags.analystPhase2
+            ? sortPartsByPyramid(message.parts)
+            : message.parts
+          ).map((part, idx) => {
             if (part.kind === 'text') {
               if (!part.text) return null
               return (

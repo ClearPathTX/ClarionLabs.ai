@@ -1769,6 +1769,7 @@
 }
 
 
+
 /* --------------------------------------------------------------------------
    19. Phase 2 — Key Takeaways slab + Comparison/Trend hero variants
    --------------------------------------------------------------------------
@@ -2016,3 +2017,162 @@
   min-width: 0;
 }
 
+
+
+/* --------------------------------------------------------------------------
+   20. Phase 3 — Sidebar shared (.cla-thread-title baseline)
+   -------------------------------------------------------------------------- */
+.cla .cla-thread-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Phase 3 — Date buckets */
+.cla .cla-bucket-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 8px 10px 4px 26px; /* indent under the project row */
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cla .cla-pinned-divider {
+  margin: 4px 16px 6px 26px;
+  border-top: 1px dotted var(--hairline);
+}
+
+/* Phase 3 — Thread row hover */
+.cla .cla-proj-thread {
+  position: relative; /* needed for action cluster anchoring */
+}
+.cla .cla-row-actions {
+  display: none;
+  margin-left: auto;
+  gap: 2px;
+}
+.cla .cla-proj-thread:hover .cla-row-actions,
+.cla .cla-proj-thread:focus-within .cla-row-actions {
+  display: inline-flex;
+}
+.cla .cla-row-actions .cla-iconbtn {
+  width: 22px; height: 22px;
+  padding: 0;
+  display: grid; place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--ink-mute);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.cla .cla-row-actions .cla-iconbtn:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.cla .cla-row-actions .cla-iconbtn.is-pinned {
+  color: var(--accent);
+}
+.cla .cla-thread-rename-input {
+  flex: 1;
+  background: var(--canvas-2);
+  border: 1px solid var(--accent-line);
+  border-radius: 4px;
+  padding: 1px 6px;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+  min-width: 0;
+}
+.cla .cla-thread-rename-input:focus {
+  border-color: var(--accent);
+}
+.cla .cla-proj-thread .cla-thread-pin-mark {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+/* Phase 3 — Search results + scroll flash */
+.cla .cla-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  flex: 1;
+  overflow-y: auto;
+}
+.cla .cla-search-result {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  width: 100%;
+  color: var(--ink);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.cla .cla-search-result:hover {
+  background: var(--canvas-2);
+  border-color: var(--hairline);
+}
+.cla .cla-search-result-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.cla .cla-search-result-time {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  font-weight: 400;
+}
+.cla .cla-search-snippet {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-mute);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cla .cla-search-snippet mark {
+  background: var(--accent-soft);
+  color: var(--ink);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+.cla .cla-search-empty {
+  padding: 24px 12px;
+  font-size: 12px;
+  color: var(--ink-mute);
+  text-align: center;
+}
+.cla .cla-search-loading {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.cla .cla-search-error {
+  padding: 12px;
+  font-size: 12px;
+  color: #ef4444;
+}
+@keyframes cla-msg-flash {
+  0% { background-color: var(--accent-soft); }
+  100% { background-color: transparent; }
+}
+.cla .cla-msg-flash {
+  animation: cla-msg-flash 1500ms ease-out;
+}

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
-from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
 
 # Optional pgvector support (for RAG/embeddings)
 try:
@@ -784,6 +784,10 @@ class Message(Base):
     time_window = Column(JSONB, nullable=True)  # {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
     methodology_callouts = Column(JSONB, nullable=True)  # list of MethodologyCallout dicts
     confidence_reasoning = Column(JSONB, nullable=True)  # per-block-id reasoning strings
+    # Phase 3 — full-text search vector maintained by Postgres trigger
+    # `messages_search_vector_trigger`. Indexed via GIN; backed by
+    # alembic 157_add_message_search_index.
+    search_vector = Column(TSVECTOR, nullable=True)
     error = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
