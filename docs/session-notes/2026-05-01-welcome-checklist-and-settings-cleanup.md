@@ -92,7 +92,7 @@ The `baa_accepted` checklist step's `action_url` (`/saas/settings?tab=baa`) now 
 
 **Decision.** Per-user timezone in the Account tab was redundant and confusing — the canonical TZ is **organization-level** (a single facility can't be in two timezones at once). The Account-tab `<TimezoneSelect>` was removed, the Organization-tab Timezone selector becomes the only TZ control, and the backend now consumes it for both the AI Analyst and the major dashboard endpoints.
 
-**Scope:** AI Analyst path + main dashboard endpoints (~14 files). Platform-aggregated daily columns (Google Ads `CampaignPerformance.date`, Meta `MetaAdsInsightsDaily.date`, GA4 daily rows) are intentionally **not** reinterpreted — those `date` columns are calendar days in the ad-account TZ, and reinterpreting them would silently shift reported numbers vs what users see in the native ad platform UI.
+**Scope:** AI Analyst path + main dashboard endpoints + Synth Report (~15 files). Platform-aggregated daily columns (Google Ads `CampaignPerformance.date`, Meta `MetaAdsInsightsDaily.date`, GA4 daily rows) are intentionally **not** reinterpreted — those `date` columns are calendar days in the ad-account TZ, and reinterpreting them would silently shift reported numbers vs what users see in the native ad platform UI.
 
 ### 5a. New: timezone helper layer
 
@@ -154,6 +154,8 @@ Each route handler now extracts `(ctx.organization.settings or {}).get("timezone
 - Each route handler now does: `org_id, client = _resolve_scope(...)` → `tz_name = _resolve_org_tz(db, org_id)` → `_resolve_dates(..., tz_name)` → `_base_filters(..., tz_name)`. All `_et(...)` call sites updated to pass `tz_name`.
 
 **`app/routes/meta_leads_api.py`** — `/stats` endpoint: replaces `start_date = datetime.utcnow() - timedelta(days=days)` with `today_in_org_tz(ctx.organization)` + `parse_org_date_range_to_utc(...)`.
+
+**`app/routes/synth_report_api.py`** — refactored `_parse_dates` to accept `(start_date, end_date, db, org_id)` and return `(start, end, start_utc, end_utc)`. The `end` default is now `today_in_org_tz(org)` instead of `date.today()`. All 33 endpoint call sites updated to the new signature. The 82 UTC-timestamp filter sites on `OrganizationSalesforceLead.created_date`, `OrganizationSalesforceOpportunity.created_date`, and `OrganizationMetaLead.created_at` switched from `>= start_dt … <= end_dt` (closed UTC bounds derived from naive `datetime.combine`) to `>= start_utc … < end_utc` (half-open UTC bounds derived from the org's TZ). Platform-day columns (`CampaignPerformance.date`, `MetaAdsInsightsDaily.date`, `MetaAdsInsightsDemographics.date`, `ConversionAction.date`, `KeywordPerformance.date`, `SearchTermPerformance.date`) **left on naive `start_dt`/`end_dt`** for the same reason as everywhere else — they're calendar days in the ad-account TZ. `app/workers/synth_takeaway_tasks.py` left as-is — its `datetime.now(timezone.utc) - timedelta(days=N)` is time-instant arithmetic, not calendar-day semantics, so TZ doesn't affect it.
 
 ### 5f. Frontend — Account-tab TimezoneSelect removed
 
@@ -268,6 +270,7 @@ No backend changes. The existing `markTourCompleted` / `getTourStatus` endpoints
 - `app/routes/projects_api.py` — pass `org_timezone` through executor
 - `app/routes/ctm_dashboard_api.py` — TZ-aware helpers + 17 route handlers updated
 - `app/routes/meta_leads_api.py` — `/stats` uses org TZ
+- `app/routes/synth_report_api.py` — `_parse_dates` returns `(start, end, start_utc, end_utc)`; 33 endpoint call sites updated; 82 UTC-timestamp filter sites switched to half-open UTC bounds; platform-day columns intentionally left on naive `start_dt`/`end_dt`
 - `app/llm/llm_service.py` — `_build_today_header` + `org_timezone` kwarg on both insight methods
 - `app/llm/prompts.py` — system prompt mentions org-TZ semantics
 - `app/llm/analyst_tools.py` — tool descriptions + executor + fetcher properties
@@ -311,5 +314,5 @@ No backend changes. The existing `markTourCompleted` / `getTourStatus` endpoints
 
 ## Known follow-ups
 
-- **Wider TZ rollout** — only AI Analyst path + main dashboards were converted. ~80 other route files still use `datetime.now()` / `datetime.utcnow()` for date math (CRM, auto-dialer, notifications, admin/audit). They're correct under UTC today; converting them is a separate larger pass with regression risk in less-tested code paths.
+- **Wider TZ rollout** — AI Analyst path, main dashboards, and Synth Report are now org-TZ-aware. ~70 other route files still use `datetime.now()` / `datetime.utcnow()` for date math (CRM, auto-dialer, notifications, admin/audit). They're correct under UTC today; converting them is a separate pass.
 - **Backend deployment required** — the checklist `action_url` fixes and the new BAA tab cannot be tested end-to-end against the dev frontend until the backend is deployed (production currently still serves the old broken `/saas/admin?tab=...` URLs).

@@ -26,6 +26,10 @@ from sqlalchemy.orm import Session
 
 from app.core.tenant import TenantContext, get_tenant_context
 from app.db.session import get_db
+from app.services.timezone_service import (
+    parse_org_date_range_to_utc,
+    today_in_org_tz,
+)
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
     ConversionAction,
@@ -492,16 +496,44 @@ def _is_meta_lead():
     )
 
 
-def _parse_dates(start_date: Optional[str], end_date: Optional[str]):
-    """Return (start, end) as date objects, defaulting to last 30 days."""
+def _parse_dates(
+    start_date: Optional[str],
+    end_date: Optional[str],
+    db: Session,
+    org_id: str,
+):
+    """Return (start, end, start_utc, end_utc) for the requested window.
+
+    `start` / `end` remain naive `date` objects, used to filter platform-day
+    columns (CampaignPerformance.date, MetaAdsInsightsDaily.date, etc.) where
+    the date *is* a calendar day in the ad account's reporting TZ.
+
+    `start_utc` / `end_utc` are half-open UTC datetime bounds derived from
+    the org's configured timezone — use them when filtering UTC-stored
+    timestamp columns (Salesforce / Meta lead created_date). Defaults the
+    window to "today and 29 days back" in the org's TZ.
+    """
+    org = _load_org_for_tz(db, org_id)
     try:
-        end = date.fromisoformat(end_date) if end_date else date.today()
+        end = date.fromisoformat(end_date) if end_date else today_in_org_tz(org)
         start = date.fromisoformat(start_date) if start_date else end - timedelta(days=29)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
     if start > end:
         raise HTTPException(status_code=400, detail="start_date must be before end_date.")
-    return start, end
+    start_utc, end_utc = parse_org_date_range_to_utc(start, end, org)
+    return start, end, start_utc, end_utc
+
+
+def _load_org_for_tz(db: Session, org_id: str):
+    """Cheap lookup of an org row used only by `parse_org_date_range_to_utc`.
+
+    The TZ helpers read `org.settings["timezone"]` and accept either an ORM
+    object or any duck-typed `.settings` carrier. Returns `None` if the row
+    is missing — the helpers fall back to `America/New_York`.
+    """
+    from app.models.sqlalchemy_models import Organization
+    return db.query(Organization).filter(Organization.id == org_id).first()
 
 
 def _detect_available_data(db: Session, org_id: str) -> dict:
@@ -572,8 +604,8 @@ async def get_kpis(
     Broken down by Google Ads and Meta Ads channels plus daily trend.
     Dynamically adapts based on available data sources.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -647,8 +679,8 @@ async def get_kpis(
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
                 _is_google_lead(),
             )
             .one()
@@ -698,8 +730,8 @@ async def get_kpis(
             db.query(func.count(OrganizationMetaLead.id))
             .filter(
                 OrganizationMetaLead.organization_id == org_id,
-                OrganizationMetaLead.created_at >= start_dt,
-                OrganizationMetaLead.created_at <= end_dt,
+                OrganizationMetaLead.created_at >= start_utc,
+                OrganizationMetaLead.created_at < end_utc,
             )
             .scalar()
         ) or 0
@@ -719,8 +751,8 @@ async def get_kpis(
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
                 _is_meta_lead(),
             )
             .one()
@@ -778,8 +810,8 @@ async def get_kpis(
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
                 _is_google_lead(),
             )
             .group_by(cast(OrganizationSalesforceLead.created_date, Date))
@@ -820,8 +852,8 @@ async def get_kpis(
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
                 _is_meta_lead(),
             )
             .group_by(cast(OrganizationSalesforceLead.created_date, Date))
@@ -841,8 +873,8 @@ async def get_kpis(
             )
             .filter(
                 OrganizationMetaLead.organization_id == org_id,
-                OrganizationMetaLead.created_at >= start_dt,
-                OrganizationMetaLead.created_at <= end_dt,
+                OrganizationMetaLead.created_at >= start_utc,
+                OrganizationMetaLead.created_at < end_utc,
             )
             .group_by(cast(OrganizationMetaLead.created_at, Date))
             .all()
@@ -923,8 +955,8 @@ async def get_campaigns(
     Campaign-level breakdown: spend, leads, VOBs, admissions, CPL, CPVOB, CPA.
     Dynamically adapts based on available data sources.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     rows: List[CampaignRow] = []
@@ -978,8 +1010,8 @@ async def get_campaigns(
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
                     _is_google_lead(),
                 )
                 .group_by(CRMEnhancement.campaign_id)
@@ -1091,8 +1123,8 @@ async def get_campaigns(
                 )
                 .filter(
                     OrganizationMetaLead.organization_id == org_id,
-                    OrganizationMetaLead.created_at >= start_dt,
-                    OrganizationMetaLead.created_at <= end_dt,
+                    OrganizationMetaLead.created_at >= start_utc,
+                    OrganizationMetaLead.created_at < end_utc,
                 )
                 .group_by(OrganizationMetaLead.campaign_id)
                 .all()
@@ -1116,8 +1148,8 @@ async def get_campaigns(
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
                     _is_meta_lead(),
                 )
                 .one()
@@ -1181,8 +1213,8 @@ async def get_leads(
     Returns links to CRM for full lead profiles.
     Falls back to organization_meta_leads when Salesforce is not available.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     all_leads: List[LeadRow] = []
@@ -1204,8 +1236,8 @@ async def get_leads(
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
                 _is_google_lead(),
             )
         )
@@ -1246,8 +1278,8 @@ async def get_leads(
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
                     _is_meta_lead(),
                 )
             )
@@ -1275,8 +1307,8 @@ async def get_leads(
                 db.query(OrganizationMetaLead)
                 .filter(
                     OrganizationMetaLead.organization_id == org_id,
-                    OrganizationMetaLead.created_at >= start_dt,
-                    OrganizationMetaLead.created_at <= end_dt,
+                    OrganizationMetaLead.created_at >= start_utc,
+                    OrganizationMetaLead.created_at < end_utc,
                 )
             )
             if campaign_id:
@@ -1319,8 +1351,8 @@ async def get_weekly(
     Weeks start on Monday (ISO week). Rows are sorted oldest → newest.
     Dynamically adapts based on available data sources.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -1371,8 +1403,8 @@ async def get_weekly(
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
                     _is_google_lead(),
                 )
                 .group_by(week_trunc_sf)
@@ -1438,8 +1470,8 @@ async def get_weekly(
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
                     _is_meta_lead(),
                 )
                 .group_by(week_trunc_sf)
@@ -1461,8 +1493,8 @@ async def get_weekly(
                 )
                 .filter(
                     OrganizationMetaLead.organization_id == org_id,
-                    OrganizationMetaLead.created_at >= start_dt,
-                    OrganizationMetaLead.created_at <= end_dt,
+                    OrganizationMetaLead.created_at >= start_utc,
+                    OrganizationMetaLead.created_at < end_utc,
                 )
                 .group_by(week_trunc_ml)
                 .all()
@@ -1578,8 +1610,8 @@ async def get_overview(
     db: Session = Depends(get_db),
 ):
     """Combined executive overview pulling data from all 4 report sources."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -1658,8 +1690,8 @@ async def get_overview(
     if available["salesforce"]:
         lead_base = [
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         ]
 
         # Main lead aggregation: by lead_source, stage_status, owner
@@ -1750,8 +1782,8 @@ async def get_overview(
     if available["sf_opportunities"]:
         opp_base = [
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         ]
 
         opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
@@ -1889,8 +1921,8 @@ async def get_overview(
             )
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
             )
             .group_by("bucket")
             .all()
@@ -1968,8 +2000,8 @@ async def get_google_summary(
 ):
     """Google Ads executive summary: spend, clicks, impressions, CPC, CTR, ROAS
     + conversion goals + campaign summary + daily trend."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2135,8 +2167,8 @@ async def get_meta_summary(
 ):
     """Meta Ads executive summary: spend, clicks, impressions, CPC, CTR, CPM, leads
     + campaign summary + daily trend."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2165,8 +2197,8 @@ async def get_meta_summary(
         db.query(func.count(OrganizationMetaLead.id))
         .filter(
             OrganizationMetaLead.organization_id == org_id,
-            OrganizationMetaLead.created_at >= start_dt,
-            OrganizationMetaLead.created_at <= end_dt,
+            OrganizationMetaLead.created_at >= start_utc,
+            OrganizationMetaLead.created_at < end_utc,
         )
         .scalar()
     ) or 0
@@ -2220,8 +2252,8 @@ async def get_meta_summary(
             .filter(
                 OrganizationMetaLead.organization_id == org_id,
                 OrganizationMetaLead.campaign_id.in_(camp_ids),
-                OrganizationMetaLead.created_at >= start_dt,
-                OrganizationMetaLead.created_at <= end_dt,
+                OrganizationMetaLead.created_at >= start_utc,
+                OrganizationMetaLead.created_at < end_utc,
             )
             .group_by(OrganizationMetaLead.campaign_id)
             .all()
@@ -2296,8 +2328,8 @@ async def get_meta_demographics(
     db: Session = Depends(get_db),
 ):
     """Meta Ads audience demographics — age and gender breakdown."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2358,8 +2390,8 @@ async def get_meta_creatives(
     db: Session = Depends(get_db),
 ):
     """Top Meta Ads creatives by spend with performance metrics."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2415,8 +2447,8 @@ async def get_meta_creatives(
         .filter(
             OrganizationMetaLead.organization_id == org_id,
             OrganizationMetaLead.ad_id.in_(ad_ids),
-            OrganizationMetaLead.created_at >= start_dt,
-            OrganizationMetaLead.created_at <= end_dt,
+            OrganizationMetaLead.created_at >= start_utc,
+            OrganizationMetaLead.created_at < end_utc,
         )
         .group_by(OrganizationMetaLead.ad_id)
         .all()
@@ -2474,8 +2506,8 @@ async def get_meta_quality_rankings(
     db: Session = Depends(get_db),
 ):
     """Meta Ads quality ranking distribution across ads."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2516,8 +2548,8 @@ async def get_google_keywords(
     db: Session = Depends(get_db),
 ):
     """Top keywords by spend with performance metrics."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2577,8 +2609,8 @@ async def get_google_search_terms(
     db: Session = Depends(get_db),
 ):
     """Top search terms by spend — what people actually search."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2676,8 +2708,8 @@ def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
         )
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
         .group_by(OrganizationSalesforceLead.stage_status)
         .all()
@@ -2725,8 +2757,8 @@ async def get_sf_leads_summary(
     db: Session = Depends(get_db),
 ):
     """SF Leads 5-stage funnel summary."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2766,8 +2798,8 @@ async def get_sf_leads_list(
     db: Session = Depends(get_db),
 ):
     """Paginated SF lead list with optional filters."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2793,8 +2825,8 @@ async def get_sf_leads_list(
 
     q = db.query(OrganizationSalesforceLead).filter(
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     )
 
     # Filter by lead source group
@@ -2878,8 +2910,8 @@ async def get_sf_leads_source_breakdown(
     db: Session = Depends(get_db),
 ):
     """Lead source breakdown table: rows = source groups, cols = funnel stage counts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2918,8 +2950,8 @@ async def get_sf_leads_source_breakdown(
         )
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
         .group_by(
             OrganizationSalesforceLead.lead_source,
@@ -2968,8 +3000,8 @@ async def get_sf_leads_filter_options(
     db: Session = Depends(get_db),
 ):
     """Return available filter options for SF Leads tab."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3004,8 +3036,8 @@ async def get_sf_leads_filter_options(
         db.query(owner_col.label("owner_label"))
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
         .distinct()
         .order_by(owner_col)
@@ -3030,8 +3062,8 @@ async def get_sf_leads_trend(
     db: Session = Depends(get_db),
 ):
     """Daily lead creation trend with optional filters."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3039,8 +3071,8 @@ async def get_sf_leads_trend(
 
     filters = [
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     ]
 
     if source_group:
@@ -3094,8 +3126,8 @@ async def get_sf_leads_owner_breakdown(
     db: Session = Depends(get_db),
 ):
     """Per-owner lead breakdown with funnel stage counts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3117,8 +3149,8 @@ async def get_sf_leads_owner_breakdown(
 
     filters = [
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     ]
 
     if source_group:
@@ -3184,8 +3216,8 @@ async def get_sf_leads_stage_distribution(
     db: Session = Depends(get_db),
 ):
     """Raw SF stage_status distribution — every unique status with count."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3212,8 +3244,8 @@ async def get_sf_leads_stage_distribution(
         )
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
         .group_by(OrganizationSalesforceLead.stage_status)
         .order_by(func.count(OrganizationSalesforceLead.id).desc())
@@ -3244,8 +3276,8 @@ async def get_sf_leads_source_performance(
     db: Session = Depends(get_db),
 ):
     """Source group performance — total, admitted, admit rate per source group."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3275,8 +3307,8 @@ async def get_sf_leads_source_performance(
         )
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
         .group_by(OrganizationSalesforceLead.lead_source, OrganizationSalesforceLead.stage_status)
         .all()
@@ -3313,8 +3345,8 @@ async def get_sf_opps_stage_distribution(
     db: Session = Depends(get_db),
 ):
     """Raw SF stage_name distribution for opportunities."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3341,8 +3373,8 @@ async def get_sf_opps_stage_distribution(
         )
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         )
         .group_by(OrganizationSalesforceOpportunity.stage_name)
         .order_by(func.count(OrganizationSalesforceOpportunity.id).desc())
@@ -3417,8 +3449,8 @@ def _get_opp_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
         )
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         )
         .group_by(OrganizationSalesforceOpportunity.stage_name)
         .all()
@@ -3471,8 +3503,8 @@ async def get_sf_opps_summary(
     db: Session = Depends(get_db),
 ):
     """SF Opportunities 5-stage funnel summary with amounts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3488,8 +3520,8 @@ async def get_sf_opps_summary(
         func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0),
     ).filter(
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
         OrganizationSalesforceOpportunity.is_closed == False,  # noqa: E712
     ).scalar()
 
@@ -3522,8 +3554,8 @@ async def get_sf_opps_list(
     db: Session = Depends(get_db),
 ):
     """Paginated SF opportunity list with optional filters."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3545,8 +3577,8 @@ async def get_sf_opps_list(
 
     q = db.query(OrganizationSalesforceOpportunity).filter(
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     )
 
     if source_group:
@@ -3642,8 +3674,8 @@ async def get_sf_opps_source_breakdown(
     db: Session = Depends(get_db),
 ):
     """Opportunity source breakdown table: rows = source groups, cols = funnel stage counts + amounts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3680,8 +3712,8 @@ async def get_sf_opps_source_breakdown(
         )
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         )
         .group_by(
             OrganizationSalesforceOpportunity.lead_source,
@@ -3737,8 +3769,8 @@ async def get_sf_opps_filter_options(
     db: Session = Depends(get_db),
 ):
     """Return available filter options for SF Opps tab."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3769,8 +3801,8 @@ async def get_sf_opps_filter_options(
         db.query(opp_owner_col.label("owner_label"))
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         )
         .distinct()
         .order_by(opp_owner_col)
@@ -3795,8 +3827,8 @@ async def get_sf_opps_trend(
     db: Session = Depends(get_db),
 ):
     """Daily opportunity creation trend with optional filters."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3804,8 +3836,8 @@ async def get_sf_opps_trend(
 
     filters = [
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     ]
 
     if source_group:
@@ -3870,8 +3902,8 @@ async def get_sf_opps_owner_breakdown(
     db: Session = Depends(get_db),
 ):
     """Per-owner opportunity breakdown with funnel stage counts and amounts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3892,8 +3924,8 @@ async def get_sf_opps_owner_breakdown(
 
     filters = [
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     ]
 
     if source_group:
@@ -3996,8 +4028,8 @@ async def get_sf_leads_batch(
 
     Replaces 7 individual API calls with 1, reducing ~30 DB queries to ~10.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -4011,8 +4043,8 @@ async def get_sf_leads_batch(
     # ── Base filters (applied to aggregation queries) ──
     base_filters = [
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     ]
     if source_group:
         if source_group == "other":
@@ -4622,8 +4654,8 @@ async def get_sf_opps_batch(
     db: Session = Depends(get_db),
 ):
     """Batch endpoint — returns all SF Opportunities tab data in a single request."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -4634,8 +4666,8 @@ async def get_sf_opps_batch(
     # ── Base filters ──
     base_filters = [
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     ]
     if source_group:
         if source_group == "other":
@@ -5110,8 +5142,8 @@ async def get_sf_leads_source_group_detail(
     db: Session = Depends(get_db),
 ):
     """Detailed per-lead-source analytics for a source group."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -5124,8 +5156,8 @@ async def get_sf_leads_source_group_detail(
 
     base_filters = [
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     ]
     if has_other:
         # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
@@ -5476,8 +5508,8 @@ async def get_sf_opps_source_group_detail(
     db: Session = Depends(get_db),
 ):
     """Detailed per-lead-source analytics for an opp source group."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
@@ -5489,8 +5521,8 @@ async def get_sf_opps_source_group_detail(
 
     base_filters = [
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     ]
     if has_other:
         # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
@@ -5715,8 +5747,8 @@ async def get_sf_leads_admits(
     db: Session = Depends(get_db),
 ):
     """Leads admitted within the date range, grouped by actual admit date."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -5814,8 +5846,8 @@ async def get_sf_opps_admits(
     db: Session = Depends(get_db),
 ):
     """Opps admitted within the date range, grouped by actual admit date."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc = _parse_dates(start_date, end_date, db, org_id)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
