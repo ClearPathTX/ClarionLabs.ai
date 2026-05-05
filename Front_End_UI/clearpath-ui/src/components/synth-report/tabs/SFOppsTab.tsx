@@ -18,10 +18,10 @@ import {
   KpiGrid,
   DataTable,
   DualLineChart,
-  FunnelViz,
+  StageCards,
   StatusPill,
   SynthSubtabs,
-  type FunnelStage as VizFunnelStage,
+  type StageCard as VizStageCard,
   type DataTableColumn,
   type KpiItem,
   type StatusPillTone,
@@ -253,7 +253,7 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
   const kpiCols = (kpiItems.length === 7 ? 7 : 6) as 6 | 7;
 
   // -------------- Funnel (with rates) --------------
-  const funnelStages: VizFunnelStage[] = summary.funnel.map((s, idx) => {
+  const funnelStages: VizStageCard[] = summary.funnel.map((s, idx) => {
     const prev = idx > 0 ? summary.funnel[idx - 1].count : null;
     const ratePrev = prev != null && prev > 0 ? (s.count / prev) * 100 : undefined;
     const stageKey = s.stage as FunnelKey;
@@ -483,23 +483,30 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
         </Slab>
       )}
 
-      {/* Pipeline Funnel + Won by Source attribution */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16 }}>
-        <Slab eyebrow="PIPELINE" title="Opps by stage" meta="count · amount per stage">
-          <FunnelViz stages={funnelStages} onStageClick={(key) => {
+      {/* Pipeline Funnel — full-width row of stage cards */}
+      <Slab
+        eyebrow="PIPELINE"
+        title="OPPS BY STAGE"
+        meta="click any stage to see status breakdown"
+      >
+        <StageCards
+          stages={funnelStages}
+          onStageClick={(key) => {
             const found = summary.funnel.find((s) => s.stage === key);
             if (found) setDrawerStage(found);
-          }} />
-        </Slab>
-        <Slab eyebrow="ATTRIBUTION" title="Source admit performance" meta="closed-won by source">
-          <DataTable
-            columns={wonSourceColumns}
-            rows={source_performance}
-            rowKey={(r) => r.group_name}
-            emptyMessage="No source performance data"
-          />
-        </Slab>
-      </div>
+          }}
+        />
+      </Slab>
+
+      {/* Won-by-Source attribution */}
+      <Slab eyebrow="ATTRIBUTION" title="Source admit performance" meta="closed-won by source">
+        <DataTable
+          columns={wonSourceColumns}
+          rows={source_performance}
+          rowKey={(r) => r.group_name}
+          emptyMessage="No source performance data"
+        />
+      </Slab>
 
       {/* Stage-to-stage conversion grid */}
       <Slab eyebrow="CONVERSION" title="Stage-to-stage rates" meta="prior step → next step">

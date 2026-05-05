@@ -8,12 +8,12 @@ import {
   Slab,
   SynthSubtabs,
   KpiGrid,
-  FunnelViz,
+  StageCards,
   Donut,
   DataTable,
   StatusPill,
   type DataTableColumn,
-  type FunnelStage,
+  type StageCard,
   type KpiItem,
 } from '../shared'
 import {
@@ -224,7 +224,7 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
   ]
 
   // ----- Funnel viz -----
-  const funnelStages: FunnelStage[] = summary.funnel.map((s, i, arr) => {
+  const funnelStages: StageCard[] = summary.funnel.map((s, i, arr) => {
     const prev = i > 0 ? arr[i - 1] : null
     const rateFromPrev =
       prev && prev.count > 0 ? (s.count / prev.count) * 100 : i === 0 ? 100 : 0
@@ -518,25 +518,25 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
         </Slab>
       )}
 
-      {/* Funnel + Stage→Stage */}
-      <div style={twoColLayout}>
-        <Slab
-          eyebrow="LEAD FUNNEL"
-          title="STAGE → STAGE FLOW"
-          meta="click a stage for status detail"
-        >
-          <FunnelViz
-            stages={funnelStages}
-            onStageClick={(key) => {
-              const s = summary.funnel.find((x) => x.stage === key)
-              if (s) setDrawerStage(s)
-            }}
-          />
-        </Slab>
-        <Slab eyebrow="STAGE → STAGE" title="CONVERSION RATES" meta="leads only">
-          <StageConversionGrid steps={conversionSteps} />
-        </Slab>
-      </div>
+      {/* Funnel */}
+      <Slab
+        eyebrow="LEAD FUNNEL"
+        title="STAGE → STAGE FLOW"
+        meta="click any stage to see status breakdown"
+      >
+        <StageCards
+          stages={funnelStages}
+          onStageClick={(key) => {
+            const s = summary.funnel.find((x) => x.stage === key)
+            if (s) setDrawerStage(s)
+          }}
+        />
+      </Slab>
+
+      {/* Stage→Stage rates */}
+      <Slab eyebrow="STAGE → STAGE" title="CONVERSION RATES" meta="leads only">
+        <StageConversionGrid steps={conversionSteps} />
+      </Slab>
 
       <StageDetailDrawer stage={drawerStage} onClose={() => setDrawerStage(null)} />
 

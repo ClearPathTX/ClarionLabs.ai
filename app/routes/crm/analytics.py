@@ -92,8 +92,15 @@ async def get_crm_analytics(
         seven_days_ago = datetime.now() - timedelta(days=7)
         # Terminal statuses excluded from the active pipeline count so that
         # bulk-imported historical data doesn't inflate the KPI numbers.
-        _TERMINAL_STATUSES = ('closed_lost', 'disqualified', 'closed_won', 'inactive', 'deleted')
-        base_filters = [CRMLead.status.notin_(_TERMINAL_STATUSES)]
+        # Case-insensitive comparison: Salesforce imports may use 'Disqualified',
+        # 'Closed_Lost', etc.  func.lower() normalises before the IN check.
+        _TERMINAL_STATUSES = (
+            'closed_lost', 'disqualified', 'closed_won', 'inactive', 'deleted', 'lost',
+        )
+        base_filters = [
+            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+            func.lower(func.coalesce(CRMLead.status, '')).notin_(_TERMINAL_STATUSES),
+        ]
         if org_id:
             base_filters.append(CRMLead.organization_id == org_id)
         if date_from:
@@ -197,7 +204,9 @@ async def get_conversion_funnel(
         org_id = get_org_id_for_user(user, app_db)
         _require_analytics_auth(user, org_id)
 
-        query = db.query(CRMLead)
+        query = db.query(CRMLead).filter(
+            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+        )
 
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
@@ -209,8 +218,11 @@ async def get_conversion_funnel(
 
         total_leads = query.count()
 
-        # For now, use status to determine contacted
-        contacted = query.filter(CRMLead.status != "New Lead").count()
+        # "contacted" = any status other than 'new' (case-insensitive).
+        # Previously compared against "New Lead" which never matched.
+        contacted = query.filter(
+            func.lower(func.coalesce(CRMLead.status, '')) != 'new'
+        ).count()
         vob_verified = query.filter(CRMLead.vob_verified == True).count()
         admitted = query.filter(CRMLead.admitted == True).count()
 
@@ -750,7 +762,7 @@ STATE_NAMES = {
 async def get_conversion_timeseries(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
-    interval: str = Query("week", regex="^(week|month)$"),
+    interval: str = Query("week", regex="^(day|week|month)$"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
@@ -930,7 +942,7 @@ async def get_activity_summary(
 async def get_activity_timeseries(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
-    interval: str = Query("week", regex="^(week|month)$"),
+    interval: str = Query("week", regex="^(day|week|month)$"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),

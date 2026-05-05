@@ -14,7 +14,7 @@ Data sources:
 - Meta leads/funnel:       organization_salesforce_leads filtered by fbclid/lead_source
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -4349,18 +4349,22 @@ async def get_sf_leads_batch(
     status_distribution = [{"status": r.status, "count": r.cnt} for r in status_dist_rows]
 
     # ── State Breakdown (top 15 states) ──
-    state_rows = (
-        db.query(
-            func.coalesce(OrganizationSalesforceLead.state, literal_column("'Unknown'")).label("state"),
-            func.count(OrganizationSalesforceLead.id).label("cnt"),
-        )
+    # `state` is encrypted at rest (CPTS writes via EncryptedString and Fernet
+    # is non-deterministic — every row encrypts to a unique ciphertext), so SQL
+    # GROUP BY would produce one bucket per row. Fetch via the ORM (which
+    # decrypts through the TypeDecorator) and aggregate in Python.
+    state_values = (
+        db.query(OrganizationSalesforceLead.state)
         .filter(*base_filters)
-        .group_by("state")
-        .order_by(func.count(OrganizationSalesforceLead.id).desc())
-        .limit(15)
         .all()
     )
-    state_breakdown = [{"state": r.state, "count": r.cnt} for r in state_rows]
+    state_counter: Counter = Counter()
+    for row in state_values:
+        s = (row[0] or "").strip() or "Unknown"
+        state_counter[s] += 1
+    state_breakdown = [
+        {"state": s, "count": c} for s, c in state_counter.most_common(15)
+    ]
 
     # ── Lead-to-Opportunity Conversion ──
     converted_count = (

@@ -2240,6 +2240,7 @@ export interface SalesforceFieldOut {
   mapped_to_standard: string | null
   is_auto_mapped: boolean
   mapping_confidence: number | null
+  object_api_name: string | null
 }
 
 export interface StandardConcept {
@@ -2249,6 +2250,7 @@ export interface StandardConcept {
   required: boolean
   expected_field_types: string[]
   category: string
+  object_scope: string | null
 }
 
 export interface CurrentMapping {

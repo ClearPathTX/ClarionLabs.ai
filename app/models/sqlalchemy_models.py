@@ -4346,9 +4346,13 @@ class OrganizationSalesforceLead(Base):
     name_hash = Column(String(64), nullable=True)
 
     # Address — encrypted at rest
+    # NOTE: `state` is encrypted because CPTS-backend (the writer for this table)
+    # stores it via EncryptedString. Aggregations must decrypt then group in
+    # Python — SQL GROUP BY on a Fernet-encrypted column produces gibberish
+    # buckets (each row encrypts to a unique ciphertext).
     street = Column(EncryptedString)
     city = Column(EncryptedString)
-    state = Column(String(100))  # NOT encrypted (geo queries)
+    state = Column(EncryptedString)
     postal_code = Column(EncryptedString)
     country = Column(String(100))
 
@@ -4447,16 +4451,17 @@ class OrganizationSalesforceContact(Base):
     name_hash = Column(String(64), nullable=True)
 
     # Mailing address — encrypted at rest
+    # See note on OrganizationSalesforceLead.state about CPTS-side encryption.
     mailing_street = Column(EncryptedString)
     mailing_city = Column(EncryptedString)
-    mailing_state = Column(String(100))  # NOT encrypted (geo queries)
+    mailing_state = Column(EncryptedString)
     mailing_postal_code = Column(EncryptedString)
     mailing_country = Column(String(100))
 
     # Other address — encrypted at rest
     other_street = Column(EncryptedString)
     other_city = Column(EncryptedString)
-    other_state = Column(String(100))  # NOT encrypted
+    other_state = Column(EncryptedString)
     other_postal_code = Column(EncryptedString)
     other_country = Column(String(100))
 

@@ -22,6 +22,9 @@ export type { DonutProps, DonutSlice } from './Donut'
 export { FunnelViz } from './FunnelViz'
 export type { FunnelVizProps, FunnelStage } from './FunnelViz'
 
+export { StageCards } from './StageCards'
+export type { StageCardsProps, StageCard } from './StageCards'
+
 export { DataTable } from './DataTable'
 export type {
   DataTableProps,

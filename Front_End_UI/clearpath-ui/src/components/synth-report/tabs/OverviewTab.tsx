@@ -17,10 +17,10 @@ import {
   KpiGrid,
   DataTable,
   DualLineChart,
-  FunnelViz,
+  StageCards,
   type KpiItem,
   type DataTableColumn,
-  type FunnelStage,
+  type StageCard,
   type DualLinePoint,
 } from '../shared';
 
@@ -161,7 +161,7 @@ export function OverviewTab({ startDate, endDate }: OverviewTabProps): React.JSX
     v >= 1000 ? `$${(v / 1000).toFixed(0)}k` : `$${v.toFixed(0)}`;
 
   // ---- Funnel -----------------------------------------------------------
-  const funnelStages: FunnelStage[] = lead_summary.funnel.map((s, i) => {
+  const funnelStages: StageCard[] = lead_summary.funnel.map((s, i) => {
     const prev = i > 0 ? lead_summary.funnel[i - 1] : null;
     const rateFromPrev =
       prev && prev.count > 0 ? (s.count / prev.count) * 100 : i === 0 ? 100 : 0;
@@ -367,7 +367,7 @@ export function OverviewTab({ startDate, endDate }: OverviewTabProps): React.JSX
       {/* Lead funnel */}
       {hasSF && lead_summary.funnel.length > 0 && (
         <Slab eyebrow="FUNNEL" title="LEAD FUNNEL" meta="stage-by-stage volume">
-          <FunnelViz stages={funnelStages} />
+          <StageCards stages={funnelStages} />
         </Slab>
       )}
 
