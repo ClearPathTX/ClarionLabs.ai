@@ -10,6 +10,7 @@ import { conversationApi, type Conversation } from '../../../services/conversati
 import { SidebarSearch } from './SidebarSearch'
 import { ProjectGroup } from './ProjectGroup'
 import { SearchResultsPanel } from './SearchResultsPanel'
+import { AnomaliesSection } from '../AnomaliesSection'
 
 const INBOX_PROJECT_ID = 0 // sentinel for "no project" / uncategorized
 
@@ -161,6 +162,11 @@ export function ProjectSidebar({
         >
           <Plus size={16} />
         </button>
+        <AnomaliesSection
+          collapsed
+          onExpand={onToggleCollapsed}
+          refreshToken={refreshToken}
+        />
       </aside>
     )
   }
@@ -187,6 +193,8 @@ export function ProjectSidebar({
         </span>
         <kbd>⌘N</kbd>
       </button>
+
+      <AnomaliesSection refreshToken={refreshToken} />
 
       <SidebarSearch query={search} onQueryChange={setSearch} />
 
