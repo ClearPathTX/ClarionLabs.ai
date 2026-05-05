@@ -1,6 +1,7 @@
 import type { TableBlock, CellFormat } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
 import { SectionHeader } from './SectionHeader'
+import { DrillableValue } from './DrillableValue'
 
 function formatCell(value: unknown, fmt?: CellFormat): string {
   if (value === null || value === undefined || value === '') return '—'
@@ -48,7 +49,13 @@ export function TableBlockView({
   sourceConversationId?: number
   onViewPinned?: () => void
 }) {
-  const numericFmts: CellFormat[] = ['currency', 'percent', 'number']
+  const numericFmts: CellFormat[] = ['currency', 'percent', 'number', 'duration']
+  // First text/date column is the row identifier so the analyst knows
+  // which row a numeric cell belongs to. Falls back to row index later
+  // when no such column exists.
+  const idColumn = block.columns.find(
+    (c) => c.format === 'text' || c.format === 'date' || c.format === undefined
+  )
   return (
     <div className="cla-block" data-block-id={block.block_id}>
       <SectionHeader
@@ -82,19 +89,47 @@ export function TableBlockView({
             </tr>
           </thead>
           <tbody>
-            {block.rows.map((row, rIdx) => (
-              <tr key={rIdx}>
-                {block.columns.map((col) => {
-                  const isNumeric = col.format && numericFmts.includes(col.format)
-                  const cls = col.align === 'right' || isNumeric ? 'num' : col.align === 'center' ? 'center' : ''
-                  return (
-                    <td key={col.key} className={cls}>
-                      {formatCell(row[col.key], col.format)}
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
+            {block.rows.map((row, rIdx) => {
+              const idRaw = idColumn ? row[idColumn.key] : undefined
+              const rowId =
+                idRaw !== undefined && idRaw !== null && idRaw !== ''
+                  ? String(idRaw)
+                  : `row ${rIdx + 1}`
+              return (
+                <tr key={rIdx}>
+                  {block.columns.map((col) => {
+                    const isNumeric = col.format && numericFmts.includes(col.format)
+                    const cls = col.align === 'right' || isNumeric ? 'num' : col.align === 'center' ? 'center' : ''
+                    const display = formatCell(row[col.key], col.format)
+                    if (isNumeric && display !== '—') {
+                      return (
+                        <td key={col.key} className={cls}>
+                          <DrillableValue
+                            payload={{
+                              block_id: block.block_id,
+                              message_id: sourceMessageId,
+                              value: display,
+                              label: `${col.label} · ${rowId}`,
+                              format: col.format!,
+                              entity_name: rowId,
+                              source_block_kind: 'table',
+                            }}
+                            hideHelp
+                          >
+                            {display}
+                          </DrillableValue>
+                        </td>
+                      )
+                    }
+                    return (
+                      <td key={col.key} className={cls}>
+                        {display}
+                      </td>
+                    )
+                  })}
+                </tr>
+              )
+            })}
           </tbody>
         </table>
         {block.total_rows && block.total_rows > block.rows.length ? (

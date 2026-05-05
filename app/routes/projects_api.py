@@ -978,3 +978,132 @@ async def unpin_artifact(
         db.rollback()
         logger.exception(f"Error unpinning artifact {artifact_id}")
         raise HTTPException(status_code=500, detail="Error unpinning artifact")
+
+
+# ---------- Recurring-topic deep-link (Phase 5 Track C2) ----------
+
+# Cosine-similarity floor for the recurring-topic best-thread lookup. Below
+# this value we return null so the frontend falls back to the existing
+# seed-composer behavior instead of opening a tangentially-related thread.
+# Mirrors the working threshold the Phase 4 Track B nightly worker uses for
+# topic clustering.
+RECURRING_TOPIC_BEST_THREAD_SIM_FLOOR = 0.55
+
+
+class BestThreadResponse(BaseModel):
+    """Response body for the recurring-topic best-thread lookup. ``thread_id``
+    is null when no thread in the project clears the similarity floor — the
+    frontend falls back to seed-composer behavior in that case."""
+    thread_id: Optional[int] = None
+
+
+@router.get(
+    "/{project_id}/recurring-topics/{topic}/best-thread",
+    response_model=BestThreadResponse,
+)
+async def best_thread_for_recurring_topic(
+    project_id: int,
+    topic: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Return the conversation_id within ``project_id`` whose assistant
+    messages are most semantically related to ``topic``.
+
+    Reuses the Phase 4 Track B semantic-search machinery (cosine similarity
+    over ``messages.embedding``, grouped by conversation_id, top-k by max
+    similarity). When no thread clears the similarity floor, returns
+    ``{thread_id: null}`` and the frontend falls back to seeding the
+    current composer with "Tell me more about ${topic}".
+
+    Org-scoped strictly: the project ownership check + the SQL's
+    ``organization_id`` predicate together guarantee a malicious
+    ``project_id`` from another tenant returns null instead of leaking
+    a thread id.
+    """
+    # Project ownership + tenant scoping. Raises 404 if the project belongs
+    # to another user / org.
+    _load_project_or_404(db, project_id, current_user, ctx)
+
+    cleaned = (topic or "").strip()
+    if not cleaned:
+        return BestThreadResponse(thread_id=None)
+    # Bound the input to keep embedding cost predictable. Recurring topic
+    # labels are short by construction (<60 chars) — anything longer is
+    # likely a malformed query and gets truncated rather than rejected.
+    if len(cleaned) > 200:
+        cleaned = cleaned[:200]
+
+    # Embed the topic. The embedding service is async + lazy-imports the
+    # OpenAI client; failures here (no API key, network blip) just collapse
+    # to "no good match" — the fallback path is functional.
+    try:
+        from app.llm.embedding_service import EmbeddingService
+
+        svc = EmbeddingService()
+        query_vec = await svc.embed_text(cleaned)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(
+            f"best_thread_for_recurring_topic: embed failed for "
+            f"project={project_id} topic={cleaned!r}: {e!r}"
+        )
+        return BestThreadResponse(thread_id=None)
+
+    if not query_vec:
+        return BestThreadResponse(thread_id=None)
+
+    embedding_str = "[" + ",".join(str(x) for x in query_vec) + "]"
+
+    # Cosine-similarity search over the project's assistant message
+    # embeddings. Group to one row per conversation (best-similarity
+    # match), order DESC, take the top winner. Both predicates
+    # (project_id + organization_id) are required for tenant safety.
+    try:
+        sql = sa_text(
+            """
+            SELECT
+                c.id AS conversation_id,
+                MAX(1 - (m.embedding <=> :embedding_str::vector)) AS similarity
+            FROM messages m
+            JOIN conversations c ON c.id = m.conversation_id
+            WHERE c.project_id = :pid
+              AND c.organization_id = :org
+              AND m.embedding IS NOT NULL
+              AND m.role = 'assistant'
+            GROUP BY c.id
+            ORDER BY similarity DESC
+            LIMIT 1
+            """
+        )
+        row = db.execute(
+            sql,
+            {
+                "embedding_str": embedding_str,
+                "pid": project_id,
+                "org": ctx.org_id,
+            },
+        ).fetchone()
+    except Exception as e:  # noqa: BLE001
+        # Most common in test/dev where pgvector isn't loaded into the
+        # local database — fall through to the no-match path so the
+        # frontend's fallback still works.
+        logger.warning(
+            f"best_thread_for_recurring_topic: similarity query failed "
+            f"for project={project_id}: {e!r}"
+        )
+        return BestThreadResponse(thread_id=None)
+
+    if not row:
+        return BestThreadResponse(thread_id=None)
+
+    try:
+        sim = float(row.similarity if hasattr(row, "similarity") else row[1])
+        thread_id = int(row.conversation_id if hasattr(row, "conversation_id") else row[0])
+    except (TypeError, ValueError):
+        return BestThreadResponse(thread_id=None)
+
+    if sim < RECURRING_TOPIC_BEST_THREAD_SIM_FLOOR:
+        return BestThreadResponse(thread_id=None)
+
+    return BestThreadResponse(thread_id=thread_id)

@@ -28,6 +28,7 @@ BlockType = Literal[
     "takeaways",
     "comparison_summary",
     "trend_summary",
+    "follow_up_chips",
 ]
 
 
@@ -42,6 +43,45 @@ QueryIntent = Literal[
     "how_to",
     "unknown",
 ]
+
+
+# Phase 5: structured grounding payload sent on a follow-up request when
+# the user clicked a numeric value in a prior assistant block. Lets the
+# analyst drill into a specific value with full context (entity id, time
+# window, source block kind) without the user re-typing it. Compare-to
+# (B2) reuses the same payload by setting `compare_to_date_range` so the
+# analyst issues paired tool fetches and emits a comparison_summary
+# block. Mirror in TS as `DataPointer` in
+# Front_End_UI/src/types/analystBlocks.ts.
+EntityType = Literal[
+    "campaign",
+    "keyword",
+    "ad_set",
+    "source_group",
+    "facility",
+]
+
+
+class DataPointer(BaseModel):
+    """The user clicked value V (e.g. "$157,045") on block B in message M
+    asking to drill into that specific data point. Carries enough context
+    for the analyst to ground its follow-up without re-asking the user.
+
+    `compare_to_date_range` (Phase 5 Track B2) — when set, the user wants
+    the analyst to compare the current window against this prior window
+    and emit a `comparison_summary` block, not a single-period KPI."""
+
+    block_id: str  # matches the block envelope; required
+    message_id: Optional[int] = None  # the assistant message that emitted the block
+    value: str  # display value clicked, e.g. "$157,045"
+    label: str  # human label, e.g. "Phoenix Search · Spend"
+    format: Literal["currency", "percent", "number", "duration", "text", "date"]
+    date_range: Optional[dict] = None  # {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
+    compare_to_date_range: Optional[dict] = None  # set by Compare-to flow (Track B2)
+    entity_type: Optional[EntityType] = None
+    entity_id: Optional[str] = None  # external id (Google campaign_id, etc.)
+    entity_name: Optional[str] = None  # display name distinct from opaque id
+    source_block_kind: "BlockType"  # so the analyst differentiates chart vs table cell
 
 
 # ---------- Shared primitives ----------
@@ -222,6 +262,39 @@ class TrendSummaryBlock(BlockEnvelope):
     date_range: Optional[str] = None
 
 
+# ---------- Phase 5 Track C1: structured follow-up chips ----------
+
+class FollowUpChip(BaseModel):
+    """One actionable follow-up the analyst suggests after a data turn.
+
+    `label` is the button copy (~40 chars max — backend prompt + adapter
+    are responsible for keeping it short). `prefilled_query` is the full
+    follow-up question text that the next turn submits / seeds. When the
+    chip drills into a specific value/entity from the answer, the model
+    emits a `context_data_pointer`; clicking that chip routes through the
+    same DataPointer-grounded path as DrillableValue clicks (Track A).
+
+    `auto_submit` defaults to True for backend-emitted chips (the model
+    already knows enough about the user's intent to launch the follow-up
+    immediately); the legacy frontend heuristic chips set this to False
+    to preserve the prior seed-only UX."""
+
+    label: str  # button text (~40 chars max)
+    prefilled_query: str  # full query string to seed/submit
+    context_data_pointer: Optional[DataPointer] = None
+    auto_submit: bool = True
+
+
+class FollowUpChipsBlock(BlockEnvelope):
+    """Per-message strip of 3-5 actionable follow-ups, surfaced below the
+    assistant bubble. Emitted only on data turns (skipped on conversational
+    turns). Frontend prefers this block over the heuristic generator when
+    present; falls back when absent (parser failure / non-data turn)."""
+
+    block_type: Literal["follow_up_chips"] = "follow_up_chips"
+    chips: List[FollowUpChip] = Field(..., min_length=1, max_length=5)
+
+
 Block = (
     HeadlineBlock
     | KpiBlock
@@ -233,6 +306,7 @@ Block = (
     | KeyTakeawaysBlock
     | ComparisonSummaryBlock
     | TrendSummaryBlock
+    | FollowUpChipsBlock
 )
 
 

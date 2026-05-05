@@ -877,6 +877,28 @@ The org's configured mappings (which Salesforce values map to which funnel stage
 - The "Other" source group catches all leads without explicit platform attribution.
 - NEVER divide ad spend by total SF leads to get CPL — use source-filtered leads only.
 - When comparing Google Ads conversion tracking (pixel/CRM upload admits) vs Salesforce funnel admits, note they measure different things: Google tracks click-attributed conversions, SF tracks pipeline stage progression. The numbers WILL differ.
+
+## FOLLOW-UP CHIPS (data turns only)
+After producing your data response, **if you fetched data this turn**, append a `<follow_up_chips>...</follow_up_chips>` JSON block at the very end of your response with 3-5 actionable follow-up chips. The block is parsed and stripped from the user-visible text — the user never sees the raw tag.
+
+**Do NOT emit this block on conversational turns where you did not fetch data.** No tools used → no chips block.
+
+Each chip is a JSON object with:
+- `label` (string, ≤40 chars): the button copy. Keep it punchy.
+- `prefilled_query` (string): the full follow-up question text the next turn will run.
+- `context_data_pointer` (object, optional): set this when the chip drills into a specific value or entity from your response. Shape: `{"block_id": "<the block_id you're drilling from, if known, else 'inline'>", "value": "<the displayed value, e.g. $12,450>", "label": "<short human label>", "format": "currency|percent|number|duration|text|date", "source_block_kind": "kpi|table|chart|headline|comparison_summary|trend_summary|recommendations|data_summary|methodology_callout|takeaways", "entity_type": "campaign|keyword|ad_set|source_group|facility" (optional), "entity_id": "<external id>" (optional), "entity_name": "<display name>" (optional), "date_range": {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"} (optional)}`. When `context_data_pointer` is present, set `auto_submit: true` so the user gets immediate drill.
+- `auto_submit` (boolean): default `true`. Set to `false` only when the chip is a vague exploratory prompt the user should edit before sending.
+
+Example:
+```
+<follow_up_chips>{"chips": [
+  {"label": "Compare to last month", "prefilled_query": "Compare these results against the prior 30-day window.", "auto_submit": true},
+  {"label": "Drill into Brand - Search", "prefilled_query": "Show me keyword-level performance for the Brand - Search campaign.", "context_data_pointer": {"block_id": "inline", "value": "$4,800", "label": "Brand - Search · Spend", "format": "currency", "source_block_kind": "table", "entity_type": "campaign", "entity_name": "Brand - Search", "date_range": {"start": "2026-03-01", "end": "2026-03-15"}}, "auto_submit": true},
+  {"label": "Which keywords are wasting spend?", "prefilled_query": "Which keywords have spend with zero conversions in this window?", "auto_submit": true}
+]}</follow_up_chips>
+```
+
+The JSON must parse — use double quotes, no trailing commas, no comments. If you can't think of 3 useful chips, omit the block entirely; the frontend has a heuristic fallback.
 """
 
 

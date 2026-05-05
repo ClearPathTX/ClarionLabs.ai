@@ -1,6 +1,14 @@
 import { ArrowUp, ArrowDown, Minus } from 'lucide-react'
-import type { ComparisonSummaryBlock } from '../../../types/analystBlocks'
+import type { ComparisonSummaryBlock, ValueFormat } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
+import { DrillableValue } from './DrillableValue'
+
+function detectFormat(s: string): ValueFormat {
+  const t = s.trim()
+  if (t.startsWith('$') || t.startsWith('-$') || t.startsWith('+$')) return 'currency'
+  if (t.endsWith('%')) return 'percent'
+  return 'number'
+}
 
 /**
  * Comparison hero — used when the classifier flags the user query as a
@@ -72,7 +80,20 @@ export function ComparisonSummaryBlockView({
                     <span className="cla-comparison-side-badge">Winner</span>
                   ) : null}
                 </div>
-                <div className="cla-comparison-side-value">{side.value}</div>
+                <DrillableValue
+                  className="cla-comparison-side-value"
+                  payload={{
+                    block_id: block.block_id,
+                    message_id: sourceMessageId,
+                    value: side.value,
+                    label: `${side.label} · ${block.metric ?? 'value'}`,
+                    format: detectFormat(side.value),
+                    entity_name: side.label,
+                    source_block_kind: 'comparison_summary',
+                  }}
+                >
+                  {side.value}
+                </DrillableValue>
                 {side.metrics.length > 0 ? (
                   <ul className="cla-comparison-side-metrics">
                     {side.metrics.map((m, i) => (

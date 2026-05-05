@@ -2,6 +2,7 @@ import { AlertTriangle, TrendingDown, TrendingUp, Lightbulb } from 'lucide-react
 import type { RecommendationsBlock, Severity } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
 import { SectionHeader } from './SectionHeader'
+import { DrillableValue } from './DrillableValue'
 
 function severityIcon(sev: Severity, recType: string) {
   if (sev === 'high') return <AlertTriangle size={13} />
@@ -72,7 +73,22 @@ export function RecommendationsBlockView({
                     <span className="cla-rec-meta-chip">{item.campaign_name}</span>
                   ) : null}
                   {item.estimated_impact ? (
-                    <span className="cla-rec-meta-chip">Impact: {item.estimated_impact}</span>
+                    <DrillableValue
+                      className="cla-rec-meta-chip"
+                      payload={{
+                        block_id: block.block_id,
+                        message_id: sourceMessageId,
+                        value: item.estimated_impact,
+                        label: `${item.title} · estimated impact`,
+                        format: 'number',
+                        entity_type: item.campaign_id ? 'campaign' : undefined,
+                        entity_id: item.campaign_id,
+                        entity_name: item.campaign_name,
+                        source_block_kind: 'recommendations',
+                      }}
+                    >
+                      Impact: {item.estimated_impact}
+                    </DrillableValue>
                   ) : null}
                 </div>
               </div>

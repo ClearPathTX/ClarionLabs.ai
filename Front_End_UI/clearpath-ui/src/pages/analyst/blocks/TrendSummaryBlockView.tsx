@@ -13,8 +13,20 @@ import type {
   TrendSummaryBlock,
   ChartSeries,
   TrendDirection,
+  ValueFormat,
 } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
+import { DrillableValue } from './DrillableValue'
+
+const NUMERIC_PREFIX = /^[+\-−]?\$?\d/
+const NUMERIC_ANY = /\d/
+
+function detectFormat(s: string): ValueFormat {
+  const t = s.trim()
+  if (t.startsWith('$') || t.startsWith('-$') || t.startsWith('+$')) return 'currency'
+  if (t.endsWith('%')) return 'percent'
+  return 'number'
+}
 
 const SERIES_COLORS = ['#00c3b4', '#3b82f6', '#a855f7', '#f59e0b', '#10b981', '#d61f1f']
 
@@ -94,7 +106,24 @@ export function TrendSummaryBlockView({
               <span className="cla-headline-eyebrow-meta">
                 {block.metric ? <span>{block.metric}</span> : null}
                 {block.metric && block.magnitude ? <span> · </span> : null}
-                {block.magnitude ? <span>{block.magnitude}</span> : null}
+                {block.magnitude ? (
+                  NUMERIC_PREFIX.test(block.magnitude.trim()) ? (
+                    <DrillableValue
+                      payload={{
+                        block_id: block.block_id,
+                        message_id: sourceMessageId,
+                        value: block.magnitude,
+                        label: `${block.metric ?? 'trend'} magnitude`,
+                        format: detectFormat(block.magnitude),
+                        source_block_kind: 'trend_summary',
+                      }}
+                    >
+                      {block.magnitude}
+                    </DrillableValue>
+                  ) : (
+                    <span>{block.magnitude}</span>
+                  )
+                ) : null}
                 {(block.metric || block.magnitude) && block.date_range ? (
                   <span> · </span>
                 ) : null}
@@ -187,30 +216,51 @@ export function TrendSummaryBlockView({
       ) : null}
       {block.inflection_points.length > 0 ? (
         <ul className="cla-trend-summary-callouts">
-          {block.inflection_points.map((p, i) => (
-            <li key={i}>
-              <span className="cla-trend-callout-x">{String(p.x)}</span>
-              <span
-                className={
-                  'cla-trend-callout-arrow ' +
-                  (p.direction === 'up'
-                    ? 'cla-delta-up'
-                    : p.direction === 'down'
-                      ? 'cla-delta-down'
-                      : 'cla-delta-flat')
-                }
-              >
-                {p.direction === 'up' ? (
-                  <ArrowUp size={11} />
-                ) : p.direction === 'down' ? (
-                  <ArrowDown size={11} />
+          {block.inflection_points.map((p, i) => {
+            const labelText = p.label
+            const labelHasNumeric = NUMERIC_ANY.test(labelText)
+            const metricLabel = block.metric ?? 'trend'
+            return (
+              <li key={i}>
+                <span className="cla-trend-callout-x">{String(p.x)}</span>
+                <span
+                  className={
+                    'cla-trend-callout-arrow ' +
+                    (p.direction === 'up'
+                      ? 'cla-delta-up'
+                      : p.direction === 'down'
+                        ? 'cla-delta-down'
+                        : 'cla-delta-flat')
+                  }
+                >
+                  {p.direction === 'up' ? (
+                    <ArrowUp size={11} />
+                  ) : p.direction === 'down' ? (
+                    <ArrowDown size={11} />
+                  ) : (
+                    <Minus size={11} />
+                  )}
+                </span>
+                {labelHasNumeric ? (
+                  <DrillableValue
+                    className="cla-trend-callout-label"
+                    payload={{
+                      block_id: block.block_id,
+                      message_id: sourceMessageId,
+                      value: labelText,
+                      label: `${metricLabel} inflection · ${labelText}`,
+                      format: detectFormat(labelText),
+                      source_block_kind: 'trend_summary',
+                    }}
+                  >
+                    {labelText}
+                  </DrillableValue>
                 ) : (
-                  <Minus size={11} />
+                  <span className="cla-trend-callout-label">{labelText}</span>
                 )}
-              </span>
-              <span className="cla-trend-callout-label">{p.label}</span>
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
       ) : null}
     </div>

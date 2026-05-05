@@ -11,7 +11,8 @@ export type BlockType =
   | 'methodology_callout'
   | 'takeaways'
   | 'comparison_summary'
-  | 'trend_summary';
+  | 'trend_summary'
+  | 'follow_up_chips';
 
 export type MethodologySeverity = 'info' | 'warn' | 'critical';
 
@@ -25,6 +26,35 @@ export type QueryIntent =
   | 'unknown';
 
 export type TrendDirection = 'up' | 'down' | 'flat' | 'mixed';
+
+// Phase 5: entity types the user can drill into via a numeric click.
+// Mirror of EntityType in app/llm/block_schemas.py.
+export type EntityType =
+  | 'campaign'
+  | 'keyword'
+  | 'ad_set'
+  | 'source_group'
+  | 'facility';
+
+// Phase 5: structured grounding payload sent on a follow-up request when
+// the user clicked a numeric value in a prior assistant block. Carries
+// enough context for the analyst to ground its follow-up without the
+// user re-typing it. Compare-to (Track B2) reuses the same payload by
+// setting `compare_to_date_range`. Mirror of DataPointer in
+// app/llm/block_schemas.py.
+export interface DataPointer {
+  block_id: string;
+  message_id?: number;
+  value: string;                  // display value clicked, e.g. "$157,045"
+  label: string;                  // human label, e.g. "Phoenix Search · Spend"
+  format: CellFormat;             // currency | percent | number | duration | text | date
+  date_range?: { start: string; end: string };
+  compare_to_date_range?: { start: string; end: string };
+  entity_type?: EntityType;
+  entity_id?: string;
+  entity_name?: string;
+  source_block_kind: BlockType;
+}
 
 export type DeltaDirection = 'up' | 'down' | 'flat';
 export type Severity = 'high' | 'medium' | 'low';
@@ -184,6 +214,32 @@ export interface TrendSummaryBlock extends BlockEnvelopeBase {
   date_range?: string;
 }
 
+// Phase 5 Track C1 — structured backend-emitted follow-up chips. Mirror
+// of FollowUpChip + FollowUpChipsBlock in app/llm/block_schemas.py.
+// Replaces the frontend keyword heuristic (followUpChips.ts) as the
+// PRIMARY source of chips on data turns; the heuristic remains as a
+// fallback when the backend omits the block (parser failure or
+// conversational turn).
+export interface FollowUpChip {
+  /** Button text (~40 chars max — backend truncates anything longer). */
+  label: string;
+  /** Full follow-up query string the next turn seeds / submits. */
+  prefilled_query: string;
+  /** Optional structured grounding — when present, the chip routes
+   *  through the same DataPointer drill path as DrillableValue clicks. */
+  context_data_pointer?: DataPointer;
+  /** Backend chips default to true (immediate submit on click); the
+   *  legacy heuristic chips set this to false (seed-only). */
+  auto_submit: boolean;
+}
+
+export interface FollowUpChipsBlock extends BlockEnvelopeBase {
+  block_type: 'follow_up_chips';
+  /** 1-5 chips. The backend prompts the model for 3-5 but defensively
+   *  caps at 5 and accepts at least 1 well-formed chip. */
+  chips: FollowUpChip[];
+}
+
 export type AnalystBlock =
   | HeadlineBlock
   | KpiBlock
@@ -194,7 +250,8 @@ export type AnalystBlock =
   | MethodologyCalloutBlock
   | KeyTakeawaysBlock
   | ComparisonSummaryBlock
-  | TrendSummaryBlock;
+  | TrendSummaryBlock
+  | FollowUpChipsBlock;
 
 // ---------- SSE event shapes ----------
 

@@ -4,10 +4,11 @@ import type { Project } from '../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../services/conversationApi'
 import type {
   AnalystBlock,
-  HeadlineBlock,
   ComparisonSummaryBlock,
-  TrendSummaryBlock,
+  FollowUpChip,
+  HeadlineBlock,
   MessagePart,
+  TrendSummaryBlock,
 } from '../../types/analystBlocks'
 import { LensMark } from '../../components/auth/LensMark'
 import { MessageBubble, type AnalystMessage } from './MessageBubble'
@@ -30,6 +31,9 @@ interface ChatStreamProps {
   isStreaming: boolean
   suggestionChips: string[]
   onChipClick: (chip: string) => void
+  /** Phase 5 Track C1 — handler for backend-emitted typed chips. Forwarded
+   *  to MessageBubble; AnalystV3 wires it to handleTypedChipClick. */
+  onTypedChipClick?: (chip: FollowUpChip) => void
   /** Per-message regenerate callback wired up by AnalystV3. */
   onRegenerate?: (messageId: string | number) => void
   /** Phase 1 Track C — time-window adjustment on a previous user
@@ -146,6 +150,7 @@ export function ChatStream({
   isStreaming,
   suggestionChips,
   onChipClick,
+  onTypedChipClick,
   onRegenerate,
   onChangeTimeWindow,
   composerBanner,
@@ -321,6 +326,7 @@ export function ChatStream({
               onRegenerate={onRegenerate}
               regenerateDisabled={isStreaming}
               onChipClick={onChipClick}
+              onTypedChipClick={onTypedChipClick}
               onChangeTimeWindow={onChangeTimeWindow}
               timeWindowDisabled={isStreaming}
               onViewPinned={onViewPinned}

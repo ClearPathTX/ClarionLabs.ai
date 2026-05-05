@@ -8,7 +8,12 @@ import {
   type ConversationDetail,
 } from '../../services/conversationApi'
 import { projectsApi, type Project, type RecurringTopic } from '../../services/projectsApi'
-import type { AnalystBlock, MessagePart } from '../../types/analystBlocks'
+import type {
+  AnalystBlock,
+  DataPointer,
+  FollowUpChip,
+  MessagePart,
+} from '../../types/analystBlocks'
 import { GlobalNav } from '../../components/navigation/GlobalNav'
 import { ProjectSidebar, INBOX_PROJECT_ID } from './ProjectSidebar'
 import { ChatStream } from './ChatStream'
@@ -16,6 +21,7 @@ import { KnowledgeCanvas, type KnowledgeCanvasHandle } from './KnowledgeCanvas'
 import type { AnalystMessage } from './MessageBubble'
 import { generateFollowUpChips } from './followUpChips'
 import { ToastProvider } from '../../components/ui/Toast'
+import { DrillProvider, type DrillDispatcher } from './DrillContext'
 
 import '../../styles/analyst-v3.css'
 
@@ -35,6 +41,12 @@ interface LastTurn {
   project_id?: number
   context_brief_id?: number
   context_takeaway_id?: number
+  /** Phase 5 Track A — drill-down grounding stash so Retry / Regenerate
+   *  replays the same DataPointer the original turn carried. */
+  context_data_pointer?: DataPointer
+  /** Phase 5 Track C2 — prior-thread grounding stash so Retry / Regenerate
+   *  replays the same prior-thread context the seeded turn used. */
+  context_thread_id?: number
 }
 
 const SUGGESTION_CHIPS = [
@@ -128,6 +140,10 @@ function AnalystV3Surface() {
   const pendingGroundingRef = useRef<{
     context_brief_id?: number
     context_takeaway_id?: number
+    /** Phase 5 Track C2 — prior-thread id from the recurring-topic deep
+     *  link. Read-and-cleared by the next handleSend / runStream call so
+     *  it applies to ONE turn only. */
+    context_thread_id?: number
   } | null>(null)
   // Phase 3 (Track FE-C) — message-scroll deep-link target. When the user
   // clicks a search-result row, the sidebar passes us the conversation id
@@ -142,6 +158,10 @@ function AnalystV3Surface() {
   // "View" action can uncollapse the right rail and scroll to the new
   // pinned artifact.
   const canvasRef = useRef<KnowledgeCanvasHandle | null>(null)
+  // Phase 5 Track A — drill-down DataPointer staged by a DrillableValue
+  // click. Read-and-cleared by the next handleSend / runStream call so it
+  // applies to ONE turn only. Mirrors the lifecycle of pendingGroundingRef.
+  const pendingDataPointerRef = useRef<DataPointer | null>(null)
 
   // Persist collapse preferences. Side-effect runs whenever the toggle
   // state changes; the writes are localStorage-only so they're cheap.
@@ -152,22 +172,25 @@ function AnalystV3Surface() {
     writeCollapsed(CANVAS_COLLAPSED_KEY, canvasCollapsed)
   }, [canvasCollapsed])
 
-  // ── Auto-seed from URL (?q, ?context_brief_id, ?context_takeaway_id, ?project_id) ──
-  // Pulse cards, SynthReport CTAs, and dashboard signal previews all link to
-  // /analyst with these params. V3 had been silently dropping them. We read
-  // them once on mount, stash any grounding ids into a ref so the very next
-  // streamChat call attaches them, optionally pre-select the project, then
-  // clear the URL (replace, not push) so a refresh doesn't re-fire. The
-  // small setTimeout lets the initial render settle before handleSend runs.
+  // ── Auto-seed from URL (?q, ?context_brief_id, ?context_takeaway_id, ?context_thread_id, ?project_id) ──
+  // Pulse cards, SynthReport CTAs, dashboard signal previews, and (Phase 5
+  // Track C2) the right-rail recurring-topic deep-link all route to /analyst
+  // with these params. V3 had been silently dropping them. We read them once
+  // on mount, stash any grounding ids into a ref so the very next streamChat
+  // call attaches them, optionally pre-select the project, then clear the
+  // URL (replace, not push) so a refresh doesn't re-fire. The small
+  // setTimeout lets the initial render settle before handleSend runs.
   useEffect(() => {
     if (seededRef.current) return
     const q = (searchParams.get('q') || '').trim()
     const briefIdRaw = searchParams.get('context_brief_id')
     const takeawayIdRaw = searchParams.get('context_takeaway_id')
+    const threadIdRaw = searchParams.get('context_thread_id')
     const projectIdRaw = searchParams.get('project_id')
 
     const briefId = briefIdRaw ? Number(briefIdRaw) : NaN
     const takeawayId = takeawayIdRaw ? Number(takeawayIdRaw) : NaN
+    const threadId = threadIdRaw ? Number(threadIdRaw) : NaN
     const projectId = projectIdRaw ? Number(projectIdRaw) : NaN
 
     if (!q && !Number.isFinite(projectId)) return
@@ -181,6 +204,7 @@ function AnalystV3Surface() {
       pendingGroundingRef.current = {
         context_brief_id: Number.isFinite(briefId) ? briefId : undefined,
         context_takeaway_id: Number.isFinite(takeawayId) ? takeawayId : undefined,
+        context_thread_id: Number.isFinite(threadId) ? threadId : undefined,
       }
       setTimeout(() => {
         void handleSend(q)
@@ -433,6 +457,14 @@ function AnalystV3Surface() {
       conversationId?: number
       contextBriefId?: number
       contextTakeawayId?: number
+      /** Phase 5 Track A — drill-down grounding. Set when this turn was
+       *  triggered by the user clicking a numeric value in a prior block.
+       *  Carried into the request body as `context_data_pointer`. */
+      contextDataPointer?: DataPointer
+      /** Phase 5 Track C2 — prior-thread grounding. Set when this turn
+       *  arrived from the recurring-topic deep-link UI. Carried into the
+       *  request body as `context_thread_id`. */
+      contextThreadId?: number
     }) => {
       const {
         assistantId,
@@ -441,6 +473,8 @@ function AnalystV3Surface() {
         conversationId,
         contextBriefId,
         contextTakeawayId,
+        contextDataPointer,
+        contextThreadId,
       } = params
       const abort = new AbortController()
       abortRef.current = abort
@@ -459,6 +493,8 @@ function AnalystV3Surface() {
             conversation_id: conversationId,
             context_brief_id: contextBriefId,
             context_takeaway_id: contextTakeawayId,
+            context_data_pointer: contextDataPointer,
+            context_thread_id: contextThreadId,
           },
           {
             onToolCall: (toolName, status) => {
@@ -668,6 +704,11 @@ function AnalystV3Surface() {
     const grounding = pendingGroundingRef.current ?? {}
     pendingGroundingRef.current = null
 
+    // Phase 5 Track A — same single-shot pattern for the drill-down
+    // DataPointer staged by a DrillableValue click.
+    const dataPointer = pendingDataPointerRef.current ?? undefined
+    pendingDataPointerRef.current = null
+
     // Snapshot the turn so Retry / Regenerate can replay it verbatim.
     lastTurnRef.current = {
       message: trimmed,
@@ -679,6 +720,8 @@ function AnalystV3Surface() {
           : undefined,
       context_brief_id: grounding.context_brief_id,
       context_takeaway_id: grounding.context_takeaway_id,
+      context_data_pointer: dataPointer,
+      context_thread_id: grounding.context_thread_id,
     }
 
     await runStream({
@@ -688,6 +731,8 @@ function AnalystV3Surface() {
       conversationId: convId ?? undefined,
       contextBriefId: grounding.context_brief_id,
       contextTakeawayId: grounding.context_takeaway_id,
+      contextDataPointer: dataPointer,
+      contextThreadId: grounding.context_thread_id,
     })
   }, [input, isStreaming, messages, activeConversationId, activeProjectId, runStream])
 
@@ -721,6 +766,8 @@ function AnalystV3Surface() {
       conversationId: turn.conversation_id,
       contextBriefId: turn.context_brief_id,
       contextTakeawayId: turn.context_takeaway_id,
+      contextDataPointer: turn.context_data_pointer,
+      contextThreadId: turn.context_thread_id,
     })
   }, [isStreaming, runStream])
 
@@ -884,6 +931,76 @@ function AnalystV3Surface() {
     setInput(chip)
   }
 
+  /**
+   * Phase 5 Track C1 — handler for backend-emitted typed follow-up chips
+   * (FollowUpChip). Two paths:
+   *
+   *   1. Pointer-carrying chip (`context_data_pointer` set): stash the
+   *      pointer in `pendingDataPointerRef` so the next runStream picks
+   *      it up — same single-shot lifecycle as DrillableValue clicks.
+   *      The composer is seeded with `prefilled_query`; if the chip's
+   *      `auto_submit` flag is true (backend default), fire handleSend
+   *      immediately with the prefilled text.
+   *
+   *   2. Plain chip (no pointer): seed the composer with `prefilled_query`
+   *      and auto-submit per the chip's flag. The legacy heuristic chips
+   *      arrive at this surface as raw strings via the existing
+   *      `onChipClick` path — they never call this handler.
+   *
+   * Both paths route through `handleSend(prefilled_query)` so the same
+   * persistence + tool execution lifecycle runs for chip-driven turns.
+   */
+  const handleTypedChipClick = useCallback(
+    (chip: FollowUpChip) => {
+      if (chip.context_data_pointer) {
+        pendingDataPointerRef.current = chip.context_data_pointer
+      }
+      setInput(chip.prefilled_query)
+      if (chip.auto_submit) {
+        void handleSend(chip.prefilled_query)
+      }
+    },
+    [handleSend]
+  )
+
+  /**
+   * Phase 5 Track A — drill dispatcher consumed by every `<DrillableValue>`
+   * in the block tree via `<DrillProvider>`. Two modes:
+   *
+   *   'submit' — user clicked the value itself. Build a focused
+   *              follow-up message, stash the DataPointer in
+   *              `pendingDataPointerRef` (so the next handleSend picks
+   *              it up), and fire handleSend immediately.
+   *   'seed'   — user clicked the `?` affordance. Stash the pointer +
+   *              pre-fill the composer, but don't submit. The user
+   *              edits the question and hits Enter, which routes
+   *              through handleSend like a normal turn — the pointer
+   *              still rides along because it's in the ref.
+   *
+   * The drafted message text ("Drill into ${label}") is intentionally
+   * concise; the structured pointer carries the heavy context. Compare-
+   * to (Track B2) calls this same dispatcher with `compare_to_date_range`
+   * pre-set on the pointer, with a "Compare ..." draft.
+   */
+  const handleDrill = useCallback<DrillDispatcher>(
+    (pointer, mode) => {
+      pendingDataPointerRef.current = pointer
+      const isCompare = !!pointer.compare_to_date_range
+      const draft = isCompare
+        ? `Compare ${pointer.label} against the prior window.`
+        : `Drill into ${pointer.label} (${pointer.value}).`
+      setInput(draft)
+      if (mode === 'submit') {
+        // Defer one tick so the input state lands before handleSend
+        // reads it (handleSend honors messageOverride, but the ref
+        // for the data pointer has already been set so we're safe to
+        // pass the override directly).
+        void handleSend(draft)
+      }
+    },
+    [handleSend]
+  )
+
   const handleProjectUpdated = (updated: Project) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
   }
@@ -898,10 +1015,71 @@ function AnalystV3Surface() {
   }, [])
 
   // Recurring-topic click → seed the composer with a query about that topic.
-  // Phase 5 will replace this with a deep-link spawn-new-thread flow.
+  // Stays in the current thread; Phase 5 Track C2 adds a separate
+  // affordance ("Open new thread") for the spawn-new-thread flow below.
   const handleRecurringTopicClick = useCallback((topic: RecurringTopic) => {
     setInput(`Tell me more about ${topic.topic}`)
   }, [])
+
+  // Phase 5 Track C2 — recurring-topic deep-link. Resolves the prior
+  // conversation in the active project most semantically related to the
+  // topic, clears the current thread state to spawn a fresh thread, then
+  // fires a seeded turn whose system prompt is grounded in the matched
+  // prior conversation (via context_thread_id). Falls back to the
+  // seed-composer behavior when no prior thread clears the similarity
+  // floor (or the request fails) — better a working fallback than a
+  // broken click.
+  const handleOpenNewThreadForTopic = useCallback(
+    async (topic: RecurringTopic) => {
+      const projectId =
+        activeProjectId != null && activeProjectId !== INBOX_PROJECT_ID
+          ? activeProjectId
+          : null
+      // No project context → no recurring-topic memory to ground from;
+      // fall back to in-thread seed-composer.
+      if (projectId == null) {
+        setInput(`Tell me more about ${topic.topic}`)
+        return
+      }
+
+      let bestThreadId: number | null = null
+      try {
+        const res = await projectsApi.getBestThreadForTopic(
+          projectId,
+          topic.topic
+        )
+        bestThreadId = res.thread_id
+      } catch {
+        // API failure — fall through to fallback path; never block the click.
+        bestThreadId = null
+      }
+
+      if (bestThreadId == null) {
+        // No good match — preserve the existing in-thread seed behavior so
+        // the click is never a dead-end.
+        setInput(`Tell me more about ${topic.topic}`)
+        return
+      }
+
+      // Spawn a fresh thread: clear active conversation + messages so
+      // handleSend below creates a new conversation. Stash the prior-
+      // thread id in pendingGroundingRef so the very next streamChat
+      // attaches it as the grounding source. The URL-param effect on
+      // mount is the canonical seed path; since the user is mid-session
+      // we drive the same plumbing manually here.
+      setActiveConversationId(null)
+      setConversationTitle(null)
+      setMessages([])
+      pendingGroundingRef.current = {
+        context_thread_id: bestThreadId,
+      }
+      const seededQuery = `Tell me more about ${topic.topic}`
+      setTimeout(() => {
+        void handleSend(seededQuery)
+      }, 50)
+    },
+    [activeProjectId, handleSend]
+  )
 
   const shellCls = [
     'cla-shell',
@@ -939,26 +1117,29 @@ function AnalystV3Surface() {
           collapsed={sidebarCollapsed}
           onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
         />
-        <ChatStream
-          project={activeProject}
-          conversationTitle={conversationTitle}
-          conversationId={activeConversationId}
-          currentConversation={currentConversation}
-          messages={messages}
-          input={input}
-          onInputChange={setInput}
-          onSend={handleSend}
-          onStop={handleStop}
-          isStreaming={isStreaming}
-          suggestionChips={SUGGESTION_CHIPS}
-          onChipClick={handleChipClick}
-          onRegenerate={handleRegenerateMessage}
-          onChangeTimeWindow={handleChangeTimeWindow}
-          composerBanner={errorBanner}
-          onConversationUpdated={refreshCurrentConversation}
-          pendingScrollMessageIdRef={pendingScrollMessageIdRef}
-          onViewPinned={handleViewPinned}
-        />
+        <DrillProvider onDrill={handleDrill}>
+          <ChatStream
+            project={activeProject}
+            conversationTitle={conversationTitle}
+            conversationId={activeConversationId}
+            currentConversation={currentConversation}
+            messages={messages}
+            input={input}
+            onInputChange={setInput}
+            onSend={handleSend}
+            onStop={handleStop}
+            isStreaming={isStreaming}
+            suggestionChips={SUGGESTION_CHIPS}
+            onChipClick={handleChipClick}
+            onTypedChipClick={handleTypedChipClick}
+            onRegenerate={handleRegenerateMessage}
+            onChangeTimeWindow={handleChangeTimeWindow}
+            composerBanner={errorBanner}
+            onConversationUpdated={refreshCurrentConversation}
+            pendingScrollMessageIdRef={pendingScrollMessageIdRef}
+            onViewPinned={handleViewPinned}
+          />
+        </DrillProvider>
         <KnowledgeCanvas
           ref={canvasRef}
           project={activeProject}
@@ -967,6 +1148,7 @@ function AnalystV3Surface() {
           collapsed={canvasCollapsed}
           onToggleCollapsed={() => setCanvasCollapsed((v) => !v)}
           onRecurringTopicClick={handleRecurringTopicClick}
+          onRecurringTopicOpenNewThread={handleOpenNewThreadForTopic}
         />
       </div>
     </div>
