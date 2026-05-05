@@ -20,6 +20,10 @@ import {
   FileText,
   UserPlus,
   X,
+  MapPin,
+  Shield,
+  MessageSquare,
+  ClipboardList,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase } from '../components/crm'
 import { crmApi } from '../services/crmApi'
@@ -581,8 +585,26 @@ export const OpportunityDetail = () => {
 
   const ownerName = resolveUserName(opp?.owner_user_id)
 
+  // --- Lead-backed opportunity helpers ---
+  const isLead = opp?.source_crm === 'lead'
+  const leadData = (opp as any)?.lead_data as Record<string, any> | undefined
+
   const handleFieldSave = async (key: OppFieldKey, value: any) => {
     if (!oppId || !opp) return
+    // For lead-backed records, route edits to the lead update API
+    if (isLead && opp.lead_id) {
+      const prev = opp
+      setOpp({ ...opp, [key]: value })
+      try {
+        await crmApi.updateLeadStatus(opp.lead_id, { [key]: value } as any)
+      } catch (e) {
+        console.error('Save failed', e)
+        setOpp(prev)
+        alert('Failed to save. Change rolled back.')
+        throw e
+      }
+      return
+    }
     const prev = opp
     setOpp({ ...opp, [key]: value })
     try {
@@ -596,8 +618,35 @@ export const OpportunityDetail = () => {
     }
   }
 
+  const handleLeadFieldSave = async (fieldKey: string, value: any) => {
+    if (!opp?.lead_id || !leadData) return
+    const prevOpp = opp
+    // Optimistic update of lead_data
+    const updatedLeadData = { ...leadData, [fieldKey]: value }
+    setOpp({ ...opp, lead_data: updatedLeadData } as any)
+    try {
+      await crmApi.updateLeadStatus(opp.lead_id, { [fieldKey]: value } as any)
+    } catch (e) {
+      console.error('Lead field save failed', e)
+      setOpp(prevOpp)
+      alert('Failed to save. Change rolled back.')
+      throw e
+    }
+  }
+
   const handleStageClick = async (stage: string) => {
     if (!opp || stage === currentStage) return
+    if (isLead && opp.lead_id) {
+      const prev = opp
+      setOpp({ ...opp, stage_name: stage })
+      try {
+        await crmApi.updateLeadStatus(opp.lead_id, { status: stage } as any)
+      } catch (e) {
+        setOpp(prev)
+        throw e
+      }
+      return
+    }
     await handleFieldSave('stage_name', stage)
   }
 
@@ -833,6 +882,108 @@ export const OpportunityDetail = () => {
               <Field label="Phone" value={opp.contact_phone} fieldKey="contact_phone" onSave={handleFieldSave} />
               <Field label="Email" value={opp.contact_email} fieldKey="contact_email" onSave={handleFieldSave} />
             </Section>
+
+            {/* ---- Lead-specific sections (only for lead-backed records) ---- */}
+            {isLead && leadData && (
+              <>
+                {/* Lead Info */}
+                <Section icon={ClipboardList} title="Lead Information" accent="emerald">
+                  <Field label="Lead Status" value={leadData.status}
+                    editable fieldKey={'status' as any} fieldType="select"
+                    options={[
+                      { value: 'new', label: 'New' }, { value: 'open', label: 'Open' },
+                      { value: 'contacted', label: 'Contacted' }, { value: 'qualified', label: 'Qualified' },
+                      { value: 'vob', label: 'VOB' }, { value: 'admitted', label: 'Admitted' },
+                      { value: 'lost', label: 'Lost' },
+                    ]}
+                    onSave={(_, v) => handleLeadFieldSave('status', v)} />
+                  <Field label="Disposition" value={leadData.disposition}
+                    editable fieldKey={'disposition' as any} fieldType="select"
+                    options={[
+                      { value: '', label: '--None--' },
+                      { value: 'no_answer', label: 'No Answer' }, { value: 'left_voicemail', label: 'Left Voicemail' },
+                      { value: 'callback_scheduled', label: 'Callback Scheduled' }, { value: 'not_interested', label: 'Not Interested' },
+                      { value: 'wrong_number', label: 'Wrong Number' }, { value: 'qualified', label: 'Qualified' },
+                      { value: 'appointment_set', label: 'Appointment Set' }, { value: 'admitted', label: 'Admitted' },
+                    ]}
+                    onSave={(_, v) => handleLeadFieldSave('disposition', v)} />
+                  <Field label="Facility" value={leadData.facility_name}
+                    editable fieldKey={'facility_name' as any}
+                    onSave={(_, v) => handleLeadFieldSave('facility_name', v)} />
+                  <Field label="VOB Verified" value={leadData.vob_verified ? 'Yes' : 'No'}
+                    editable fieldKey={'vob_verified' as any} fieldType="boolean"
+                    onSave={(_, v) => handleLeadFieldSave('vob_verified', v)} />
+                  <Field label="VOB Status" value={leadData.vob_status}
+                    editable fieldKey={'vob_status' as any}
+                    onSave={(_, v) => handleLeadFieldSave('vob_status', v)} />
+                  <Field label="Admitted" value={leadData.admitted ? 'Yes' : 'No'}
+                    editable fieldKey={'admitted' as any} fieldType="boolean"
+                    onSave={(_, v) => handleLeadFieldSave('admitted', v)} />
+                  <Field label="Rate" value={leadData.rate != null ? String(leadData.rate) : null}
+                    editable fieldKey={'rate' as any} fieldType="number" prefix="$"
+                    onSave={(_, v) => handleLeadFieldSave('rate', v)} />
+                  <Field label="Lead Score" value={leadData.lead_score != null ? String(leadData.lead_score) : '0'} editable={false} />
+                  <Field label="Status Flag" value={
+                    leadData.lead_status_flag && leadData.lead_status_flag !== 'none' ? (
+                      <span className={`inline-block w-3 h-3 rounded-full ${
+                        leadData.lead_status_flag === 'red' ? 'bg-red-500' :
+                        leadData.lead_status_flag === 'yellow' ? 'bg-yellow-500' :
+                        leadData.lead_status_flag === 'green' ? 'bg-green-500' : ''
+                      }`} />
+                    ) : 'None'
+                  } editable={false} />
+                  <Field label="Assigned To" value={resolveUserName(leadData.assigned_to_user_id)} editable={false} />
+                  <Field label="Closer" value={resolveUserName(leadData.closer_user_id)} editable={false} />
+                  <Field label="Next Follow-up" value={leadData.next_follow_up_at ? new Date(leadData.next_follow_up_at).toLocaleString() : null}
+                    editable fieldKey={'next_follow_up_at' as any} fieldType="date"
+                    onSave={(_, v) => handleLeadFieldSave('next_follow_up_at', v)} />
+                  <Field label="Follow-up Notes" value={leadData.follow_up_notes}
+                    editable fieldKey={'follow_up_notes' as any} fieldType="textarea"
+                    onSave={(_, v) => handleLeadFieldSave('follow_up_notes', v)} />
+                  <Field label="Last Activity" value={leadData.last_activity_at ? new Date(leadData.last_activity_at).toLocaleString() : null} editable={false} />
+                </Section>
+
+                {/* Patient Address */}
+                <Section icon={MapPin} title="Patient Address" accent="cyan">
+                  <Field label="Street Address" value={leadData.contact_address}
+                    editable fieldKey={'contact_address' as any}
+                    onSave={(_, v) => handleLeadFieldSave('contact_address', v)} span2 />
+                  <Field label="City" value={leadData.contact_city}
+                    editable fieldKey={'contact_city' as any}
+                    onSave={(_, v) => handleLeadFieldSave('contact_city', v)} />
+                  <Field label="State" value={leadData.contact_state}
+                    editable fieldKey={'contact_state' as any}
+                    onSave={(_, v) => handleLeadFieldSave('contact_state', v)} />
+                  <Field label="ZIP Code" value={leadData.contact_zip}
+                    editable fieldKey={'contact_zip' as any}
+                    onSave={(_, v) => handleLeadFieldSave('contact_zip', v)} />
+                </Section>
+
+                {/* Call / Chat Info */}
+                <Section icon={MessageSquare} title="Call & Chat" defaultOpen={false} accent="amber">
+                  <Field label="Call Note" value={leadData.call_note}
+                    editable fieldKey={'call_note' as any} fieldType="textarea"
+                    onSave={(_, v) => handleLeadFieldSave('call_note', v)} />
+                  <Field label="Chat ID" value={leadData.chat_id}
+                    editable fieldKey={'chat_id' as any}
+                    onSave={(_, v) => handleLeadFieldSave('chat_id', v)} />
+                </Section>
+
+                {/* VOB / Insurance (B.E.N.) */}
+                {(leadData.ben_payer_name || leadData.ben_coverage_status || leadData.vob_verified) && (
+                  <Section icon={Shield} title="VOB / Insurance" defaultOpen={false} accent="rose">
+                    <Field label="Payer" value={leadData.ben_payer_name} editable={false} />
+                    <Field label="Plan" value={leadData.ben_plan_name} editable={false} />
+                    <Field label="Coverage Status" value={leadData.ben_coverage_status} editable={false} />
+                    <Field label="Active" value={leadData.ben_is_active != null ? (leadData.ben_is_active ? 'Yes' : 'No') : null} editable={false} />
+                    <Field label="Deductible Remaining" value={leadData.ben_deductible_remaining != null ? `$${leadData.ben_deductible_remaining.toFixed(2)}` : null} editable={false} />
+                    <Field label="OOP Remaining" value={leadData.ben_oop_remaining != null ? `$${leadData.ben_oop_remaining.toFixed(2)}` : null} editable={false} />
+                    <Field label="Copay" value={leadData.ben_copay_amount != null ? `$${leadData.ben_copay_amount.toFixed(2)}` : null} editable={false} />
+                    <Field label="Prior Auth Required" value={leadData.ben_prior_auth_required != null ? (leadData.ben_prior_auth_required ? 'Yes' : 'No') : null} editable={false} />
+                  </Section>
+                )}
+              </>
+            )}
 
             {/* Marketing Attribution */}
             <Section icon={Megaphone} title="Marketing Attribution" defaultOpen={false} accent="purple">

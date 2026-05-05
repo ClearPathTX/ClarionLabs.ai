@@ -105,9 +105,12 @@ def _lead_to_opp_dict(lead: CRMEnhancement) -> dict:
 
     The frontend uses OpportunityDetail as the lead detail view and navigates
     with lead IDs. When no linked opportunity exists, return the lead data in
-    the same shape so the page renders correctly.
+    the same shape so the page renders correctly.  All lead-specific fields
+    are included under a ``lead_data`` key so the frontend can render the
+    full Salesforce-parity detail sections.
     """
     return {
+        # --- standard opportunity shape ---
         "id": str(lead.id),
         "organization_id": lead.organization_id,
         "lead_id": lead.id,
@@ -142,6 +145,44 @@ def _lead_to_opp_dict(lead: CRMEnhancement) -> dict:
         "deleted_at": None,
         "created_at": lead.created_at.isoformat() if lead.created_at else None,
         "updated_at": lead.updated_at.isoformat() if lead.updated_at else None,
+        # --- full lead fields (only present when source_crm == "lead") ---
+        "lead_data": {
+            "status": lead.status,
+            "disposition": getattr(lead, "disposition", None),
+            "facility_name": getattr(lead, "facility_name", None),
+            "lead_status_flag": getattr(lead, "lead_status_flag", "none"),
+            "lead_score": getattr(lead, "lead_score", 0),
+            "vob_verified": lead.vob_verified,
+            "vob_status": lead.vob_status,
+            "admitted": lead.admitted,
+            "rate": lead.rate,
+            "call_note": getattr(lead, "call_note", None),
+            "chat_id": getattr(lead, "chat_id", None),
+            "contact_address": lead.contact_address,
+            "contact_city": lead.contact_city,
+            "contact_state": lead.contact_state,
+            "contact_zip": lead.contact_zip,
+            "campaign_id": lead.campaign_id,
+            "campaign_name": lead.campaign_name,
+            "ad_group_name": lead.ad_group_name,
+            "assigned_to_user_id": getattr(lead, "assigned_to_user_id", None),
+            "closer_user_id": getattr(lead, "closer_user_id", None),
+            "lead_owner_user_id": getattr(lead, "lead_owner_user_id", None),
+            "next_follow_up_at": lead.next_follow_up_at.isoformat() if lead.next_follow_up_at else None,
+            "follow_up_notes": getattr(lead, "follow_up_notes", None),
+            "last_activity_at": lead.last_activity_at.isoformat() if getattr(lead, "last_activity_at", None) else None,
+            "ben_payer_name": getattr(lead, "ben_payer_name", None),
+            "ben_plan_name": getattr(lead, "ben_plan_name", None),
+            "ben_coverage_status": getattr(lead, "ben_coverage_status", None),
+            "ben_is_active": getattr(lead, "ben_is_active", None),
+            "ben_deductible_remaining": float(lead.ben_deductible_remaining) if getattr(lead, "ben_deductible_remaining", None) else None,
+            "ben_oop_remaining": float(lead.ben_oop_remaining) if getattr(lead, "ben_oop_remaining", None) else None,
+            "ben_copay_amount": float(lead.ben_copay_amount) if getattr(lead, "ben_copay_amount", None) else None,
+            "ben_prior_auth_required": getattr(lead, "ben_prior_auth_required", None),
+            "is_manual_entry": getattr(lead, "is_manual_entry", False),
+            "match_method": lead.match_method,
+            "attribution_channel": lead.attribution_channel,
+        },
     }
 
 
