@@ -21,6 +21,7 @@ import { AdSetsTab } from '../components/meta/v2/tabs/AdSetsTab'
 import { AdsTab } from '../components/meta/v2/tabs/AdsTab'
 import { AudiencesTab } from '../components/meta/v2/tabs/AudiencesTab'
 import { LeadsTab } from '../components/meta/v2/tabs/LeadsTab'
+import { AdSetDetailDrawer } from '../components/meta/v2/adsets/AdSetDetailDrawer'
 import {
   metaAdsApi,
   type MetaAccount,
@@ -277,6 +278,15 @@ export const MetaDashboard = () => {
             />
           )}
         </div>
+
+        {/* Mounted at root so the ad-set drawer is reachable from any tab
+            (e.g. opened from the Campaigns table cascade). Drawer reads
+            ?drill=adset:<id> from useDrillState. */}
+        <AdSetDetailDrawer
+          accountId={accountId}
+          days={days}
+          refreshNonce={refreshNonce}
+        />
       </div>
     </div>
   )

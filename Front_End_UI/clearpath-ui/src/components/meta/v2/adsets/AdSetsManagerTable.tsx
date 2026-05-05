@@ -39,6 +39,21 @@ const fmtCompact = (n: number | null): string => {
       : n.toLocaleString(undefined, { maximumFractionDigits: 0 })
 }
 
+const fmtBudget = (cents: number, perDay: boolean): string => {
+  const dollars = cents / 100
+  const formatted = dollars >= 10_000
+    ? `$${(dollars / 1000).toFixed(1)}K`
+    : `$${dollars.toLocaleString(undefined, { maximumFractionDigits: 0 })}`
+  return perDay ? `${formatted}/d` : formatted
+}
+
+const PACING_COLOR: Record<string, string> = {
+  ok: 'var(--ok)',
+  warn: 'var(--warn)',
+  crit: 'var(--crit)',
+  na: 'var(--ink-mute)',
+}
+
 export const AdSetsManagerTable = ({
   accountId,
   days,
@@ -156,6 +171,7 @@ export const AdSetsManagerTable = ({
               <th className="r">Freq</th>
               <th className="r">Reach</th>
               <th className="r">Spend</th>
+              <th className="r">Budget · Pacing</th>
               <th className="r">CTR</th>
               <th className="r">Leads</th>
               <th className="r">CPL</th>
@@ -174,7 +190,18 @@ export const AdSetsManagerTable = ({
               const isFocused = focusedAdsetId === a.adset_id
               const childAds = adsByAdset[a.adset_id] ?? []
               const adsLoadingNow = adsLoading.has(a.adset_id)
-              const TOTAL_COLS = 11
+              const TOTAL_COLS = 12
+
+              // Budget cell content. ABO ad sets show amount + pacing bar;
+              // CBO ad sets show a dimmed dash with explanatory tooltip.
+              const isAbo = a.budget_level === 'adset'
+              const dailyCents = a.daily_budget ?? 0
+              const lifetimeCents = a.lifetime_budget ?? 0
+              const budgetCents = dailyCents || lifetimeCents
+              const isDaily = !!dailyCents
+              const pacingPct = a.pacing_pct ?? null
+              const pacingColor = PACING_COLOR[a.pacing_status ?? 'na']
+              const runway = a.lifetime_runway_days ?? null
               return (
                 <Fragment key={a.adset_id}>
                   <tr
@@ -236,6 +263,98 @@ export const AdSetsManagerTable = ({
                     </td>
                     <td className="r ma-mono" style={{ color: 'var(--ink)', fontWeight: 600 }}>
                       {fmtCurrency(a.spend)}
+                    </td>
+                    <td
+                      className="r"
+                      style={{
+                        cursor: isAbo ? 'pointer' : 'default',
+                        verticalAlign: 'middle',
+                      }}
+                      title={
+                        isAbo
+                          ? 'Click to open ad-set detail drawer'
+                          : a.budget_level === 'campaign'
+                            ? 'Budget set at campaign level (CBO)'
+                            : 'No budget configured'
+                      }
+                      onClick={e => {
+                        if (!isAbo) return
+                        e.stopPropagation()
+                        drill.openDrawer({ kind: 'adset', id: a.adset_id })
+                      }}
+                    >
+                      {isAbo && budgetCents > 0 ? (
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            flexDirection: 'column',
+                            alignItems: 'flex-end',
+                            gap: 3,
+                            minWidth: 92,
+                          }}
+                        >
+                          <span
+                            className="ma-mono"
+                            style={{ color: 'var(--ink)', fontSize: 12, fontWeight: 600 }}
+                          >
+                            {fmtBudget(budgetCents, isDaily)}
+                            {runway !== null && runway < 7 && (
+                              <span
+                                style={{ color: 'var(--crit)', marginLeft: 4, fontSize: 11 }}
+                              >
+                                ⚠ {Math.max(0, Math.floor(runway))}d
+                              </span>
+                            )}
+                          </span>
+                          {pacingPct !== null ? (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                width: '100%',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  flex: 1,
+                                  height: 4,
+                                  borderRadius: 2,
+                                  background: 'var(--surface-3)',
+                                  overflow: 'hidden',
+                                  minWidth: 40,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${Math.min(150, Math.max(0, pacingPct))}%`,
+                                    height: '100%',
+                                    background: pacingColor,
+                                    transition: 'width 200ms ease-out',
+                                  }}
+                                />
+                              </div>
+                              <span
+                                className="ma-mono"
+                                style={{ color: pacingColor, fontSize: 11, fontWeight: 600 }}
+                              >
+                                {Math.round(pacingPct)}%
+                              </span>
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--ink-mute)', fontSize: 11 }}>
+                              No spend
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span
+                          className="ma-mono"
+                          style={{ color: 'var(--ink-mute)', fontSize: 12 }}
+                        >
+                          —
+                        </span>
+                      )}
                     </td>
                     <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
                       {a.ctr.toFixed(2)}%
@@ -345,6 +464,7 @@ export const AdSetsManagerTable = ({
                         <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
                           {fmtCurrency(ad.spend)}
                         </td>
+                        <td />
                         <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
                           {ad.ctr.toFixed(2)}%
                         </td>

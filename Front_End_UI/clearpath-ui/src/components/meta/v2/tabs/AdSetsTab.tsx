@@ -1,4 +1,5 @@
 import { AdSetsSummaryStrip } from '../adsets/AdSetsSummaryStrip'
+import { BudgetPacingWatchlist } from '../adsets/BudgetPacingWatchlist'
 import { FatigueWatchlist } from '../adsets/FatigueWatchlist'
 import { FrequencyHeatmapPanel } from '../adsets/FrequencyHeatmapPanel'
 import { AdSetsManagerTable } from '../adsets/AdSetsManagerTable'
@@ -26,6 +27,13 @@ export const AdSetsTab = ({
       <AdSetsSummaryStrip {...common} />
 
       <div className="ma-sec-head">
+        <h2>Budget pacing watchlist</h2>
+        <div className="ma-sec-rule" />
+        <p>ABO ad sets at risk · over-pacing, under-pacing, or near runway</p>
+      </div>
+      <BudgetPacingWatchlist {...common} />
+
+      <div className="ma-sec-head" style={{ marginTop: 28 }}>
         <h2>Fatigue &amp; saturation watchlist</h2>
         <div className="ma-sec-rule" />
         <p>Rising frequency · falling CTR</p>

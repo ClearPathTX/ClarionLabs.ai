@@ -30,6 +30,7 @@ export type DrillTarget =
   | { kind: 'state'; id: string }
   | { kind: 'dma'; id: string }
   | { kind: 'interest'; id: string }
+  | { kind: 'adset'; id: string }
   | { kind: 'lead-status'; status: string }
 
 interface DrillState {
@@ -89,7 +90,7 @@ const parseDrawer = (raw: string | null): DrillTarget | null => {
   if (colon < 0) return null
   const kind = raw.slice(0, colon)
   const rest = raw.slice(colon + 1)
-  if (kind === 'state' || kind === 'dma' || kind === 'interest') {
+  if (kind === 'state' || kind === 'dma' || kind === 'interest' || kind === 'adset') {
     return { kind, id: rest }
   }
   if (kind === 'lead-status') {

@@ -144,17 +144,53 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
         </div>
       </div>
 
+      {/* Budget allocation tile (replaces "Total reach") — surfaces ABO
+          ad-set budgets as a first-class KPI. CBO-only accounts render
+          a dimmed informational tile instead of a missing field. */}
       <div className="ma-panel" style={{ padding: 16 }}>
-        <div className="ma-kpi-label">Total reach</div>
-        <div
-          className="ma-mono"
-          style={{ fontSize: 22, color: 'var(--accent)', fontWeight: 600, marginTop: 6 }}
-        >
-          {sum.total_reach > 0 ? fmtCompact(sum.total_reach) : '—'}
-        </div>
-        <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
-          Across all ad sets
-        </div>
+        <div className="ma-kpi-label">Budget allocation</div>
+        {sum.is_cbo_only ? (
+          <>
+            <div
+              className="ma-mono"
+              style={{
+                fontSize: 16,
+                color: 'var(--ink-mute)',
+                fontWeight: 600,
+                marginTop: 10,
+              }}
+            >
+              Campaign-level (CBO)
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
+              Budgets set on campaigns
+            </div>
+          </>
+        ) : sum.total_daily_budget_cents != null && sum.total_daily_budget_cents > 0 ? (
+          <>
+            <div
+              className="ma-mono"
+              style={{ fontSize: 22, color: 'var(--accent)', fontWeight: 600, marginTop: 6 }}
+            >
+              {`$${fmtCompact(sum.total_daily_budget_cents / 100)}/d`}
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
+              {sum.abo_adset_count} ABO ad set{sum.abo_adset_count === 1 ? '' : 's'}
+            </div>
+          </>
+        ) : (
+          <>
+            <div
+              className="ma-mono"
+              style={{ fontSize: 22, color: 'var(--ink-mute)', fontWeight: 600, marginTop: 6 }}
+            >
+              —
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
+              No active ABO budgets
+            </div>
+          </>
+        )}
       </div>
     </div>
   )

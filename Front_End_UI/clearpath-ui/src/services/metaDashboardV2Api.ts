@@ -122,9 +122,16 @@ export interface AdSetSummary {
   avg_frequency: number
   total_reach: number
   freq_target: number
+  // ABO budget aggregates (86e17zmb2). Null when no ABO ad sets exist.
+  total_daily_budget_cents?: number | null
+  abo_adset_count?: number
+  is_cbo_only?: boolean
 }
 
 export type LearningLabel = 'done' | 'active' | 'limited' | 'paused'
+
+export type BudgetLevel = 'adset' | 'campaign' | 'none'
+export type AdSetPacingStatus = 'ok' | 'warn' | 'crit' | 'na'
 
 export interface AdSetRow {
   adset_id: string
@@ -141,6 +148,31 @@ export interface AdSetRow {
   ctr: number
   leads: number
   cpl: number
+  // ABO budget fields (86e17zmb2). Optional so CBO ad sets serialize cleanly.
+  daily_budget?: number | null     // cents
+  lifetime_budget?: number | null  // cents
+  budget_level?: BudgetLevel
+  pacing_pct?: number | null       // actual / expected × 100
+  pacing_status?: AdSetPacingStatus
+  lifetime_runway_days?: number | null
+}
+
+export type BudgetPacingRisk = 'critical' | 'warning' | 'info' | 'ok'
+
+export interface BudgetPacingRow {
+  adset_id: string
+  adset_name: string
+  campaign_id: string | null
+  campaign_name: string | null
+  daily_budget: number | null     // cents
+  lifetime_budget: number | null  // cents
+  budget_type: 'daily' | 'lifetime'
+  spend_window: number
+  avg_daily_spend: number
+  pacing_pct: number | null
+  lifetime_runway_days: number | null
+  risk: BudgetPacingRisk
+  spend_spark: number[]
 }
 
 export type FatigueRisk = 'high' | 'med' | 'low'
@@ -240,6 +272,14 @@ export const metaDashboardV2Api = {
 
   async getAdSetFatigue(opts: Options = {}): Promise<FatigueRow[]> {
     return fetchJson<FatigueRow[]>(`/meta/dashboard/ad-sets/fatigue${buildParams(opts)}`, 'Ad-set fatigue')
+  },
+
+  // === ABO Budget Pacing (86e17zmb2 Part 2) ===
+  async getAdSetBudgetPacing(opts: Options = {}): Promise<BudgetPacingRow[]> {
+    return fetchJson<BudgetPacingRow[]>(
+      `/meta/dashboard/ad-sets/budget-pacing${buildParams(opts)}`,
+      'Ad-set budget pacing',
+    )
   },
 
   async getFrequencyHeatmap(opts: Options = {}): Promise<FrequencyHeatmap> {

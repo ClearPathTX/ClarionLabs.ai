@@ -593,6 +593,11 @@ class AdSetSummaryResponse(BaseModel):
     avg_frequency: float
     total_reach: int
     freq_target: float = 3.0
+    # ABO budget aggregates (86e17zmb2). For CBO-only accounts, all three
+    # collapse to is_cbo_only=True so the frontend renders the dimmed state.
+    total_daily_budget_cents: Optional[int] = None
+    abo_adset_count: int = 0
+    is_cbo_only: bool = False
 
 
 class AdSetRow(BaseModel):
@@ -610,6 +615,30 @@ class AdSetRow(BaseModel):
     ctr: float
     leads: int
     cpl: float
+    # ABO budget fields (86e17zmb2). All Optional so CBO ad sets and
+    # pre-migration environments serialize cleanly with nulls.
+    daily_budget: Optional[int] = None       # cents
+    lifetime_budget: Optional[int] = None    # cents
+    budget_level: str = "none"               # 'adset' | 'campaign' | 'none'
+    pacing_pct: Optional[float] = None       # actual / expected × 100
+    pacing_status: str = "na"                # 'ok' | 'warn' | 'crit' | 'na'
+    lifetime_runway_days: Optional[float] = None  # days at trailing-7d burn
+
+
+class BudgetPacingRow(BaseModel):
+    adset_id: str
+    adset_name: str
+    campaign_id: Optional[str]
+    campaign_name: Optional[str]
+    daily_budget: Optional[int]       # cents
+    lifetime_budget: Optional[int]    # cents
+    budget_type: str                  # 'daily' | 'lifetime'
+    spend_window: float               # USD spent in window
+    avg_daily_spend: float            # USD/day, trailing 7d
+    pacing_pct: Optional[float]       # actual / expected × 100
+    lifetime_runway_days: Optional[float]
+    risk: str                         # 'critical' | 'warning' | 'info' | 'ok'
+    spend_spark: List[float]          # last 10 daily spends (for sparkline)
 
 
 class FatigueRow(BaseModel):
@@ -671,16 +700,38 @@ def _adset_metrics(
     adset_ids = [r.adset_id for r in rows if r.adset_id]
     adset_meta: dict[str, dict] = {}
     if adset_ids:
-        for a in db.query(
-            MetaAdsAdSet.adset_id,
-            MetaAdsAdSet.name,
-            MetaAdsAdSet.status,
-            MetaAdsAdSet.effective_status,
-            MetaAdsAdSet.targeting,
-        ).filter(
-            MetaAdsAdSet.organization_id == org_id,
-            MetaAdsAdSet.adset_id.in_(adset_ids),
-        ).all():
+        # Budget columns may not exist pre-migration 161, so try the wider
+        # query first and fall back to the legacy column set if it fails.
+        try:
+            adset_query = db.query(
+                MetaAdsAdSet.adset_id,
+                MetaAdsAdSet.name,
+                MetaAdsAdSet.status,
+                MetaAdsAdSet.effective_status,
+                MetaAdsAdSet.targeting,
+                MetaAdsAdSet.daily_budget,
+                MetaAdsAdSet.lifetime_budget,
+            ).filter(
+                MetaAdsAdSet.organization_id == org_id,
+                MetaAdsAdSet.adset_id.in_(adset_ids),
+            )
+            adset_records = adset_query.all()
+            has_budget_columns = True
+        except Exception:
+            db.rollback()
+            adset_records = db.query(
+                MetaAdsAdSet.adset_id,
+                MetaAdsAdSet.name,
+                MetaAdsAdSet.status,
+                MetaAdsAdSet.effective_status,
+                MetaAdsAdSet.targeting,
+            ).filter(
+                MetaAdsAdSet.organization_id == org_id,
+                MetaAdsAdSet.adset_id.in_(adset_ids),
+            ).all()
+            has_budget_columns = False
+
+        for a in adset_records:
             size = None
             t = a.targeting or {}
             # Meta returns an estimated size as int or in a `size` field;
@@ -697,16 +748,44 @@ def _adset_metrics(
                 "status": a.status,
                 "effective_status": a.effective_status,
                 "audience_size": size,
+                "daily_budget": getattr(a, "daily_budget", None) if has_budget_columns else None,
+                "lifetime_budget": getattr(a, "lifetime_budget", None) if has_budget_columns else None,
             }
 
     campaign_ids = [r.campaign_id for r in rows if r.campaign_id]
     campaign_names: dict[str, str] = {}
+    campaign_has_budget: dict[str, bool] = {}
     if campaign_ids:
-        for c in db.query(MetaAdsCampaign.campaign_id, MetaAdsCampaign.name).filter(
+        for c in db.query(
+            MetaAdsCampaign.campaign_id,
+            MetaAdsCampaign.name,
+            MetaAdsCampaign.daily_budget,
+            MetaAdsCampaign.lifetime_budget,
+        ).filter(
             MetaAdsCampaign.organization_id == org_id,
             MetaAdsCampaign.campaign_id.in_(campaign_ids),
         ).all():
             campaign_names[c.campaign_id] = c.name or f"Campaign {c.campaign_id}"
+            campaign_has_budget[c.campaign_id] = bool(c.daily_budget or c.lifetime_budget)
+
+    # Trailing 7-day spend per ad set for runway calculation.
+    now_dt = datetime.utcnow()
+    seven_d_start = now_dt - timedelta(days=7)
+    avg_spend_filters = [
+        MetaAdsInsightsDaily.organization_id == org_id,
+        MetaAdsInsightsDaily.date.between(seven_d_start, now_dt),
+    ]
+    if account_id:
+        avg_spend_filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    if adset_ids:
+        avg_spend_filters.append(MetaAdsInsightsDaily.adset_id.in_(adset_ids))
+    avg_spend_map: dict[str, float] = {}
+    if adset_ids:
+        for r in db.query(
+            MetaAdsInsightsDaily.adset_id,
+            func.sum(MetaAdsInsightsDaily.spend).label("s"),
+        ).filter(*avg_spend_filters).group_by(MetaAdsInsightsDaily.adset_id).all():
+            avg_spend_map[r.adset_id] = float(r.s or 0) / 7.0
 
     out: list[dict] = []
     for r in rows:
@@ -718,6 +797,50 @@ def _adset_metrics(
         spend = float(r.spend or 0)
         clicks = int(r.clicks or 0)
         leads = int(r.leads or 0)
+
+        daily_budget_cents = meta.get("daily_budget")
+        lifetime_budget_cents = meta.get("lifetime_budget")
+
+        # Resolve budget level. ABO wins when set; else fall back to parent
+        # campaign-level budget (CBO); else 'none'.
+        if daily_budget_cents or lifetime_budget_cents:
+            budget_level = "adset"
+        elif campaign_has_budget.get(r.campaign_id):
+            budget_level = "campaign"
+        else:
+            budget_level = "none"
+
+        # Pacing % at the ad-set level (only meaningful when ABO).
+        # For daily: spend in window vs (daily_budget × days_in_window).
+        # For lifetime: spend vs lifetime budget directly.
+        pacing_pct: Optional[float] = None
+        pacing_status = "na"
+        if budget_level == "adset":
+            if daily_budget_cents:
+                expected = (daily_budget_cents / 100.0) * float(days)
+                if expected > 0:
+                    pacing_pct = (spend / expected) * 100.0
+            elif lifetime_budget_cents:
+                expected = lifetime_budget_cents / 100.0
+                if expected > 0:
+                    pacing_pct = (spend / expected) * 100.0
+            if pacing_pct is not None:
+                if 90.0 <= pacing_pct <= 110.0:
+                    pacing_status = "ok"
+                elif (70.0 <= pacing_pct < 90.0) or (110.0 < pacing_pct <= 125.0):
+                    pacing_status = "warn"
+                else:
+                    pacing_status = "crit"
+
+        # Lifetime runway: only for lifetime-budget ad sets.
+        runway_days: Optional[float] = None
+        if lifetime_budget_cents and budget_level == "adset":
+            avg_daily = avg_spend_map.get(r.adset_id, 0.0)
+            if avg_daily > 0:
+                remaining = (lifetime_budget_cents / 100.0) - spend
+                if remaining > 0:
+                    runway_days = remaining / avg_daily
+
         out.append(
             {
                 "adset_id": r.adset_id,
@@ -735,6 +858,13 @@ def _adset_metrics(
                 "leads": leads,
                 "ctr": (clicks / impr * 100.0) if impr else 0.0,
                 "cpl": (spend / leads) if leads else 0.0,
+                "daily_budget": int(daily_budget_cents) if daily_budget_cents else None,
+                "lifetime_budget": int(lifetime_budget_cents) if lifetime_budget_cents else None,
+                "budget_level": budget_level,
+                "pacing_pct": round(pacing_pct, 1) if pacing_pct is not None else None,
+                "pacing_status": pacing_status,
+                "lifetime_runway_days": round(runway_days, 1) if runway_days is not None else None,
+                "avg_daily_spend": round(avg_spend_map.get(r.adset_id, 0.0), 2),
             }
         )
     out.sort(key=lambda d: d["spend"], reverse=True)
@@ -767,6 +897,21 @@ async def get_ad_set_summary(
     avg_freq = (sum(freqs) / len(freqs)) if freqs else 0.0
     total_reach = sum(int(r["reach"] or 0) for r in rows)
 
+    # Budget allocation tile: sum daily budgets across active ABO ad sets in
+    # the window. Lifetime-only ad sets are counted in abo_adset_count but
+    # don't contribute to the daily total. is_cbo_only flips when no ABO
+    # budgets are set anywhere — frontend renders the dimmed CBO state.
+    abo_rows = [
+        r for r in rows
+        if r["budget_level"] == "adset"
+        and (r["effective_status"] in ("ACTIVE",) or (r["status"] or "").upper() == "ACTIVE")
+    ]
+    total_daily_cents = sum(int(r["daily_budget"] or 0) for r in abo_rows)
+    abo_count = len(abo_rows)
+    is_cbo_only = abo_count == 0 and any(
+        r["budget_level"] == "campaign" for r in rows
+    )
+
     return AdSetSummaryResponse(
         total_ad_sets=len(rows),
         active_count=done,
@@ -775,6 +920,9 @@ async def get_ad_set_summary(
         paused_count=paused,
         avg_frequency=round(avg_freq, 2),
         total_reach=total_reach,
+        total_daily_budget_cents=total_daily_cents if abo_count else None,
+        abo_adset_count=abo_count,
+        is_cbo_only=is_cbo_only,
     )
 
 
@@ -807,6 +955,12 @@ async def get_ad_sets(
             ctr=round(r["ctr"], 2),
             leads=r["leads"],
             cpl=round(r["cpl"], 2),
+            daily_budget=r["daily_budget"],
+            lifetime_budget=r["lifetime_budget"],
+            budget_level=r["budget_level"],
+            pacing_pct=r["pacing_pct"],
+            pacing_status=r["pacing_status"],
+            lifetime_runway_days=r["lifetime_runway_days"],
         )
         for r in rows[:limit]
     ]
@@ -946,6 +1100,115 @@ async def get_ad_set_fatigue(
     risk_order = {"high": 0, "med": 1, "low": 2}
     out.sort(key=lambda f: (risk_order.get(f.risk, 3), f.ctr_delta_pct, -f.frequency))
     return out[:limit]
+
+
+@router.get("/ad-sets/budget-pacing", response_model=List[BudgetPacingRow])
+async def get_ad_set_budget_pacing(
+    days: int = Query(30, ge=7, le=90),
+    account_id: Optional[str] = Query(None),
+    limit: int = Query(8, ge=1, le=40),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """ABO ad sets ranked by budget pacing risk.
+
+    Risk tiers (see ClickUp 86e17zmb2):
+    - critical: pacing >125% with >50% of window remaining, OR lifetime
+                runway <3 days at trailing-7d burn.
+    - warning:  pacing <70% with >50% of window remaining, OR lifetime
+                runway 3–7 days.
+    - info:     pacing 111–125% or 70–89% (mild drift).
+    - ok:       90–110% pacing, no runway concern.
+
+    Excludes CBO-only ad sets (budget_level != 'adset'); for CBO accounts
+    the panel hides itself frontend-side.
+    """
+    account_id = _strip_act(account_id)
+    base = _adset_metrics(db, tenant.org_id, account_id, days)
+    if not base:
+        return []
+
+    abo_only = [r for r in base if r["budget_level"] == "adset"]
+    if not abo_only:
+        return []
+
+    # Daily spend sparkline for last 10 days
+    now = datetime.utcnow()
+    spark_start = now - timedelta(days=10)
+    spark_filters = [
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        MetaAdsInsightsDaily.date.between(spark_start, now),
+    ]
+    if account_id:
+        spark_filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    spark_rows = db.query(
+        MetaAdsInsightsDaily.adset_id,
+        cast(MetaAdsInsightsDaily.date, Date).label("d"),
+        func.sum(MetaAdsInsightsDaily.spend).label("s"),
+    ).filter(*spark_filters).group_by(
+        MetaAdsInsightsDaily.adset_id,
+        cast(MetaAdsInsightsDaily.date, Date),
+    ).all()
+    spark_by_adset: dict[str, dict] = {}
+    for r in spark_rows:
+        spark_by_adset.setdefault(r.adset_id, {})[r.d.isoformat()] = float(r.s or 0)
+
+    # Window-remaining heuristic: assume the window is rolling, so we treat
+    # >50% remaining as "early days" — use first 7 days as proxy threshold.
+    # For lifetime-budget ad sets we have a real runway metric, which is
+    # always more authoritative than this heuristic.
+    out: list[BudgetPacingRow] = []
+    for r in abo_only:
+        pacing = r["pacing_pct"]
+        runway = r["lifetime_runway_days"]
+        budget_type = "lifetime" if r["lifetime_budget"] else "daily"
+
+        risk = "ok"
+        # Lifetime runway dominates classification when present.
+        if runway is not None:
+            if runway < 3:
+                risk = "critical"
+            elif runway < 7:
+                risk = "warning"
+        # Pacing-based fallback / overlay.
+        if pacing is not None:
+            if pacing > 125 or pacing < 70:
+                risk = "critical" if risk != "critical" else risk
+            elif pacing > 110 or pacing < 90:
+                if risk == "ok":
+                    risk = "info"
+
+        # Build sparkline (oldest → newest, fill gaps with 0)
+        spark: List[float] = []
+        adset_spark = spark_by_adset.get(r["adset_id"], {})
+        for i in range(10, 0, -1):
+            d = (now - timedelta(days=i)).date().isoformat()
+            spark.append(round(adset_spark.get(d, 0.0), 2))
+
+        out.append(
+            BudgetPacingRow(
+                adset_id=r["adset_id"],
+                adset_name=r["adset_name"],
+                campaign_id=r["campaign_id"],
+                campaign_name=r["campaign_name"],
+                daily_budget=r["daily_budget"],
+                lifetime_budget=r["lifetime_budget"],
+                budget_type=budget_type,
+                spend_window=round(r["spend"], 2),
+                avg_daily_spend=r["avg_daily_spend"],
+                pacing_pct=pacing,
+                lifetime_runway_days=runway,
+                risk=risk,
+                spend_spark=spark,
+            )
+        )
+
+    # Sort: critical → warning → info → ok, then largest spend.
+    risk_order = {"critical": 0, "warning": 1, "info": 2, "ok": 3}
+    out.sort(key=lambda f: (risk_order.get(f.risk, 4), -f.spend_window))
+    # Drop 'ok' tier from the watchlist (panel surfaces risky rows only).
+    risky = [r for r in out if r.risk != "ok"]
+    return risky[:limit]
 
 
 @router.get("/ad-sets/frequency-heatmap", response_model=FrequencyHeatmap)

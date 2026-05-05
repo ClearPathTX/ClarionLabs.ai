@@ -181,7 +181,7 @@ export const AccountHealthHero = ({ accountId, days, refreshNonce }: Props) => {
           <ScoreAxis
             label="Pacing"
             score={health.pacing_score}
-            explainer="Mean delivery rate across active campaigns. 100 means every campaign is on or over its expected daily spend; below 70 = under-delivering."
+            explainer="Mean delivery rate across active campaigns. 100 means every campaign is on or over its expected daily spend; below 70 = under-delivering. For CBO campaigns we read the campaign's daily/lifetime budget; for ABO campaigns (Meta's default) we sum the budgets across the campaign's ad sets."
           />
           <ScoreAxis
             label="CPL outliers"
