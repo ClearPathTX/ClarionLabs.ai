@@ -3,6 +3,23 @@ import type { KpiBlock } from '../../../types/analystBlocks'
 import { ConfidenceChip } from '../ConfidenceChip'
 import { PinButton } from '../PinButton'
 import { SectionHeader } from './SectionHeader'
+import { CompareToButton } from './CompareToButton'
+
+// Phase 5 Track B2 — parse a "YYYY-MM-DD → YYYY-MM-DD" subtitle (the
+// Phase 0 convention emitted by `_date_hint` in app/llm/block_adapters.py)
+// into a structured range so the CompareToButton can compute prior windows
+// against the actual current window. Returns undefined if the subtitle
+// doesn't match the convention — the popover still works, but presets
+// shift relative to today instead.
+const DATE_RANGE_RE = /(\d{4}-\d{2}-\d{2})\s*(?:→|->|-->)\s*(\d{4}-\d{2}-\d{2})/
+function parseSubtitleDateRange(
+  subtitle?: string
+): { start: string; end: string } | undefined {
+  if (!subtitle) return undefined
+  const m = DATE_RANGE_RE.exec(subtitle)
+  if (!m) return undefined
+  return { start: m[1], end: m[2] }
+}
 
 export function KpiBlockView({
   block,
@@ -19,6 +36,9 @@ export function KpiBlockView({
   sourceConversationId?: number
   onViewPinned?: () => void
 }) {
+  // Phase 5 Track B2 — parse the date window once per block so each
+  // KpiItem's CompareToButton can compute prior windows against it.
+  const blockDateRange = parseSubtitleDateRange(block.subtitle)
   return (
     <div className="cla-block" data-block-id={block.block_id}>
       <SectionHeader
@@ -41,6 +61,15 @@ export function KpiBlockView({
           {block.items.map((item, idx) => (
             <div key={`${item.label}-${idx}`} className="cla-kpi">
               <span className="cla-kpi-label">{item.label}</span>
+              {/* Phase 5 Track B2 — hover-revealed compare-to popover.
+                  Positioned absolutely in the tile's top-right corner via
+                  `.cla-cmp` styling; visibility flips on `.cla-kpi:hover`. */}
+              <CompareToButton
+                item={item}
+                blockDateRange={blockDateRange}
+                blockId={block.block_id}
+                sourceMessageId={sourceMessageId}
+              />
               <span className="cla-kpi-value">
                 {item.value}
                 {item.confidence_reasoning ? (

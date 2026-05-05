@@ -291,6 +291,8 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  /* Phase 5 Track B2 — anchor the absolutely-positioned CompareToButton. */
+  position: relative;
   transition: border-color 150ms ease;
 }
 .cla .cla-kpi:hover {
@@ -2241,4 +2243,173 @@
 .cla .cla-drillable-help:hover {
   background: var(--accent);
   color: var(--surface);
+}
+
+/* --------------------------------------------------------------------------
+   Phase 5 Track B2 — CompareToButton (popover on KpiItems)
+   --------------------------------------------------------------------------
+   Hover-revealed icon button in the top-right of each KPI tile. Click
+   opens a small popover with four presets (last week / month / quarter
+   + custom range). On commit, fires `useDrill()` with `compare_to_date_range`
+   set on the DataPointer — the backend's `_build_data_pointer_section`
+   then emits the COMPARE-TO directive.
+   -------------------------------------------------------------------------- */
+.cla .cla-cmp {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+}
+.cla .cla-cmp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+.cla .cla-kpi:hover .cla-cmp-btn,
+.cla .cla-cmp-btn:focus-visible,
+.cla .cla-cmp-btn[aria-expanded='true'] {
+  opacity: 1;
+}
+.cla .cla-cmp-btn:hover,
+.cla .cla-cmp-btn[aria-expanded='true'] {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-cmp-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cla .cla-cmp-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 200px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--accent-line);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-cmp-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.cla .cla-cmp-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-cmp-preset {
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+.cla .cla-cmp-preset:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cla .cla-cmp-preset:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cla .cla-cmp-preset-toggle.is-active {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-cmp-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.cla .cla-cmp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+.cla .cla-cmp-row span {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.cla .cla-cmp-row input[type='date'] {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+}
+.cla .cla-cmp-row input[type='date']:focus {
+  outline: none;
+  border-color: var(--accent-line);
+}
+.cla .cla-cmp-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.cla .cla-cmp-action {
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+.cla .cla-cmp-action:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+.cla .cla-cmp-action-primary {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.cla .cla-cmp-action-primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.cla .cla-cmp-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
