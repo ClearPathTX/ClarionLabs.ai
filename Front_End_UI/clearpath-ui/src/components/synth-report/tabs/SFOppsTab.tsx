@@ -26,6 +26,7 @@ import {
   type KpiItem,
   type StatusPillTone,
 } from '../shared';
+import { ChartHoverActions } from '../shared/ChartHoverActions';
 import { ActualizedAdmitsView } from './shared-sf/ActualizedAdmitsView';
 import { SourceGroupDetailOpps } from './sf-opps/SourceGroupDetailOpps';
 
@@ -486,10 +487,16 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
       {/* Pipeline Funnel + Won by Source attribution */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16 }}>
         <Slab eyebrow="PIPELINE" title="Opps by stage" meta="count · amount per stage">
-          <FunnelViz stages={funnelStages} onStageClick={(key) => {
-            const found = summary.funnel.find((s) => s.stage === key);
-            if (found) setDrawerStage(found);
-          }} />
+          <ChartHoverActions
+            reportType="Salesforce opportunities weekly synth report"
+            chartLabel="pipeline funnel by stage"
+            window={`${startDate} → ${endDate}`}
+          >
+            <FunnelViz stages={funnelStages} onStageClick={(key) => {
+              const found = summary.funnel.find((s) => s.stage === key);
+              if (found) setDrawerStage(found);
+            }} />
+          </ChartHoverActions>
         </Slab>
         <Slab eyebrow="ATTRIBUTION" title="Source admit performance" meta="closed-won by source">
           <DataTable
