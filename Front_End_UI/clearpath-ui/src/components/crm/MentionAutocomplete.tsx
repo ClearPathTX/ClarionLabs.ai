@@ -24,6 +24,8 @@ interface MentionAutocompleteProps {
   rows?: number
   className?: string
   disabled?: boolean
+  /** Called when Enter is pressed without Shift and mention dropdown is not open */
+  onSubmit?: () => void
 }
 
 interface MentionOption {
@@ -40,6 +42,7 @@ export default function MentionAutocomplete({
   rows = 2,
   className = '',
   disabled = false,
+  onSubmit,
 }: MentionAutocompleteProps) {
   const [showDropdown, setShowDropdown] = useState(false)
   const [query, setQuery] = useState('')
@@ -139,7 +142,14 @@ export default function MentionAutocomplete({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (!showDropdown || options.length === 0) return
+      // When dropdown is not open, Enter submits (Shift+Enter for newline)
+      if (!showDropdown || options.length === 0) {
+        if (e.key === 'Enter' && !e.shiftKey && onSubmit) {
+          e.preventDefault()
+          onSubmit()
+        }
+        return
+      }
 
       if (e.key === 'ArrowDown') {
         e.preventDefault()
@@ -154,7 +164,7 @@ export default function MentionAutocomplete({
         setShowDropdown(false)
       }
     },
-    [showDropdown, options, selectedIndex, insertMention],
+    [showDropdown, options, selectedIndex, insertMention, onSubmit],
   )
 
   return (

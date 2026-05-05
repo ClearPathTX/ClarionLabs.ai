@@ -14,7 +14,7 @@ Endpoints:
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from loguru import logger
@@ -31,20 +31,66 @@ router = APIRouter(tags=["CRM - Pre-Screen"])
 
 
 # =============================================================================
+# ALL CLINICAL FIELD NAMES (used by create, update, and response helpers)
+# =============================================================================
+
+CLINICAL_FIELDS = [
+    # Original 7
+    'substance_history', 'mental_health_history', 'current_medications',
+    'medical_conditions', 'prior_treatment', 'suicide_risk_level', 'clinical_notes',
+    # Section 1: Identity
+    'pre_screen_name', 'first_name_last_initial', 'age', 'bmi',
+    'ps_insurance_provider', 'created_date_custom',
+    # Section 2: Consequences
+    'consequences_contributing_factors',
+    # Section 3: Alcohol
+    'alcohol_use', 'alcohol_last_use', 'alcohol_amount',
+    'alcohol_frequency', 'alcohol_length_of_use',
+    # Section 4: Substances
+    'substance_1_name', 'substance_1_dolu', 'substance_1_amount',
+    'substance_1_frequency', 'substance_1_length_of_use',
+    'substance_2_name', 'substance_2_dolu', 'substance_2_amount',
+    'substance_2_frequency', 'substance_2_length_of_use',
+    'substance_3_name', 'substance_3_dolu', 'substance_3_amount',
+    'substance_3_frequency', 'substance_3_length_of_use',
+    'other_substances',
+    # Section 5: Overdose / Withdrawal
+    'ever_overdosed', 'seizures_blackouts_dts', 'current_past_withdrawal',
+    'other_addictions', 'withdrawal_symptoms_checklist',
+    # Section 6: Treatment History
+    'been_to_treatment', 'treatment_times', 'last_3_treatment_centers',
+    'loc_length_of_stay', 'twelve_step_involvement', 'longest_sobriety',
+    # Section 7: Mental Health
+    'mh_conditions_checklist',
+    # Section 8: Risk Assessment
+    'suicide_risk_assessment', 'helplessness_hopelessness', 'abuse_history',
+    'paranoia_hallucinations', 'traumatic_events', 'self_harm_history',
+    'eating_disorder', 'sex_offender_registry', 'fire_history',
+    # Section 9: ADLs / Social
+    'adl_impact', 'marital_problems', 'currently_employed',
+    'occupation_jeopardy', 'short_term_disability_fmla', 'living_situation',
+    'children', 'family_support', 'family_addiction_mh_history',
+    # Section 10: Legal
+    'legal_history', 'pending_court_cases',
+    # Section 11: Pregnancy / Hospitalization
+    'is_pregnant', 'recent_hospitalizations', 'nicotine_use', 'when_why_hospitalized',
+    # Section 12: Physical
+    'pt_height', 'pt_weight', 'physical_conditions_checklist',
+    'physical_other_details', 'prescription_medications_detail',
+    'known_allergies', 'prescribed_medication_history',
+    'dietary_restrictions', 'willing_to_change_medications',
+    # Section 13: Completion / Approval
+    'pre_screen_complete', 'ps_program', 'ps_approval_status',
+    'clinical_info_needed', 'pa_reviewed_by_name', 'medical_info_needed',
+]
+
+
+# =============================================================================
 # SCHEMAS
 # =============================================================================
 
 class PreScreenCreate(BaseModel):
-    substance_history: Optional[str] = None
-    mental_health_history: Optional[str] = None
-    current_medications: Optional[str] = None
-    medical_conditions: Optional[str] = None
-    prior_treatment: Optional[str] = None
-    suicide_risk_level: Optional[str] = None  # none, low, moderate, high
-    clinical_notes: Optional[str] = None
-
-
-class PreScreenUpdate(BaseModel):
+    # Original 7
     substance_history: Optional[str] = None
     mental_health_history: Optional[str] = None
     current_medications: Optional[str] = None
@@ -52,6 +98,101 @@ class PreScreenUpdate(BaseModel):
     prior_treatment: Optional[str] = None
     suicide_risk_level: Optional[str] = None
     clinical_notes: Optional[str] = None
+    # Section 1: Identity
+    pre_screen_name: Optional[str] = None
+    first_name_last_initial: Optional[str] = None
+    age: Optional[int] = None
+    bmi: Optional[float] = None
+    ps_insurance_provider: Optional[str] = None
+    created_date_custom: Optional[datetime] = None
+    # Section 2: Consequences
+    consequences_contributing_factors: Optional[str] = None
+    # Section 3: Alcohol
+    alcohol_use: Optional[bool] = None
+    alcohol_last_use: Optional[str] = None
+    alcohol_amount: Optional[str] = None
+    alcohol_frequency: Optional[str] = None
+    alcohol_length_of_use: Optional[str] = None
+    # Section 4: Substances
+    substance_1_name: Optional[str] = None
+    substance_1_dolu: Optional[str] = None
+    substance_1_amount: Optional[str] = None
+    substance_1_frequency: Optional[str] = None
+    substance_1_length_of_use: Optional[str] = None
+    substance_2_name: Optional[str] = None
+    substance_2_dolu: Optional[str] = None
+    substance_2_amount: Optional[str] = None
+    substance_2_frequency: Optional[str] = None
+    substance_2_length_of_use: Optional[str] = None
+    substance_3_name: Optional[str] = None
+    substance_3_dolu: Optional[str] = None
+    substance_3_amount: Optional[str] = None
+    substance_3_frequency: Optional[str] = None
+    substance_3_length_of_use: Optional[str] = None
+    other_substances: Optional[str] = None
+    # Section 5: Overdose / Withdrawal
+    ever_overdosed: Optional[str] = None
+    seizures_blackouts_dts: Optional[str] = None
+    current_past_withdrawal: Optional[str] = None
+    other_addictions: Optional[str] = None
+    withdrawal_symptoms_checklist: Optional[Dict[str, bool]] = None
+    # Section 6: Treatment History
+    been_to_treatment: Optional[str] = None
+    treatment_times: Optional[int] = None
+    last_3_treatment_centers: Optional[str] = None
+    loc_length_of_stay: Optional[str] = None
+    twelve_step_involvement: Optional[str] = None
+    longest_sobriety: Optional[str] = None
+    # Section 7: Mental Health
+    mh_conditions_checklist: Optional[Dict[str, bool]] = None
+    # Section 8: Risk Assessment
+    suicide_risk_assessment: Optional[str] = None
+    helplessness_hopelessness: Optional[str] = None
+    abuse_history: Optional[str] = None
+    paranoia_hallucinations: Optional[str] = None
+    traumatic_events: Optional[str] = None
+    self_harm_history: Optional[str] = None
+    eating_disorder: Optional[str] = None
+    sex_offender_registry: Optional[str] = None
+    fire_history: Optional[str] = None
+    # Section 9: ADLs / Social
+    adl_impact: Optional[str] = None
+    marital_problems: Optional[str] = None
+    currently_employed: Optional[str] = None
+    occupation_jeopardy: Optional[str] = None
+    short_term_disability_fmla: Optional[str] = None
+    living_situation: Optional[str] = None
+    children: Optional[str] = None
+    family_support: Optional[str] = None
+    family_addiction_mh_history: Optional[str] = None
+    # Section 10: Legal
+    legal_history: Optional[str] = None
+    pending_court_cases: Optional[str] = None
+    # Section 11: Pregnancy / Hospitalization
+    is_pregnant: Optional[str] = None
+    recent_hospitalizations: Optional[str] = None
+    nicotine_use: Optional[str] = None
+    when_why_hospitalized: Optional[str] = None
+    # Section 12: Physical
+    pt_height: Optional[str] = None
+    pt_weight: Optional[str] = None
+    physical_conditions_checklist: Optional[Dict[str, bool]] = None
+    physical_other_details: Optional[str] = None
+    prescription_medications_detail: Optional[str] = None
+    known_allergies: Optional[str] = None
+    prescribed_medication_history: Optional[str] = None
+    dietary_restrictions: Optional[str] = None
+    willing_to_change_medications: Optional[str] = None
+    # Section 13: Completion / Approval
+    pre_screen_complete: Optional[bool] = None
+    ps_program: Optional[str] = None
+    ps_approval_status: Optional[str] = None
+    clinical_info_needed: Optional[str] = None
+    pa_reviewed_by_name: Optional[str] = None
+    medical_info_needed: Optional[str] = None
+
+
+class PreScreenUpdate(PreScreenCreate):
     status: Optional[str] = None
 
 
@@ -68,6 +209,7 @@ class PreScreenResponse(BaseModel):
     assigned_clinical_user_id: Optional[int] = None
     assigned_clinical_name: Optional[str] = None
     status: str
+    # Original 7
     substance_history: Optional[str] = None
     mental_health_history: Optional[str] = None
     current_medications: Optional[str] = None
@@ -75,6 +217,99 @@ class PreScreenResponse(BaseModel):
     prior_treatment: Optional[str] = None
     suicide_risk_level: Optional[str] = None
     clinical_notes: Optional[str] = None
+    # Section 1: Identity
+    pre_screen_name: Optional[str] = None
+    first_name_last_initial: Optional[str] = None
+    age: Optional[int] = None
+    bmi: Optional[float] = None
+    ps_insurance_provider: Optional[str] = None
+    created_date_custom: Optional[datetime] = None
+    # Section 2: Consequences
+    consequences_contributing_factors: Optional[str] = None
+    # Section 3: Alcohol
+    alcohol_use: Optional[bool] = None
+    alcohol_last_use: Optional[str] = None
+    alcohol_amount: Optional[str] = None
+    alcohol_frequency: Optional[str] = None
+    alcohol_length_of_use: Optional[str] = None
+    # Section 4: Substances
+    substance_1_name: Optional[str] = None
+    substance_1_dolu: Optional[str] = None
+    substance_1_amount: Optional[str] = None
+    substance_1_frequency: Optional[str] = None
+    substance_1_length_of_use: Optional[str] = None
+    substance_2_name: Optional[str] = None
+    substance_2_dolu: Optional[str] = None
+    substance_2_amount: Optional[str] = None
+    substance_2_frequency: Optional[str] = None
+    substance_2_length_of_use: Optional[str] = None
+    substance_3_name: Optional[str] = None
+    substance_3_dolu: Optional[str] = None
+    substance_3_amount: Optional[str] = None
+    substance_3_frequency: Optional[str] = None
+    substance_3_length_of_use: Optional[str] = None
+    other_substances: Optional[str] = None
+    # Section 5: Overdose / Withdrawal
+    ever_overdosed: Optional[str] = None
+    seizures_blackouts_dts: Optional[str] = None
+    current_past_withdrawal: Optional[str] = None
+    other_addictions: Optional[str] = None
+    withdrawal_symptoms_checklist: Optional[Dict[str, bool]] = None
+    # Section 6: Treatment History
+    been_to_treatment: Optional[str] = None
+    treatment_times: Optional[int] = None
+    last_3_treatment_centers: Optional[str] = None
+    loc_length_of_stay: Optional[str] = None
+    twelve_step_involvement: Optional[str] = None
+    longest_sobriety: Optional[str] = None
+    # Section 7: Mental Health
+    mh_conditions_checklist: Optional[Dict[str, bool]] = None
+    # Section 8: Risk Assessment
+    suicide_risk_assessment: Optional[str] = None
+    helplessness_hopelessness: Optional[str] = None
+    abuse_history: Optional[str] = None
+    paranoia_hallucinations: Optional[str] = None
+    traumatic_events: Optional[str] = None
+    self_harm_history: Optional[str] = None
+    eating_disorder: Optional[str] = None
+    sex_offender_registry: Optional[str] = None
+    fire_history: Optional[str] = None
+    # Section 9: ADLs / Social
+    adl_impact: Optional[str] = None
+    marital_problems: Optional[str] = None
+    currently_employed: Optional[str] = None
+    occupation_jeopardy: Optional[str] = None
+    short_term_disability_fmla: Optional[str] = None
+    living_situation: Optional[str] = None
+    children: Optional[str] = None
+    family_support: Optional[str] = None
+    family_addiction_mh_history: Optional[str] = None
+    # Section 10: Legal
+    legal_history: Optional[str] = None
+    pending_court_cases: Optional[str] = None
+    # Section 11: Pregnancy / Hospitalization
+    is_pregnant: Optional[str] = None
+    recent_hospitalizations: Optional[str] = None
+    nicotine_use: Optional[str] = None
+    when_why_hospitalized: Optional[str] = None
+    # Section 12: Physical
+    pt_height: Optional[str] = None
+    pt_weight: Optional[str] = None
+    physical_conditions_checklist: Optional[Dict[str, bool]] = None
+    physical_other_details: Optional[str] = None
+    prescription_medications_detail: Optional[str] = None
+    known_allergies: Optional[str] = None
+    prescribed_medication_history: Optional[str] = None
+    dietary_restrictions: Optional[str] = None
+    willing_to_change_medications: Optional[str] = None
+    # Section 13: Completion / Approval
+    pre_screen_complete: Optional[bool] = None
+    ps_program: Optional[str] = None
+    ps_approval_status: Optional[str] = None
+    clinical_info_needed: Optional[str] = None
+    pa_reviewed_by_name: Optional[str] = None
+    medical_info_needed: Optional[str] = None
+    # Clearance / workflow
     cleared_at: Optional[datetime] = None
     cleared_by_user_id: Optional[int] = None
     cleared_by_name: Optional[str] = None
@@ -116,55 +351,41 @@ def _get_prescreen_or_404(
     return ps
 
 
-def _to_response_fast(ps: CRMPreScreenRecord, user_map: dict) -> PreScreenResponse:
-    """Build response using a pre-loaded user name map (avoids N+1)."""
-    return PreScreenResponse(
-        id=ps.id,
-        organization_id=ps.organization_id,
-        lead_id=ps.lead_id,
-        submitted_by_user_id=ps.submitted_by_user_id,
-        submitted_by_name=user_map.get(ps.submitted_by_user_id),
-        assigned_clinical_user_id=ps.assigned_clinical_user_id,
-        assigned_clinical_name=user_map.get(ps.assigned_clinical_user_id),
-        status=ps.status,
-        substance_history=ps.substance_history,
-        mental_health_history=ps.mental_health_history,
-        current_medications=ps.current_medications,
-        medical_conditions=ps.medical_conditions,
-        prior_treatment=ps.prior_treatment,
-        suicide_risk_level=ps.suicide_risk_level,
-        clinical_notes=ps.clinical_notes,
-        cleared_at=ps.cleared_at,
-        cleared_by_user_id=ps.cleared_by_user_id,
-        cleared_by_name=user_map.get(ps.cleared_by_user_id),
-        created_at=ps.created_at,
-        updated_at=ps.updated_at,
-    )
+def _build_response(ps: CRMPreScreenRecord, user_map: dict) -> PreScreenResponse:
+    """Build response dynamically from all clinical fields + user name map."""
+    data: Dict[str, Any] = {
+        'id': ps.id,
+        'organization_id': ps.organization_id,
+        'lead_id': ps.lead_id,
+        'submitted_by_user_id': ps.submitted_by_user_id,
+        'submitted_by_name': user_map.get(ps.submitted_by_user_id),
+        'assigned_clinical_user_id': ps.assigned_clinical_user_id,
+        'assigned_clinical_name': user_map.get(ps.assigned_clinical_user_id),
+        'status': ps.status,
+        'cleared_at': ps.cleared_at,
+        'cleared_by_user_id': ps.cleared_by_user_id,
+        'cleared_by_name': user_map.get(ps.cleared_by_user_id),
+        'created_at': ps.created_at,
+        'updated_at': ps.updated_at,
+    }
+    for field in CLINICAL_FIELDS:
+        data[field] = getattr(ps, field, None)
+    return PreScreenResponse(**data)
 
 
-def _to_response(ps: CRMPreScreenRecord, app_db: Session) -> PreScreenResponse:
-    return PreScreenResponse(
-        id=ps.id,
-        organization_id=ps.organization_id,
-        lead_id=ps.lead_id,
-        submitted_by_user_id=ps.submitted_by_user_id,
-        submitted_by_name=_resolve_name(app_db, ps.submitted_by_user_id),
-        assigned_clinical_user_id=ps.assigned_clinical_user_id,
-        assigned_clinical_name=_resolve_name(app_db, ps.assigned_clinical_user_id),
-        status=ps.status,
-        substance_history=ps.substance_history,
-        mental_health_history=ps.mental_health_history,
-        current_medications=ps.current_medications,
-        medical_conditions=ps.medical_conditions,
-        prior_treatment=ps.prior_treatment,
-        suicide_risk_level=ps.suicide_risk_level,
-        clinical_notes=ps.clinical_notes,
-        cleared_at=ps.cleared_at,
-        cleared_by_user_id=ps.cleared_by_user_id,
-        cleared_by_name=_resolve_name(app_db, ps.cleared_by_user_id),
-        created_at=ps.created_at,
-        updated_at=ps.updated_at,
-    )
+def _build_user_map(app_db: Session, records) -> dict:
+    """Batch-load user names from a list of pre-screen records."""
+    user_ids = set()
+    for r in records:
+        for uid in (r.submitted_by_user_id, r.assigned_clinical_user_id, r.cleared_by_user_id):
+            if uid:
+                user_ids.add(uid)
+    user_map = {}
+    if user_ids:
+        users = app_db.query(User).filter(User.id.in_(user_ids)).all()
+        for u in users:
+            user_map[u.id] = f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email
+    return user_map
 
 
 # =============================================================================
@@ -188,19 +409,8 @@ async def list_pre_screens(
         CRMPreScreenRecord.organization_id == lead.organization_id,
     ).order_by(CRMPreScreenRecord.created_at.desc()).all()
 
-    # Batch-load user names to avoid N+1 queries (3 user FKs per record)
-    user_ids = set()
-    for r in records:
-        for uid in (r.submitted_by_user_id, r.assigned_clinical_user_id, r.cleared_by_user_id):
-            if uid:
-                user_ids.add(uid)
-    user_map = {}
-    if user_ids:
-        users = app_db.query(User).filter(User.id.in_(user_ids)).all()
-        for u in users:
-            user_map[u.id] = f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email
-
-    return [_to_response_fast(r, user_map) for r in records]
+    user_map = _build_user_map(app_db, records)
+    return [_build_response(r, user_map) for r in records]
 
 
 @router.post("/leads/{lead_id}/pre-screens", response_model=PreScreenResponse, status_code=201)
@@ -219,20 +429,19 @@ async def create_pre_screen(
     if data.suicide_risk_level and data.suicide_risk_level not in VALID_RISK_LEVELS:
         raise HTTPException(status_code=422, detail=f"Invalid suicide_risk_level. Must be one of: {', '.join(VALID_RISK_LEVELS)}")
 
-    ps = CRMPreScreenRecord(
-        id=str(uuid.uuid4()),
-        organization_id=lead.organization_id,
-        lead_id=lead_id,
-        submitted_by_user_id=user.id if user else None,
-        status='draft',
-        substance_history=data.substance_history,
-        mental_health_history=data.mental_health_history,
-        current_medications=data.current_medications,
-        medical_conditions=data.medical_conditions,
-        prior_treatment=data.prior_treatment,
-        suicide_risk_level=data.suicide_risk_level,
-        clinical_notes=data.clinical_notes,
-    )
+    kwargs: Dict[str, Any] = {
+        'id': str(uuid.uuid4()),
+        'organization_id': lead.organization_id,
+        'lead_id': lead_id,
+        'submitted_by_user_id': user.id if user else None,
+        'status': 'draft',
+    }
+    for field in CLINICAL_FIELDS:
+        value = getattr(data, field, None)
+        if value is not None:
+            kwargs[field] = value
+
+    ps = CRMPreScreenRecord(**kwargs)
     db.add(ps)
 
     log_audit(db, org_id, user.id if user else None,
@@ -241,7 +450,8 @@ async def create_pre_screen(
 
     db.commit()
     db.refresh(ps)
-    return _to_response(ps, app_db)
+    user_map = _build_user_map(app_db, [ps])
+    return _build_response(ps, user_map)
 
 
 @router.patch("/leads/{lead_id}/pre-screens/{prescreen_id}", response_model=PreScreenResponse)
@@ -268,10 +478,8 @@ async def update_pre_screen(
     if data.suicide_risk_level and data.suicide_risk_level not in VALID_RISK_LEVELS:
         raise HTTPException(status_code=422, detail=f"Invalid suicide_risk_level. Must be one of: {', '.join(VALID_RISK_LEVELS)}")
 
-    for field in ('substance_history', 'mental_health_history', 'current_medications',
-                  'medical_conditions', 'prior_treatment', 'suicide_risk_level',
-                  'clinical_notes', 'status'):
-        value = getattr(data, field)
+    for field in CLINICAL_FIELDS + ['status']:
+        value = getattr(data, field, None)
         if value is not None:
             setattr(ps, field, value)
 
@@ -283,7 +491,8 @@ async def update_pre_screen(
 
     db.commit()
     db.refresh(ps)
-    return _to_response(ps, app_db)
+    user_map = _build_user_map(app_db, [ps])
+    return _build_response(ps, user_map)
 
 
 @router.post("/leads/{lead_id}/pre-screens/{prescreen_id}/send-to-clinical", response_model=PreScreenResponse)
@@ -359,7 +568,8 @@ async def send_to_clinical(
 
     db.commit()
     db.refresh(ps)
-    return _to_response(ps, app_db)
+    user_map = _build_user_map(app_db, [ps])
+    return _build_response(ps, user_map)
 
 
 @router.post("/leads/{lead_id}/pre-screens/{prescreen_id}/clear", response_model=PreScreenResponse)
@@ -424,4 +634,5 @@ async def clear_pre_screen(
 
     db.commit()
     db.refresh(ps)
-    return _to_response(ps, app_db)
+    user_map = _build_user_map(app_db, [ps])
+    return _build_response(ps, user_map)

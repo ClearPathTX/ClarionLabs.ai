@@ -93,6 +93,10 @@ from app.models.sqlalchemy_models import (
     CRMEnhancement, CallLevelData, CampaignPerformance,
     # Messenger / Power Dialer models
     PowerDialerLead, LeadMessage,
+    # Chat room models
+    ChatRoom, ChatRoomMember, ChatRoomMessage,
+    # CRM note/follower/pre-screen models
+    CRMAccount, CRMContact, CRMLeadNote, CRMLeadFollower, CRMPreScreenRecord,
     # Invitation model
     OrganizationInvitation,
     # B.E.N. eligibility models
@@ -134,6 +138,16 @@ _TEST_TABLES = [
     # --- Messenger / Power Dialer (FK → organizations, self-ref) ---
     PowerDialerLead.__table__,
     LeadMessage.__table__,
+    # --- Chat rooms (FK → organizations, users) ---
+    ChatRoom.__table__,
+    ChatRoomMember.__table__,
+    ChatRoomMessage.__table__,
+    # --- CRM detail tables (FK → crm_enhancement, organizations, users) ---
+    CRMAccount.__table__,
+    CRMContact.__table__,
+    CRMLeadNote.__table__,
+    CRMLeadFollower.__table__,
+    CRMPreScreenRecord.__table__,
     # --- Invitations (FK → organizations, users) ---
     OrganizationInvitation.__table__,
     # --- B.E.N. eligibility chain (FK order: payer → patient → policy → check) ---
