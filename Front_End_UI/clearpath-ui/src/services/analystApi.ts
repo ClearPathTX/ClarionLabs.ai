@@ -39,6 +39,14 @@ export interface AnalystChatRequest {
    *  window so the analyst can focus its follow-up on that data point.
    *  Compare-to (Track B2) reuses this by setting compare_to_date_range. */
   context_data_pointer?: DataPointer
+  /** Phase 5 Track C2 — recurring-topic deep-link grounding. Set when the
+   *  user clicked "Open new thread" on a recurring-topic chip in the
+   *  right-rail Knowledge Panel. The id points to the prior conversation
+   *  (within the same project) most semantically related to the topic;
+   *  the backend pulls that thread's recent turns and composes a "PRIOR
+   *  THREAD" addendum so the new thread can build on what was already
+   *  discussed. */
+  context_thread_id?: number
 }
 
 export interface AnalystDataSummary {

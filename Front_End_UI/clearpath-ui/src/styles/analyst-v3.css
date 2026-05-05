@@ -1376,6 +1376,22 @@
 }
 .cla .cla-know-asset:hover .cla-know-asset-unpin { opacity: 1; }
 
+/* Phase 5 Track C2 — recurring-topic row "Open new thread" affordance.
+ * The row is a flex container that hosts the seed-composer button (left,
+ * full body) plus the icon button (right, hover-revealed). The icon
+ * defaults to opacity 0 + reveals on row-hover or icon-focus so the
+ * affordance is unobtrusive but keyboard-reachable. */
+.cla .cla-recurring-topic-row:hover .cla-recurring-topic-open,
+.cla .cla-recurring-topic-open:focus-visible {
+  opacity: 1;
+}
+.cla .cla-recurring-topic-open:hover { color: var(--ink); }
+.cla .cla-recurring-topic-open:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 .cla .cla-know-src {
   padding: 10px 12px;
   border-radius: 10px;
