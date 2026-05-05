@@ -8,7 +8,7 @@ import {
   type ConversationDetail,
 } from '../../services/conversationApi'
 import { projectsApi, type Project, type RecurringTopic } from '../../services/projectsApi'
-import type { AnalystBlock, MessagePart } from '../../types/analystBlocks'
+import type { AnalystBlock, DataPointer, MessagePart } from '../../types/analystBlocks'
 import { GlobalNav } from '../../components/navigation/GlobalNav'
 import { ProjectSidebar, INBOX_PROJECT_ID } from './ProjectSidebar'
 import { ChatStream } from './ChatStream'
@@ -16,6 +16,7 @@ import { KnowledgeCanvas, type KnowledgeCanvasHandle } from './KnowledgeCanvas'
 import type { AnalystMessage } from './MessageBubble'
 import { generateFollowUpChips } from './followUpChips'
 import { ToastProvider } from '../../components/ui/Toast'
+import { DrillProvider, type DrillDispatcher } from './DrillContext'
 
 import '../../styles/analyst-v3.css'
 
@@ -35,6 +36,9 @@ interface LastTurn {
   project_id?: number
   context_brief_id?: number
   context_takeaway_id?: number
+  /** Phase 5 Track A — drill-down grounding stash so Retry / Regenerate
+   *  replays the same DataPointer the original turn carried. */
+  context_data_pointer?: DataPointer
 }
 
 const SUGGESTION_CHIPS = [
@@ -142,6 +146,10 @@ function AnalystV3Surface() {
   // "View" action can uncollapse the right rail and scroll to the new
   // pinned artifact.
   const canvasRef = useRef<KnowledgeCanvasHandle | null>(null)
+  // Phase 5 Track A — drill-down DataPointer staged by a DrillableValue
+  // click. Read-and-cleared by the next handleSend / runStream call so it
+  // applies to ONE turn only. Mirrors the lifecycle of pendingGroundingRef.
+  const pendingDataPointerRef = useRef<DataPointer | null>(null)
 
   // Persist collapse preferences. Side-effect runs whenever the toggle
   // state changes; the writes are localStorage-only so they're cheap.
@@ -433,6 +441,10 @@ function AnalystV3Surface() {
       conversationId?: number
       contextBriefId?: number
       contextTakeawayId?: number
+      /** Phase 5 Track A — drill-down grounding. Set when this turn was
+       *  triggered by the user clicking a numeric value in a prior block.
+       *  Carried into the request body as `context_data_pointer`. */
+      contextDataPointer?: DataPointer
     }) => {
       const {
         assistantId,
@@ -441,6 +453,7 @@ function AnalystV3Surface() {
         conversationId,
         contextBriefId,
         contextTakeawayId,
+        contextDataPointer,
       } = params
       const abort = new AbortController()
       abortRef.current = abort
@@ -459,6 +472,7 @@ function AnalystV3Surface() {
             conversation_id: conversationId,
             context_brief_id: contextBriefId,
             context_takeaway_id: contextTakeawayId,
+            context_data_pointer: contextDataPointer,
           },
           {
             onToolCall: (toolName, status) => {
@@ -668,6 +682,11 @@ function AnalystV3Surface() {
     const grounding = pendingGroundingRef.current ?? {}
     pendingGroundingRef.current = null
 
+    // Phase 5 Track A — same single-shot pattern for the drill-down
+    // DataPointer staged by a DrillableValue click.
+    const dataPointer = pendingDataPointerRef.current ?? undefined
+    pendingDataPointerRef.current = null
+
     // Snapshot the turn so Retry / Regenerate can replay it verbatim.
     lastTurnRef.current = {
       message: trimmed,
@@ -679,6 +698,7 @@ function AnalystV3Surface() {
           : undefined,
       context_brief_id: grounding.context_brief_id,
       context_takeaway_id: grounding.context_takeaway_id,
+      context_data_pointer: dataPointer,
     }
 
     await runStream({
@@ -688,6 +708,7 @@ function AnalystV3Surface() {
       conversationId: convId ?? undefined,
       contextBriefId: grounding.context_brief_id,
       contextTakeawayId: grounding.context_takeaway_id,
+      contextDataPointer: dataPointer,
     })
   }, [input, isStreaming, messages, activeConversationId, activeProjectId, runStream])
 
@@ -721,6 +742,7 @@ function AnalystV3Surface() {
       conversationId: turn.conversation_id,
       contextBriefId: turn.context_brief_id,
       contextTakeawayId: turn.context_takeaway_id,
+      contextDataPointer: turn.context_data_pointer,
     })
   }, [isStreaming, runStream])
 
@@ -884,6 +906,44 @@ function AnalystV3Surface() {
     setInput(chip)
   }
 
+  /**
+   * Phase 5 Track A — drill dispatcher consumed by every `<DrillableValue>`
+   * in the block tree via `<DrillProvider>`. Two modes:
+   *
+   *   'submit' — user clicked the value itself. Build a focused
+   *              follow-up message, stash the DataPointer in
+   *              `pendingDataPointerRef` (so the next handleSend picks
+   *              it up), and fire handleSend immediately.
+   *   'seed'   — user clicked the `?` affordance. Stash the pointer +
+   *              pre-fill the composer, but don't submit. The user
+   *              edits the question and hits Enter, which routes
+   *              through handleSend like a normal turn — the pointer
+   *              still rides along because it's in the ref.
+   *
+   * The drafted message text ("Drill into ${label}") is intentionally
+   * concise; the structured pointer carries the heavy context. Compare-
+   * to (Track B2) calls this same dispatcher with `compare_to_date_range`
+   * pre-set on the pointer, with a "Compare ..." draft.
+   */
+  const handleDrill = useCallback<DrillDispatcher>(
+    (pointer, mode) => {
+      pendingDataPointerRef.current = pointer
+      const isCompare = !!pointer.compare_to_date_range
+      const draft = isCompare
+        ? `Compare ${pointer.label} against the prior window.`
+        : `Drill into ${pointer.label} (${pointer.value}).`
+      setInput(draft)
+      if (mode === 'submit') {
+        // Defer one tick so the input state lands before handleSend
+        // reads it (handleSend honors messageOverride, but the ref
+        // for the data pointer has already been set so we're safe to
+        // pass the override directly).
+        void handleSend(draft)
+      }
+    },
+    [handleSend]
+  )
+
   const handleProjectUpdated = (updated: Project) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
   }
@@ -939,26 +999,28 @@ function AnalystV3Surface() {
           collapsed={sidebarCollapsed}
           onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
         />
-        <ChatStream
-          project={activeProject}
-          conversationTitle={conversationTitle}
-          conversationId={activeConversationId}
-          currentConversation={currentConversation}
-          messages={messages}
-          input={input}
-          onInputChange={setInput}
-          onSend={handleSend}
-          onStop={handleStop}
-          isStreaming={isStreaming}
-          suggestionChips={SUGGESTION_CHIPS}
-          onChipClick={handleChipClick}
-          onRegenerate={handleRegenerateMessage}
-          onChangeTimeWindow={handleChangeTimeWindow}
-          composerBanner={errorBanner}
-          onConversationUpdated={refreshCurrentConversation}
-          pendingScrollMessageIdRef={pendingScrollMessageIdRef}
-          onViewPinned={handleViewPinned}
-        />
+        <DrillProvider onDrill={handleDrill}>
+          <ChatStream
+            project={activeProject}
+            conversationTitle={conversationTitle}
+            conversationId={activeConversationId}
+            currentConversation={currentConversation}
+            messages={messages}
+            input={input}
+            onInputChange={setInput}
+            onSend={handleSend}
+            onStop={handleStop}
+            isStreaming={isStreaming}
+            suggestionChips={SUGGESTION_CHIPS}
+            onChipClick={handleChipClick}
+            onRegenerate={handleRegenerateMessage}
+            onChangeTimeWindow={handleChangeTimeWindow}
+            composerBanner={errorBanner}
+            onConversationUpdated={refreshCurrentConversation}
+            pendingScrollMessageIdRef={pendingScrollMessageIdRef}
+            onViewPinned={handleViewPinned}
+          />
+        </DrillProvider>
         <KnowledgeCanvas
           ref={canvasRef}
           project={activeProject}

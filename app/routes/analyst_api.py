@@ -42,7 +42,8 @@ from app.llm.block_adapters import (
     build_data_summary_block,
     synthesize_headline,
 )
-from app.llm.block_schemas import block_to_sse_events
+from app.llm.block_schemas import DataPointer, block_to_sse_events
+from app.llm.data_pointer_grounding import _build_data_pointer_section
 from app.services.circuit_breaker import CircuitBreakerOpen
 
 
@@ -97,6 +98,13 @@ class AnalystChatRequest(BaseModel):
     # legacy free-text seed flow is unchanged when both are None.
     context_brief_id: Optional[int] = None
     context_takeaway_id: Optional[int] = None
+    # Phase 5 Track A — drill-down grounding. Set when the user clicked
+    # a numeric value in a prior assistant block (KPI, table cell, chart
+    # point, etc.). Carries the value, label, source block kind, optional
+    # entity id/name, and the original time window so the analyst can
+    # focus its follow-up on that specific data point. Track B2 reuses
+    # this same payload for Compare-to by setting `compare_to_date_range`.
+    context_data_pointer: Optional[DataPointer] = None
 
 
 # ---------------------------------------------------------------------------
@@ -421,6 +429,13 @@ def _assemble_system_prompt(
     # Phase 4 Track B will append its `_build_project_memory_section()`
     # output here. Keep this comment as the splice anchor.
     system_prompt += _build_project_memory_section(db, request.conversation_id, org_id)
+
+    # Phase 5 Track A — drill-down grounding. When the user clicked a
+    # numeric value in a prior block, the structured DataPointer rides
+    # in on the request and gets composed into a "DATA POINTER (DRILL-
+    # DOWN)" addendum here. Silent no-op when None. Compare-to (Track
+    # B2) reuses the same payload by setting compare_to_date_range.
+    system_prompt += _build_data_pointer_section(request.context_data_pointer)
 
     return system_prompt
 

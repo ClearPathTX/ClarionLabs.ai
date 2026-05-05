@@ -26,6 +26,35 @@ export type QueryIntent =
 
 export type TrendDirection = 'up' | 'down' | 'flat' | 'mixed';
 
+// Phase 5: entity types the user can drill into via a numeric click.
+// Mirror of EntityType in app/llm/block_schemas.py.
+export type EntityType =
+  | 'campaign'
+  | 'keyword'
+  | 'ad_set'
+  | 'source_group'
+  | 'facility';
+
+// Phase 5: structured grounding payload sent on a follow-up request when
+// the user clicked a numeric value in a prior assistant block. Carries
+// enough context for the analyst to ground its follow-up without the
+// user re-typing it. Compare-to (Track B2) reuses the same payload by
+// setting `compare_to_date_range`. Mirror of DataPointer in
+// app/llm/block_schemas.py.
+export interface DataPointer {
+  block_id: string;
+  message_id?: number;
+  value: string;                  // display value clicked, e.g. "$157,045"
+  label: string;                  // human label, e.g. "Phoenix Search · Spend"
+  format: CellFormat;             // currency | percent | number | duration | text | date
+  date_range?: { start: string; end: string };
+  compare_to_date_range?: { start: string; end: string };
+  entity_type?: EntityType;
+  entity_id?: string;
+  entity_name?: string;
+  source_block_kind: BlockType;
+}
+
 export type DeltaDirection = 'up' | 'down' | 'flat';
 export type Severity = 'high' | 'medium' | 'low';
 export type Sentiment = 'up' | 'down' | 'neutral';

@@ -44,6 +44,45 @@ QueryIntent = Literal[
 ]
 
 
+# Phase 5: structured grounding payload sent on a follow-up request when
+# the user clicked a numeric value in a prior assistant block. Lets the
+# analyst drill into a specific value with full context (entity id, time
+# window, source block kind) without the user re-typing it. Compare-to
+# (B2) reuses the same payload by setting `compare_to_date_range` so the
+# analyst issues paired tool fetches and emits a comparison_summary
+# block. Mirror in TS as `DataPointer` in
+# Front_End_UI/src/types/analystBlocks.ts.
+EntityType = Literal[
+    "campaign",
+    "keyword",
+    "ad_set",
+    "source_group",
+    "facility",
+]
+
+
+class DataPointer(BaseModel):
+    """The user clicked value V (e.g. "$157,045") on block B in message M
+    asking to drill into that specific data point. Carries enough context
+    for the analyst to ground its follow-up without re-asking the user.
+
+    `compare_to_date_range` (Phase 5 Track B2) — when set, the user wants
+    the analyst to compare the current window against this prior window
+    and emit a `comparison_summary` block, not a single-period KPI."""
+
+    block_id: str  # matches the block envelope; required
+    message_id: Optional[int] = None  # the assistant message that emitted the block
+    value: str  # display value clicked, e.g. "$157,045"
+    label: str  # human label, e.g. "Phoenix Search · Spend"
+    format: Literal["currency", "percent", "number", "duration", "text", "date"]
+    date_range: Optional[dict] = None  # {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
+    compare_to_date_range: Optional[dict] = None  # set by Compare-to flow (Track B2)
+    entity_type: Optional[EntityType] = None
+    entity_id: Optional[str] = None  # external id (Google campaign_id, etc.)
+    entity_name: Optional[str] = None  # display name distinct from opaque id
+    source_block_kind: "BlockType"  # so the analyst differentiates chart vs table cell
+
+
 # ---------- Shared primitives ----------
 
 class KpiItem(BaseModel):
