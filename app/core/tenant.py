@@ -4,30 +4,28 @@ Multi-Tenant Context Module
 Provides tenant isolation via FastAPI dependency injection.
 All tenant-scoped routes should use get_tenant_context() or get_org_id()
 to ensure data is filtered by organization.
+
+Subscription gating is layered:
+  - `get_tenant_context` resolves the org's `access_level` for every request.
+  - `require_access(min_level)` is opt-in per write route — it 402s when the
+    org's tier falls below `min_level`. See `app/core/access.py` for tiers.
 """
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import Depends, Header, HTTPException, Request
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session, Query
 
+from app.core.access import (
+    AccessLevel,
+    get_subscription_access_level,
+    meets_minimum,
+)
 from app.core.security import get_current_user
 from app.db.session import get_db, _current_org_id, activate_rls
 from app.models.sqlalchemy_models import User, Organization, OrganizationMember
-
-# Grace period after trial expiry before blocking mutations
-TRIAL_GRACE_DAYS = 3
-
-# Paths that are always allowed even when trial is expired
-TRIAL_EXEMPT_PREFIXES = (
-    "/saas/billing", "/saas/profile", "/saas/settings",
-    "/saas/baa", "/saas/logout", "/saas/refresh",
-    "/saas/features", "/saas/onboarding",
-    "/saas/support",
-    "/legal", "/health",
-)
 
 
 @dataclass
@@ -43,6 +41,9 @@ class TenantContext:
     user: User
     org_id: str
     is_platform_admin: bool
+    # Resolved subscription tier — drives `require_access` and the frontend
+    # banner. See `app/core/access.py`.
+    access_level: AccessLevel = "full"
     trial_days_remaining: Optional[int] = None
     is_trial_expired: bool = False
     is_trial_grace: bool = False
@@ -116,32 +117,27 @@ async def get_tenant_context(
     _current_org_id.set(effective_org_id)
     activate_rls(db, effective_org_id)
 
-    # --- Trial enforcement ---
-    trial_days_remaining = None
-    is_trial_expired = False
-    is_trial_grace = False
+    # --- Subscription tier resolution ---
+    # Platform admins bypass the dunning ladder. For everyone else, the tier
+    # comes from `get_subscription_access_level` — single source of truth
+    # shared with the frontend banner. Per-route `require_access` decorators
+    # do the actual blocking; this dependency just resolves the tier and
+    # surfaces the legacy trial flags for backwards compat.
+    if is_platform_admin:
+        access_level: AccessLevel = "full"
+    else:
+        access_level = get_subscription_access_level(org)
 
-    if not is_platform_admin and org.subscription_status == 'trialing' and org.trial_ends_at:
+    trial_days_remaining = None
+    if org.subscription_status == 'trialing' and org.trial_ends_at:
         remaining_seconds = (org.trial_ends_at - datetime.utcnow()).total_seconds()
         trial_days_remaining = max(0, int(remaining_seconds / 86400))
 
-        if remaining_seconds <= 0:
-            grace_deadline = org.trial_ends_at + timedelta(days=TRIAL_GRACE_DAYS)
-            if datetime.utcnow() <= grace_deadline:
-                is_trial_grace = True
-            else:
-                is_trial_expired = True
-
-            # Block mutating requests on expired trials (past grace)
-            if is_trial_expired and request:
-                method = request.method
-                path = request.url.path
-                is_exempt = any(path.startswith(p) for p in TRIAL_EXEMPT_PREFIXES)
-                if method in ('POST', 'PUT', 'PATCH', 'DELETE') and not is_exempt:
-                    raise HTTPException(
-                        status_code=402,
-                        detail="Your free trial has expired. Please upgrade to continue.",
-                    )
+    # Legacy flags — derived from the new tier so older callers keep working.
+    # `is_trial_grace` covers both banner_only and read_only (the post-trial
+    # 7-day window). `is_trial_expired` corresponds to `locked`.
+    is_trial_grace = access_level in ("banner_only", "read_only")
+    is_trial_expired = access_level == "locked"
 
     # --- Demo read-only enforcement ---
     _is_demo = False
@@ -213,6 +209,7 @@ async def get_tenant_context(
         user=current_user,
         org_id=effective_org_id,
         is_platform_admin=is_platform_admin,
+        access_level=access_level,
         trial_days_remaining=trial_days_remaining,
         is_trial_expired=is_trial_expired,
         is_trial_grace=is_trial_grace,
@@ -256,3 +253,68 @@ def org_query(db: Session, model, org_id: Optional[str]) -> Query:
     if org_id is None:
         return db.query(model)  # Platform admin — no filter
     return db.query(model).filter(model.organization_id == org_id)
+
+
+def require_access(min_level: AccessLevel) -> Callable:
+    """FastAPI dependency factory that gates a route on subscription tier.
+
+    Apply to write endpoints (`POST` / `PUT` / `PATCH` / `DELETE`) that should
+    pause when an org enters `read_only` (days 4-7 of grace) or `locked`
+    (post-grace, canceled, past_due). Reads do not need this — they're gated
+    only by authentication.
+
+    Scope: HTTP-verb only. A `read_only` org can still trigger metadata
+    side-effects on `GET` paths (last_seen_at bumps, lazy syncs, etc.) — that
+    is intentional. The intent of `read_only` is to stop user-driven writes,
+    not to freeze every byte of state. The 4-day window is short enough that
+    a per-route semantic audit is not worth the maintenance cost.
+
+    Coverage: this branch only wires the dependency into `app/routes/saas_*_api.py`.
+    The CRM (`app/routes/crm/`) and auto-dialer (`app/routes/auto_dialer/`)
+    surfaces are tracked as a follow-up audit — they use bi-modal auth
+    (JWT or API key) and are under active development on parallel branches,
+    so gating them was deferred to avoid merge conflicts.
+
+    Always-exempt routes simply do not declare this dependency:
+      - `/saas/billing/*` — paying is the way out of `locked`.
+      - Auth: `/saas/login`, `/saas/register`, `/saas/logout`, `/saas/refresh`,
+        `/saas/verify-email`, `/saas/resend-verification`, password change.
+      - `/saas/profile` reads, `/saas/me` — needed to render the lockout banner.
+      - Webhooks (`/webhooks/*`, Stripe `/saas/billing/webhook`).
+
+    Usage:
+        @router.post("/leads", dependencies=[Depends(require_access("banner_only"))])
+        async def create_lead(...): ...
+
+    On failure, raises HTTPException(402) with a body the frontend uses to
+    pick the right paywall copy:
+        {"error": "subscription_inactive", "tier": <current>, "required": <min>,
+         "upgrade_url": "/saas/settings?tab=billing", "message": "..."}
+    """
+    async def _check_access(ctx: TenantContext = Depends(get_tenant_context)) -> TenantContext:
+        if ctx.is_platform_admin:
+            return ctx
+        if meets_minimum(ctx.access_level, min_level):
+            return ctx
+
+        if ctx.access_level == "locked":
+            message = (
+                "Your subscription is inactive. Add billing to restore access."
+            )
+        else:
+            message = (
+                "Your trial has ended. Add billing in the next few days to keep "
+                "writing to your account."
+            )
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "subscription_inactive",
+                "tier": ctx.access_level,
+                "required": min_level,
+                "upgrade_url": "/saas/settings?tab=billing",
+                "message": message,
+            },
+        )
+
+    return _check_access

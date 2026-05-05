@@ -28,6 +28,7 @@ from app.models.sqlalchemy_models import (
     DataSyncJob,
 )
 from app.core.saas_security import get_current_saas_user
+from app.core.tenant import require_access
 
 
 def _get_user_org_id(user_id: int, db: Session) -> str:
@@ -223,7 +224,12 @@ async def get_sync_job(
     return SyncJobSummary.model_validate(job)
 
 
-@router.post("/trigger", response_model=SyncJobSummary, status_code=201)
+@router.post(
+    "/trigger",
+    response_model=SyncJobSummary,
+    status_code=201,
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def trigger_sync(
     request: TriggerSyncRequest,
     current_user: User = Depends(get_current_saas_user),

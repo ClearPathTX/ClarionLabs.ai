@@ -14,7 +14,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationInvitation
 )
-from app.core.tenant import TenantContext, get_tenant_context
+from app.core.tenant import TenantContext, get_tenant_context, require_access
 from app.core.feature_gate import require_admin_role
 from app.services import invitation_service
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
@@ -76,7 +76,11 @@ class MemberRoleUpdateRequest(BaseModel):
 # Invitation Endpoints
 # =============================================================================
 
-@router.post("/invitations", response_model=InvitationResponse)
+@router.post(
+    "/invitations",
+    response_model=InvitationResponse,
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def create_invitation(
     request: InvitationCreateRequest,
     http_request: Request,
@@ -157,7 +161,10 @@ async def list_invitations(
     return results
 
 
-@router.delete("/invitations/{invitation_id}")
+@router.delete(
+    "/invitations/{invitation_id}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def revoke_invitation(
     invitation_id: str,
     request: Request,
@@ -304,7 +311,10 @@ async def list_members(
     return results
 
 
-@router.put("/members/{member_id}/role")
+@router.put(
+    "/members/{member_id}/role",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def update_member_role(
     member_id: str,
     request: MemberRoleUpdateRequest,
@@ -351,7 +361,10 @@ async def update_member_role(
     return {"status": "updated", "role": request.role}
 
 
-@router.delete("/members/{member_id}")
+@router.delete(
+    "/members/{member_id}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def remove_member(
     member_id: str,
     request: Request,
