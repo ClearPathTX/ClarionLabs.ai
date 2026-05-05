@@ -146,12 +146,13 @@ export const CreativeLibraryGrid = ({
     setDrawerOpen(true)
     setDrawerAds(null)
     setDrawerLoading(true)
-    // The current MetaAd shape doesn't expose creative_id, image_hash, or
-    // video_id — so for now we use ad_id as the lookup token. The service
-    // method will fall back to whatever identifier the backend exposes (and
-    // there's a TODO in metaAdsApi.ts to back this with a real endpoint).
+    // Backend `/meta/creative/{creative_id}/ads` returns every ad in this
+    // org that points at the same creative. If the creative_id wasn't
+    // populated on the source ad (legacy rows), fall back to ad_id which
+    // the backend will treat as a 404 and we'll render an empty state.
+    const lookupId = creative.creative_id ?? creative.ad_id
     metaAdsApi
-      .getAdsByCreative(creative.ad_id, {
+      .getAdsByCreative(lookupId, {
         account_id: accountId || undefined,
         days,
         placement: placement && placement !== 'all' ? placement : undefined,
@@ -390,27 +391,12 @@ export const CreativeLibraryGrid = ({
         {!drawerLoading && drawerAds && drawerAds.length === 0 && (
           <div
             style={{
-              color: 'var(--ink-mute, #8b95a5)',
+              color: 'var(--ink-mute)',
               fontSize: 13,
               lineHeight: 1.5,
             }}
           >
             No other ads share this creative in the selected window.
-            <div
-              style={{
-                marginTop: 12,
-                padding: 10,
-                fontSize: 11,
-                color: 'var(--ink-mute, #8b95a5)',
-                background: 'var(--surface-2, rgba(30,58,95,0.25))',
-                border: '1px solid var(--hairline, rgba(30,58,95,0.45))',
-                borderRadius: 'var(--r-md, 8px)',
-              }}
-            >
-              Note: a dedicated <code>/meta/creative/&#123;creative_id&#125;/ads</code> endpoint is
-              not yet wired — this view filters client-side from the visible
-              ad list. Backend support is tracked as a TODO.
-            </div>
           </div>
         )}
         {!drawerLoading && drawerAds && drawerAds.length > 0 && (

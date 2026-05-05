@@ -154,6 +154,41 @@ def _campaign_metrics(
         for c in cq.all():
             campaigns[c.campaign_id] = c
 
+    # ABO fallback: sum active ad-set daily budgets per campaign so the
+    # Account Health pacing sub-score reflects real numbers for accounts
+    # using Meta's default Ad-set Budget Optimization. Same pattern as the
+    # /meta/campaigns/pacing handler. (See ClickUp 86e17zmb2.)
+    #
+    # Try/except so a pre-migration env (alembic 161 not yet applied) keeps
+    # working — Account Health still computes off campaign-level budgets.
+    adset_daily_by_campaign: dict[str, int] = {}
+    if campaign_ids:
+        try:
+            adset_filters = [
+                MetaAdsAdSet.organization_id == org_id,
+                MetaAdsAdSet.status.in_(("ACTIVE", "active")),
+                MetaAdsAdSet.campaign_id.in_(campaign_ids),
+            ]
+            if account_id:
+                adset_filters.append(MetaAdsAdSet.account_id == account_id)
+            for asr in (
+                db.query(
+                    MetaAdsAdSet.campaign_id,
+                    func.coalesce(
+                        func.sum(func.coalesce(MetaAdsAdSet.daily_budget, 0)),
+                        0,
+                    ).label("daily_sum"),
+                )
+                .filter(*adset_filters)
+                .group_by(MetaAdsAdSet.campaign_id)
+                .all()
+            ):
+                adset_daily_by_campaign[asr.campaign_id] = int(asr.daily_sum or 0)
+        except Exception as e:
+            from loguru import logger
+            logger.warning(f"ABO budget fallback unavailable (migration 161 pending?): {e}")
+            db.rollback()
+
     out: list[dict] = []
     for r in rows:
         c = campaigns.get(r.campaign_id)
@@ -164,8 +199,11 @@ def _campaign_metrics(
         leads = int(r.leads or 0)
         spend = float(r.spend or 0)
         # daily_budget in MetaAdsCampaign is stored as cents (Meta convention).
-        # Convert to dollars for consistency with pacing math.
+        # Convert to dollars. Falls back to the SUM of active ad-set daily
+        # budgets when the campaign-level value is NULL (ABO).
         raw_daily = float(c.daily_budget or 0)
+        if raw_daily <= 0:
+            raw_daily = float(adset_daily_by_campaign.get(r.campaign_id, 0))
         daily_budget = raw_daily / 100.0 if raw_daily > 1000 else raw_daily
         expected_spend = daily_budget * days if daily_budget > 0 else 0.0
         pacing_pct = (spend / expected_spend * 100.0) if expected_spend > 0 else 0.0

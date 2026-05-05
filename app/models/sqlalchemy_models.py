@@ -2079,6 +2079,11 @@ class MetaAdsAdSet(Base):
     billing_event = Column(String(100), nullable=True)
     destination_type = Column(String(100), nullable=True)
     targeting = Column(JSONB, nullable=True)  # Contains geo_locations, interests, etc.
+    # ABO budgets — Meta's default. Stored in cents to match Campaign budgets.
+    # The Meta Ads Pipeline (separate repo) populates these; until ABO sync
+    # ships there, the columns stay NULL for everyone. See ClickUp 86e17zmb2.
+    daily_budget = Column(BigInteger, nullable=True)
+    lifetime_budget = Column(BigInteger, nullable=True)
     meta_created_time = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

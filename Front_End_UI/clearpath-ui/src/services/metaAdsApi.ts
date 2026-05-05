@@ -158,6 +158,11 @@ export interface MetaAd {
   ad_name: string
   campaign_id?: string
   campaign_name: string
+  /** Lookup token for the "View ads using this creative" reverse-link drawer.
+   *  Returned by `/meta/ads/top/leads`, `/meta/ads/top/efficiency`, and
+   *  `/meta/creative/{creative_id}/ads`. May be undefined for legacy ad rows
+   *  whose `creative_id` was never populated by the Meta Ads Pipeline. */
+  creative_id?: string
   leads: number
   cpl: number
   spend: number
@@ -679,49 +684,24 @@ class MetaAdsApiService {
   }
 
   /**
-   * Fetch all ads using a given creative — used by the "View ads using this"
-   * link on creative cards.
+   * Fetch every ad in the org that shares a given creative — used by the
+   * "View ads using this creative" reverse-link drawer in the Ads tab.
    *
-   * TODO(backend): there's no first-class /meta/creative/{creative_id}/ads
-   * endpoint today. The closest helper is /meta/image/performance which is
-   * keyed by image_hash and returns aggregated metrics (not individual ads).
-   * For now we fetch a generous slice of ads with visuals and filter
-   * client-side by matching creative identifiers exposed on MetaAd.
+   * Backend: GET /meta/creative/{creative_id}/ads (added in 86e16xn3b).
+   * Returns 404 if the creative doesn't exist or doesn't belong to this
+   * tenant; we treat that as an empty list (drawer renders an empty state).
    */
   async getAdsByCreative(
     creativeId: string,
     opts: MetaApiOptions = {},
   ): Promise<MetaAd[]> {
     if (!creativeId) return []
-    const params = this.buildParams(opts)
-    // Backend caps limit at 50 on /ads/top/leads (meta_api.py:862). The
-    // route /meta/ads doesn't exist; /ads/top/leads already returns S3
-    // media URLs from creatives when present.
-    params.append('limit', '50')
-    const url = `${this.baseUrl}/meta/ads/top/leads?${params.toString()}`
-
     try {
-      const response = await apiFetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
-      if (!response.ok) {
-        return []
-      }
-      const rows: Array<
-        MetaAd & { creative_id?: string; image_hash?: string; video_id?: string }
-      > = await response.json()
-      // Match on whatever identifier the backend exposes. The creativeId we
-      // get is currently the ad_id of the originating card, so we also fall
-      // back to thumbnail_url equality for "same visual".
-      return rows.filter(
-        r =>
-          r.creative_id === creativeId ||
-          r.image_hash === creativeId ||
-          r.video_id === creativeId,
+      // Path param is the lookup key. fetch() composes ${baseUrl}/meta${endpoint}
+      // so we just include the encoded id in the endpoint string.
+      return await this.fetch<MetaAd[]>(
+        `/creative/${encodeURIComponent(creativeId)}/ads`,
+        opts,
       )
     } catch (err) {
       console.error('getAdsByCreative failed', err)

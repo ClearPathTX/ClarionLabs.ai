@@ -99,6 +99,10 @@ class MetaAdSummary(BaseModel):
     ad_name: str
     campaign_id: str
     campaign_name: str
+    # creative_id is the lookup token for the "View ads using this creative"
+    # reverse-link. Optional because legacy ads in the DB may have a NULL
+    # creative_id; the FE just hides the link in that case.
+    creative_id: Optional[str] = None
     status: str
     spend: float
     leads: int
@@ -131,6 +135,11 @@ class CampaignPacingData(BaseModel):
     account_name: Optional[str] = None
     budget_type: str            # 'daily' | 'lifetime' | 'none'
     budget_amount: float        # USD (converted from cents)
+    # Where the budget value came from. CBO = read directly off the campaign;
+    # ABO = summed from the campaign's ad sets (Meta's default optimization
+    # mode for campaigns created via Ads Manager UI). Lets the FE label the
+    # pacing donut accurately. 'none' when neither has a budget on file.
+    budget_level: str = "none"  # 'cbo' | 'abo' | 'none'
     today_spend: float          # actual spend on data_date
     pacing_pct: float           # today_spend / budget * 100
     expected_pct: float         # hours_elapsed / 24 * 100 (daily only)
@@ -795,6 +804,53 @@ async def get_campaign_pacing(
             campaign_query = campaign_query.filter(MetaAdsCampaign.account_id == account_id)
         campaigns = campaign_query.all()
 
+        # ABO fallback: sum ad-set budgets per campaign so campaigns using
+        # Ad-set Budget Optimization (Meta's default — budget lives on each
+        # ad set, not the campaign) report a real pacing number. Only ad
+        # sets in a non-paused state contribute, so paused ad-sets don't
+        # inflate the denominator. (See ClickUp 86e17zmb2.)
+        #
+        # Wrapped in try/except: the migration that adds these columns
+        # (alembic 161_adset_budget_columns) may not have run yet on a
+        # given environment. Until it has, fall through with empty data
+        # so the pacing endpoint stays up — CBO campaigns still pace
+        # correctly off the campaign-level budget.
+        adset_budget_by_campaign: dict[str, tuple[int, int]] = {}
+        try:
+            adset_budget_query = db.query(
+                MetaAdsAdSet.campaign_id,
+                func.coalesce(
+                    func.sum(
+                        func.coalesce(MetaAdsAdSet.daily_budget, 0)
+                    ),
+                    0,
+                ).label("daily_sum"),
+                func.coalesce(
+                    func.sum(
+                        func.coalesce(MetaAdsAdSet.lifetime_budget, 0)
+                    ),
+                    0,
+                ).label("lifetime_sum"),
+            ).filter(
+                MetaAdsAdSet.organization_id == ctx.org_id,
+                # Exclude paused / archived ad sets so they don't drag the sum.
+                MetaAdsAdSet.status.in_(("ACTIVE", "active")),
+            )
+            if account_id:
+                adset_budget_query = adset_budget_query.filter(
+                    MetaAdsAdSet.account_id == account_id
+                )
+            adset_budget_by_campaign = {
+                row.campaign_id: (int(row.daily_sum or 0), int(row.lifetime_sum or 0))
+                for row in adset_budget_query.group_by(MetaAdsAdSet.campaign_id).all()
+            }
+        except Exception as e:
+            # Pre-migration: meta_ads_ad_sets.daily_budget / lifetime_budget
+            # may not exist yet. Roll back the failed transaction so the
+            # rest of the handler can keep using the session.
+            logger.warning(f"ABO budget fallback unavailable (migration 161 pending?): {e}")
+            db.rollback()
+
         # Fetch spend for the most recent available date
         spend_q = db.query(
             MetaAdsInsightsDaily.campaign_id,
@@ -814,17 +870,33 @@ async def get_campaign_pacing(
         result = []
         for c in campaigns:
             today_spend = today_spend_by_campaign.get(c.campaign_id, 0.0)
+            adset_daily, adset_lifetime = adset_budget_by_campaign.get(
+                c.campaign_id, (0, 0)
+            )
 
-            # Determine budget type and amount (Meta stores in cents)
+            # Resolve the effective budget. CBO (campaign-level) wins when set.
+            # ABO (sum of active ad-set budgets) is the fallback. Both stored
+            # in cents; convert to USD.
             if c.daily_budget:
                 budget_type = "daily"
                 budget_amount = c.daily_budget / 100.0
+                budget_level = "cbo"
             elif c.lifetime_budget:
                 budget_type = "lifetime"
                 budget_amount = c.lifetime_budget / 100.0
+                budget_level = "cbo"
+            elif adset_daily > 0:
+                budget_type = "daily"
+                budget_amount = adset_daily / 100.0
+                budget_level = "abo"
+            elif adset_lifetime > 0:
+                budget_type = "lifetime"
+                budget_amount = adset_lifetime / 100.0
+                budget_level = "abo"
             else:
                 budget_type = "none"
                 budget_amount = 0.0
+                budget_level = "none"
 
             # Compute pacing metrics
             if c.status not in ("ACTIVE", "active"):
@@ -862,6 +934,7 @@ async def get_campaign_pacing(
                 account_name=account_name_map.get(c.account_id),
                 budget_type=budget_type,
                 budget_amount=budget_amount,
+                budget_level=budget_level,
                 today_spend=today_spend,
                 pacing_pct=round(pacing_pct, 1),
                 expected_pct=round(expected_pct, 1),
@@ -982,6 +1055,7 @@ async def get_top_ads_by_leads(
             MetaAdsAd.ad_id,
             MetaAdsAd.name.label('ad_name'),
             MetaAdsAd.campaign_id,
+            MetaAdsAd.creative_id,
             MetaAdsAd.account_id,
             MetaAdsCampaign.name.label('campaign_name'),
             MetaAdsAd.status,
@@ -1033,6 +1107,7 @@ async def get_top_ads_by_leads(
                 ad_name=a.ad_name,
                 campaign_id=a.campaign_id,
                 campaign_name=a.campaign_name,
+                creative_id=a.creative_id,
                 status=a.status,
                 spend=metrics['spend'],
                 leads=metrics['leads'],
@@ -1069,6 +1144,169 @@ async def get_top_ads_by_efficiency(
     ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db, ctx)
     efficient_ads = [a for a in ads if a.leads >= 1]
     return sorted(efficient_ads, key=lambda a: a.cpl)[:limit]
+
+
+@router.get("/creative/{creative_id}/ads", response_model=List[MetaAdSummary])
+async def get_ads_by_creative(
+    creative_id: str,
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """All ads (across the org) that share a single creative.
+
+    Powers the "View ads using this creative" drawer in the Ads tab. Returns
+    every ad whose `creative_id` matches the path parameter, scoped to the
+    requesting tenant, with the same MetaAdSummary shape /ads/top/leads
+    returns so the FE can drop in unchanged.
+
+    Thumbnail resolution mirrors get_top_ads_by_leads:
+        MetaAdsAd.image_hash → MetaAdsCreative.image_hash → S3 →
+        fallback to MetaAdsCreative.thumbnail_url (Meta CDN, expires).
+    """
+    from app.services.s3_meta_media import get_image_url_cached, get_thumbnail_url_cached
+
+    try:
+        account_id = _strip_act(account_id)
+        start, end = get_date_range(days, start_date, end_date)
+
+        # Verify the creative belongs to this org. 404 if not — both lets
+        # callers tell missing-creative apart from no-ads, and avoids a
+        # cross-tenant existence probe.
+        creative = (
+            db.query(MetaAdsCreative)
+            .filter(
+                MetaAdsCreative.creative_id == creative_id,
+                MetaAdsCreative.organization_id == ctx.org_id,
+            )
+            .first()
+        )
+        if not creative:
+            raise HTTPException(status_code=404, detail="Creative not found")
+
+        # All ads referencing this creative for this org.
+        ad_query = db.query(
+            MetaAdsAd.ad_id,
+            MetaAdsAd.name.label('ad_name'),
+            MetaAdsAd.campaign_id,
+            MetaAdsAd.account_id,
+            MetaAdsCampaign.name.label('campaign_name'),
+            MetaAdsAd.status,
+            func.coalesce(MetaAdsAd.image_hash, MetaAdsCreative.image_hash).label('image_hash'),
+            func.coalesce(MetaAdsAd.video_id, MetaAdsCreative.video_id).label('video_id'),
+            func.coalesce(MetaAdsAd.media_type, MetaAdsCreative.creative_type).label('media_type'),
+            MetaAdsCreative.thumbnail_url.label('creative_thumbnail_url'),
+        ).join(
+            MetaAdsCampaign, MetaAdsAd.campaign_id == MetaAdsCampaign.campaign_id
+        ).outerjoin(
+            MetaAdsCreative, MetaAdsAd.creative_id == MetaAdsCreative.creative_id
+        ).filter(
+            MetaAdsAd.organization_id == ctx.org_id,
+            MetaAdsAd.creative_id == creative_id,
+        )
+        if account_id:
+            ad_query = ad_query.filter(MetaAdsAd.account_id == account_id)
+        ads = ad_query.all()
+
+        if not ads:
+            return []
+
+        ad_ids = [a.ad_id for a in ads]
+
+        # Aggregate insights for the window across the matched ads.
+        insights_filter = [
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
+            MetaAdsInsightsDaily.date.between(start, end),
+            MetaAdsInsightsDaily.ad_id.in_(ad_ids),
+        ]
+        all_insights = db.query(
+            MetaAdsInsightsDaily.ad_id,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.impressions,
+            MetaAdsInsightsDaily.clicks,
+            MetaAdsInsightsDaily.actions,
+            MetaAdsInsightsDaily.quality_ranking,
+            MetaAdsInsightsDaily.engagement_rate_ranking,
+            MetaAdsInsightsDaily.conversion_rate_ranking,
+            MetaAdsInsightsDaily.date,
+        ).filter(*insights_filter).all()
+
+        ad_metrics: dict = {}
+        ad_rankings: dict = {}
+        for row in all_insights:
+            aid = row.ad_id
+            if aid not in ad_metrics:
+                ad_metrics[aid] = {'spend': 0, 'impressions': 0, 'clicks': 0, 'leads': 0}
+            ad_metrics[aid]['spend'] += float(row.spend or 0)
+            ad_metrics[aid]['impressions'] += int(row.impressions or 0)
+            ad_metrics[aid]['clicks'] += int(row.clicks or 0)
+            ad_metrics[aid]['leads'] += extract_leads_from_actions(row.actions)
+
+            if row.quality_ranking and (aid not in ad_rankings or row.date > ad_rankings[aid]['date']):
+                ad_rankings[aid] = {
+                    'date': row.date,
+                    'quality_ranking': row.quality_ranking,
+                    'engagement_rate_ranking': row.engagement_rate_ranking,
+                    'conversion_rate_ranking': row.conversion_rate_ranking,
+                }
+
+        result: List[MetaAdSummary] = []
+        for a in ads:
+            metrics = ad_metrics.get(a.ad_id, {'spend': 0, 'impressions': 0, 'clicks': 0, 'leads': 0})
+            ranking = ad_rankings.get(a.ad_id, {})
+
+            thumbnail_url: Optional[str] = None
+            preview_url: Optional[str] = None
+            media_type = a.media_type
+
+            if a.image_hash and a.account_id:
+                url = get_image_url_cached(a.account_id, a.image_hash)
+                if url:
+                    thumbnail_url = url
+                    preview_url = url
+                    media_type = 'image'
+
+            if a.video_id and a.account_id:
+                video_thumb = get_thumbnail_url_cached(a.account_id, a.video_id)
+                if video_thumb:
+                    thumbnail_url = video_thumb
+                    preview_url = video_thumb
+                    media_type = 'video'
+
+            if not thumbnail_url and a.creative_thumbnail_url:
+                thumbnail_url = a.creative_thumbnail_url
+                preview_url = a.creative_thumbnail_url
+
+            result.append(MetaAdSummary(
+                ad_id=a.ad_id,
+                ad_name=a.ad_name,
+                campaign_id=a.campaign_id,
+                campaign_name=a.campaign_name,
+                creative_id=a.creative_id,
+                status=a.status,
+                spend=metrics['spend'],
+                leads=metrics['leads'],
+                cpl=metrics['spend'] / max(metrics['leads'], 1),
+                ctr=(metrics['clicks'] / max(metrics['impressions'], 1)) * 100,
+                media_type=media_type,
+                thumbnail_url=thumbnail_url,
+                preview_url=preview_url,
+                quality_ranking=ranking.get('quality_ranking'),
+                engagement_rate_ranking=ranking.get('engagement_rate_ranking'),
+                conversion_rate_ranking=ranking.get('conversion_rate_ranking'),
+            ))
+
+        # Sort by spend desc — most-active uses of this creative come first.
+        result.sort(key=lambda x: x.spend, reverse=True)
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting ads for creative {creative_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/ads/gallery/{account_id}")
