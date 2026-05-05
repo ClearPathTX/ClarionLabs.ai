@@ -21,6 +21,8 @@ from app.services.cache_service import get_redis_client
 _PROGRESS_PREFIX = "import_progress:"
 _PROGRESS_TTL = 3600
 _RESULT_TTL = 7200
+_IMPORT_LOCK_PREFIX = "crm_import_lock:"
+_IMPORT_LOCK_TTL = 180 * 60  # 3 hours — matches task time limit
 
 
 def _update_progress(job_id: str, progress: dict):
@@ -55,6 +57,7 @@ def run_crm_import(
     configs: list,
     source_crm: str,
     original_filename: str,
+    total_rows: int = 0,
 ):
     """Background task for CRM data import.
 
@@ -79,11 +82,49 @@ def run_crm_import(
 
     started_at = datetime.utcnow().isoformat()
 
+    # Acquire per-org lock — prevents concurrent imports from racing on the same org's tables
+    r_lock = get_redis_client()
+    lock_key = f"{_IMPORT_LOCK_PREFIX}{org_id}"
+    lock_acquired = False
+    if r_lock:
+        lock_acquired = bool(r_lock.set(lock_key, job_id, nx=True, ex=_IMPORT_LOCK_TTL))
+        if not lock_acquired:
+            existing = r_lock.get(lock_key)
+            existing_job = existing.decode() if existing else "unknown"
+            err = (
+                f"Another import is already running for this organization "
+                f"(job: {existing_job}). Wait for it to finish, then re-run."
+            )
+            logger.warning(f"Import lock held by {existing_job}: blocking job {job_id} for org {org_id}")
+            _update_progress(job_id, {
+                "status": "failed",
+                "error_message": err,
+                "started_at": started_at,
+                "results": None,
+            })
+            try:
+                from app.db.crm_session import get_crm_org_scoped_session
+                from app.models.sqlalchemy_models import CRMImportJob
+                _db = get_crm_org_scoped_session(org_id)
+                _db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                    {"status": "failed", "error_message": err[:2000], "completed_at": datetime.utcnow()},
+                    synchronize_session=False,
+                )
+                _db.commit()
+                _db.close()
+            except Exception as _e:
+                logger.warning(f"Failed to mark blocked import job as failed: {_e}")
+            return
+    else:
+        # Redis unavailable — allow import but log the risk
+        logger.warning(f"Redis unavailable: import lock skipped for org {org_id}, job {job_id}")
+        lock_acquired = False
+
     _update_progress(job_id, {
         "status": "running",
         "current_object": None,
         "rows_processed": 0,
-        "rows_total": 0,
+        "rows_total": total_rows,
         "objects_completed": [],
         "started_at": started_at,
         "error_message": None,
@@ -105,6 +146,12 @@ def run_crm_import(
             "started_at": started_at,
             "results": None,
         })
+        if r_lock and lock_acquired:
+            try:
+                if r_lock.get(lock_key) == job_id.encode():
+                    r_lock.delete(lock_key)
+            except Exception:
+                pass
         return
 
     db = None
@@ -160,6 +207,7 @@ def run_crm_import(
             org_id=org_id,
             user_id=user_id,
             progress_callback=progress_callback,
+            total_rows=total_rows,
         )
 
         raw_results = orchestrator.execute_from_file(local_file, is_zip, zip_entries, configs)
@@ -257,6 +305,15 @@ def run_crm_import(
                 except Exception:
                     pass
     finally:
+        # Release import lock so the next import can run
+        if r_lock and lock_acquired:
+            try:
+                if r_lock.get(lock_key) == job_id.encode():
+                    r_lock.delete(lock_key)
+                    logger.debug(f"Import lock released for org {org_id}, job {job_id}")
+            except Exception as e:
+                logger.warning(f"Failed to release import lock: {e}")
+
         if db:
             try:
                 db.close()
