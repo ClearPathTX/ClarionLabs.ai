@@ -26,6 +26,7 @@ import {
   ClipboardList,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase } from '../components/crm'
+import { LeadDetailSalesforce } from './LeadDetailSalesforce'
 import { crmApi } from '../services/crmApi'
 import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PicklistValue } from '../services/crmApi'
 import { usePicklists } from '../hooks/usePicklists'
@@ -763,6 +764,13 @@ export const OpportunityDetail = () => {
         </div>
       </CRMLayout>
     )
+  }
+
+  // Lead-backed records: render the full Salesforce-parity detail page
+  // which has 80+ editable fields, tabs for notes/tasks/timeline/files, and
+  // B.E.N. eligibility integration — everything the old lead detail had.
+  if (isLead && opp.lead_id) {
+    return <LeadDetailSalesforce leadIdProp={String(opp.lead_id)} />
   }
 
   const pendingTasks = tasks.filter((t) => t.status !== 'done')

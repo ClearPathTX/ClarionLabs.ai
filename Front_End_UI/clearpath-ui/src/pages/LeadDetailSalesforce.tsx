@@ -121,10 +121,11 @@ const cleanPII = (val: string | null | undefined): string | null => {
   return val
 }
 
-export const LeadDetailSalesforce = () => {
+export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {}) => {
   const navigate = useNavigate()
   const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
-  const { leadId } = useParams<{ leadId: string }>()
+  const params = useParams<{ leadId: string }>()
+  const leadId = leadIdProp || params.leadId
   const [lead, setLead] = useState<LeadDetail | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
