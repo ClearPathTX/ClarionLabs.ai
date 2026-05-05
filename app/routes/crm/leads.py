@@ -1476,6 +1476,20 @@ async def update_lead_status(
                     extra_data={"lead_id": lead.id},
                 )
 
+            # Follower notifications — notify everyone following this lead
+            from app.routes.crm.followers import notify_lead_followers
+            changed_fields = [k for k, v in update_data.model_dump(exclude_unset=True).items() if v is not None]
+            if changed_fields:
+                summary = ", ".join(changed_fields[:3])
+                if len(changed_fields) > 3:
+                    summary += f" +{len(changed_fields) - 3} more"
+                notify_lead_followers(
+                    db, lead.id, user.id if user else 0,
+                    title=f"Lead Updated: {lead_name}",
+                    message=f"Fields changed: {summary}",
+                    extra_data={"lead_id": lead.id, "changed_fields": changed_fields},
+                )
+
             db.commit()
         except Exception as notif_err:
             logger.warning(f"CRM notification trigger failed (non-blocking): {notif_err}")

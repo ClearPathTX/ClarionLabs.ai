@@ -219,6 +219,7 @@ export interface LeadDetail {
   // Lead Scoring (Feature 1.5)
   lead_score: number
   score_breakdown: Record<string, number> | null
+  probability: number | null
   // Salesforce-like Fields
   closer_user_id: number | null
   lead_owner_user_id: number | null
@@ -279,6 +280,7 @@ export interface LeadDetail {
   sec_insurance_provider: string | null
   sec_subscriber_name: string | null
   sec_member_id: string | null
+  sec_subscriber_relationship: string | null
   sec_group_number: string | null
   sec_subscriber_employer: string | null
   sec_subscriber_dob: string | null
@@ -288,6 +290,15 @@ export interface LeadDetail {
   // VOB flags — JSONB keyed by facility slug
   facility_vob_flags?: Record<string, boolean> | null
   assessment_status: string | null
+
+  // VOB workflow fields
+  rx_bin: string | null
+  rx_pcn: string | null
+  rx_group: string | null
+  vob_pulled_by_user_id: number | null
+  vob_priority: string | null
+  vob_working: boolean | null
+  vob_pulled_date: string | null
 
   // Financials
   deductible: number | null
@@ -709,6 +720,7 @@ export interface LeadUpdateRequest {
   vob_status?: string
   rate?: number
   notes?: string
+  probability?: number
   lead_source?: string
   how_did_you_hear?: string
   // Contact Information (Feature 1.7)
@@ -779,6 +791,7 @@ export interface LeadUpdateRequest {
   sec_insurance_provider?: string
   sec_subscriber_name?: string
   sec_member_id?: string
+  sec_subscriber_relationship?: string
   sec_group_number?: string
   sec_subscriber_employer?: string
   sec_subscriber_dob?: string
@@ -786,6 +799,15 @@ export interface LeadUpdateRequest {
   sec_provider_phone?: string
 
   assessment_status?: string
+
+  // VOB workflow fields
+  rx_bin?: string
+  rx_pcn?: string
+  rx_group?: string
+  vob_pulled_by_user_id?: number
+  vob_priority?: string
+  vob_working?: boolean
+  vob_pulled_date?: string
 
   // Financials
   deductible?: number
@@ -1896,6 +1918,147 @@ class CRMApiService {
   }
 
   // =========================================================================
+  // PRE-SCREEN RECORDS
+  // =========================================================================
+
+  async getLeadPreScreens(leadId: number): Promise<PreScreenRecord[]> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch pre-screens')
+    return response.json()
+  }
+
+  async createLeadPreScreen(leadId: number, data: PreScreenCreateRequest): Promise<PreScreenRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to create pre-screen')
+    }
+    return response.json()
+  }
+
+  async updateLeadPreScreen(leadId: number, prescreenId: string, data: PreScreenUpdateRequest): Promise<PreScreenRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens/${prescreenId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to update pre-screen')
+    }
+    return response.json()
+  }
+
+  async sendPreScreenToClinical(leadId: number, prescreenId: string, assignedClinicalUserId: number): Promise<PreScreenRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens/${prescreenId}/send-to-clinical`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ assigned_clinical_user_id: assignedClinicalUserId }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to send to clinical')
+    }
+    return response.json()
+  }
+
+  async clearPreScreen(leadId: number, prescreenId: string): Promise<PreScreenRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens/${prescreenId}/clear`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to clear pre-screen')
+    }
+    return response.json()
+  }
+
+  // =========================================================================
+  // LEAD FOLLOWERS (Follow / Unfollow)
+  // =========================================================================
+
+  async followLead(leadId: number): Promise<FollowStatusResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/follow`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to follow lead')
+    return response.json()
+  }
+
+  async unfollowLead(leadId: number): Promise<FollowStatusResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/follow`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to unfollow lead')
+    return response.json()
+  }
+
+  async getFollowStatus(leadId: number): Promise<FollowStatusResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/follow/status`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to get follow status')
+    return response.json()
+  }
+
+  // =========================================================================
+  // INTERNAL MESSENGER (Lead-scoped chat rooms)
+  // =========================================================================
+
+  async getOrCreateLeadChatRoom(leadId: number): Promise<LeadChatRoomResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/messenger/room`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to get/create chat room')
+    return response.json()
+  }
+
+  async getLeadMessages(leadId: number, opts?: { limit?: number; beforeId?: number }): Promise<MessengerMessage[]> {
+    const params = new URLSearchParams()
+    if (opts?.limit) params.set('limit', String(opts.limit))
+    if (opts?.beforeId) params.set('before_id', String(opts.beforeId))
+    const qs = params.toString() ? `?${params}` : ''
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/messenger/messages${qs}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch messages')
+    return response.json()
+  }
+
+  async sendLeadMessage(leadId: number, content: string): Promise<MessengerMessage> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/messenger/messages`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ content }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to send message')
+    }
+    return response.json()
+  }
+
+  async addLeadMessengerMembers(leadId: number, userIds: number[]): Promise<{ added: number; member_count: number }> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/messenger/room/members`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ user_ids: userIds }),
+    })
+    if (!response.ok) throw new Error('Failed to add member')
+    return response.json()
+  }
+
+  // =========================================================================
   // VOB QUEUE DASHBOARD
   // =========================================================================
 
@@ -2550,6 +2713,257 @@ export interface VOBQueueResponse {
   page: number
   page_size: number
   metrics: VOBQueueMetrics
+}
+
+// Pre-Screen types
+export interface PreScreenRecord {
+  id: string
+  organization_id: string
+  lead_id: number
+  submitted_by_user_id: number | null
+  submitted_by_name: string | null
+  assigned_clinical_user_id: number | null
+  assigned_clinical_name: string | null
+  status: 'draft' | 'submitted' | 'in_review' | 'cleared' | 'rejected'
+  // Original 7
+  substance_history: string | null
+  mental_health_history: string | null
+  current_medications: string | null
+  medical_conditions: string | null
+  prior_treatment: string | null
+  suicide_risk_level: string | null
+  clinical_notes: string | null
+  // Section 1: Identity
+  pre_screen_name: string | null
+  first_name_last_initial: string | null
+  age: number | null
+  bmi: number | null
+  ps_insurance_provider: string | null
+  created_date_custom: string | null
+  // Section 2: Consequences
+  consequences_contributing_factors: string | null
+  // Section 3: Alcohol
+  alcohol_use: boolean | null
+  alcohol_last_use: string | null
+  alcohol_amount: string | null
+  alcohol_frequency: string | null
+  alcohol_length_of_use: string | null
+  // Section 4: Substances
+  substance_1_name: string | null
+  substance_1_dolu: string | null
+  substance_1_amount: string | null
+  substance_1_frequency: string | null
+  substance_1_length_of_use: string | null
+  substance_2_name: string | null
+  substance_2_dolu: string | null
+  substance_2_amount: string | null
+  substance_2_frequency: string | null
+  substance_2_length_of_use: string | null
+  substance_3_name: string | null
+  substance_3_dolu: string | null
+  substance_3_amount: string | null
+  substance_3_frequency: string | null
+  substance_3_length_of_use: string | null
+  other_substances: string | null
+  // Section 5: Overdose / Withdrawal
+  ever_overdosed: string | null
+  seizures_blackouts_dts: string | null
+  current_past_withdrawal: string | null
+  other_addictions: string | null
+  withdrawal_symptoms_checklist: Record<string, boolean> | null
+  // Section 6: Treatment History
+  been_to_treatment: string | null
+  treatment_times: number | null
+  last_3_treatment_centers: string | null
+  loc_length_of_stay: string | null
+  twelve_step_involvement: string | null
+  longest_sobriety: string | null
+  // Section 7: Mental Health
+  mh_conditions_checklist: Record<string, boolean> | null
+  // Section 8: Risk Assessment
+  suicide_risk_assessment: string | null
+  helplessness_hopelessness: string | null
+  abuse_history: string | null
+  paranoia_hallucinations: string | null
+  traumatic_events: string | null
+  self_harm_history: string | null
+  eating_disorder: string | null
+  sex_offender_registry: string | null
+  fire_history: string | null
+  // Section 9: ADLs / Social
+  adl_impact: string | null
+  marital_problems: string | null
+  currently_employed: string | null
+  occupation_jeopardy: string | null
+  short_term_disability_fmla: string | null
+  living_situation: string | null
+  children: string | null
+  family_support: string | null
+  family_addiction_mh_history: string | null
+  // Section 10: Legal
+  legal_history: string | null
+  pending_court_cases: string | null
+  // Section 11: Pregnancy / Hospitalization
+  is_pregnant: string | null
+  recent_hospitalizations: string | null
+  nicotine_use: string | null
+  when_why_hospitalized: string | null
+  // Section 12: Physical
+  pt_height: string | null
+  pt_weight: string | null
+  physical_conditions_checklist: Record<string, boolean> | null
+  physical_other_details: string | null
+  prescription_medications_detail: string | null
+  known_allergies: string | null
+  prescribed_medication_history: string | null
+  dietary_restrictions: string | null
+  willing_to_change_medications: string | null
+  // Section 13: Completion / Approval
+  pre_screen_complete: boolean | null
+  ps_program: string | null
+  ps_approval_status: string | null
+  clinical_info_needed: string | null
+  pa_reviewed_by_name: string | null
+  medical_info_needed: string | null
+  // Workflow
+  cleared_at: string | null
+  cleared_by_user_id: number | null
+  cleared_by_name: string | null
+  created_at: string
+  updated_at: string | null
+}
+
+export interface PreScreenCreateRequest {
+  // Original 7
+  substance_history?: string
+  mental_health_history?: string
+  current_medications?: string
+  medical_conditions?: string
+  prior_treatment?: string
+  suicide_risk_level?: string
+  clinical_notes?: string
+  // Section 1: Identity
+  pre_screen_name?: string
+  first_name_last_initial?: string
+  age?: number
+  bmi?: number
+  ps_insurance_provider?: string
+  created_date_custom?: string
+  // Section 2
+  consequences_contributing_factors?: string
+  // Section 3: Alcohol
+  alcohol_use?: boolean
+  alcohol_last_use?: string
+  alcohol_amount?: string
+  alcohol_frequency?: string
+  alcohol_length_of_use?: string
+  // Section 4: Substances
+  substance_1_name?: string
+  substance_1_dolu?: string
+  substance_1_amount?: string
+  substance_1_frequency?: string
+  substance_1_length_of_use?: string
+  substance_2_name?: string
+  substance_2_dolu?: string
+  substance_2_amount?: string
+  substance_2_frequency?: string
+  substance_2_length_of_use?: string
+  substance_3_name?: string
+  substance_3_dolu?: string
+  substance_3_amount?: string
+  substance_3_frequency?: string
+  substance_3_length_of_use?: string
+  other_substances?: string
+  // Section 5: Overdose / Withdrawal
+  ever_overdosed?: string
+  seizures_blackouts_dts?: string
+  current_past_withdrawal?: string
+  other_addictions?: string
+  withdrawal_symptoms_checklist?: Record<string, boolean>
+  // Section 6: Treatment History
+  been_to_treatment?: string
+  treatment_times?: number
+  last_3_treatment_centers?: string
+  loc_length_of_stay?: string
+  twelve_step_involvement?: string
+  longest_sobriety?: string
+  // Section 7: Mental Health
+  mh_conditions_checklist?: Record<string, boolean>
+  // Section 8: Risk Assessment
+  suicide_risk_assessment?: string
+  helplessness_hopelessness?: string
+  abuse_history?: string
+  paranoia_hallucinations?: string
+  traumatic_events?: string
+  self_harm_history?: string
+  eating_disorder?: string
+  sex_offender_registry?: string
+  fire_history?: string
+  // Section 9: ADLs / Social
+  adl_impact?: string
+  marital_problems?: string
+  currently_employed?: string
+  occupation_jeopardy?: string
+  short_term_disability_fmla?: string
+  living_situation?: string
+  children?: string
+  family_support?: string
+  family_addiction_mh_history?: string
+  // Section 10: Legal
+  legal_history?: string
+  pending_court_cases?: string
+  // Section 11: Pregnancy / Hospitalization
+  is_pregnant?: string
+  recent_hospitalizations?: string
+  nicotine_use?: string
+  when_why_hospitalized?: string
+  // Section 12: Physical
+  pt_height?: string
+  pt_weight?: string
+  physical_conditions_checklist?: Record<string, boolean>
+  physical_other_details?: string
+  prescription_medications_detail?: string
+  known_allergies?: string
+  prescribed_medication_history?: string
+  dietary_restrictions?: string
+  willing_to_change_medications?: string
+  // Section 13: Completion / Approval
+  pre_screen_complete?: boolean
+  ps_program?: string
+  ps_approval_status?: string
+  clinical_info_needed?: string
+  pa_reviewed_by_name?: string
+  medical_info_needed?: string
+}
+
+export interface PreScreenUpdateRequest extends PreScreenCreateRequest {
+  status?: string
+}
+
+// Internal Messenger
+export interface LeadChatRoomResponse {
+  room_id: number
+  room_name: string
+  lead_id: number
+  member_count: number
+  created_at: string
+}
+
+export interface MessengerMessage {
+  id: number
+  room_id: number
+  sender_id: number | null
+  sender_name: string | null
+  content: string
+  created_at: string
+  edited_at: string | null
+  is_deleted: boolean
+}
+
+// Follow status
+export interface FollowStatusResponse {
+  is_following: boolean
+  follower_count: number
 }
 
 // File attachment types

@@ -122,6 +122,7 @@ class LeadDetail(BaseModel):
     # Lead Scoring (Feature 1.5)
     lead_score: Optional[int] = 0
     score_breakdown: Optional[Dict[str, Any]] = None
+    probability: Optional[float] = None
     # Salesforce-like Fields
     closer_user_id: Optional[int] = None
     lead_owner_user_id: Optional[int] = None
@@ -178,9 +179,29 @@ class LeadDetail(BaseModel):
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
+    # Secondary Insurance
+    sec_insurance_provider: Optional[str] = None
+    sec_subscriber_name: Optional[str] = None
+    sec_member_id: Optional[str] = None
+    sec_subscriber_relationship: Optional[str] = None
+    sec_group_number: Optional[str] = None
+    sec_subscriber_employer: Optional[str] = None
+    sec_provider_phone: Optional[str] = None
+    sec_plan_type: Optional[str] = None
+    sec_subscriber_dob: Optional[str] = None
+
     # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
+
+    # VOB workflow fields
+    rx_bin: Optional[str] = None
+    rx_pcn: Optional[str] = None
+    rx_group: Optional[str] = None
+    vob_pulled_by_user_id: Optional[int] = None
+    vob_priority: Optional[str] = None
+    vob_working: Optional[bool] = None
+    vob_pulled_date: Optional[datetime] = None
 
     # Financials
     deductible: Optional[float] = None
@@ -209,6 +230,16 @@ class LeadDetail(BaseModel):
     flight_confirmation: Optional[str] = None
     arrival_city_state: Optional[str] = None
     departure_city_state: Optional[str] = None
+    guest_phone: Optional[str] = None
+    travel_description: Optional[str] = None
+    website_booked_on: Optional[str] = None
+    travel_close_date: Optional[datetime] = None
+    confirmation_number: Optional[str] = None
+    ct_paid_for_travel: Optional[bool] = None
+    booked_date: Optional[datetime] = None
+    travel_cost: Optional[float] = None
+    promissory_note: Optional[str] = None
+    travel_admit_alert: Optional[bool] = None
 
     # Admit Alert
     first_name_last_initial: Optional[str] = None
@@ -329,6 +360,7 @@ class LeadUpdateRequest(BaseModel):
     vob_status: Optional[str] = None
     rate: Optional[float] = None
     notes: Optional[str] = None
+    probability: Optional[float] = None
     # Contact Information (Feature 1.7)
     contact_name: Optional[str] = None
     contact_phone: Optional[str] = None
@@ -393,9 +425,29 @@ class LeadUpdateRequest(BaseModel):
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
+    # Secondary Insurance
+    sec_insurance_provider: Optional[str] = None
+    sec_subscriber_name: Optional[str] = None
+    sec_member_id: Optional[str] = None
+    sec_subscriber_relationship: Optional[str] = None
+    sec_group_number: Optional[str] = None
+    sec_subscriber_employer: Optional[str] = None
+    sec_provider_phone: Optional[str] = None
+    sec_plan_type: Optional[str] = None
+    sec_subscriber_dob: Optional[str] = None
+
     # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
+
+    # VOB workflow fields
+    rx_bin: Optional[str] = None
+    rx_pcn: Optional[str] = None
+    rx_group: Optional[str] = None
+    vob_pulled_by_user_id: Optional[int] = None
+    vob_priority: Optional[str] = None
+    vob_working: Optional[bool] = None
+    vob_pulled_date: Optional[datetime] = None
 
     # Financials
     deductible: Optional[float] = None
@@ -424,6 +476,16 @@ class LeadUpdateRequest(BaseModel):
     flight_confirmation: Optional[str] = None
     arrival_city_state: Optional[str] = None
     departure_city_state: Optional[str] = None
+    guest_phone: Optional[str] = None
+    travel_description: Optional[str] = None
+    website_booked_on: Optional[str] = None
+    travel_close_date: Optional[datetime] = None
+    confirmation_number: Optional[str] = None
+    ct_paid_for_travel: Optional[bool] = None
+    booked_date: Optional[datetime] = None
+    travel_cost: Optional[float] = None
+    promissory_note: Optional[str] = None
+    travel_admit_alert: Optional[bool] = None
 
     # Admit Alert
     first_name_last_initial: Optional[str] = None
