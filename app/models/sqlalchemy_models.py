@@ -1019,7 +1019,8 @@ class UserPreferences(Base):
     Phase-2 fields (locale, reduced_motion, default_date_range, auto_refresh,
     export_format) are wired to UI today. Phase-3 fields (digest_frequency,
     quiet_hours, muted_notification_types) are stored write-only here and
-    consumed by the Notifications work in Phase 3.
+    consumed by the Notifications work in Phase 3. Phase-6 fields
+    (anomaly_*) gate the proactive anomaly detector's per-user volume.
     """
     __tablename__ = "user_preferences"
 
@@ -1040,6 +1041,14 @@ class UserPreferences(Base):
     digest_frequency = Column(String(10), nullable=False, server_default='weekly')
     quiet_hours = Column(JSONB, nullable=True)
     muted_notification_types = Column(JSONB, nullable=False, server_default='[]')
+
+    # Phase 6 — anomaly notification gating (migration 161).
+    # sensitivity maps to z-score threshold inside the detector
+    # (low=3.0 / medium=2.5 / high=2.0). min_confidence is the floor on
+    # `min(z/3.0, 1.0) * band_severity_weight`. enabled is the master switch.
+    anomaly_sensitivity = Column(String(10), nullable=False, server_default='medium')
+    anomaly_min_confidence = Column(Float, nullable=False, server_default=sa.text('0.6'))
+    anomaly_notifications_enabled = Column(Boolean, nullable=False, server_default=sa.text('true'))
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow,

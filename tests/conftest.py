@@ -129,6 +129,9 @@ from app.models.sqlalchemy_models import (
     OrganizationInvitation,
     # B.E.N. eligibility models
     BenPayer, BenPatient, BenInsurancePolicy, BenEligibilityCheck,
+    # Phase 6 — anomaly detector reads UserPreferences for sensitivity
+    # gating; insights tables source the daily series.
+    UserPreferences, MetaAdsInsightsDaily,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.models.saas_models import SaaSRefreshToken
@@ -182,6 +185,9 @@ _TEST_TABLES = [
     BenEligibilityCheck.__table__,
     # --- SaaS refresh tokens (FK → users) ---
     SaaSRefreshToken.__table__,
+    # --- Phase 6 — anomaly detector deps ---
+    UserPreferences.__table__,
+    MetaAdsInsightsDaily.__table__,
 ]
 
 # Import only the route modules needed for tenant isolation tests

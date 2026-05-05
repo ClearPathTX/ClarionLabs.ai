@@ -32,6 +32,10 @@ router = APIRouter(prefix="/preferences", tags=["preferences"])
 ALLOWED_DIGEST_FREQUENCIES = {"off", "daily", "weekly"}
 ALLOWED_DEFAULT_DATE_RANGES = {"7", "30", "90", "365"}
 ALLOWED_EXPORT_FORMATS = {"csv", "excel", "json"}
+# Phase 6 — sensitivity tuning for the proactive anomaly detector.
+ALLOWED_ANOMALY_SENSITIVITIES = {"low", "medium", "high"}
+ANOMALY_MIN_CONFIDENCE_FLOOR = 0.4
+ANOMALY_MIN_CONFIDENCE_CEILING = 0.9
 # i18n catalogs aren't shipped yet; only en-US is meaningful, but we accept
 # any well-formed BCP47-ish tag so future locales don't need a new release.
 import re as _re
@@ -71,6 +75,10 @@ class UserPreferencesResponse(BaseModel):
     digest_frequency: str
     quiet_hours: Optional[QuietHours] = None
     muted_notification_types: List[str]
+    # Phase 6 — proactive anomaly detector gating.
+    anomaly_sensitivity: str
+    anomaly_min_confidence: float
+    anomaly_notifications_enabled: bool
     updated_at: datetime
 
     class Config:
@@ -89,6 +97,10 @@ class UserPreferencesUpdate(BaseModel):
     digest_frequency: Optional[str] = None
     quiet_hours: Optional[QuietHours] = None
     muted_notification_types: Optional[List[str]] = None
+    # Phase 6 — proactive anomaly detector gating.
+    anomaly_sensitivity: Optional[str] = None
+    anomaly_min_confidence: Optional[float] = None
+    anomaly_notifications_enabled: Optional[bool] = None
 
     @field_validator("locale")
     @classmethod
@@ -136,6 +148,30 @@ class UserPreferencesUpdate(BaseModel):
         if not all(isinstance(x, str) for x in v):
             raise ValueError("muted_notification_types must be a list of strings")
         return sorted(set(v))
+
+    @field_validator("anomaly_sensitivity")
+    @classmethod
+    def _anomaly_sensitivity(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        if v not in ALLOWED_ANOMALY_SENSITIVITIES:
+            raise ValueError(
+                f"anomaly_sensitivity must be one of {sorted(ALLOWED_ANOMALY_SENSITIVITIES)}"
+            )
+        return v
+
+    @field_validator("anomaly_min_confidence")
+    @classmethod
+    def _anomaly_min_confidence(cls, v: Optional[float]) -> Optional[float]:
+        if v is None:
+            return v
+        # Clamp into [0.4, 0.9] rather than reject — slider UIs sometimes
+        # round to the edge and a clamp is friendlier than a 422.
+        if v < ANOMALY_MIN_CONFIDENCE_FLOOR:
+            return ANOMALY_MIN_CONFIDENCE_FLOOR
+        if v > ANOMALY_MIN_CONFIDENCE_CEILING:
+            return ANOMALY_MIN_CONFIDENCE_CEILING
+        return float(v)
 
 
 # ---------------------------------------------------------------------------
