@@ -11,7 +11,8 @@ export type BlockType =
   | 'methodology_callout'
   | 'takeaways'
   | 'comparison_summary'
-  | 'trend_summary';
+  | 'trend_summary'
+  | 'follow_up_chips';
 
 export type MethodologySeverity = 'info' | 'warn' | 'critical';
 
@@ -213,6 +214,32 @@ export interface TrendSummaryBlock extends BlockEnvelopeBase {
   date_range?: string;
 }
 
+// Phase 5 Track C1 — structured backend-emitted follow-up chips. Mirror
+// of FollowUpChip + FollowUpChipsBlock in app/llm/block_schemas.py.
+// Replaces the frontend keyword heuristic (followUpChips.ts) as the
+// PRIMARY source of chips on data turns; the heuristic remains as a
+// fallback when the backend omits the block (parser failure or
+// conversational turn).
+export interface FollowUpChip {
+  /** Button text (~40 chars max — backend truncates anything longer). */
+  label: string;
+  /** Full follow-up query string the next turn seeds / submits. */
+  prefilled_query: string;
+  /** Optional structured grounding — when present, the chip routes
+   *  through the same DataPointer drill path as DrillableValue clicks. */
+  context_data_pointer?: DataPointer;
+  /** Backend chips default to true (immediate submit on click); the
+   *  legacy heuristic chips set this to false (seed-only). */
+  auto_submit: boolean;
+}
+
+export interface FollowUpChipsBlock extends BlockEnvelopeBase {
+  block_type: 'follow_up_chips';
+  /** 1-5 chips. The backend prompts the model for 3-5 but defensively
+   *  caps at 5 and accepts at least 1 well-formed chip. */
+  chips: FollowUpChip[];
+}
+
 export type AnalystBlock =
   | HeadlineBlock
   | KpiBlock
@@ -223,7 +250,8 @@ export type AnalystBlock =
   | MethodologyCalloutBlock
   | KeyTakeawaysBlock
   | ComparisonSummaryBlock
-  | TrendSummaryBlock;
+  | TrendSummaryBlock
+  | FollowUpChipsBlock;
 
 // ---------- SSE event shapes ----------
 

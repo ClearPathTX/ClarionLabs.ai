@@ -28,6 +28,7 @@ BlockType = Literal[
     "takeaways",
     "comparison_summary",
     "trend_summary",
+    "follow_up_chips",
 ]
 
 
@@ -261,6 +262,39 @@ class TrendSummaryBlock(BlockEnvelope):
     date_range: Optional[str] = None
 
 
+# ---------- Phase 5 Track C1: structured follow-up chips ----------
+
+class FollowUpChip(BaseModel):
+    """One actionable follow-up the analyst suggests after a data turn.
+
+    `label` is the button copy (~40 chars max — backend prompt + adapter
+    are responsible for keeping it short). `prefilled_query` is the full
+    follow-up question text that the next turn submits / seeds. When the
+    chip drills into a specific value/entity from the answer, the model
+    emits a `context_data_pointer`; clicking that chip routes through the
+    same DataPointer-grounded path as DrillableValue clicks (Track A).
+
+    `auto_submit` defaults to True for backend-emitted chips (the model
+    already knows enough about the user's intent to launch the follow-up
+    immediately); the legacy frontend heuristic chips set this to False
+    to preserve the prior seed-only UX."""
+
+    label: str  # button text (~40 chars max)
+    prefilled_query: str  # full query string to seed/submit
+    context_data_pointer: Optional[DataPointer] = None
+    auto_submit: bool = True
+
+
+class FollowUpChipsBlock(BlockEnvelope):
+    """Per-message strip of 3-5 actionable follow-ups, surfaced below the
+    assistant bubble. Emitted only on data turns (skipped on conversational
+    turns). Frontend prefers this block over the heuristic generator when
+    present; falls back when absent (parser failure / non-data turn)."""
+
+    block_type: Literal["follow_up_chips"] = "follow_up_chips"
+    chips: List[FollowUpChip] = Field(..., min_length=1, max_length=5)
+
+
 Block = (
     HeadlineBlock
     | KpiBlock
@@ -272,6 +306,7 @@ Block = (
     | KeyTakeawaysBlock
     | ComparisonSummaryBlock
     | TrendSummaryBlock
+    | FollowUpChipsBlock
 )
 
 

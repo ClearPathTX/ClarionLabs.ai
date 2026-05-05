@@ -8,7 +8,12 @@ import {
   type ConversationDetail,
 } from '../../services/conversationApi'
 import { projectsApi, type Project, type RecurringTopic } from '../../services/projectsApi'
-import type { AnalystBlock, DataPointer, MessagePart } from '../../types/analystBlocks'
+import type {
+  AnalystBlock,
+  DataPointer,
+  FollowUpChip,
+  MessagePart,
+} from '../../types/analystBlocks'
 import { GlobalNav } from '../../components/navigation/GlobalNav'
 import { ProjectSidebar, INBOX_PROJECT_ID } from './ProjectSidebar'
 import { ChatStream } from './ChatStream'
@@ -907,6 +912,38 @@ function AnalystV3Surface() {
   }
 
   /**
+   * Phase 5 Track C1 — handler for backend-emitted typed follow-up chips
+   * (FollowUpChip). Two paths:
+   *
+   *   1. Pointer-carrying chip (`context_data_pointer` set): stash the
+   *      pointer in `pendingDataPointerRef` so the next runStream picks
+   *      it up — same single-shot lifecycle as DrillableValue clicks.
+   *      The composer is seeded with `prefilled_query`; if the chip's
+   *      `auto_submit` flag is true (backend default), fire handleSend
+   *      immediately with the prefilled text.
+   *
+   *   2. Plain chip (no pointer): seed the composer with `prefilled_query`
+   *      and auto-submit per the chip's flag. The legacy heuristic chips
+   *      arrive at this surface as raw strings via the existing
+   *      `onChipClick` path — they never call this handler.
+   *
+   * Both paths route through `handleSend(prefilled_query)` so the same
+   * persistence + tool execution lifecycle runs for chip-driven turns.
+   */
+  const handleTypedChipClick = useCallback(
+    (chip: FollowUpChip) => {
+      if (chip.context_data_pointer) {
+        pendingDataPointerRef.current = chip.context_data_pointer
+      }
+      setInput(chip.prefilled_query)
+      if (chip.auto_submit) {
+        void handleSend(chip.prefilled_query)
+      }
+    },
+    [handleSend]
+  )
+
+  /**
    * Phase 5 Track A — drill dispatcher consumed by every `<DrillableValue>`
    * in the block tree via `<DrillProvider>`. Two modes:
    *
@@ -1013,6 +1050,7 @@ function AnalystV3Surface() {
             isStreaming={isStreaming}
             suggestionChips={SUGGESTION_CHIPS}
             onChipClick={handleChipClick}
+            onTypedChipClick={handleTypedChipClick}
             onRegenerate={handleRegenerateMessage}
             onChangeTimeWindow={handleChangeTimeWindow}
             composerBanner={errorBanner}

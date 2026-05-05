@@ -1,6 +1,11 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { AnalystBlock, MessagePart } from '../../types/analystBlocks'
+import type {
+  AnalystBlock,
+  FollowUpChip,
+  FollowUpChipsBlock,
+  MessagePart,
+} from '../../types/analystBlocks'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { MessageActionRow } from './MessageActionRow'
 import { MessageChipRow } from './MessageChipRow'
@@ -52,6 +57,10 @@ interface MessageBubbleProps {
   regenerateDisabled?: boolean
   /** Click handler for follow-up chips — drops chip text into the composer. */
   onChipClick?: (text: string) => void
+  /** Phase 5 Track C1 — click handler for backend-emitted typed chips
+   *  (FollowUpChip). When unset, the bubble falls back to onChipClick
+   *  with the chip's prefilled_query (no DataPointer routing). */
+  onTypedChipClick?: (chip: FollowUpChip) => void
   /** Phase 1 Track C — fired when the user adjusts the time-window chip
    *  on a user message; parent re-runs the stream with the new range. */
   onChangeTimeWindow?: (
@@ -94,12 +103,30 @@ export function MessageBubble({
   onRegenerate,
   regenerateDisabled,
   onChipClick,
+  onTypedChipClick,
   onChangeTimeWindow,
   timeWindowDisabled,
   onViewPinned,
 }: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isAssistant = message.role === 'assistant'
+
+  // Phase 5 Track C1 — prefer the backend-emitted FollowUpChipsBlock
+  // over the legacy heuristic (`message.followUpChips`). The block lands
+  // in `message.parts` like any other block; we surface it inline below
+  // the bubble instead of as a standalone card.
+  const backendChips: FollowUpChip[] | null = isAssistant
+    ? (() => {
+        for (const part of message.parts) {
+          if (part.kind !== 'block') continue
+          const block = part.block as AnalystBlock
+          if (block.block_type === 'follow_up_chips') {
+            return (block as FollowUpChipsBlock).chips
+          }
+        }
+        return null
+      })()
+    : null
 
   // Phase 1 Track C — if the assistant message has tool phases or an
   // analyzing flag, render the new ToolsProgressChip in place of the
@@ -182,7 +209,32 @@ export function MessageBubble({
             regenerateDisabled={regenerateDisabled}
           />
         ) : null}
-        {isAssistant && message.followUpChips && message.followUpChips.length > 0 ? (
+        {isAssistant && backendChips && backendChips.length > 0 ? (
+          <div className="cla-msg-followups">
+            {backendChips.map((chip, idx) => (
+              <button
+                key={`${chip.label}-${idx}`}
+                type="button"
+                className="cla-chip"
+                onClick={() => {
+                  if (onTypedChipClick) {
+                    onTypedChipClick(chip)
+                  } else {
+                    // Defensive fallback: parent didn't wire the typed
+                    // handler. Drop the prefilled query into the composer
+                    // so the click is never a dead end.
+                    onChipClick?.(chip.prefilled_query)
+                  }
+                }}
+                title={chip.prefilled_query}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        ) : isAssistant && message.followUpChips && message.followUpChips.length > 0 ? (
+          // Heuristic fallback (followUpChips.ts). Only renders when the
+          // backend did not emit a FollowUpChipsBlock for this message.
           <div className="cla-msg-followups">
             {message.followUpChips.map((chip) => (
               <button

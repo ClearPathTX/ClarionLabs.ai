@@ -44,6 +44,10 @@ export function BlockDispatcher(props: BlockDispatcherProps) {
       return <ComparisonSummaryBlockView {...props} block={props.block} />
     case 'trend_summary':
       return <TrendSummaryBlockView {...props} block={props.block} />
+    case 'follow_up_chips':
+      // Phase 5 Track C1 — chips are rendered inside MessageBubble
+      // (not as a standalone card), so the dispatcher is a no-op here.
+      return null
     default:
       return null
   }

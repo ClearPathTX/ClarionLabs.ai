@@ -29,6 +29,10 @@ const TYPE_PRIORITY: Record<BlockType | 'text', number> = {
   recommendations: 6,
   data_summary: 7,
   methodology_callout: 8,
+  // Phase 5 Track C1 — follow_up_chips renders inside MessageBubble, not
+  // via BlockDispatcher, so this slot is effectively a no-op. We still
+  // need the entry so Record<BlockType, ...> exhaustiveness holds.
+  follow_up_chips: 9,
 }
 
 /**

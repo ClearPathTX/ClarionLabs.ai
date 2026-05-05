@@ -13,6 +13,8 @@ break the existing `content`/`data_summary`/`tool_call` stream.
 """
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -28,7 +30,10 @@ from app.llm.block_schemas import (
     ChartSeriesPoint,
     ComparisonSide,
     ComparisonSummaryBlock,
+    DataPointer,
     DataSummaryBlock,
+    FollowUpChip,
+    FollowUpChipsBlock,
     HeadlineBlock,
     KeyTakeawaysBlock,
     KpiBlock,
@@ -1430,6 +1435,145 @@ def synthesize_headline(
         date_range=date_range_label,
         confidence_reasoning=headline_reasoning,
     )
+
+
+# ---------- Phase 5 Track C1: backend follow-up chips ----------
+
+# Loose regex on the JSON tail block Claude appends. Keep tolerant of
+# whitespace and newlines around the tag content. We only extract the
+# inner JSON; downstream code parses + validates it.
+_FOLLOW_UP_CHIPS_RE = re.compile(
+    r"<follow_up_chips>\s*(\{.*?\})\s*</follow_up_chips>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+# Cap on label length applied defensively in the adapter — the prompt
+# also instructs the model to stay ≤40 chars, but we truncate anything
+# longer rather than reject it (graceful degradation).
+_CHIP_LABEL_MAX = 40
+
+
+def extract_follow_up_chips_json(response_text: str) -> Optional[str]:
+    """Pull the inner JSON string from a `<follow_up_chips>...</follow_up_chips>`
+    tag in Claude's response. Returns None if the tag is absent."""
+    if not response_text or not isinstance(response_text, str):
+        return None
+    m = _FOLLOW_UP_CHIPS_RE.search(response_text)
+    if not m:
+        return None
+    return m.group(1).strip() or None
+
+
+def strip_follow_up_chips_tag(response_text: str) -> str:
+    """Remove the `<follow_up_chips>...</follow_up_chips>` tag block from
+    the response text. The route emits the parsed block separately, so
+    we never want the raw tag bleeding into the user-visible markdown."""
+    if not response_text or not isinstance(response_text, str):
+        return response_text
+    return _FOLLOW_UP_CHIPS_RE.sub("", response_text).rstrip()
+
+
+def _coerce_data_pointer(raw: Any) -> Optional[DataPointer]:
+    """Best-effort coerce a model-supplied dict into a DataPointer. Returns
+    None on any validation failure — the chip then fires a plain
+    prefilled-query without structured grounding."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return DataPointer(**raw)
+    except Exception:
+        return None
+
+
+def _coerce_chip(raw: Any) -> Optional[FollowUpChip]:
+    """Validate one chip dict from the parsed JSON. Drops malformed chips
+    rather than raising — block emission must never break the stream."""
+    if not isinstance(raw, dict):
+        return None
+    label = raw.get("label")
+    prefilled = raw.get("prefilled_query")
+    if not isinstance(label, str) or not label.strip():
+        return None
+    if not isinstance(prefilled, str) or not prefilled.strip():
+        return None
+    label = label.strip()
+    if len(label) > _CHIP_LABEL_MAX:
+        label = label[: _CHIP_LABEL_MAX - 1].rstrip() + "…"
+    auto_submit = raw.get("auto_submit", True)
+    if not isinstance(auto_submit, bool):
+        auto_submit = True
+    pointer = _coerce_data_pointer(raw.get("context_data_pointer"))
+    try:
+        return FollowUpChip(
+            label=label,
+            prefilled_query=prefilled.strip(),
+            context_data_pointer=pointer,
+            auto_submit=auto_submit,
+        )
+    except Exception:
+        return None
+
+
+def build_follow_up_chips_block(
+    response_text: str,
+    fetched_summaries: List[Dict[str, Any]],
+) -> Optional[FollowUpChipsBlock]:
+    """Parse Claude's `<follow_up_chips>...</follow_up_chips>` tail block
+    into a typed FollowUpChipsBlock.
+
+    Gating:
+      - If `fetched_summaries` is empty (pure conversational turn), return
+        None unconditionally — the legacy heuristic frontend chips cover
+        no-data follow-ups, and we don't want backend chips to appear on
+        plain Q&A turns.
+
+    Failure modes (all return None — never raise):
+      - Tag is absent from the response.
+      - Tag content is not valid JSON.
+      - Parsed JSON has no `chips` key, or has zero valid chips.
+
+    Returns a FollowUpChipsBlock with 1-5 well-formed chips when the model
+    cooperated. Chips beyond index 4 are dropped (schema cap).
+    """
+    if not fetched_summaries:
+        return None
+
+    raw_json = extract_follow_up_chips_json(response_text)
+    if not raw_json:
+        return None
+
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+
+    raw_chips = parsed.get("chips")
+    if not isinstance(raw_chips, list):
+        return None
+
+    chips: List[FollowUpChip] = []
+    for raw in raw_chips:
+        chip = _coerce_chip(raw)
+        if chip is not None:
+            chips.append(chip)
+        if len(chips) >= 5:
+            break
+    if not chips:
+        return None
+
+    try:
+        return FollowUpChipsBlock(
+            block_id=_new_block_id(),
+            title="Follow up",
+            chips=chips,
+        )
+    except Exception as e:
+        logger.warning(
+            f"build_follow_up_chips_block: failed to build block: {e}"
+        )
+        return None
 
 
 # ---------- Helpers ----------
