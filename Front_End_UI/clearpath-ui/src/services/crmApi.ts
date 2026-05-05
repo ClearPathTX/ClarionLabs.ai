@@ -328,6 +328,18 @@ export interface LeadDetail {
   arrival_city_state: string | null
   departure_city_state: string | null
 
+  // Travel (Phase 2 — migration 162)
+  guest_phone: string | null
+  travel_description: string | null
+  website_booked_on: string | null
+  travel_close_date: string | null
+  confirmation_number: string | null
+  ct_paid_for_travel: boolean | null
+  booked_date: string | null
+  travel_cost: number | null
+  promissory_note: string | null
+  travel_admit_alert: boolean | null
+
   // Admit Alert
   first_name_last_initial: string | null
   admit_alert_facility: string | null

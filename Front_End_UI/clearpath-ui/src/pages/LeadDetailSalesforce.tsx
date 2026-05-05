@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  User, Phone, Mail, MapPin, Building2, Heart,
+  User, Phone, MapPin, Building2, Heart,
   DollarSign, Plane, AlertCircle, Briefcase, BarChart3, Settings,
-  CheckCircle, Star, XCircle, TrendingUp, Activity, FileText,
+  CheckCircle, Star, XCircle, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
   ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, ClipboardList, ChevronDown, UserPlus, Edit
 } from 'lucide-react'

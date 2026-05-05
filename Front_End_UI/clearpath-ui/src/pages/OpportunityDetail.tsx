@@ -4,14 +4,11 @@ import {
   Plus,
   Edit,
   Trash2,
-  Phone,
   ChevronRight,
   ChevronDown,
   CheckCircle2,
   Trophy,
   DollarSign,
-  Calendar,
-  Target,
   Megaphone,
   Users,
   Activity,
@@ -25,7 +22,6 @@ import {
   MessageSquare,
   ClipboardList,
   Heart,
-  Pencil,
   Bold,
   Italic,
   Underline,
@@ -1129,11 +1125,9 @@ export const OpportunityDetail = () => {
   const [preScreenForm, setPreScreenForm] = useState<Record<string, any>>({})
   const [sendToClinicalId, setSendToClinicalId] = useState<string | null>(null)
   const [selectedClinicalUserId, setSelectedClinicalUserId] = useState<number | null>(null)
-  const [expandedPreScreen, setExpandedPreScreen] = useState<string | null>(null)
   const [followStatus, setFollowStatus] = useState<FollowStatusResponse>({ is_following: false, follower_count: 0 })
   const [followLoading, setFollowLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
-  const [showMoreMenu, setShowMoreMenu] = useState(false)
 
   const oppId = id || ''
 
