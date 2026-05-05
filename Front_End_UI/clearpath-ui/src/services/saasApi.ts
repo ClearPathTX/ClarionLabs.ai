@@ -30,10 +30,24 @@ export interface SaaSUser {
   deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
   deletion_scheduled_for?: string | null
   subscription_tier: 'free' | 'standard' | 'internal'
-  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
+  subscription_status:
+    | 'trialing'
+    | 'active'
+    | 'grace_period'
+    | 'canceled'
+    | 'past_due'
+    | 'trial_expired'
   trial_ends_at?: string
+  /** Set while the org is in the post-trial grace window. */
+  grace_ends_at?: string | null
   trial_days_remaining?: number | null
   is_trial_expired?: boolean
+  /** Resolved subscription access tier — drives `SubscriptionStatusBanner`
+   *  and matches the gate the API enforces via `require_access`. */
+  access_level?: 'full' | 'banner_only' | 'read_only' | 'locked'
+  /** Days until the next state transition (trial end or grace end). */
+  days_until_next_deadline?: number | null
+  next_deadline_at?: string | null
   created_at: string
 }
 
