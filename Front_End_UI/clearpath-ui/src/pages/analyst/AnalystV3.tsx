@@ -47,6 +47,10 @@ interface LastTurn {
   /** Phase 5 Track C2 — prior-thread grounding stash so Retry / Regenerate
    *  replays the same prior-thread context the seeded turn used. */
   context_thread_id?: number
+  /** Phase 6 Track A — anomaly grounding stash. Note that the backend
+   *  marks the underlying notification read on the FIRST stream open;
+   *  Retry / Regenerate is idempotent on the read flag. */
+  context_notification_id?: number
 }
 
 const SUGGESTION_CHIPS = [
@@ -144,6 +148,11 @@ function AnalystV3Surface() {
      *  link. Read-and-cleared by the next handleSend / runStream call so
      *  it applies to ONE turn only. */
     context_thread_id?: number
+    /** Phase 6 Track A — anomaly notification id from the sidebar inbox
+     *  click. Read-and-cleared the same way; the backend grounds the
+     *  first system prompt in the notification's evidence and marks the
+     *  row read on stream open. */
+    context_notification_id?: number
   } | null>(null)
   // Phase 3 (Track FE-C) — message-scroll deep-link target. When the user
   // clicks a search-result row, the sidebar passes us the conversation id
@@ -172,7 +181,7 @@ function AnalystV3Surface() {
     writeCollapsed(CANVAS_COLLAPSED_KEY, canvasCollapsed)
   }, [canvasCollapsed])
 
-  // ── Auto-seed from URL (?q, ?context_brief_id, ?context_takeaway_id, ?context_thread_id, ?project_id) ──
+  // ── Auto-seed from URL (?q, ?context_brief_id, ?context_takeaway_id, ?context_thread_id, ?context_notification_id, ?project_id) ──
   // Pulse cards, SynthReport CTAs, dashboard signal previews, and (Phase 5
   // Track C2) the right-rail recurring-topic deep-link all route to /analyst
   // with these params. V3 had been silently dropping them. We read them once
@@ -186,11 +195,13 @@ function AnalystV3Surface() {
     const briefIdRaw = searchParams.get('context_brief_id')
     const takeawayIdRaw = searchParams.get('context_takeaway_id')
     const threadIdRaw = searchParams.get('context_thread_id')
+    const notificationIdRaw = searchParams.get('context_notification_id')
     const projectIdRaw = searchParams.get('project_id')
 
     const briefId = briefIdRaw ? Number(briefIdRaw) : NaN
     const takeawayId = takeawayIdRaw ? Number(takeawayIdRaw) : NaN
     const threadId = threadIdRaw ? Number(threadIdRaw) : NaN
+    const notificationId = notificationIdRaw ? Number(notificationIdRaw) : NaN
     const projectId = projectIdRaw ? Number(projectIdRaw) : NaN
 
     if (!q && !Number.isFinite(projectId)) return
@@ -205,6 +216,7 @@ function AnalystV3Surface() {
         context_brief_id: Number.isFinite(briefId) ? briefId : undefined,
         context_takeaway_id: Number.isFinite(takeawayId) ? takeawayId : undefined,
         context_thread_id: Number.isFinite(threadId) ? threadId : undefined,
+        context_notification_id: Number.isFinite(notificationId) ? notificationId : undefined,
       }
       setTimeout(() => {
         void handleSend(q)
@@ -465,6 +477,11 @@ function AnalystV3Surface() {
        *  arrived from the recurring-topic deep-link UI. Carried into the
        *  request body as `context_thread_id`. */
       contextThreadId?: number
+      /** Phase 6 Track A — anomaly grounding. Set when this turn arrived
+       *  from the sidebar anomaly-inbox click. Carried into the request
+       *  body as `context_notification_id`; the backend marks the row
+       *  read on stream open. */
+      contextNotificationId?: number
     }) => {
       const {
         assistantId,
@@ -475,6 +492,7 @@ function AnalystV3Surface() {
         contextTakeawayId,
         contextDataPointer,
         contextThreadId,
+        contextNotificationId,
       } = params
       const abort = new AbortController()
       abortRef.current = abort
@@ -495,6 +513,7 @@ function AnalystV3Surface() {
             context_takeaway_id: contextTakeawayId,
             context_data_pointer: contextDataPointer,
             context_thread_id: contextThreadId,
+            context_notification_id: contextNotificationId,
           },
           {
             onToolCall: (toolName, status) => {
@@ -722,6 +741,7 @@ function AnalystV3Surface() {
       context_takeaway_id: grounding.context_takeaway_id,
       context_data_pointer: dataPointer,
       context_thread_id: grounding.context_thread_id,
+      context_notification_id: grounding.context_notification_id,
     }
 
     await runStream({
@@ -733,6 +753,7 @@ function AnalystV3Surface() {
       contextTakeawayId: grounding.context_takeaway_id,
       contextDataPointer: dataPointer,
       contextThreadId: grounding.context_thread_id,
+      contextNotificationId: grounding.context_notification_id,
     })
   }, [input, isStreaming, messages, activeConversationId, activeProjectId, runStream])
 
@@ -768,6 +789,7 @@ function AnalystV3Surface() {
       contextTakeawayId: turn.context_takeaway_id,
       contextDataPointer: turn.context_data_pointer,
       contextThreadId: turn.context_thread_id,
+      contextNotificationId: turn.context_notification_id,
     })
   }, [isStreaming, runStream])
 

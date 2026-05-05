@@ -62,6 +62,10 @@ celery_app = Celery(
         'app.workers.state_of_business_tasks',
         'app.workers.clarion_brief_tasks',
         'app.workers.clarion_starter_tasks',
+        # Phase 6 — proactive anomaly detection. Hourly business-hours
+        # detector that writes Notification rows with notification_type
+        # 'anomaly_detected' for the analyst sidebar inbox.
+        'app.workers.anomaly_detection_tasks',
         # Pulse — weekly per-source takeaways (sf_leads, sf_opps, google_ads,
         # meta_ads × 30d/7d). Drives the Insights & Recommended Actions grid.
         'app.workers.synth_takeaway_tasks',
@@ -114,6 +118,7 @@ celery_config['task_routes'] = {
     'app.workers.insight_digest_tasks.*':           {'queue': 'batch'},
     'app.workers.clarion_brief_tasks.*':            {'queue': 'batch'},
     'app.workers.clarion_starter_tasks.*':          {'queue': 'batch'},
+    'app.workers.anomaly_detection_tasks.*':        {'queue': 'batch'},
     'app.workers.call_notes_embedding_tasks.*':     {'queue': 'batch'},
     'app.workers.learning_quality_tasks.*':         {'queue': 'batch'},
     'app.workers.search_term_learning_tasks.*':     {'queue': 'batch'},
@@ -852,6 +857,14 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.clarion_starter_tasks.generate_clarion_starters',
         'schedule': crontab(hour=4, minute=0),
         'options': {'expires': 7200}
+    },
+    # Phase 6 — proactive anomaly detection (hourly during business hours).
+    # Runs at :15 to avoid clustering with metrics tasks. Per-user
+    # `quiet_hours` further suppress delivery at write time.
+    'detect-anomalies-hourly': {
+        'task': 'app.workers.anomaly_detection_tasks.detect_anomalies',
+        'schedule': crontab(minute=15, hour='9-17'),
+        'options': {'expires': 3000}
     },
     # =========================================================================
     # DIALER WATCHDOG — hard-kills calls when the rep's browser stalls

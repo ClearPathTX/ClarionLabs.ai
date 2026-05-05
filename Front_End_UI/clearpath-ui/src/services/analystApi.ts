@@ -47,6 +47,14 @@ export interface AnalystChatRequest {
    *  THREAD" addendum so the new thread can build on what was already
    *  discussed. */
   context_thread_id?: number
+  /** Phase 6 Track A — anomaly grounding. Set when the user reached the
+   *  analyst by clicking an anomaly notification in the sidebar inbox
+   *  (or via a `?context_notification_id=N` deep link). The backend
+   *  loads the notification's `extra_data` (z-score, before/after values,
+   *  band-cross, suggested investigation) and composes a "GROUNDING
+   *  ARTIFACT (ANOMALY)" addendum so the analyst grounds its first
+   *  response in the same evidence the detector saw. */
+  context_notification_id?: number
 }
 
 export interface AnalystDataSummary {

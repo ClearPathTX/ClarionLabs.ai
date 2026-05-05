@@ -46,6 +46,7 @@ from app.llm.block_adapters import (
 )
 from app.llm.block_schemas import DataPointer, block_to_sse_events
 from app.llm.data_pointer_grounding import _build_data_pointer_section
+from app.llm.anomaly_grounding import _build_anomaly_grounding_section
 from app.services.circuit_breaker import CircuitBreakerOpen
 
 
@@ -115,6 +116,15 @@ class AnalystChatRequest(BaseModel):
     # "GROUNDING ARTIFACT (PRIOR THREAD)" addendum so the new thread can
     # build on what was already discussed.
     context_thread_id: Optional[int] = None
+    # Phase 6 Track A — anomaly grounding. Set when the user reached the
+    # analyst by clicking an anomaly notification in the sidebar inbox
+    # (or via a `?context_notification_id=N` deep link). The backend
+    # pulls the notification's `extra_data` evidence (z-score, before/
+    # after values, band-cross, suggested investigation) and composes a
+    # "GROUNDING ARTIFACT (ANOMALY)" addendum so the analyst grounds its
+    # response in the same evidence the detector saw — instead of
+    # re-detecting from raw data and possibly disagreeing.
+    context_notification_id: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------
@@ -511,6 +521,47 @@ def _build_project_memory_section(
 # classifier still lives inline in the route since it depends on the
 # user message + conversation history at request time.
 
+def _mark_anomaly_notification_read(
+    db: Session,
+    org_id: Optional[str],
+    user_id: int,
+    notification_id: int,
+) -> None:
+    """Mark an anomaly notification as read in response to the user opening it.
+
+    Caller wraps in try/except so a failure here never breaks the analyst
+    stream. We scope by user_id AND (when available) org_id to avoid the
+    edge case where one user marks another user's notification read.
+    """
+    from sqlalchemy import text as _text
+    if org_id:
+        sql = _text(
+            """
+            UPDATE notifications
+               SET is_read = TRUE,
+                   read_at = COALESCE(read_at, now())
+             WHERE id = :nid
+               AND user_id = :uid
+               AND organization_id = :org_id
+               AND notification_type = 'anomaly_detected'
+            """
+        )
+        db.execute(sql, {"nid": notification_id, "uid": user_id, "org_id": org_id})
+    else:
+        sql = _text(
+            """
+            UPDATE notifications
+               SET is_read = TRUE,
+                   read_at = COALESCE(read_at, now())
+             WHERE id = :nid
+               AND user_id = :uid
+               AND notification_type = 'anomaly_detected'
+            """
+        )
+        db.execute(sql, {"nid": notification_id, "uid": user_id})
+    db.commit()
+
+
 def _assemble_system_prompt(
     db: Session,
     request: AnalystChatRequest,
@@ -568,6 +619,15 @@ def _assemble_system_prompt(
     # DOWN)" addendum here. Silent no-op when None. Compare-to (Track
     # B2) reuses the same payload by setting compare_to_date_range.
     system_prompt += _build_data_pointer_section(request.context_data_pointer)
+
+    # Phase 6 Track A — anomaly grounding. When the user clicked a sidebar
+    # anomaly notification, the notification's `extra_data` evidence is
+    # pulled and composed into a "GROUNDING ARTIFACT (ANOMALY)" addendum.
+    # Silent no-op when context_notification_id is None or the row
+    # doesn't exist / belongs to another org / isn't an anomaly_detected.
+    system_prompt += _build_anomaly_grounding_section(
+        db, org_id, request.context_notification_id
+    )
 
     return system_prompt
 
@@ -664,6 +724,19 @@ async def analyst_chat_stream(
     # still runs inline below since it depends on the user message and
     # conversation history at request time.
     system_prompt = _assemble_system_prompt(db, request, _user_id, _org_id)
+
+    # Phase 6 Track A — opening this stream with a `context_notification_id`
+    # is treated as the user "opening" the anomaly inbox item, so we mark
+    # the row read here. Wrapped in try/except because a failure to mark
+    # read should never break the chat stream.
+    if request.context_notification_id is not None:
+        try:
+            _mark_anomaly_notification_read(db, _org_id, _user_id, request.context_notification_id)
+        except Exception as e:  # pragma: no cover
+            logger.warning(
+                f"failed to mark anomaly notification "
+                f"{request.context_notification_id} read: {e!r}"
+            )
 
     # Phase 4 Track A — server-side conversation history with token
     # budgeting + per-turn summary fallback. Falls back to the legacy

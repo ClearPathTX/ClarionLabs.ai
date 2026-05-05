@@ -2429,3 +2429,204 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* =============================================================================
+   Anomalies inbox — Phase 6 Track B1
+   -----------------------------------------------------------------------------
+   Compact, severity-tinted row list rendered above the "Projects" tree in
+   ProjectSidebar. Click → navigate to /analyst with the seed prompt; dismiss
+   `×` calls notificationApi.markNotificationRead. Severity dot + row tint
+   reuses the canonical --warn / --crit / --ok tokens so the styling tracks
+   the rest of the surface in both light and dark mode.
+   ========================================================================= */
+
+.cla .cla-anomalies-section {
+  padding: 8px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-anomalies-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-anomalies-count {
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent-2-ink);
+  background: var(--accent-2);
+  border-radius: 999px;
+}
+
+.cla .cla-anomalies-empty {
+  padding: 6px 8px 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--ink-soft);
+}
+
+.cla .cla-anomalies-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cla .cla-anomalies-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 8px 1fr auto auto;
+  align-items: start;
+  gap: 8px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.cla .cla-anomalies-row:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+}
+
+.cla .cla-anomalies-row:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-anomalies-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--ink-mute);
+}
+
+.cla .cla-anomalies-row--info .cla-anomalies-dot {
+  background: var(--ok);
+}
+.cla .cla-anomalies-row--warning .cla-anomalies-dot {
+  background: var(--warn);
+}
+.cla .cla-anomalies-row--warning {
+  border-color: var(--warn-line);
+  background: var(--warn-soft);
+}
+.cla .cla-anomalies-row--critical .cla-anomalies-dot {
+  background: var(--crit);
+}
+.cla .cla-anomalies-row--critical {
+  border-color: var(--crit-line);
+  background: var(--crit-soft);
+}
+
+.cla .cla-anomalies-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cla .cla-anomalies-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cla .cla-anomalies-investigation {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-soft);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cla .cla-anomalies-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.cla .cla-anomalies-dismiss {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 4px;
+  background: transparent;
+  border: none;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.cla .cla-anomalies-dismiss:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+/* Rail-mode (collapsed sidebar) — single icon button with corner badge. */
+.cla .cla-anomalies-rail {
+  position: relative;
+}
+.cla .cla-anomalies-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: var(--accent-2-ink);
+  background: var(--accent-2);
+  border-radius: 999px;
+  border: 1px solid var(--surface);
+  letter-spacing: 0;
+}
