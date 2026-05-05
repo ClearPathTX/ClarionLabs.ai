@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.db.session import get_db
 from app.models.crm_models import CRMOpportunity
+from app.models.sqlalchemy_models import CRMEnhancement
 from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE,
@@ -97,6 +98,51 @@ class OpportunityUpdate(BaseModel):
     account_id: Optional[str] = None
     owner_user_id: Optional[int] = None
     custom_fields: Optional[Dict[str, Any]] = None
+
+
+def _lead_to_opp_dict(lead: CRMEnhancement) -> dict:
+    """Synthesize an opportunity-like response from a lead.
+
+    The frontend uses OpportunityDetail as the lead detail view and navigates
+    with lead IDs. When no linked opportunity exists, return the lead data in
+    the same shape so the page renders correctly.
+    """
+    return {
+        "id": str(lead.id),
+        "organization_id": lead.organization_id,
+        "lead_id": lead.id,
+        "contact_id": None,
+        "account_id": None,
+        "name": lead.contact_name or f"Lead #{lead.id}",
+        "stage_name": lead.status or "new",
+        "amount": None,
+        "probability": None,
+        "expected_revenue": None,
+        "close_date": None,
+        "is_closed": lead.status in ("admitted", "closed_lost", "disqualified"),
+        "is_won": lead.status == "admitted",
+        "opportunity_type": None,
+        "lead_source": lead.lead_source,
+        "next_step": None,
+        "description": lead.notes,
+        "contact_name": lead.contact_name,
+        "contact_phone": lead.contact_phone,
+        "contact_email": lead.contact_email,
+        "facility_name": getattr(lead, "facility_name", None),
+        "gclid": lead.gclid,
+        "utm_source": None,
+        "utm_medium": None,
+        "utm_campaign": None,
+        "salesforce_id": None,
+        "source_crm": "lead",
+        "custom_fields": getattr(lead, "custom_fields", None) or {},
+        "owner_user_id": getattr(lead, "owner_user_id", None),
+        "created_by_user_id": getattr(lead, "created_by_user_id", None),
+        "is_deleted": False,
+        "deleted_at": None,
+        "created_at": lead.created_at.isoformat() if lead.created_at else None,
+        "updated_at": lead.updated_at.isoformat() if lead.updated_at else None,
+    }
 
 
 def _opp_to_dict(opp: CRMOpportunity) -> dict:
@@ -251,9 +297,24 @@ async def get_opportunity(
         CRMOpportunity.organization_id == org_id,
         CRMOpportunity.is_deleted == False,
     ).first()
-    if not opp:
-        raise HTTPException(status_code=404, detail="Opportunity not found")
-    return _opp_to_dict(opp)
+    # Fallback: frontend often navigates with lead_id instead of opportunity id
+    if not opp and opp_id.isdigit():
+        opp = db.query(CRMOpportunity).filter(
+            CRMOpportunity.lead_id == int(opp_id),
+            CRMOpportunity.organization_id == org_id,
+            CRMOpportunity.is_deleted == False,
+        ).first()
+    if opp:
+        return _opp_to_dict(opp)
+    # Final fallback: treat ID as a lead ID and synthesize an opportunity response
+    if opp_id.isdigit():
+        lead = db.query(CRMEnhancement).filter(
+            CRMEnhancement.id == int(opp_id),
+            CRMEnhancement.organization_id == org_id,
+        ).first()
+        if lead:
+            return _lead_to_opp_dict(lead)
+    raise HTTPException(status_code=404, detail="Opportunity not found")
 
 
 # =============================================================================
@@ -276,6 +337,12 @@ async def update_opportunity(
         CRMOpportunity.organization_id == org_id,
         CRMOpportunity.is_deleted == False,
     ).first()
+    if not opp and opp_id.isdigit():
+        opp = db.query(CRMOpportunity).filter(
+            CRMOpportunity.lead_id == int(opp_id),
+            CRMOpportunity.organization_id == org_id,
+            CRMOpportunity.is_deleted == False,
+        ).first()
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
 
@@ -318,6 +385,12 @@ async def delete_opportunity(
         CRMOpportunity.organization_id == org_id,
         CRMOpportunity.is_deleted == False,
     ).first()
+    if not opp and opp_id.isdigit():
+        opp = db.query(CRMOpportunity).filter(
+            CRMOpportunity.lead_id == int(opp_id),
+            CRMOpportunity.organization_id == org_id,
+            CRMOpportunity.is_deleted == False,
+        ).first()
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
 
@@ -351,6 +424,12 @@ async def restore_opportunity(
         CRMOpportunity.organization_id == org_id,
         CRMOpportunity.is_deleted == True,
     ).first()
+    if not opp and opp_id.isdigit():
+        opp = db.query(CRMOpportunity).filter(
+            CRMOpportunity.lead_id == int(opp_id),
+            CRMOpportunity.organization_id == org_id,
+            CRMOpportunity.is_deleted == True,
+        ).first()
     if not opp:
         raise HTTPException(status_code=404, detail="Deleted opportunity not found")
 
