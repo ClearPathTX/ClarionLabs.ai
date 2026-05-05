@@ -24,9 +24,14 @@ interface KnowledgeCanvasProps {
    *  AnalystV3 and persists per-user via localStorage. */
   collapsed?: boolean
   onToggleCollapsed?: () => void
-  /** Recurring-topic click → seeds the analyst composer. Phase 4 just seeds
-   *  text; Phase 5 will spawn a new thread with grounding. */
+  /** Recurring-topic click → seeds the analyst composer with a "Tell me
+   *  more about ${topic}" query (stays in current thread). */
   onRecurringTopicClick?: (topic: RecurringTopic) => void
+  /** Phase 5 Track C2 — separate "Open new thread" affordance click.
+   *  Resolves the prior thread most semantically related to the topic
+   *  and spawns a NEW conversation grounded in it. Falls back to
+   *  onRecurringTopicClick semantics when no good match. */
+  onRecurringTopicOpenNewThread?: (topic: RecurringTopic) => void
 }
 
 export interface KnowledgeCanvasHandle {
@@ -44,6 +49,7 @@ export const KnowledgeCanvas = forwardRef<KnowledgeCanvasHandle, KnowledgeCanvas
       collapsed = false,
       onToggleCollapsed,
       onRecurringTopicClick,
+      onRecurringTopicOpenNewThread,
     },
     ref
   ) {
@@ -320,6 +326,7 @@ export const KnowledgeCanvas = forwardRef<KnowledgeCanvasHandle, KnowledgeCanvas
           <RecurringTopicsSection
             topics={recurringTopics}
             onTopicClick={onRecurringTopicClick}
+            onOpenNewThread={onRecurringTopicOpenNewThread}
           />
 
           <DataSourceHealthSection health={sourceHealth} />

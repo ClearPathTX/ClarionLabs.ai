@@ -200,6 +200,26 @@ class ProjectsApiService {
   getKnowledgePanel(projectId: number): Promise<KnowledgePanelData> {
     return this.request<KnowledgePanelData>(`/${projectId}/knowledge-panel`)
   }
+
+  // ---------- Recurring-topic deep-link (Phase 5 Track C2) ----------
+
+  /** Resolve the prior conversation in this project that's most
+   *  semantically related to ``topic``. Used by the right-rail
+   *  RecurringTopicsSection's "Open new thread" affordance — the
+   *  returned ``thread_id`` then rides into a new thread URL as
+   *  ``?context_thread_id=N&q=topic`` so the backend grounds the new
+   *  conversation in what was already discussed. Returns
+   *  ``{thread_id: null}`` when nothing clears the similarity floor;
+   *  the caller falls back to the existing seed-composer behavior. */
+  getBestThreadForTopic(
+    projectId: number,
+    topic: string
+  ): Promise<{ thread_id: number | null }> {
+    const encoded = encodeURIComponent(topic)
+    return this.request<{ thread_id: number | null }>(
+      `/${projectId}/recurring-topics/${encoded}/best-thread`
+    )
+  }
 }
 
 export const projectsApi = new ProjectsApiService()

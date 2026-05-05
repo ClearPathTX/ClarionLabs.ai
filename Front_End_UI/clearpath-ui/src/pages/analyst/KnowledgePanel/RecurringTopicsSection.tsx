@@ -1,12 +1,19 @@
-import { Repeat } from 'lucide-react'
+import { ExternalLink, Repeat } from 'lucide-react'
 import type { RecurringTopic } from '../../../services/projectsApi'
 
 interface RecurringTopicsSectionProps {
   topics: RecurringTopic[]
-  /** Click handler for a topic chip. The parent (AnalystV3) seeds the
-   *  composer with a "Tell me more about ${topic}" query — Phase 5 will
-   *  replace this with a deep-link spawn-new-thread flow. */
+  /** Click handler for the topic body. The parent (AnalystV3) seeds the
+   *  current composer with a "Tell me more about ${topic}" query — this
+   *  is the "stay in this thread" path. */
   onTopicClick?: (topic: RecurringTopic) => void
+  /** Phase 5 Track C2 — click handler for the small "Open new thread"
+   *  affordance next to each topic. The parent resolves the best-matching
+   *  prior thread via projectsApi.getBestThreadForTopic, then navigates
+   *  to a new analyst URL with context_thread_id + q params seeded so
+   *  the new conversation is grounded in the prior thread. When omitted,
+   *  the affordance is hidden — preserves the legacy single-action UI. */
+  onOpenNewThread?: (topic: RecurringTopic) => void
 }
 
 function formatLastSeen(iso?: string | null): string | undefined {
@@ -27,10 +34,16 @@ function formatLastSeen(iso?: string | null): string | undefined {
 /** Right-rail "Recurring topics" section. Renders auto-detected topic
  *  clusters from project_memory.recurring_topics (populated by the Track B
  *  nightly worker). Empty state covers two cases: no Track B yet, or Track B
- *  ran but found no recurring patterns yet. */
+ *  ran but found no recurring patterns yet.
+ *
+ *  Phase 5 Track C2 adds a hover-revealed "Open new thread" icon button next
+ *  to each topic. Click → resolve best-matching prior thread → spawn a new
+ *  thread grounded in that prior conversation. Falls back to the existing
+ *  seed-composer click when no good match is found. */
 export function RecurringTopicsSection({
   topics,
   onTopicClick,
+  onOpenNewThread,
 }: RecurringTopicsSectionProps) {
   return (
     <div className="cla-know-section">
@@ -69,38 +82,88 @@ export function RecurringTopicsSection({
             if (lastSeen) meta.push(lastSeen)
             const metaText = meta.join(' · ')
             return (
-              <button
+              <div
                 key={t.topic}
-                type="button"
-                onClick={() => onTopicClick?.(t)}
-                className="cla-know-asset"
-                title={`Ask about ${t.topic}`}
+                className="cla-know-asset cla-recurring-topic-row"
                 style={{
-                  // Override the .cla-know-asset default to feel clickable —
-                  // a button rather than a row. Background, text, hairlines,
-                  // hover border all use Clarion tokens.
+                  // Custom row that hosts the seed-composer button (full
+                  // width) AND the hover-revealed "Open new thread" icon.
+                  // The .cla-recurring-topic-row class is the hover anchor
+                  // so the icon child reveals on parent hover via CSS.
+                  position: 'relative',
                   background: 'transparent',
-                  cursor: 'pointer',
-                  width: '100%',
-                  textAlign: 'left',
-                  font: 'inherit',
-                  color: 'var(--ink)',
-                  padding: '8px 10px',
+                  padding: 0,
+                  display: 'flex',
+                  alignItems: 'stretch',
+                  gap: 0,
                 }}
               >
-                <div
-                  className="cla-know-asset-ic"
-                  style={{ color: 'var(--accent)' }}
+                <button
+                  type="button"
+                  onClick={() => onTopicClick?.(t)}
+                  title={`Ask about ${t.topic}`}
+                  style={{
+                    background: 'transparent',
+                    cursor: 'pointer',
+                    flex: 1,
+                    minWidth: 0,
+                    textAlign: 'left',
+                    font: 'inherit',
+                    color: 'var(--ink)',
+                    padding: '8px 10px',
+                    border: 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
                 >
-                  <Repeat size={13} />
-                </div>
-                <div className="cla-know-asset-body">
-                  <h5 style={{ color: 'var(--ink)' }}>{t.topic}</h5>
-                  {metaText ? (
-                    <p style={{ color: 'var(--ink-mute)' }}>{metaText}</p>
-                  ) : null}
-                </div>
-              </button>
+                  <div
+                    className="cla-know-asset-ic"
+                    style={{ color: 'var(--accent)', flex: '0 0 auto' }}
+                  >
+                    <Repeat size={13} />
+                  </div>
+                  <div
+                    className="cla-know-asset-body"
+                    style={{ minWidth: 0 }}
+                  >
+                    <h5 style={{ color: 'var(--ink)' }}>{t.topic}</h5>
+                    {metaText ? (
+                      <p style={{ color: 'var(--ink-mute)' }}>{metaText}</p>
+                    ) : null}
+                  </div>
+                </button>
+                {onOpenNewThread ? (
+                  <button
+                    type="button"
+                    aria-label={`Open new thread for ${t.topic}`}
+                    title="Open in new thread"
+                    onClick={(e) => {
+                      // Stop propagation so the parent row's seed-composer
+                      // click doesn't also fire.
+                      e.stopPropagation()
+                      onOpenNewThread(t)
+                    }}
+                    className="cla-recurring-topic-open"
+                    style={{
+                      // Hover-revealed via CSS rule on the parent row.
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      padding: '0 10px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      color: 'var(--ink-mute)',
+                      // Soft fade-in transition keeps the hover affordance
+                      // unobtrusive when scanning the rail.
+                      opacity: 0,
+                      transition: 'opacity 120ms ease-in-out',
+                    }}
+                  >
+                    <ExternalLink size={12} />
+                  </button>
+                ) : null}
+              </div>
             )
           })}
         </div>

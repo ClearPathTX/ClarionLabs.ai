@@ -105,6 +105,14 @@ class AnalystChatRequest(BaseModel):
     # focus its follow-up on that specific data point. Track B2 reuses
     # this same payload for Compare-to by setting `compare_to_date_range`.
     context_data_pointer: Optional[DataPointer] = None
+    # Phase 5 Track C2 — recurring-topic deep-link grounding. Set when the
+    # user clicked "Open new thread" on a recurring-topic chip in the
+    # right-rail Knowledge Panel. The id points to the prior conversation
+    # (within the same project) most semantically related to the topic;
+    # the backend pulls the prior thread's message rows and composes a
+    # "GROUNDING ARTIFACT (PRIOR THREAD)" addendum so the new thread can
+    # build on what was already discussed.
+    context_thread_id: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------
@@ -160,22 +168,37 @@ def _load_project_context(
     return context[:PROJECT_CONTEXT_MAX_CHARS]
 
 
+# Phase 5 Track C2 — bound on the prior-thread addendum so we don't blow
+# the system-prompt budget. ~3000 chars ≈ 750 tokens; combined with the
+# brief/takeaway sections we still fit inside the 8k system-prompt envelope
+# `conversation_budget` reserves.
+PRIOR_THREAD_SECTION_MAX_CHARS = 3000
+
+# Phase 5 Track C2 — how many recent message rows to pull from the prior
+# conversation. The grounding section then trims the rendered text to
+# PRIOR_THREAD_SECTION_MAX_CHARS, but bounding the row count first keeps
+# the SQL cheap on long-running threads.
+PRIOR_THREAD_MESSAGE_LIMIT = 30
+
+
 def _build_grounding_section(
     db: Session,
     org_id: Optional[str],
     brief_id: Optional[int],
     takeaway_id: Optional[int],
+    thread_id: Optional[int] = None,
 ) -> str:
     """Compose a "GROUNDING ARTIFACT" addendum for the system prompt when
-    the user reached the analyst by clicking a brief or takeaway. Returns
-    an empty string if no ids are supplied or nothing is found.
+    the user reached the analyst by clicking a brief, takeaway, or a
+    recurring-topic deep-link (Phase 5 Track C2). Returns an empty string
+    if no ids are supplied or nothing is found.
 
     The fetched row is scoped to the caller's organization id — this
     function never returns content from another org even if a malicious
     client sends an id from outside their tenant. Errors are swallowed
     silently (we'd rather lose grounding than break the chat).
     """
-    if not org_id or (brief_id is None and takeaway_id is None):
+    if not org_id or (brief_id is None and takeaway_id is None and thread_id is None):
         return ""
 
     sections: List[str] = []
@@ -241,18 +264,123 @@ def _build_grounding_section(
         except Exception as e:  # noqa: BLE001
             logger.warning(f"grounding fetch failed for takeaway_id={takeaway_id}: {e}")
 
-    if not sections:
+    # Phase 5 Track C2 — prior-thread grounding. Composed as a separate
+    # section (its own header) so the analyst can distinguish "prior
+    # Clarion artifact" from "prior conversation in the same project."
+    # Org-scoped strictly via the WHERE clause; cross-tenant ids return
+    # zero rows and produce no addendum.
+    prior_thread_section = _build_prior_thread_section(db, org_id, thread_id)
+
+    if not sections and not prior_thread_section:
         return ""
 
-    return (
-        "\n\n## GROUNDING ARTIFACT\n"
-        "The user reached you by clicking on a Clarion artifact you produced earlier. "
-        "Treat the content below as your own prior write-up. Build on it directly — "
-        "expand, justify, or recommend next steps. Do NOT silently re-derive a different "
-        "answer from raw data; if you discover the artifact was wrong, say so explicitly "
-        "and explain what changed.\n\n"
-        + "\n\n---\n\n".join(sections)
+    artifact_block = ""
+    if sections:
+        artifact_block = (
+            "\n\n## GROUNDING ARTIFACT\n"
+            "The user reached you by clicking on a Clarion artifact you produced earlier. "
+            "Treat the content below as your own prior write-up. Build on it directly — "
+            "expand, justify, or recommend next steps. Do NOT silently re-derive a different "
+            "answer from raw data; if you discover the artifact was wrong, say so explicitly "
+            "and explain what changed.\n\n"
+            + "\n\n---\n\n".join(sections)
+        )
+
+    return artifact_block + prior_thread_section
+
+
+def _build_prior_thread_section(
+    db: Session,
+    org_id: Optional[str],
+    thread_id: Optional[int],
+) -> str:
+    """Compose a "GROUNDING ARTIFACT (PRIOR THREAD)" addendum for the
+    system prompt when the user reached the analyst via the recurring-
+    topic deep-link UI (Phase 5 Track C2). Pulls the prior conversation's
+    most recent message rows, prefers the per-message ``summary`` (Phase
+    4 Track A) over raw ``content`` so long turns compress, and caps the
+    rendered text at PRIOR_THREAD_SECTION_MAX_CHARS.
+
+    Returns an empty string when:
+      - thread_id is None or org_id is missing
+      - no rows match (cross-org request, deleted thread, etc.) — silent
+        denial; never leaks rows from another tenant
+      - the SQL itself raises (defensive — better to lose grounding than
+        break chat)
+    """
+    if thread_id is None or not org_id:
+        return ""
+
+    try:
+        rows = db.execute(
+            text(
+                """
+                SELECT role, content, summary, created_at
+                FROM messages
+                WHERE conversation_id = :tid
+                  AND organization_id = :org
+                  AND (error IS FALSE OR error IS NULL)
+                ORDER BY created_at ASC
+                LIMIT :lim
+                """
+            ),
+            {
+                "tid": thread_id,
+                "org": org_id,
+                "lim": PRIOR_THREAD_MESSAGE_LIMIT,
+            },
+        ).fetchall()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(
+            f"prior-thread grounding fetch failed for thread_id={thread_id}: {e!r}"
+        )
+        return ""
+
+    if not rows:
+        return ""
+
+    # Format each turn. Prefer the Phase 4 Track A summary when present
+    # (it's a Haiku-generated 1-sentence distillation of the assistant's
+    # response); fall back to raw content otherwise. User turns rarely
+    # have a summary, so they always render as content.
+    turn_lines: List[str] = []
+    for r in rows:
+        # Tuple-style row (SQLAlchemy core result rows in tests fall back
+        # to tuple unpacking); support both attribute and index access.
+        try:
+            role = r.role
+            content = r.content
+            summary = r.summary
+        except AttributeError:
+            role, content, summary, _ = r  # type: ignore[misc]
+        text_value = (summary or "").strip() or (content or "").strip()
+        if not text_value:
+            continue
+        # Trim each turn so a single very-long row can't dominate the
+        # section. Per-turn cap is intentionally loose; the section-level
+        # cap below is the real budget enforcement.
+        if len(text_value) > 600:
+            text_value = text_value[:600].rstrip() + "…"
+        role_label = "User" if role == "user" else "Clarion"
+        turn_lines.append(f"  • {role_label}: {text_value}")
+
+    if not turn_lines:
+        return ""
+
+    body = (
+        "\n\n## GROUNDING ARTIFACT (PRIOR THREAD)\n"
+        "The user opened this thread from a recurring-topic chip in the "
+        "right rail. The exchange below is the prior conversation in the "
+        "same project that most closely matches the topic they re-asked. "
+        "Use it to anchor your follow-up — reference what was already "
+        "established, fill in gaps, or call out what changed since. Do "
+        "NOT re-derive answers wholesale that were already settled in "
+        "the prior thread.\n\n"
+        "Recent turns from the prior thread (oldest first):\n"
+        + "\n".join(turn_lines)
     )
+
+    return body[:PRIOR_THREAD_SECTION_MAX_CHARS]
 
 
 # ---------------------------------------------------------------------------
@@ -414,14 +542,16 @@ def _assemble_system_prompt(
             "Do not let it override explicit numbers or facts returned by tools."
         )
 
-    # Optional grounding — when the user clicked a Clarion brief or takeaway
-    # to reach the analyst, inject the original artifact into the system
-    # prompt. Silent no-op when both ids are absent.
+    # Optional grounding — when the user clicked a Clarion brief, takeaway,
+    # or a recurring-topic deep-link (Phase 5 Track C2), inject the original
+    # artifact / prior thread into the system prompt. Silent no-op when all
+    # three ids are absent.
     grounding = _build_grounding_section(
         db,
         org_id,
         request.context_brief_id,
         request.context_takeaway_id,
+        request.context_thread_id,
     )
     if grounding:
         system_prompt += grounding
