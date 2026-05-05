@@ -673,11 +673,12 @@ class EmailService:
                 f"in <strong>{days_remaining} day{plural}</strong>. Upgrade to keep your "
                 "campaigns optimized and your data flowing."
             )
-            + self._clarion_button("Upgrade to Standard", f"{self._frontend_url}/saas/admin?tab=billing")
+            + self._clarion_button("Upgrade to Standard", f"{self._frontend_url}/saas/settings?tab=billing")
             + self._paragraph(
                 f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
-                "After your trial ends, you'll still be able to view your data but won't "
-                "be able to create or modify records until you upgrade.</span>"
+                "After your trial ends, you'll have a 7-day grace period — "
+                "full access for the first 3 days, then read-only for 4. After "
+                "that, access is paused until billing is added.</span>"
             )
         )
         body_html = self._email_chrome(
@@ -698,14 +699,132 @@ class EmailService:
             + self._heading("Your free trial has expired")
             + self._paragraph(f"Hi {user_name},")
             + self._paragraph(
-                f"Your free trial for <strong>{org_name}</strong> has expired. Your data "
-                "is safe &mdash; you can still log in and view everything. However, "
-                "creating or modifying records is paused until you upgrade."
+                f"Your free trial for <strong>{org_name}</strong> has expired and the "
+                "grace period has ended. Access is paused until billing is added. "
+                "Your data is safe — adding billing restores everything immediately."
             )
-            + self._clarion_button("Upgrade now", f"{self._frontend_url}/saas/admin?tab=billing")
+            + self._clarion_button("Add billing", f"{self._frontend_url}/saas/settings?tab=billing")
         )
         body_html = self._email_chrome(
-            preheader=f"Your trial for {org_name} has expired. Upgrade to continue.",
+            preheader=f"Your trial for {org_name} has expired. Add billing to restore access.",
+            body_html=body,
+        )
+        return self.send_email(to_email, subject, body_html)
+
+    def send_trial_ending_tomorrow_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        """Day-13 dunning — sent 1 day before `trial_ends_at`.
+
+        Distinct from `send_trial_expiring_email` (the 3-day heads-up): this
+        is the urgent last-call before the org enters the 7-day grace
+        period. Copy emphasizes "tomorrow" to drive action.
+        """
+        subject = f"Last day of your ClarionLabs trial — {org_name}"
+        body = (
+            self._eyebrow("Trial ending tomorrow")
+            + self._heading("Your trial ends tomorrow")
+            + self._paragraph(f"Hi {user_name},")
+            + self._paragraph(
+                f"Your free trial for <strong>{org_name}</strong> ends tomorrow. "
+                "Add billing now to keep your campaigns optimized without interruption."
+            )
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "If you don't add billing before your trial ends, your account moves "
+                "into a 7-day grace period: full access for the first 3 days, "
+                "read-only for the next 4. After that, access is paused until "
+                "billing is added.</span>"
+            )
+            + self._clarion_button("Add billing", f"{self._frontend_url}/saas/settings?tab=billing")
+        )
+        body_html = self._email_chrome(
+            preheader=f"Your free trial for {org_name} ends tomorrow.",
+            body_html=body,
+        )
+        return self.send_email(to_email, subject, body_html)
+
+    def send_grace_started_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+        grace_days: int,
+    ) -> bool:
+        """Sent inline when an org transitions trialing -> grace_period.
+
+        First message users get post-expiry. Goal is to make clear the
+        account isn't broken — they have a soft-landing window — and to
+        get them to billing before the next escalation.
+        """
+        subject = f"Your trial ended — {grace_days} days to add billing"
+        body = (
+            self._eyebrow("Trial ended — grace period")
+            + self._heading(f"You have {grace_days} days to add billing")
+            + self._paragraph(f"Hi {user_name},")
+            + self._paragraph(
+                f"Your free trial for <strong>{org_name}</strong> has ended. "
+                f"You're now in a <strong>{grace_days}-day grace period</strong>: "
+                "everything keeps working for the next 3 days, then read-only "
+                f"for the remaining {max(grace_days - 3, 0)}. After that, the "
+                "account is paused until billing is added."
+            )
+            + self._clarion_button("Add billing", f"{self._frontend_url}/saas/settings?tab=billing")
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "Your data stays put throughout the grace period and after — "
+                "adding billing at any time restores full access immediately.</span>"
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=(
+                f"Your trial for {org_name} ended. Add billing in the next "
+                f"{grace_days} days to keep using Clarion."
+            ),
+            body_html=body,
+        )
+        return self.send_email(to_email, subject, body_html)
+
+    def send_grace_final_warning_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+        days_remaining: int,
+    ) -> bool:
+        """Day-4-of-grace dunning — sent 3 days before `grace_ends_at`.
+
+        At this point the org is already in read-only and the next event
+        is full lockout. Copy is the most urgent in the ladder.
+        """
+        plural = "s" if days_remaining != 1 else ""
+        subject = f"Final warning — {days_remaining} day{plural} until lockout"
+        body = (
+            self._eyebrow("Final warning")
+            + self._heading(f"{days_remaining} day{plural} until access locks")
+            + self._paragraph(f"Hi {user_name},")
+            + self._paragraph(
+                f"Your grace period for <strong>{org_name}</strong> ends in "
+                f"<strong>{days_remaining} day{plural}</strong>. Writes are "
+                "already paused — after the deadline, dashboards, the Analyst, "
+                "and any scheduled syncs are paused too until billing is added."
+            )
+            + self._clarion_button("Add billing now", f"{self._frontend_url}/saas/settings?tab=billing")
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "Your data isn't deleted when access locks — adding billing "
+                "later still restores everything. But scheduled syncs pause, "
+                "so the longer you wait, the more catch-up there is.</span>"
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=(
+                f"Final warning: {days_remaining} day{plural} until "
+                f"{org_name} locks. Add billing to avoid interruption."
+            ),
             body_html=body,
         )
         return self.send_email(to_email, subject, body_html)

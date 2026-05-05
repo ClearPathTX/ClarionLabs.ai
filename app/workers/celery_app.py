@@ -416,10 +416,17 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=8, minute=0),  # Daily at 8 AM UTC
         'options': {'expires': 3600}
     },
-    # Daily trial reminder emails (3 days left, 1 day left)
+    # Daily trial heads-up email (3 days before expiry — non-urgent reminder)
     'send-trial-reminders': {
         'task': 'send_trial_reminders',
         'schedule': crontab(hour=8, minute=30),  # Daily at 8:30 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Daily urgent dunning emails (1 day before trial expiry,
+    # 3 days before grace period lockout)
+    'send-dunning-reminders': {
+        'task': 'send_dunning_reminders',
+        'schedule': crontab(hour=8, minute=45),  # Daily at 8:45 AM UTC
         'options': {'expires': 3600}
     },
     # =========================================================================

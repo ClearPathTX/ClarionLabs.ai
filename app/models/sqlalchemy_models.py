@@ -3773,8 +3773,17 @@ class Organization(Base):
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
     stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
     subscription_tier = Column(String(50), default='internal', nullable=False)  # internal, free, professional
-    subscription_status = Column(String(50), default='active', nullable=False)  # active, trialing, canceled, past_due
+    # Trial dunning ladder: trialing -> grace_period -> trial_expired.
+    # Worker (`app/workers/trial_tasks.py`) advances the state machine; the
+    # access-tier resolver (`app/core/access.py`) maps each state to a UI
+    # tier (full / banner_only / read_only / locked). `grace_period` is the
+    # 7-day soft-landing window after `trial_ends_at`.
+    subscription_status = Column(String(50), default='active', nullable=False)  # active, trialing, grace_period, trial_expired, canceled, past_due
     trial_ends_at = Column(DateTime, nullable=True)
+    # Set when an org transitions `trialing` -> `grace_period` (worker fills
+    # this with `trial_ends_at + 7 days`). NULL for orgs that never entered
+    # the grace period (pre-2026-05-04 rows, or active subscriptions).
+    grace_ends_at = Column(DateTime, nullable=True)
     subscription_current_period_end = Column(DateTime, nullable=True)
     subscription_cancel_at_period_end = Column(Boolean, default=False)
 

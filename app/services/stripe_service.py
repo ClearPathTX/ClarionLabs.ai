@@ -302,6 +302,9 @@ def handle_checkout_completed(
             subscription.current_period_end
         )
         org.trial_ends_at = None
+        # Clear any pending dunning timestamp so a future trial doesn't
+        # inherit a stale grace-end from this billing cycle.
+        org.grace_ends_at = None
 
     _log_billing_event(
         db, org, event,
@@ -351,6 +354,12 @@ def handle_subscription_updated(
         subscription.current_period_end
     )
     org.subscription_cancel_at_period_end = subscription.cancel_at_period_end
+
+    # Clear dunning timestamp on reactivation. If the org transitions back to
+    # active/trialing from a grace_period or past_due state, any stale
+    # `grace_ends_at` would re-trigger gating after the worker's next tick.
+    if org.subscription_status in ("active", "trialing"):
+        org.grace_ends_at = None
 
     _log_billing_event(
         db, org, event,
@@ -415,6 +424,7 @@ def handle_invoice_paid(
     logger.info(f"Invoice paid for org: {org.id}, amount: {invoice.amount_paid}")
 
     org.subscription_status = "active"
+    org.grace_ends_at = None
 
     _log_billing_event(
         db, org, event,
