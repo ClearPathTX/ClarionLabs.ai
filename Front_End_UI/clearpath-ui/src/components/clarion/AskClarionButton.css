@@ -1,0 +1,114 @@
+/* AskClarionButton — Phase 6 Track A.
+
+   One styled button shared across Pulse insight/action rows, the daily
+   brief modal CTA, the SynthReport chart hover overlay, and any future
+   "Ask Clarion about this" entry point. Three variants share the same
+   icon + label semantics; only the wrapper class differs.
+
+   Tokens (var(--accent-2), var(--ink), var(--ink-soft), var(--surface),
+   var(--surface-soft), var(--border)) are inherited from Clarion's
+   design system. Never hard-code colors. */
+
+.cla-ask-clarion {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.cla-ask-clarion:hover {
+  color: var(--accent-2);
+}
+
+.cla-ask-clarion:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.cla-ask-clarion__icon {
+  flex: 0 0 auto;
+  color: var(--accent-2);
+}
+
+.cla-ask-clarion__label {
+  white-space: nowrap;
+}
+
+.cla-ask-clarion--compact .cla-ask-clarion__label {
+  /* Hide the text in dense rows — the icon + tooltip carry the meaning. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+  padding: 0;
+}
+
+/* ── primary — modal bottom CTA ─────────────────────────────────────── */
+.cla-ask-clarion--primary {
+  padding: 8px 14px;
+  font-size: 13px;
+  background: var(--surface-soft);
+  border-color: var(--border);
+}
+
+.cla-ask-clarion--primary:hover {
+  background: var(--surface);
+  border-color: var(--accent-2);
+}
+
+/* ── inline — per-row Pulse insight/action button ───────────────────── */
+.cla-ask-clarion--inline {
+  padding: 4px 8px;
+}
+
+.cla-ask-clarion--inline:hover {
+  background: var(--surface-soft);
+}
+
+/* ── overlay — SynthReport chart hover badge in the top-right corner ── */
+.cla-ask-clarion--overlay {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 4px 8px;
+  background: color-mix(in oklab, var(--surface) 92%, transparent);
+  backdrop-filter: blur(2px);
+  border: 1px solid var(--border);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease,
+    background-color 140ms ease,
+    border-color 140ms ease;
+  z-index: 2;
+}
+
+/* The wrapper around the chart sets `position: relative` AND owns the
+   `:hover` selector that reveals the overlay. The button itself doesn't
+   need to know about the parent — we just need a class hook. Convention:
+   the wrapper uses `.cla-chart-host` and toggles --reveal-ask=1. */
+.cla-chart-host:hover .cla-ask-clarion--overlay,
+.cla-ask-clarion--overlay:hover,
+.cla-ask-clarion--overlay:focus-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.cla-ask-clarion--overlay:focus-visible {
+  /* Always visible when keyboard-focused, even without parent hover. */
+  outline-offset: 1px;
+}
