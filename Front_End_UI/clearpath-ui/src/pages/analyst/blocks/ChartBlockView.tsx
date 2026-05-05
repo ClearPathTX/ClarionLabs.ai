@@ -12,9 +12,10 @@ import {
   Tooltip,
   Legend,
 } from 'recharts'
-import type { ChartBlock } from '../../../types/analystBlocks'
+import type { ChartBlock, DataPointer } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
 import { SectionHeader } from './SectionHeader'
+import { useDrill } from '../DrillContext'
 
 // Recharts wants rows of `{x, seriesA, seriesB, ...}`. Merge on `x`.
 function mergeSeriesByX(block: ChartBlock): Array<Record<string, unknown>> {
@@ -77,11 +78,50 @@ export function ChartBlockView({
   const seriesNames = block.series.map((s) => s.name)
   const eyebrow =
     block.chart_type === 'bar' ? 'BREAKDOWN' : 'TREND'
+  const drill = useDrill()
+
+  // Recharts dispatches per-point clicks via the parent chart's onClick.
+  // The event carries `activeLabel` (x value) and `activePayload` (an
+  // array of { name, value } entries — one per series at that x). We
+  // build a DataPointer for the first series with a defined value at
+  // that x and fire 'submit' mode so the analyst auto-drills.
+  type RechartsClickEvent = {
+    activeLabel?: string | number
+    activePayload?: Array<{ name?: string; value?: number | string }>
+  }
+  const handleChartClick = (e: RechartsClickEvent | null | undefined) => {
+    if (!e || !e.activePayload || e.activePayload.length === 0) return
+    const point = e.activePayload.find(
+      (p) => p && p.value !== undefined && p.value !== null
+    )
+    if (!point) return
+    const xLabel = e.activeLabel !== undefined ? String(e.activeLabel) : ''
+    const seriesName = point.name ?? 'value'
+    const display =
+      typeof point.value === 'number'
+        ? Number.isInteger(point.value)
+          ? point.value.toLocaleString()
+          : point.value.toFixed(2)
+        : String(point.value)
+    const pointer: DataPointer = {
+      block_id: block.block_id,
+      message_id: sourceMessageId,
+      value: display,
+      label: xLabel
+        ? `${seriesName} · ${xLabel}`
+        : seriesName,
+      format: 'number',
+      entity_name: seriesName,
+      source_block_kind: 'chart',
+    }
+    drill(pointer, 'submit')
+  }
 
   const renderChart = () => {
     const common = {
       data: merged,
       margin: { top: 4, right: 8, left: 8, bottom: 4 },
+      onClick: handleChartClick,
     }
     const xAxis = (
       <XAxis

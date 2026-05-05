@@ -3,6 +3,7 @@ import type { KpiBlock } from '../../../types/analystBlocks'
 import { ConfidenceChip } from '../ConfidenceChip'
 import { PinButton } from '../PinButton'
 import { SectionHeader } from './SectionHeader'
+import { DrillableValue } from './DrillableValue'
 
 export function KpiBlockView({
   block,
@@ -41,14 +42,24 @@ export function KpiBlockView({
           {block.items.map((item, idx) => (
             <div key={`${item.label}-${idx}`} className="cla-kpi">
               <span className="cla-kpi-label">{item.label}</span>
-              <span className="cla-kpi-value">
+              <DrillableValue
+                className="cla-kpi-value"
+                payload={{
+                  block_id: block.block_id,
+                  message_id: sourceMessageId,
+                  value: item.value,
+                  label: item.label,
+                  format: item.format ?? 'number',
+                  source_block_kind: 'kpi',
+                }}
+              >
                 {item.value}
                 {item.confidence_reasoning ? (
                   <ConfidenceChip reasoning={item.confidence_reasoning} />
                 ) : null}
-              </span>
+              </DrillableValue>
               {item.delta ? (
-                <span
+                <DrillableValue
                   className={
                     'cla-kpi-delta ' +
                     (item.delta_direction === 'up'
@@ -57,6 +68,14 @@ export function KpiBlockView({
                         ? 'cla-delta-down'
                         : 'cla-delta-flat')
                   }
+                  payload={{
+                    block_id: block.block_id,
+                    message_id: sourceMessageId,
+                    value: item.delta,
+                    label: `${item.label} · delta`,
+                    format: item.format ?? 'number',
+                    source_block_kind: 'kpi',
+                  }}
                 >
                   {item.delta_direction === 'up' ? (
                     <ArrowUp size={10} />
@@ -66,7 +85,7 @@ export function KpiBlockView({
                     <Minus size={10} />
                   )}
                   {item.delta}
-                </span>
+                </DrillableValue>
               ) : null}
             </div>
           ))}
