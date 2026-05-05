@@ -272,10 +272,10 @@ async def create_opportunity(
     db.commit()
     db.refresh(opp)
 
-    log_audit(db, ACTION_CREATE, "crm_opportunity", opp.id,
-              user_id=user_id, org_id=org_id,
-              details={"name": opp.name},
-              ip=get_client_ip(request))
+    log_audit(db, org_id, user_id, ACTION_CREATE, "crm_opportunity",
+              resource_id=opp.id,
+              changes={"name": opp.name},
+              ip_address=get_client_ip(request))
 
     return _opp_to_dict(opp)
 
@@ -358,10 +358,10 @@ async def update_opportunity(
     db.commit()
     db.refresh(opp)
 
-    log_audit(db, ACTION_UPDATE, "crm_opportunity", opp.id,
-              user_id=user_id, org_id=org_id,
-              details={"changed_fields": list(changes.keys())},
-              ip=get_client_ip(request))
+    log_audit(db, org_id, user_id, ACTION_UPDATE, "crm_opportunity",
+              resource_id=opp.id,
+              changes={"changed_fields": list(changes.keys())},
+              ip_address=get_client_ip(request))
 
     return _opp_to_dict(opp)
 
@@ -399,9 +399,9 @@ async def delete_opportunity(
     opp.deleted_by_user_id = user_id
     db.commit()
 
-    log_audit(db, ACTION_DELETE, "crm_opportunity", opp.id,
-              user_id=user_id, org_id=org_id,
-              ip=get_client_ip(request))
+    log_audit(db, org_id, user_id, ACTION_DELETE, "crm_opportunity",
+              resource_id=opp.id,
+              ip_address=get_client_ip(request))
 
     return {"ok": True}
 
