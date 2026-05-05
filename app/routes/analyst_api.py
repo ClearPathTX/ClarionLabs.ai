@@ -40,6 +40,8 @@ from app.llm.conversation_budget import assemble_conversation
 from app.llm.block_adapters import (
     adapt_tool_output,
     build_data_summary_block,
+    build_follow_up_chips_block,
+    strip_follow_up_chips_tag,
     synthesize_headline,
 )
 from app.llm.block_schemas import DataPointer, block_to_sse_events
@@ -579,6 +581,15 @@ async def analyst_chat_stream(
             blocks_consumed_index = 0
             headline_emitted = False
             data_summary_block_emitted = False
+            # Phase 5 Track C1 — accumulate the full assistant text so we
+            # can parse the trailing `<follow_up_chips>...</follow_up_chips>`
+            # JSON block once the stream completes. Also feeds a streaming
+            # filter that withholds chunks containing a partial open tag so
+            # the raw `<follow_up_chips>` literal never bleeds into the
+            # user-visible markdown.
+            accumulated_text = ""
+            chip_filter_buffer = ""
+            follow_up_chips_block_emitted = False
             # Phase 1 Track C — emit a single "time_window" SSE event the
             # moment any tool resolves a date range, so the chat surface
             # can render the resolved-window chip under the user message
@@ -654,6 +665,86 @@ async def analyst_chat_stream(
                     for e in block_to_sse_events(ds_block)
                 ]
 
+            def _filter_chips_tag_streaming(text: str) -> str:
+                """Strip any `<follow_up_chips>...</follow_up_chips>` tag
+                content from a streaming text chunk before it's emitted.
+
+                Because Claude can split the tag across chunks, we keep a
+                small lookback buffer: any tail that *might* be a partial
+                open tag is held until the next chunk arrives. The
+                accumulated_text field always carries the unfiltered
+                stream so the chips parser sees the full tag.
+
+                The buffer is flushed only once the tag is closed or once
+                we determine the open `<` was a false alarm (e.g. real
+                markdown). On final flush we strip any complete tag and
+                drop a stranded partial open (rare — Claude almost never
+                ends mid-tag)."""
+                nonlocal chip_filter_buffer
+                if not text:
+                    return ""
+                combined = chip_filter_buffer + text
+                chip_filter_buffer = ""
+
+                # Strip any complete tags that landed in this chunk.
+                combined = strip_follow_up_chips_tag(combined)
+
+                # If a `<` could be the start of `<follow_up_chips>`, hold
+                # everything from that `<` onward until we see more text.
+                # We only need to hold up to len("<follow_up_chips>") bytes
+                # back.
+                hold_marker = "<follow_up_chips"
+                # Find the rightmost prefix of hold_marker that matches the
+                # tail of `combined`. If found, withhold from that index.
+                tail_n = min(len(combined), len(hold_marker))
+                for i in range(tail_n, 0, -1):
+                    suffix = combined[-i:]
+                    if hold_marker.startswith(suffix):
+                        chip_filter_buffer = combined[-i:]
+                        return combined[:-i]
+                return combined
+
+            def _final_flush_filter() -> str:
+                """End-of-stream flush of the chip filter. Strips any
+                complete tag, drops any stranded partial open marker
+                (Claude shouldn't end mid-tag, but we don't want raw
+                `<follow_up_chips` in the user-visible text)."""
+                nonlocal chip_filter_buffer
+                pending = chip_filter_buffer
+                chip_filter_buffer = ""
+                if not pending:
+                    return ""
+                stripped = strip_follow_up_chips_tag(pending)
+                # If a partial open tag survived, drop it — nothing useful
+                # follows a `<follow_up_chips` we never closed.
+                idx = stripped.find("<follow_up_chips")
+                if idx >= 0:
+                    stripped = stripped[:idx].rstrip()
+                return stripped
+
+            def _emit_follow_up_chips_block_if_ready():
+                """Emit the FollowUpChipsBlock once at end-of-stream.
+
+                Parses the accumulated assistant text for the
+                `<follow_up_chips>...</follow_up_chips>` JSON tail block.
+                Gated on `executor.fetched_summaries` being non-empty
+                (skips conversational turns)."""
+                nonlocal follow_up_chips_block_emitted
+                if not emit_blocks or follow_up_chips_block_emitted:
+                    return []
+                if not executor.fetched_summaries:
+                    return []
+                chips_block = build_follow_up_chips_block(
+                    accumulated_text, executor.fetched_summaries
+                )
+                if not chips_block:
+                    return []
+                follow_up_chips_block_emitted = True
+                return [
+                    f"data: {json.dumps(e)}\n\n"
+                    for e in block_to_sse_events(chips_block)
+                ]
+
             async for event in claude_service.stream_insight(
                 user_message=request.message,
                 system_prompt=system_prompt,
@@ -721,8 +812,14 @@ async def analyst_chat_stream(
                     for line in _emit_data_summary_block_if_ready():
                         yield line
 
-                    # Text chunk from Claude
-                    yield f"data: {json.dumps({'type': 'content', 'text': event})}\n\n"
+                    # Phase 5 Track C1 — accumulate the full text for
+                    # downstream chips-block parsing, then run a streaming
+                    # filter that withholds any partial `<follow_up_chips>`
+                    # tag fragments so the raw tag never reaches the UI.
+                    accumulated_text += event
+                    visible = _filter_chips_tag_streaming(event)
+                    if visible:
+                        yield f"data: {json.dumps({'type': 'content', 'text': visible})}\n\n"
 
             # Final flush in case any tools finished after the last content chunk.
             for line in _emit_time_window_if_ready():
@@ -732,6 +829,14 @@ async def analyst_chat_stream(
             for line in _emit_headline_if_ready():
                 yield line
             for line in _emit_data_summary_block_if_ready():
+                yield line
+
+            # Phase 5 Track C1 — drain any held-back chip-filter buffer
+            # before declaring done, then emit the structured chips block.
+            final_visible = _final_flush_filter()
+            if final_visible:
+                yield f"data: {json.dumps({'type': 'content', 'text': final_visible})}\n\n"
+            for line in _emit_follow_up_chips_block_if_ready():
                 yield line
 
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
