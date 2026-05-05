@@ -21,6 +21,8 @@ export interface QuietHours {
   timezone: string
 }
 
+export type AnomalySensitivity = 'low' | 'medium' | 'high'
+
 export interface UserPreferences {
   locale: string
   reduced_motion: boolean
@@ -30,6 +32,9 @@ export interface UserPreferences {
   digest_frequency: 'off' | 'daily' | 'weekly'
   quiet_hours: QuietHours | null
   muted_notification_types: string[]
+  anomaly_notifications_enabled: boolean
+  anomaly_sensitivity: AnomalySensitivity
+  anomaly_min_confidence: number
   updated_at?: string
 }
 
