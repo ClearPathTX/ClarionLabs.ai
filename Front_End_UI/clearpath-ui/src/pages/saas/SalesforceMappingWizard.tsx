@@ -25,6 +25,7 @@ import { SearchableSelect, type SearchableSelectOption } from '../../components/
 import {
   saasApi,
   type SalesforceFieldsResponse,
+  type SalesforceFieldOut,
   type StandardConcept,
   type CurrentMapping,
   type PicklistValuesResponse,
@@ -625,7 +626,6 @@ export function SalesforceMappingPanel() {
 
   // Opportunity stage mapping state
   const [hasOppObject, setHasOppObject] = useState(false)
-  const [oppStageFieldId, setOppStageFieldId] = useState<number | null>(null)
   const [oppPicklistData, setOppPicklistData] = useState<PicklistValuesResponse | null>(null)
   const [oppStageMappings, setOppStageMappings] = useState<Record<string, string>>({})
   const [initialOppStageMappings, setInitialOppStageMappings] = useState<Record<string, string>>({})
@@ -665,8 +665,11 @@ export function SalesforceMappingPanel() {
     setError(null)
     setDiscoveryPending(false)
     try {
+      // Pull fields for both Lead and Opportunity in one call — the wizard
+      // now requires per-object stage and lead-source mappings, and dropdowns
+      // need to surface fields from the right object for each concept.
       const [fields, status] = await Promise.all([
-        saasApi.getSalesforceFields('Lead'),
+        saasApi.getSalesforceFields('Lead,Opportunity'),
         saasApi.getSalesforceMappingStatus(),
       ])
       setFieldsData(fields)
@@ -688,12 +691,10 @@ export function SalesforceMappingPanel() {
       setSameAsPhone(samePhone)
       setInitialSameAsPhone(samePhone)
 
-      // Check Opportunity object + opp_stage field ID
+      // Check Opportunity object — opp_stage field ID is now derived from
+      // fieldMappings['opp_stage'] so it stays in sync after the user remaps.
       if (status.has_opportunity_object) {
         setHasOppObject(true)
-      }
-      if (status.opp_stage_field_id) {
-        setOppStageFieldId(status.opp_stage_field_id)
       }
 
       // Load lead source data
@@ -761,8 +762,10 @@ export function SalesforceMappingPanel() {
     return () => clearTimeout(timer)
   }, [discoveryPending, discoveryAttempts, loadData])
 
-  // Load picklist values when lead_status field is selected
+  // Stage-mapping field IDs derive from fieldMappings so a save-and-stay
+  // flow swaps the picklist immediately when the user remaps the concept.
   const leadStatusFieldId = fieldMappings['lead_status'] ? Number(fieldMappings['lead_status']) : null
+  const oppStageFieldId = fieldMappings['opp_stage'] ? Number(fieldMappings['opp_stage']) : null
 
   useEffect(() => {
     if (!leadStatusFieldId) {
@@ -832,16 +835,30 @@ export function SalesforceMappingPanel() {
     [fieldsData]
   )
 
-  const fieldOptions: SearchableSelectOption[] = useMemo(() => {
-    if (!fieldsData) return []
-    return fieldsData.fields.map((f) => ({
-      value: String(f.id),
-      label: `${f.field_label || f.field_api_name}`,
-      description: f.field_api_name !== f.field_label ? f.field_api_name : undefined,
-      group: f.is_custom ? 'Custom Fields' : 'Standard Fields',
-      badge: f.is_custom ? 'Custom' : undefined,
-    }))
-  }, [fieldsData])
+  // Per-concept dropdown options. Each concept declares an object_scope —
+  // we surface only the fields that live on that object so the user can't
+  // pick e.g. a Lead field for opp_stage. Falls back to all fields when the
+  // concept has no scope (legacy rows).
+  const getFieldOptionsForConcept = useCallback(
+    (concept: StandardConcept | undefined): SearchableSelectOption[] => {
+      if (!fieldsData) return []
+      const scope = concept?.object_scope || null
+      const inScope = (f: SalesforceFieldOut) =>
+        scope == null || !f.object_api_name || f.object_api_name === scope
+      return fieldsData.fields.filter(inScope).map((f) => ({
+        value: String(f.id),
+        label: f.field_label || f.field_api_name,
+        description: f.field_api_name !== f.field_label ? f.field_api_name : undefined,
+        // Custom-vs-standard groups are more useful inside a single object;
+        // when concepts are object-scoped we don't need to surface the object
+        // name in the group since it's already implied by the row.
+        group: f.is_custom ? 'Custom Fields' : 'Standard Fields',
+        badge: f.is_custom ? 'Custom' : undefined,
+      }))
+    },
+    [fieldsData]
+  )
+
 
   const requiredComplete = useMemo(() => {
     if (sameAsPhone) return !!fieldMappings['lead_status']
@@ -971,15 +988,20 @@ export function SalesforceMappingPanel() {
     setSavingSection('lead-sources')
     setSectionError(null)
     try {
-      const leadSourceFieldId = fieldMappings['lead_source'] ? Number(fieldMappings['lead_source']) : null
-      if (leadSourceFieldId && Object.keys(leadSourceMappings).length > 0) {
+      // Lead-source values come from BOTH the Lead-mapped field and the
+      // Opp-mapped field (see /lead-source-values endpoint). The save endpoint
+      // is per-field, so attach the consolidated mapping set to whichever is
+      // available — preferring the Lead-side field for backwards compat.
+      const fieldIdRaw = fieldMappings['lead_source'] || fieldMappings['opp_lead_source']
+      const sourceFieldId = fieldIdRaw ? Number(fieldIdRaw) : null
+      if (sourceFieldId && Object.keys(leadSourceMappings).length > 0) {
         const payload = Object.entries(leadSourceMappings)
           .filter(([, groupName]) => groupName)
           .map(([sourceValue, groupName]) => {
             const group = leadSourceGroups.find((g) => g.group_name === groupName)
             return { source_value: sourceValue, group_name: groupName, group_label: group?.group_label || groupName }
           })
-        await saasApi.saveLeadSourceMappings(leadSourceFieldId, payload)
+        await saasApi.saveLeadSourceMappings(sourceFieldId, payload)
       }
       setInitialLeadSourceMappings({ ...leadSourceMappings })
       setSectionSuccess('lead-sources')
@@ -1226,7 +1248,7 @@ export function SalesforceMappingPanel() {
               <FieldMappingRow
                 key={concept.key}
                 concept={concept}
-                fieldOptions={fieldOptions}
+                fieldOptions={getFieldOptionsForConcept(concept)}
                 value={fieldMappings[concept.key] || ''}
                 onChange={(v) => handleFieldChange(concept.key, v)}
                 autoDetected={getAutoDetectedInfo(concept.key)}
@@ -1249,7 +1271,7 @@ export function SalesforceMappingPanel() {
               <FieldMappingRow
                 key={concept.key}
                 concept={concept}
-                fieldOptions={fieldOptions}
+                fieldOptions={getFieldOptionsForConcept(concept)}
                 value={fieldMappings[concept.key] || ''}
                 onChange={(v) => handleFieldChange(concept.key, v)}
                 autoDetected={getAutoDetectedInfo(concept.key)}

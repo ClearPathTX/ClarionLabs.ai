@@ -72,6 +72,39 @@ def _activate_rls_for_sf(db: Session, org_id: str):
 router = APIRouter(prefix="/saas/salesforce-mapping", tags=["Salesforce Mapping"])
 
 
+# Concept → (synced table, top-level standard column).
+# When the field mapped to the concept is a *custom* SF field, the data lives
+# in the table's `custom_fields` JSONB instead — see _resolve_concept_data_source.
+_CONCEPT_TABLE_MAP = {
+    "lead_status":     ("organization_salesforce_leads",          "status"),
+    "lead_source":     ("organization_salesforce_leads",          "lead_source"),
+    "opp_stage":       ("organization_salesforce_opportunities",  "stage_name"),
+    "opp_lead_source": ("organization_salesforce_opportunities",  "lead_source"),
+}
+
+
+def _resolve_concept_data_source(field: OrganizationSalesforceField) -> Optional[tuple[str, str]]:
+    """Return ``(table_name, sql_expr)`` to SELECT distinct values for the field's
+    mapped concept, or None if the concept isn't one we merge from synced rows.
+
+    For standard SF fields we read the dedicated top-level column (e.g.
+    ``leads.lead_source``). For custom fields we read the JSONB
+    ``custom_fields ->> '<field_api_name>'`` — that's how the CPTS sync writes
+    them. The two sources are mutually exclusive on any given field.
+    """
+    concept = field.mapped_to_standard
+    if not concept or concept not in _CONCEPT_TABLE_MAP:
+        return None
+    table, std_column = _CONCEPT_TABLE_MAP[concept]
+    if field.is_custom:
+        # Quote the field_api_name as a JSON path key. Per SF, field_api_name
+        # is alphanumeric+underscore (and __c suffix), so it's safe to embed,
+        # but escape any single-quotes defensively.
+        safe_key = (field.field_api_name or "").replace("'", "''")
+        return table, f"NULLIF(custom_fields ->> '{safe_key}', '')"
+    return table, std_column
+
+
 # =============================================================================
 # Pydantic Schemas
 # =============================================================================
@@ -83,6 +116,7 @@ class StandardConceptOut(BaseModel):
     required: bool
     expected_field_types: List[str]
     category: str
+    object_scope: Optional[str] = None
 
 
 class SalesforceFieldOut(BaseModel):
@@ -97,6 +131,7 @@ class SalesforceFieldOut(BaseModel):
     mapped_to_standard: Optional[str] = None
     is_auto_mapped: bool = False
     mapping_confidence: Optional[float] = None
+    object_api_name: Optional[str] = None  # parent SF object — used by the UI to group fields per concept's object_scope
 
     class Config:
         from_attributes = True
@@ -208,32 +243,52 @@ async def get_salesforce_fields(
     db: Session = Depends(get_db),
 ):
     """
-    Return all discovered SF fields for mapping UI, grouped by object.
-    Includes current mappings and standard concept definitions.
+    Return all discovered SF fields for mapping UI.
+
+    `object_name` accepts a single object (``Lead``) or a comma-separated list
+    (``Lead,Opportunity``). When multiple objects are requested, fields from
+    all of them are returned with ``object_api_name`` set so the UI can group
+    them per concept's ``object_scope``. Standard concepts are filtered to
+    those whose ``object_scope`` is in the requested set.
     """
     org_id = _get_user_org_id(current_user.id, db)
 
-    # Find the SF object
-    sf_object = db.query(OrganizationSalesforceObject).filter(
-        OrganizationSalesforceObject.organization_id == org_id,
-        OrganizationSalesforceObject.object_api_name == object_name,
-    ).first()
-
-    if not sf_object:
-        logger.warning(f"[SF-MAPPING] No SF object '{object_name}' for org_id={org_id}")
+    requested_objects = [n.strip() for n in object_name.split(",") if n.strip()]
+    if not requested_objects:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Salesforce object '{object_name}' not found. Has Salesforce field discovery completed?"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="object_name must specify at least one Salesforce object",
         )
 
-    # Get all fields for this object
+    sf_objects = db.query(OrganizationSalesforceObject).filter(
+        OrganizationSalesforceObject.organization_id == org_id,
+        OrganizationSalesforceObject.object_api_name.in_(requested_objects),
+    ).all()
+    found = {o.object_api_name: o for o in sf_objects}
+
+    missing = [n for n in requested_objects if n not in found]
+    if missing:
+        # Only error if NONE of the requested objects exist — discovery may
+        # have run for some but not others (e.g. tenant has no Opportunity).
+        if len(missing) == len(requested_objects):
+            logger.warning(f"[SF-MAPPING] No SF objects in {requested_objects!r} for org_id={org_id}")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Salesforce objects {missing} not found. Has Salesforce field discovery completed?",
+            )
+        logger.info(f"[SF-MAPPING] org_id={org_id} missing SF objects {missing}; returning fields for {list(found)}")
+
+    # Get all fields across the resolved objects
+    object_ids = [o.id for o in sf_objects]
     fields = db.query(OrganizationSalesforceField).filter(
         OrganizationSalesforceField.organization_id == org_id,
-        OrganizationSalesforceField.object_id == sf_object.id,
+        OrganizationSalesforceField.object_id.in_(object_ids),
     ).order_by(
         OrganizationSalesforceField.is_custom,  # standard fields first
         OrganizationSalesforceField.field_label,
     ).all()
+
+    obj_id_to_name = {o.id: o.object_api_name for o in sf_objects}
 
     # Build current mappings list
     current_mappings = []
@@ -250,20 +305,37 @@ async def get_salesforce_fields(
             ))
             mapped_concepts.add(f.mapped_to_standard)
 
-    # Check completeness
-    missing_required = [c for c in REQUIRED_FIELD_CONCEPTS if c not in mapped_concepts]
+    # Concepts in scope = those whose object_scope matches a requested object.
+    # Concepts without a scope default to Lead (caller_phone).
+    requested_set = set(requested_objects)
+    def _concept_in_scope(_key: str, defn: dict) -> bool:
+        scope = defn.get("object_scope") or "Lead"
+        return scope in requested_set
 
-    # Build standard concepts list — exclude opp_stage from non-Opportunity objects
-    # (opp_stage is auto-mapped to Opportunity.StageName, not user-configurable)
     concepts = [
-        StandardConceptOut(key=k, **{kk: vv for kk, vv in v.items() if kk != "required"}, required=v["required"])
+        StandardConceptOut(
+            key=k,
+            **{kk: vv for kk, vv in v.items() if kk != "required"},
+            required=v["required"],
+        )
         for k, v in STANDARD_FIELD_CONCEPTS.items()
-        if not (k == "opp_stage" and object_name != "Opportunity")
+        if _concept_in_scope(k, v)
     ]
+
+    # Required concepts in scope only — don't flag opp_* missing if Opportunity
+    # wasn't requested (or doesn't exist).
+    required_in_scope = {c.key for c in concepts if c.required}
+    missing_required = [c for c in required_in_scope if c not in mapped_concepts]
+
+    field_dtos: List[SalesforceFieldOut] = []
+    for f in fields:
+        dto = SalesforceFieldOut.model_validate(f)
+        dto.object_api_name = obj_id_to_name.get(f.object_id)
+        field_dtos.append(dto)
 
     return FieldsResponse(
         object_name=object_name,
-        fields=[SalesforceFieldOut.model_validate(f) for f in fields],
+        fields=field_dtos,
         standard_concepts=concepts,
         current_mappings=current_mappings,
         mapping_complete=len(missing_required) == 0,
@@ -326,16 +398,35 @@ async def save_field_mappings(
                     mapped_to_standard="caller_phone",
                 ))
 
-    # Clear previous user-mapped fields (not auto-mapped) that are not in this request
+    # Each concept should resolve to exactly one field. Clear any prior
+    # mapping (auto or user-set) on a *different* field for every concept
+    # in this request — otherwise an old auto-mapped row co-exists with the
+    # user's new pick and downstream queries return both.
     concepts_being_set = {m.mapped_to_standard for m in request.mappings}
-    previously_mapped = db.query(OrganizationSalesforceField).filter(
+    new_field_ids_per_concept = {m.mapped_to_standard: m.field_id for m in request.mappings}
+
+    if concepts_being_set:
+        conflicts = db.query(OrganizationSalesforceField).filter(
+            OrganizationSalesforceField.organization_id == org_id,
+            OrganizationSalesforceField.mapped_to_standard.in_(list(concepts_being_set)),
+        ).all()
+        for f in conflicts:
+            if new_field_ids_per_concept.get(f.mapped_to_standard) != f.id:
+                f.mapped_to_standard = None
+                f.mapping_confidence = None
+                f.is_auto_mapped = False
+
+    # Also clear any user-set (non-auto) mappings on concepts NOT in this
+    # request — the user removed them via the wizard. Auto-mapped fields on
+    # concepts the user is omitting are left alone so onboarding defaults
+    # remain in place when a section hasn't been touched yet.
+    previously_user_mapped_other_concepts = db.query(OrganizationSalesforceField).filter(
         OrganizationSalesforceField.organization_id == org_id,
         OrganizationSalesforceField.mapped_to_standard.in_(list(ALL_FIELD_CONCEPTS)),
         OrganizationSalesforceField.is_auto_mapped == False,  # noqa: E712
         ~OrganizationSalesforceField.mapped_to_standard.in_(list(concepts_being_set)),
     ).all()
-
-    for f in previously_mapped:
+    for f in previously_user_mapped_other_concepts:
         f.mapped_to_standard = None
         f.mapping_confidence = None
 
@@ -418,17 +509,14 @@ async def get_picklist_values(
     # Merge in values from actual data that aren't in picklist metadata.
     # SF describe doesn't return retired/hidden picklist values, but leads/opps
     # can still have those values. Without this, users can't map them.
-    data_table_map = {
-        "opp_stage": ("organization_salesforce_opportunities", "stage_name"),
-        "lead_status": ("organization_salesforce_leads", "status"),
-        "lead_source": ("organization_salesforce_leads", "lead_source"),
-    }
-    concept = field.mapped_to_standard
-    if concept and concept in data_table_map:
-        table, column = data_table_map[concept]
+    # Custom fields live in the synced table's `custom_fields` JSONB rather
+    # than a top-level column — _resolve_concept_data_source handles both.
+    source = _resolve_concept_data_source(field)
+    if source is not None:
+        table, expr = source
         try:
             data_values = db.execute(
-                text(f"SELECT DISTINCT {column} FROM {table} WHERE organization_id = :org_id AND {column} IS NOT NULL"),
+                text(f"SELECT DISTINCT {expr} FROM {table} WHERE organization_id = :org_id AND {expr} IS NOT NULL"),
                 {"org_id": str(org_id)},
             ).fetchall()
             for row in data_values:
@@ -441,7 +529,7 @@ async def get_picklist_values(
                         is_active=True,
                         mapped_to=mapping_lookup.get(val),
                     ))
-                    logger.debug(f"[SF-MAPPING] Added data-only value '{val}' for {concept} (org={org_id})")
+                    logger.debug(f"[SF-MAPPING] Added data-only value '{val}' for {field.mapped_to_standard} (org={org_id})")
         except Exception as e:
             logger.warning(f"[SF-MAPPING] Could not query {table} for data values: {e}")
 
@@ -618,13 +706,18 @@ async def get_mapping_status(
             ).count()
             opp_stage_complete = opp_mapped > 0
 
-    # Check lead source mapping
+    # Check lead source mapping. Counts include both Lead-side and Opp-side
+    # mapped fields — the lead-source-grouping screen surfaces values from
+    # both, so totals should reflect both.
     ls_complete = True
     ls_total = 0
     ls_mapped = 0
 
-    if "lead_source" in mapped_concepts:
-        lead_source_fields = [f for f in mapped_fields if f.mapped_to_standard == "lead_source"]
+    if "lead_source" in mapped_concepts or "opp_lead_source" in mapped_concepts:
+        lead_source_fields = [
+            f for f in mapped_fields
+            if f.mapped_to_standard in ("lead_source", "opp_lead_source")
+        ]
         for ls_field in lead_source_fields:
             if ls_field.picklist_values:
                 import json as _json2
@@ -634,7 +727,8 @@ async def get_mapping_status(
                         raw = _json2.loads(raw)
                     except (ValueError, TypeError):
                         raw = []
-                ls_total += len(raw)
+                if isinstance(raw, list):
+                    ls_total += len(raw)
         ls_mapped = db.query(OrganizationLeadSourceMapping).filter(
             OrganizationLeadSourceMapping.organization_id == org_id,
             OrganizationLeadSourceMapping.is_active == True,  # noqa: E712
@@ -821,52 +915,70 @@ async def get_lead_source_values(
     """
     org_id = _get_user_org_id(user.id, db)
 
-    # Find the field mapped to 'lead_source'
-    lead_source_fields = (
+    # Pull values from BOTH the Lead-side and Opportunity-side mappings. This
+    # is what surfaces in the lead-source-grouping screen — it should reflect
+    # every value the user actually attributes opportunities and leads to,
+    # regardless of which object that value lives on.
+    source_fields = (
         db.query(OrganizationSalesforceField)
         .filter(
             OrganizationSalesforceField.organization_id == org_id,
-            OrganizationSalesforceField.mapped_to_standard == "lead_source",
+            OrganizationSalesforceField.mapped_to_standard.in_(["lead_source", "opp_lead_source"]),
         )
         .all()
     )
 
-    if not lead_source_fields:
-        return {"values": [], "message": "No field mapped to 'lead_source'. Complete field mapping first."}
+    if not source_fields:
+        return {
+            "values": [],
+            "message": (
+                "No field mapped to 'lead_source' or 'opp_lead_source'. "
+                "Complete field mapping for both Lead and Opportunity first."
+            ),
+        }
 
-    all_values = []
-    for field in lead_source_fields:
-        if field.picklist_values:
+    all_values: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: Optional[str]):
+        if val and val not in seen:
+            seen.add(val)
+            all_values.append(val)
+
+    for field in source_fields:
+        # 1) Configured picklist values from SF describe (active + inactive).
+        raw = field.picklist_values
+        if isinstance(raw, str):
             import json as _json
-            values = field.picklist_values
-            if isinstance(values, str):
-                try:
-                    values = _json.loads(values)
-                except (ValueError, TypeError):
-                    values = []
-            for v in values:
+            try:
+                raw = _json.loads(raw)
+            except (ValueError, TypeError):
+                raw = []
+        if isinstance(raw, list):
+            for v in raw:
                 if isinstance(v, dict):
-                    all_values.append(v.get("value", v.get("label", "")))
+                    _add(v.get("value") or v.get("label"))
                 elif isinstance(v, str):
-                    all_values.append(v)
+                    _add(v)
 
-    # Merge in lead_source values from actual data (leads + opportunities)
-    picklist_set = set(all_values)
-    for table in ("organization_salesforce_leads", "organization_salesforce_opportunities"):
+        # 2) Distinct values present in synced rows — covers retired picklist
+        # entries plus any values our user can map even though SF didn't list
+        # them in describe (common for non-restricted picklists).
+        source = _resolve_concept_data_source(field)
+        if source is None:
+            continue
+        table, expr = source
         try:
             data_vals = db.execute(
-                text(f"SELECT DISTINCT lead_source FROM {table} WHERE organization_id = :org_id AND lead_source IS NOT NULL"),
+                text(f"SELECT DISTINCT {expr} FROM {table} WHERE organization_id = :org_id AND {expr} IS NOT NULL"),
                 {"org_id": str(org_id)},
             ).fetchall()
             for row in data_vals:
-                if row[0] and row[0] not in picklist_set:
-                    all_values.append(row[0])
-                    picklist_set.add(row[0])
-        except Exception:
-            pass  # Table may not exist
+                _add(row[0])
+        except Exception as e:
+            logger.warning(f"[SF-MAPPING] lead-source-values: could not query {table} for {field.field_api_name}: {e}")
 
-    # Deduplicate and sort
-    unique_values = sorted(set(v for v in all_values if v))
+    unique_values = sorted(all_values)
 
     # Get current mappings
     current_mappings = (

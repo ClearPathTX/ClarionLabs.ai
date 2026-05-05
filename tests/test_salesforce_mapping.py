@@ -159,14 +159,22 @@ def setup_data(db_session):
     )
     db_session.add(member)
 
-    # SF Object
+    # SF Objects — Lead and Opportunity. The wizard now requires per-object
+    # stage and lead-source mappings, so the fixture covers both objects.
     sf_obj = OrganizationSalesforceObject(
         id=1,
         organization_id=ORG_ID,
         object_api_name="Lead",
         object_label="Lead",
     )
+    sf_opp_obj = OrganizationSalesforceObject(
+        id=2,
+        organization_id=ORG_ID,
+        object_api_name="Opportunity",
+        object_label="Opportunity",
+    )
     db_session.add(sf_obj)
+    db_session.add(sf_opp_obj)
     db_session.flush()
 
     # SF Fields
@@ -198,12 +206,38 @@ def setup_data(db_session):
             field_type="email", is_custom=False,
             mapped_to_standard="email", is_auto_mapped=True, mapping_confidence=1.0,
         ),
+        OrganizationSalesforceField(
+            id=14, organization_id=ORG_ID, object_id=1,
+            field_api_name="LeadSource", field_label="Lead Source",
+            field_type="picklist", is_custom=False,
+            picklist_values=json.dumps([
+                {"value": "Web", "label": "Web", "active": True},
+                {"value": "Phone Inquiry", "label": "Phone Inquiry", "active": True},
+            ]),
+        ),
+        OrganizationSalesforceField(
+            id=20, organization_id=ORG_ID, object_id=2,
+            field_api_name="StageName", field_label="Stage",
+            field_type="picklist", is_custom=False,
+            picklist_values=json.dumps([
+                {"value": "Prospecting", "label": "Prospecting", "active": True},
+                {"value": "Closed Won", "label": "Closed Won", "active": True},
+            ]),
+        ),
+        OrganizationSalesforceField(
+            id=21, organization_id=ORG_ID, object_id=2,
+            field_api_name="LeadSource", field_label="Lead Source",
+            field_type="picklist", is_custom=False,
+            picklist_values=json.dumps([
+                {"value": "Web", "label": "Web", "active": True},
+            ]),
+        ),
     ]
     for f in fields:
         db_session.add(f)
 
     db_session.commit()
-    return {"org": org, "user": user, "sf_obj": sf_obj, "fields": fields}
+    return {"org": org, "user": user, "sf_obj": sf_obj, "sf_opp_obj": sf_opp_obj, "fields": fields}
 
 
 @pytest.fixture(autouse=True)
@@ -223,9 +257,23 @@ class TestGetFields:
         assert resp.status_code == 200
         data = resp.json()
         assert data["object_name"] == "Lead"
-        assert len(data["fields"]) == 4
+        # Lead fixture has 5 fields (Phone, Patient_Phone_Number__c, Status, Email, LeadSource)
+        assert len(data["fields"]) == 5
         assert len(data["standard_concepts"]) > 0
         assert "caller_phone" in data["missing_required"]
+
+    def test_returns_fields_for_multiple_objects(self, client, setup_data):
+        resp = client.get("/saas/salesforce-mapping/fields?object_name=Lead,Opportunity")
+        assert resp.status_code == 200
+        data = resp.json()
+        # 5 Lead + 2 Opportunity = 7
+        assert len(data["fields"]) == 7
+        # Each field should carry its parent object name
+        objs = {f["object_api_name"] for f in data["fields"]}
+        assert objs == {"Lead", "Opportunity"}
+        # Concepts span both objects
+        keys = {c["key"] for c in data["standard_concepts"]}
+        assert {"lead_status", "lead_source", "opp_stage", "opp_lead_source", "caller_phone"} <= keys
 
     def test_404_for_missing_object(self, client, setup_data):
         resp = client.get("/saas/salesforce-mapping/fields?object_name=Contact")
@@ -364,13 +412,18 @@ class TestCompleteMapping:
         assert "missing" in resp.json()["detail"].lower()
 
     def test_completes_when_required_mapped(self, client, setup_data, db_session):
-        # First map required fields
-        field11 = db_session.query(OrganizationSalesforceField).filter_by(id=11).first()
-        field11.mapped_to_standard = "caller_phone"
-        field11.is_auto_mapped = False
-        field12 = db_session.query(OrganizationSalesforceField).filter_by(id=12).first()
-        field12.mapped_to_standard = "lead_status"
-        field12.is_auto_mapped = False
+        # All five concepts (caller_phone, lead_status, lead_source, opp_stage,
+        # opp_lead_source) are required. Map them on the fixture rows.
+        for fid, concept in [
+            (11, "caller_phone"),
+            (12, "lead_status"),
+            (14, "lead_source"),
+            (20, "opp_stage"),
+            (21, "opp_lead_source"),
+        ]:
+            f = db_session.query(OrganizationSalesforceField).filter_by(id=fid).first()
+            f.mapped_to_standard = concept
+            f.is_auto_mapped = False
         db_session.flush()
 
         with patch("app.workers.celery_app.celery_app") as mock_celery:
