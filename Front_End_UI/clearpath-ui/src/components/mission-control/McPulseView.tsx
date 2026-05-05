@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { ClarionMark } from '../brand/ClarionMark'
 import { McIcon } from './McIcon'
 import { McBriefModal } from './McBriefModal'
+import { AskClarionButton } from '../clarion/AskClarionButton'
 import {
   commandCenterApi,
   type ModuleBriefsResponse,
@@ -144,11 +145,11 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const generatedAgo = formatGenerated(activeData?.generated_at ?? null)
   const synthPath = analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
 
-  // seedClarion + helpers below all forward optional grounding ids
-  // (context_brief_id / context_takeaway_id) so the analyst can pull the
-  // referenced artifact and expand on it instead of re-deriving from raw
-  // data. The active takeaway's id is the natural anchor for insight /
-  // action click; briefId comes from the daily brief card.
+  // seedClarion stays alive for the daily-brief card's bottom CTA — that
+  // surface still hand-rolls navigation. Insight / action clicks have
+  // moved to the shared <AskClarionButton> (Phase 6 Track B3) which owns
+  // its own URL assembly + navigation; the seed text composition lives
+  // alongside each call-site below.
   const seedClarion = (
     q: string,
     ctx?: { briefId?: number | null; takeawayId?: number | null }
@@ -164,18 +165,6 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   // The dashboard signal preview reads its takeaway id off command-center's
   // `takeaway_id` field — different name, same row in synth_report_takeaways.
   const activeTakeawayId = activeData?.id ?? null
-  const handleAskInsight = (insight: TakeawayInsight) => {
-    seedClarion(
-      `Expand on this ${SOURCE_LABEL[activeSource]} insight from your ${windowSel} analysis: "${insight.title}". ${insight.body}`,
-      { takeawayId: activeTakeawayId }
-    )
-  }
-  const handleAskAction = (action: TakeawayAction) => {
-    seedClarion(
-      `Walk me through how to act on this ${SOURCE_LABEL[activeSource]} recommendation from your ${windowSel} analysis: ${action.action}`,
-      { takeawayId: activeTakeawayId }
-    )
-  }
 
   return (
     <section className="mc-pulse" aria-label="Pulse — Clarion's read on the business">
@@ -269,8 +258,8 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
           data={activeData}
           source={activeSource}
           windowSel={windowSel}
-          onAskInsight={handleAskInsight}
-          onAskAction={handleAskAction}
+          analystPath={analystPath}
+          activeTakeawayId={activeTakeawayId}
         />
       </section>
 
@@ -307,16 +296,16 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
       </div>
 
       {/* Brief modal — full body + supporting numbers + Ask Clarion CTA.
-          Mounted at the section root so it overlays the whole Pulse view. */}
+          Mounted at the section root so it overlays the whole Pulse view.
+          The bottom CTA inside the modal is now the shared
+          <AskClarionButton> (Phase 6 Track B3); the modal handles its
+          own close-on-click via `onAfterClick`. */}
       {briefModal && (
         <McBriefModal
           brief={briefModal.brief}
           source={briefModal.source}
+          analystPath={analystPath}
           onClose={() => setBriefModal(null)}
-          onAsk={(q, ctx) => {
-            setBriefModal(null)
-            seedClarion(q, ctx)
-          }}
         />
       )}
     </section>
@@ -329,14 +318,18 @@ function PulseHeroBody({
   data,
   source,
   windowSel,
-  onAskInsight,
-  onAskAction,
+  analystPath,
+  activeTakeawayId,
 }: {
   data: TakeawaysData | null
   source: PulseSource
   windowSel: TakeawayWindow
-  onAskInsight: (insight: TakeawayInsight) => void
-  onAskAction: (action: TakeawayAction) => void
+  /** Forwarded to the shared <AskClarionButton> on each insight / action. */
+  analystPath: string
+  /** Row id of the active takeaway — used as `context_takeaway_id` on
+   *  Ask-Clarion deep-links so the analyst can pull the original synth
+   *  context. Null when the active source has no takeaway this window. */
+  activeTakeawayId: number | null
 }) {
   if (!data || (data.insights.length === 0 && data.recommended_actions.length === 0)) {
     const horizonLabel = windowSel === '7d' ? '7 days' : '30 days'
@@ -368,13 +361,14 @@ function PulseHeroBody({
         </div>
         {insights.map((it, i) => {
           const tone = insightTone(it)
+          // Seed text identical to the previous handleAskInsight() — keep
+          // wording stable so the analyst's grounding prompt doesn't shift.
+          const seed = `Expand on this ${SOURCE_LABEL[source]} insight from your ${windowSel} analysis: "${it.title}". ${it.body}`
           return (
-            <button
+            <div
               key={i}
-              type="button"
               className="pulse-card"
               data-tone={tone}
-              onClick={() => onAskInsight(it)}
               title={it.title}
             >
               <div className="pulse-card-row">
@@ -386,13 +380,24 @@ function PulseHeroBody({
               </div>
               <h4 className="pulse-card-title">{it.title}</h4>
               <p className="pulse-card-body">{it.body}</p>
-              {/* Visual affordance — the whole card is the click target,
-                  but the pill makes the "ask Clarion" intent explicit. */}
-              <span className="pulse-card-ask" aria-hidden>
-                <McIcon name="sparkles" size={11} />
-                Ask Clarion
-              </span>
-            </button>
+              {/* Per-insight Ask-Clarion entry point — Track B3 migrated
+                  this from a card-as-button + visual pill into the shared
+                  AskClarionButton, so the URL shape (q + context_takeaway_id)
+                  matches every other surface. */}
+              {activeTakeawayId !== null && (
+                <AskClarionButton
+                  variant="inline"
+                  context={{
+                    kind: 'takeaway',
+                    takeawayId: activeTakeawayId,
+                    seed,
+                  }}
+                  analystPath={analystPath}
+                  label="Ask Clarion"
+                  className="pulse-card-ask"
+                />
+              )}
+            </div>
           )
         })}
       </div>
@@ -405,13 +410,14 @@ function PulseHeroBody({
         {actions.map((it, i) => {
           const tone = actionTone(it.priority)
           const urgency = (it.timeline || '').trim()
+          // Seed text identical to the previous handleAskAction() — keep
+          // wording stable so the analyst's grounding prompt doesn't shift.
+          const seed = `Walk me through how to act on this ${SOURCE_LABEL[source]} recommendation from your ${windowSel} analysis: ${it.action}`
           return (
-            <button
+            <div
               key={i}
-              type="button"
               className="pulse-card"
               data-tone={tone}
-              onClick={() => onAskAction(it)}
               title={it.action}
             >
               <div className="pulse-card-row">
@@ -426,11 +432,22 @@ function PulseHeroBody({
                   {it.impact}
                 </div>
               )}
-              <span className="pulse-card-ask" aria-hidden>
-                <McIcon name="sparkles" size={11} />
-                Ask Clarion
-              </span>
-            </button>
+              {/* Per-action Ask-Clarion entry point — see the parallel
+                  comment on the insights map above for the rationale. */}
+              {activeTakeawayId !== null && (
+                <AskClarionButton
+                  variant="inline"
+                  context={{
+                    kind: 'takeaway',
+                    takeawayId: activeTakeawayId,
+                    seed,
+                  }}
+                  analystPath={analystPath}
+                  label="Ask Clarion"
+                  className="pulse-card-ask"
+                />
+              )}
+            </div>
           )
         })}
       </div>
