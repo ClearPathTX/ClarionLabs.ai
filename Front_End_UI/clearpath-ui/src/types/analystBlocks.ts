@@ -17,12 +17,14 @@ export type BlockType =
 export type MethodologySeverity = 'info' | 'warn' | 'critical';
 
 // Phase 2: classifier intents — mirrored from app/llm/block_schemas.py.
+// Phase 8: 'hypothesis' added — user-asserted claim ("I think X because Y").
 export type QueryIntent =
   | 'comparison'
   | 'trend'
   | 'diagnostic'
   | 'kpi_check'
   | 'how_to'
+  | 'hypothesis'
   | 'unknown';
 
 export type TrendDirection = 'up' | 'down' | 'flat' | 'mixed';

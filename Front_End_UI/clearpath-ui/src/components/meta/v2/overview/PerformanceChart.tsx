@@ -107,9 +107,9 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
               style={{
                 width: 10,
                 height: 2,
-                background: '#00e6e6',
+                background: '#fbbf24',
                 borderRadius: 1,
-                borderBottom: '1px dashed #00e6e6',
+                borderBottom: '1px dashed #fbbf24',
               }}
             />
             Leads
@@ -148,8 +148,8 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
               <stop offset="100%" stopColor="#0080ff" stopOpacity="0" />
             </linearGradient>
             <linearGradient id="gPerfLeads" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#00e6e6" stopOpacity="0.22" />
-              <stop offset="100%" stopColor="#00e6e6" stopOpacity="0" />
+              <stop offset="0%" stopColor="#fbbf24" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#fbbf24" stopOpacity="0" />
             </linearGradient>
           </defs>
           {[0.25, 0.5, 0.75, 1].map(t => (
@@ -181,7 +181,7 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
           <path
             d={dL}
             fill="none"
-            stroke="#00e6e6"
+            stroke="#fbbf24"
             strokeWidth="2"
             strokeDasharray="5 3"
             strokeLinejoin="round"
@@ -218,7 +218,7 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
                 x2={xs(hover)}
                 y1={pad}
                 y2={H - pad}
-                stroke="rgba(0,230,230,0.3)"
+                stroke="rgba(251,191,36,0.3)"
                 strokeDasharray="2 2"
               />
               <circle
@@ -233,7 +233,7 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
                 cx={xs(hover)}
                 cy={ysL(leads[hover] ?? 0)}
                 r="4"
-                fill="#00e6e6"
+                fill="#fbbf24"
                 stroke="#fff"
                 strokeWidth="1.5"
               />
@@ -244,7 +244,7 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
                   width="130"
                   height="56"
                   fill="rgba(10,14,20,0.95)"
-                  stroke="rgba(0,230,230,0.4)"
+                  stroke="rgba(251,191,36,0.4)"
                   rx="6"
                 />
                 <text
@@ -260,7 +260,7 @@ export const PerformanceChart = ({ accountId, days, refreshNonce }: Props) => {
                 <text x="10" y="32" fill="#0080ff" fontSize="11" fontFamily="JetBrains Mono">
                   Spend ${(spend[hover] ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
                 </text>
-                <text x="10" y="48" fill="#00e6e6" fontSize="11" fontFamily="JetBrains Mono">
+                <text x="10" y="48" fill="#fbbf24" fontSize="11" fontFamily="JetBrains Mono">
                   Leads {leads[hover] ?? 0}
                 </text>
               </g>

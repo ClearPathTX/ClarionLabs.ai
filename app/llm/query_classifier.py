@@ -138,6 +138,28 @@ _DIAGNOSTIC_PATTERNS: List[Tuple[re.Pattern, str, float]] = [
 ]
 
 
+# Phase 8 — hypothesis. The user is asserting a claim, not asking a question.
+# We want the response template to structure as Restate→Evidence→Verdict→
+# Caveats rather than free-form prose. Patterns key on first-person assertion
+# verbs ("I think", "I suspect", "my theory") and yes/no claim shapes ("is it
+# true that"). Confidence runs high because these patterns rarely false-fire
+# on neutral queries.
+_HYPOTHESIS_PATTERNS: List[Tuple[re.Pattern, str, float]] = [
+    (re.compile(r"\bi (think|believe|suspect|bet|reckon|wonder if)\b", _FLAGS), "i-think", 0.88),
+    (re.compile(r"\bmy (theory|hunch|guess|hypothesis|suspicion) is\b", _FLAGS), "my-theory", 0.90),
+    (re.compile(r"\bis it true (that)?\b", _FLAGS), "is-it-true", 0.85),
+    (re.compile(r"\bam i right (that|to think)?\b", _FLAGS), "am-i-right", 0.85),
+    (re.compile(r"\bdoes (it|that) (mean|imply)\b", _FLAGS), "does-it-mean", 0.70),
+    (re.compile(r"\bif .+ then\b", _FLAGS), "if-then", 0.70),
+    (re.compile(r"\bcould it be (that|because)\b", _FLAGS), "could-it-be", 0.80),
+    (re.compile(r"\bare we (sure|right) (that|to)\b", _FLAGS), "are-we-sure", 0.75),
+    # "X because Y" framing — only fires when there's a verb tense suggesting
+    # the user is positing causation, not asking. The non-greedy `.+?` keeps
+    # the regex from spanning the whole message.
+    (re.compile(r"\b(?:i|we) (?:think|believe|suspect) .+? because\b", _FLAGS), "x-because-y", 0.88),
+]
+
+
 # how_to comes before kpi_check in the priority list, but its patterns are
 # explicit enough that we don't worry about overlap.
 _HOW_TO_PATTERNS: List[Tuple[re.Pattern, str, float]] = [
@@ -168,9 +190,13 @@ _KPI_CHECK_PATTERNS: List[Tuple[re.Pattern, str, float]] = [
 
 
 # Priority order is fixed by this tuple. Earlier = higher priority.
+# Phase 8 — `hypothesis` sits ABOVE `diagnostic` because "I think CPL spiked
+# because X" patterns trigger both, and the user-asserted-claim framing of
+# hypothesis is the more specific match.
 _INTENT_PRIORITY: List[Tuple[QueryIntent, List[Tuple[re.Pattern, str, float]]]] = [
     ("comparison", _COMPARISON_PATTERNS),
     ("trend", _TREND_PATTERNS),
+    ("hypothesis", _HYPOTHESIS_PATTERNS),
     ("diagnostic", _DIAGNOSTIC_PATTERNS),
     ("how_to", _HOW_TO_PATTERNS),
     ("kpi_check", _KPI_CHECK_PATTERNS),
@@ -247,7 +273,7 @@ def _heuristic_match(message: str) -> Optional[ClassificationResult]:
 # ---------------------------------------------------------------------------
 
 
-_LLM_LABELS = {"comparison", "trend", "diagnostic", "kpi_check", "how_to"}
+_LLM_LABELS = {"comparison", "trend", "diagnostic", "kpi_check", "how_to", "hypothesis"}
 _HAIKU_MODEL = "claude-haiku-4-5-20251001"
 
 
@@ -265,9 +291,17 @@ async def _llm_classify(message: str) -> Optional[ClassificationResult]:
         client = anthropic.AsyncAnthropic()
 
         system_prompt = (
-            "Classify this question into one of: comparison, trend, "
-            "diagnostic, kpi_check, how_to. Reply with ONLY the single "
-            "label, nothing else."
+            "Classify this analyst message into one of: comparison, trend, "
+            "diagnostic, kpi_check, how_to, hypothesis. Reply with ONLY the "
+            "single label, nothing else.\n\n"
+            "Definitions:\n"
+            "- comparison: head-to-head between two things ('Meta vs Google CPL')\n"
+            "- trend: how a metric moved over time\n"
+            "- diagnostic: asking *why* something happened (open-ended)\n"
+            "- hypothesis: user is *asserting* a claim and wants it tested "
+            "  ('I think Tuesday spend is wasted because...', 'My theory is...')\n"
+            "- kpi_check: just wants the current value of a metric\n"
+            "- how_to: setup / instructions / walkthrough"
         )
 
         response = await client.messages.create(

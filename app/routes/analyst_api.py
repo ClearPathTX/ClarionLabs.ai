@@ -51,6 +51,8 @@ from app.llm.anomaly_grounding import _build_anomaly_grounding_section
 # Phase 7 Track A1 — workflow-multiplier grounding sources.
 from app.llm.template_run_grounding import _build_template_run_grounding_section
 from app.llm.change_window_grounding import _build_change_window_grounding_section
+# Phase 8 Track A1 — chart-annotation grounding (operational context).
+from app.llm.chart_annotations_grounding import _build_chart_annotations_section
 from app.services.circuit_breaker import CircuitBreakerOpen
 
 
@@ -668,6 +670,15 @@ def _assemble_system_prompt(
     # window is None or end <= start. Pure prompt-driven — no DB lookup.
     system_prompt += _build_change_window_grounding_section(
         request.change_window_start, request.change_window_end
+    )
+
+    # Phase 8 Track A1 — chart annotations (operational context). Walks the
+    # most recent assistant message's date_ranges and pulls org-scoped
+    # annotations whose window overlaps. Silent no-op for fresh threads,
+    # missing org_id, or no-overlap. The model is told to anchor follow-up
+    # explanations on these events instead of speculating.
+    system_prompt += _build_chart_annotations_section(
+        db, org_id, request.conversation_id
     )
 
     return system_prompt

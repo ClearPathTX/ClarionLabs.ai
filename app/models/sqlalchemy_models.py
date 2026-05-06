@@ -90,6 +90,10 @@ class User(Base):
     # Phase 7 — owned templates and per-message notes (cascade-on-user-delete).
     templates = relationship("Template", back_populates="owner", cascade="all, delete-orphan", foreign_keys="Template.owner_user_id")
     message_notes = relationship("MessageNote", back_populates="author", cascade="all, delete-orphan", foreign_keys="MessageNote.author_user_id")
+    # Phase 8 — chart annotations the user authored. CASCADE on user delete
+    # so an offboarded user's annotations are removed (operational events
+    # tied to a deleted user have no audit value).
+    chart_annotations = relationship("ChartAnnotation", back_populates="author", cascade="all, delete-orphan", foreign_keys="ChartAnnotation.author_user_id")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
     custom_columns = relationship("ProspectorCustomColumn", back_populates="user", cascade="all, delete-orphan")
     prospector_folders = relationship("ProspectorFolder", back_populates="user", cascade="all, delete-orphan")
@@ -746,6 +750,9 @@ class Conversation(Base):
     user = relationship("User", back_populates="conversations")
     project = relationship("Project", back_populates="conversations")
     messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan")
+    # Phase 10 — token-based public share links for messages in this thread.
+    # Cascade-deleted with the conversation.
+    share_links = relationship("AnalysisShareLink", back_populates="conversation", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_conversation_user_created', 'user_id', 'created_at'),
@@ -878,6 +885,10 @@ class Message(Base):
     # Phase 7 — per-user durable commentary. Cascade so a deleted message takes
     # its notes with it.
     notes = relationship("MessageNote", back_populates="message", cascade="all, delete-orphan")
+    # Phase 10 — token-based public share links for THIS assistant message.
+    # Cascade so a deleted message takes its share links with it (the public
+    # route would 404 anyway; clean up the rows for hygiene).
+    share_links = relationship("AnalysisShareLink", back_populates="message", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_message_conversation_created', 'conversation_id', 'created_at'),
@@ -1311,6 +1322,126 @@ class MessageNote(Base):
               postgresql_where=sa.text('deleted_at IS NULL')),
         Index('ix_message_notes_author_created', 'author_user_id', 'created_at',
               postgresql_where=sa.text('deleted_at IS NULL')),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 8 — Chart annotations + Phase 10 — Analysis share links
+# ---------------------------------------------------------------------------
+# ChartAnnotation        → per-org event log surfaced on charts ("budget paused")
+# AnalysisShareLink      → token-based public share for a single assistant message
+# Backed by migration 164_phase8_10_annotations_share.
+
+
+# Phase 8 ChartAnnotation category enum — mirrors the VARCHAR(20) column.
+CHART_ANNOTATION_CATEGORIES = (
+    'campaign_launch',
+    'budget_change',
+    'pause',
+    'site_event',
+    'client_change',
+    'other',
+)
+
+
+class ChartAnnotation(Base):
+    """Per-org timestamped event surfaced on analyst charts.
+
+    Operators mark events ("Phoenix Search budget paused 5/15", "Site outage
+    6/2-6/4") and the analyst's grounding pipeline reads them when explaining
+    trends — so it stops speculating about audience saturation when the answer
+    is operational.
+
+    Time window:
+      - ``starts_at`` is required.
+      - ``ends_at`` is nullable. NULL = single-point ("changed at 3pm");
+        set for ranges ("outage 6/2-6/4").
+
+    Scope (all nullable; NULL = cross-scope):
+      - ``platform``  — 'meta' | 'google' | 'ctm' | NULL
+      - ``entity_type`` + ``entity_id`` — 'campaign' | 'account' | 'org' + id
+
+    A "Phoenix Search budget pause" annotation (entity_type='campaign',
+    entity_id='12345') only surfaces on charts of that specific campaign;
+    a cross-org "site outage" (all NULL) surfaces on every chart whose
+    window overlaps.
+
+    Soft-deleted via ``deleted_at`` so undo is a single timestamp clear.
+    Per-org, not per-user — operational context is shared (one team member
+    flags an event; everyone sees it on their charts).
+    """
+    __tablename__ = "chart_annotations"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    author_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    label = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    starts_at = Column(DateTime(timezone=True), nullable=False)
+    ends_at = Column(DateTime(timezone=True), nullable=True)
+
+    platform = Column(String(20), nullable=True)
+    entity_type = Column(String(50), nullable=True)
+    entity_id = Column(String(100), nullable=True)
+    category = Column(String(20), nullable=False, server_default='other')
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    author = relationship('User', back_populates='chart_annotations')
+
+    __table_args__ = (
+        Index('ix_chart_annotations_org_window', 'organization_id', 'starts_at', 'ends_at',
+              postgresql_where=sa.text('deleted_at IS NULL')),
+        Index('ix_chart_annotations_entity', 'entity_type', 'entity_id', 'starts_at',
+              postgresql_where=sa.text('deleted_at IS NULL AND entity_type IS NOT NULL')),
+    )
+
+
+class AnalysisShareLink(Base):
+    """Token-based public share for a single assistant message.
+
+    The user clicks "Share" on an assistant response → a token is generated
+    (``secrets.token_urlsafe(32)``, ~256 bits of entropy) → anyone with the
+    URL can open ``/shared/analysis/<token>`` and view the message + blocks
+    read-only (no follow-up composer, no sidebar, no auth required).
+
+    Distinct from ``ConversationShare`` (which is share-with-a-specific-user
+    and requires the recipient to log in). Token-based shares need their own
+    audit trail (``view_count``, ``last_viewed_at``) and revoke semantics
+    (``revoked_at``).
+
+    The public route returns 404 on:
+      - revoked_at IS NOT NULL
+      - expires_at < now()
+      - the underlying message was deleted (CASCADE handles this)
+    """
+    __tablename__ = "analysis_share_links"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    share_token = Column(String(64), nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    view_count = Column(Integer, nullable=False, server_default=sa.text('0'))
+    last_viewed_at = Column(DateTime(timezone=True), nullable=True)
+
+    message = relationship('Message', back_populates='share_links')
+    conversation = relationship('Conversation', back_populates='share_links')
+
+    __table_args__ = (
+        Index('ix_analysis_share_links_token', 'share_token', unique=True),
+        Index('ix_analysis_share_links_message', 'message_id',
+              postgresql_where=sa.text('revoked_at IS NULL')),
     )
 
 

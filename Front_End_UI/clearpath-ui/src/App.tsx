@@ -101,6 +101,7 @@ import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { SSOCallback } from './pages/saas/SSOCallback'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
+import { SharedAnalysis } from './pages/SharedAnalysis'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
 import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
 import { AuditLog } from './pages/AuditLog'
@@ -196,6 +197,10 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/cookie-policy" element={<CookiePolicy />} />
+        {/* Phase 10 Track B2 — public shared-analysis viewer. NO auth wrapper —
+            anyone with the token can read. Token resolution / revocation /
+            expiry enforcement lives in the analysis_share_api backend. */}
+        <Route path="/shared/analysis/:token" element={<SharedAnalysis />} />
 
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />

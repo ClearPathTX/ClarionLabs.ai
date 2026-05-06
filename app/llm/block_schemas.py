@@ -41,6 +41,10 @@ QueryIntent = Literal[
     "diagnostic",
     "kpi_check",
     "how_to",
+    # Phase 8 — user expressed a vague intuition ("I think Tuesday spend is
+    # wasted because lead quality drops"). Routes to a Restate→Evidence→
+    # Verdict→Caveats response template via prompts.RESPONSE_TEMPLATE_ADDENDA.
+    "hypothesis",
     "unknown",
 ]
 

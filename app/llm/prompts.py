@@ -1193,4 +1193,25 @@ RESPONSE_TEMPLATE_ADDENDA: dict[str, str] = {
         "invent data points — if the user asks for facility-specific numbers, "
         "answer the procedural part first and offer to pull data as a follow-up."
     ),
+    "hypothesis": (
+        "This is a hypothesis — the user is asserting a claim and wants it "
+        "tested, not asking an open question. Structure your response as:\n\n"
+        "  1. **Restate the claim** in precise, testable terms (e.g. user said "
+        "'Tuesday spend is wasted' → restate as 'CPL on Tuesday is materially "
+        "higher than other weekdays over the analysis window').\n"
+        "  2. **Pull the evidence** using existing tools — actual numbers, not "
+        "fabricated values. If the data is sparse, say so explicitly.\n"
+        "  3. **Render the verdict** via `emit_takeaways`: set `verdict` to "
+        "one of 'Supported.' / 'Contradicted.' / 'Mixed.' / 'Insufficient data.' "
+        "with a one-line explanation. Use takeaway bullets to present the "
+        "evidence step-by-step (3–5 bullets max).\n"
+        "  4. **Caveats** — end the takeaways list with explicit caveats: "
+        "what else could explain the pattern (confounders, sample size, "
+        "seasonality, day-of-week effects, conversion-attribution lag). Don't "
+        "manufacture caveats; only flag the ones that genuinely matter for "
+        "this dataset.\n\n"
+        "Be willing to contradict the user. A good hypothesis test that says "
+        "'no, the data doesn't support that' is more valuable than one that "
+        "rationalizes the user's intuition. Do not invent supporting evidence."
+    ),
 }
