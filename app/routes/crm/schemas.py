@@ -897,10 +897,21 @@ class RunVobCheckResponse(BaseModel):
     coverage_status: Optional[str] = None
     payer_name: Optional[str] = None
     plan_name: Optional[str] = None
+    plan_type: Optional[str] = None
+    # Subscriber returned by Stedi 271 — frontend compares to entered patient
+    # name to flag policies that belong to someone other than the patient (a
+    # parent's plan, a spouse's plan, etc.).
+    subscriber_name: Optional[str] = None
     ind_deductible_remaining: Optional[float] = None
     ind_oop_remaining: Optional[float] = None
     copay_amount: Optional[float] = None
     coinsurance_percent: Optional[float] = None
+    # Out-of-network — populated whenever the 271 carries OON deductible/OOP
+    # entries (or net="W" entries that the parser mirrors into OON columns).
+    ind_deductible_oon_remaining: Optional[float] = None
+    ind_oop_oon_remaining: Optional[float] = None
+    copay_oon_amount: Optional[float] = None
+    coinsurance_oon_percent: Optional[float] = None
     prior_auth_required: Optional[bool] = None
     error_message: Optional[str] = None
 

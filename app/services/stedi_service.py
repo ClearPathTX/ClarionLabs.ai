@@ -563,7 +563,20 @@ class StediService:
         if gender:
             request["subscriber"]["gender"] = gender.upper()
 
-        # If patient is a dependent, add dependent info and use subscriber info
+        # If patient is a dependent, add dependent info and use subscriber info.
+        # Refuse to silently fall back to a "self" 270 when the caller signaled
+        # a dependent relationship but didn't supply subscriber names — that
+        # fallback is the root cause of "wrong last name on the policy" bugs:
+        # payers (Aetna especially) validate the member ID, ignore the name
+        # mismatch, and return the primary policyholder's record.
+        if subscriber_relationship and subscriber_relationship != "self":
+            if not subscriber_first_name or not subscriber_last_name:
+                raise ValueError(
+                    "subscriber_first_name and subscriber_last_name are required "
+                    f"when subscriber_relationship is '{subscriber_relationship}'. "
+                    "Without them the request would be sent as 'self' and the payer "
+                    "would return the primary policyholder's data, not the patient's."
+                )
         if subscriber_relationship != "self" and subscriber_first_name and subscriber_last_name:
             # Move patient to dependent
             request["dependent"] = {

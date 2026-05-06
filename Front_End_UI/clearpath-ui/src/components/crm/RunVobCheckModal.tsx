@@ -206,6 +206,20 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
       setError('Please enter date of birth')
       return
     }
+    // Without subscriber names + relationship, the backend silently falls back
+    // to a "self" 270 — payers (Aetna in particular) then validate the member
+    // ID and return the primary policyholder, which produces a wrong-name VOB
+    // and skewed benefits.
+    if (!isSubscriber) {
+      if (!subscriberFirstName || !subscriberLastName) {
+        setError('Subscriber first and last name are required when patient is a dependent')
+        return
+      }
+      if (relationship === 'self') {
+        setError('Choose a relationship (spouse, child, other) when patient is a dependent')
+        return
+      }
+    }
 
     setIsSubmitting(true)
     setError(null)
@@ -419,21 +433,23 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                     <h4 className="text-sm font-semibold text-gray-300">Subscriber Information</h4>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs text-gray-400 mb-1">Subscriber First Name</label>
+                        <label className="block text-xs text-gray-400 mb-1">Subscriber First Name *</label>
                         <input
                           type="text"
                           value={subscriberFirstName}
                           onChange={(e) => setSubscriberFirstName(e.target.value)}
                           className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                          required
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-gray-400 mb-1">Subscriber Last Name</label>
+                        <label className="block text-xs text-gray-400 mb-1">Subscriber Last Name *</label>
                         <input
                           type="text"
                           value={subscriberLastName}
                           onChange={(e) => setSubscriberLastName(e.target.value)}
                           className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                          required
                         />
                       </div>
                       <div>
@@ -527,33 +543,121 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Benefits Summary */}
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Deductible Remaining</p>
-                      <p className="text-2xl font-bold text-cyan-400">
-                        {result.ind_deductible_remaining != null ? `$${result.ind_deductible_remaining.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">OOP Remaining</p>
-                      <p className="text-2xl font-bold text-purple-400">
-                        {result.ind_oop_remaining != null ? `$${result.ind_oop_remaining.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
-                      <p className="text-2xl font-bold text-green-400">
-                        {result.copay_amount != null ? `$${result.copay_amount.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
-                      <p className="text-2xl font-bold text-amber-400">
-                        {result.coinsurance_percent != null ? `${result.coinsurance_percent}%` : '—'}
-                      </p>
+                  {/*
+                    Subscriber-vs-patient mismatch banner. When the 271's
+                    subscriber name doesn't share a surname with the entered
+                    patient, the policy is most likely held by someone else
+                    (parent, spouse). Surfacing this at the moment of
+                    verification — the UI used to silently store the entered
+                    name and return Active without any indication that the
+                    benefits returned belong to a different person on the
+                    plan.
+                  */}
+                  {result.subscriber_name && (() => {
+                    const subscriberLast = result.subscriber_name
+                      .replace(/,/g, ' ')
+                      .trim()
+                      .split(/\s+/)
+                      .pop()
+                      ?.toUpperCase() || ''
+                    const enteredLast = lastName.trim().toUpperCase()
+                    const mismatch = subscriberLast && enteredLast && subscriberLast !== enteredLast
+                    return (
+                      <div className={`rounded-xl p-3 border ${
+                        mismatch
+                          ? 'bg-amber-500/10 border-amber-500/40'
+                          : 'bg-navy-800/40 border-navy-600/30'
+                      }`}>
+                        <div className="flex items-start gap-2">
+                          {mismatch && <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />}
+                          <div className="text-sm">
+                            <p className="text-gray-300">
+                              <span className="text-gray-500">Policy subscriber:</span>{' '}
+                              <span className={mismatch ? 'text-amber-400 font-semibold' : 'text-white'}>
+                                {result.subscriber_name}
+                              </span>
+                            </p>
+                            {mismatch && (
+                              <p className="text-xs text-amber-300 mt-1">
+                                Subscriber surname differs from the entered patient ({lastName}). The policy is likely held by someone other than the patient — confirm the dependent relationship was set correctly.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
+                  {/* In-Network Benefits Summary */}
+                  <div>
+                    <p className="text-xs font-semibold text-cyan-400 uppercase tracking-wider mb-2">In-Network</p>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                        <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Deductible Remaining</p>
+                        <p className="text-2xl font-bold text-cyan-400">
+                          {result.ind_deductible_remaining != null ? `$${result.ind_deductible_remaining.toLocaleString()}` : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                        <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">OOP Remaining</p>
+                        <p className="text-2xl font-bold text-purple-400">
+                          {result.ind_oop_remaining != null ? `$${result.ind_oop_remaining.toLocaleString()}` : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                        <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
+                        <p className="text-2xl font-bold text-green-400">
+                          {result.copay_amount != null ? `$${result.copay_amount.toLocaleString()}` : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                        <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
+                        <p className="text-2xl font-bold text-amber-400">
+                          {result.coinsurance_percent != null ? `${result.coinsurance_percent}%` : '—'}
+                        </p>
+                      </div>
                     </div>
                   </div>
+
+                  {/*
+                    Out-of-Network — only render when the parser surfaced any
+                    OON values. Hidden for HMO-style plans that legitimately
+                    have no OON benefits.
+                  */}
+                  {(result.ind_deductible_oon_remaining != null
+                    || result.ind_oop_oon_remaining != null
+                    || result.copay_oon_amount != null
+                    || result.coinsurance_oon_percent != null) && (
+                    <div>
+                      <p className="text-xs font-semibold text-orange-400 uppercase tracking-wider mb-2">Out-of-Network</p>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                          <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Deductible Remaining</p>
+                          <p className="text-2xl font-bold text-cyan-400">
+                            {result.ind_deductible_oon_remaining != null ? `$${result.ind_deductible_oon_remaining.toLocaleString()}` : '—'}
+                          </p>
+                        </div>
+                        <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                          <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">OOP Remaining</p>
+                          <p className="text-2xl font-bold text-purple-400">
+                            {result.ind_oop_oon_remaining != null ? `$${result.ind_oop_oon_remaining.toLocaleString()}` : '—'}
+                          </p>
+                        </div>
+                        <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                          <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
+                          <p className="text-2xl font-bold text-green-400">
+                            {result.copay_oon_amount != null ? `$${result.copay_oon_amount.toLocaleString()}` : '—'}
+                          </p>
+                        </div>
+                        <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                          <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
+                          <p className="text-2xl font-bold text-amber-400">
+                            {result.coinsurance_oon_percent != null ? `${result.coinsurance_oon_percent}%` : '—'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Prior Auth */}
                   {result.prior_auth_required !== null && (
