@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Folder, Share2, Pin } from 'lucide-react'
+import { Folder, Share2, Pin, MoreHorizontal, BookmarkPlus } from 'lucide-react'
 import type { Project } from '../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../services/conversationApi'
 import type {
@@ -15,6 +15,8 @@ import { MessageBubble, type AnalystMessage } from './MessageBubble'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { Composer } from './Composer'
 import { ShareConversationModal } from '../../components/messaging/ShareConversationModal'
+import { SaveAsTemplateModal } from '../../components/templates/SaveAsTemplateModal'
+import { useToast } from '../../components/ui/Toast'
 import { featureFlags } from '../../lib/featureFlags'
 
 interface ChatStreamProps {
@@ -159,8 +161,12 @@ export function ChatStream({
   onViewPinned,
 }: ChatStreamProps) {
   const streamRef = useRef<HTMLDivElement>(null)
+  const overflowMenuRef = useRef<HTMLDivElement>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [pinBusy, setPinBusy] = useState(false)
+  const [overflowOpen, setOverflowOpen] = useState(false)
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false)
+  const toast = useToast()
 
   // Auto-scroll to the bottom as new content streams in. Suppressed when a
   // deep-link message scroll is pending so the user lands on the matched
@@ -225,6 +231,27 @@ export function ChatStream({
     }
   }
 
+  // Close the overflow menu when the user clicks outside or presses Escape.
+  // Mounted only while the menu is open so the document listener is cheap.
+  useEffect(() => {
+    if (!overflowOpen) return
+    const onPointer = (e: MouseEvent) => {
+      const node = overflowMenuRef.current
+      if (node && !node.contains(e.target as Node)) {
+        setOverflowOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOverflowOpen(false)
+    }
+    document.addEventListener('mousedown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [overflowOpen])
+
   return (
     <main className="cla-chat">
       <div className="cla-chat-head">
@@ -277,6 +304,43 @@ export function ChatStream({
           >
             <Share2 size={14} />
           </button>
+          <div ref={overflowMenuRef} className="cla-conv-overflow-wrap">
+            <button
+              type="button"
+              className="cla-iconbtn"
+              title="More actions"
+              aria-haspopup="menu"
+              aria-expanded={overflowOpen}
+              disabled={!conversationId}
+              onClick={() => setOverflowOpen((v) => !v)}
+              data-testid="conversation-overflow-btn"
+            >
+              <MoreHorizontal size={14} />
+            </button>
+            {overflowOpen ? (
+              <div
+                className="cla-conv-overflow-menu"
+                role="menu"
+                data-testid="conversation-overflow-menu"
+              >
+                <button
+                  type="button"
+                  className="cla-conv-overflow-item"
+                  role="menuitem"
+                  disabled={!conversationId}
+                  onClick={() => {
+                    setOverflowOpen(false)
+                    if (conversationId == null) return
+                    setSaveTemplateOpen(true)
+                  }}
+                  data-testid="conversation-save-as-template-item"
+                >
+                  <BookmarkPlus size={12} aria-hidden="true" />
+                  <span>Save as template</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -358,6 +422,23 @@ export function ChatStream({
           onClose={() => setShareOpen(false)}
           conversationId={conversationId}
           conversationTitle={conversationTitle ?? ''}
+        />
+      ) : null}
+
+      {conversationId != null ? (
+        <SaveAsTemplateModal
+          isOpen={saveTemplateOpen}
+          onClose={() => setSaveTemplateOpen(false)}
+          conversationId={conversationId}
+          onSaved={() => {
+            toast.success('Saved as template — visible in the sidebar.')
+            // Bumping the sidebar refreshToken is owned by AnalystV3; the
+            // existing onConversationUpdated hook re-pulls thread state and
+            // is the closest analogue. The TemplatesSection polls on its
+            // own `refreshToken` from the same parent, so AnalystV3 will
+            // wire that in via the next refresh tick.
+            onConversationUpdated?.()
+          }}
         />
       ) : null}
     </main>
