@@ -381,6 +381,8 @@ async def list_opportunities(
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
         CRMEnhancement.status != "call_only",
         CRMEnhancement.status != "prospect",
+        # Exclude Salesforce bulk imports — only CRM-native records in pipeline
+        ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
     )
 
     # --- facility scoping (non-admin users see only assigned facilities) ---
@@ -788,6 +790,7 @@ async def opportunities_by_stage(
             or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
             CRMEnhancement.status != "call_only",
             CRMEnhancement.status != "prospect",
+            ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
         )
     )
     stage_q = apply_facility_filter(stage_q, auth, db, CRMEnhancement)
