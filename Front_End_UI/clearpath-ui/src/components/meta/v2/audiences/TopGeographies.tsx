@@ -4,16 +4,26 @@ import {
   type CityPerformance,
   type StatePerformance,
 } from '../../../../services/metaAdsApi'
+import { useDrillState } from '../primitives'
 
 interface Props {
   accountId?: string
   days: number
+  placement?: string
+  device?: string
   refreshNonce?: number
 }
 
 type GeoMode = 'states' | 'cities'
 
-export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
+export const TopGeographies = ({
+  accountId,
+  days,
+  placement,
+  device,
+  refreshNonce,
+}: Props) => {
+  const drill = useDrillState()
   const [mode, setMode] = useState<GeoMode>('states')
   const [states, setStates] = useState<StatePerformance[]>([])
   const [cities, setCities] = useState<CityPerformance[]>([])
@@ -24,9 +34,15 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
     let cancelled = false
     setLoading(true)
     setError(null)
+    const opts = {
+      account_id: accountId || undefined,
+      days,
+      ...(placement && placement !== 'all' ? { placement } : {}),
+      ...(device && device !== 'all' ? { device } : {}),
+    } as Parameters<typeof metaAdsApi.getStatePerformance>[0]
     Promise.all([
-      metaAdsApi.getStatePerformance({ account_id: accountId || undefined, days }),
-      metaAdsApi.getCityPerformance({ account_id: accountId || undefined, days }),
+      metaAdsApi.getStatePerformance(opts),
+      metaAdsApi.getCityPerformance(opts),
     ])
       .then(([s, c]) => {
         if (cancelled) return
@@ -44,7 +60,7 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [accountId, days, placement, device, refreshNonce])
 
   const rows = useMemo(() => {
     if (mode === 'states') {
@@ -53,6 +69,9 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
         spend: s.spend,
         cpl: s.cpl,
         leads: s.leads,
+        // Carry state_code so the row can open the AudienceDetailDrawer.
+        // Cities don't drill (no per-city detail in the drawer today).
+        drillId: s.state_code as string | null,
       }))
     }
     return cities.slice(0, 8).map(c => ({
@@ -60,6 +79,7 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
       spend: c.spend,
       cpl: c.cpl,
       leads: c.leads,
+      drillId: null,
     }))
   }, [mode, states, cities])
 
@@ -92,24 +112,63 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
       </div>
 
       {loading && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
+          Loading…
+        </div>
       )}
       {error && !loading && (
-        <div style={{ padding: '24px 0', color: '#ff8a8a', fontSize: 13 }}>{error}</div>
+        <div style={{ padding: '24px 0', color: 'var(--crit)', fontSize: 13 }}>
+          {error}
+        </div>
       )}
       {!loading && !error && rows.length === 0 && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No geographic data for this window.
         </div>
       )}
 
       {!loading && rows.length > 0 && rows.map(r => {
         const pct = maxSpend > 0 ? (r.spend / maxSpend) * 100 : 0
+        const clickable = r.drillId !== null
         return (
-          <div key={r.name} className="ma-geobar">
+          <div
+            key={r.name}
+            className="ma-geobar"
+            role={clickable ? 'button' : undefined}
+            tabIndex={clickable ? 0 : undefined}
+            onClick={
+              clickable
+                ? () => drill.openDrawer({ kind: 'state', id: r.drillId as string })
+                : undefined
+            }
+            onKeyDown={
+              clickable
+                ? e => {
+                    if (e.key === 'Enter' || e.key === ' ')
+                      drill.openDrawer({ kind: 'state', id: r.drillId as string })
+                  }
+                : undefined
+            }
+            title={clickable ? `Click for ${r.name} detail` : r.name}
+            style={clickable ? { cursor: 'pointer', borderRadius: 4 } : undefined}
+            onMouseEnter={
+              clickable
+                ? e => {
+                    e.currentTarget.style.background = 'var(--surface-2)'
+                  }
+                : undefined
+            }
+            onMouseLeave={
+              clickable
+                ? e => {
+                    e.currentTarget.style.background = 'transparent'
+                  }
+                : undefined
+            }
+          >
             <span
               style={{
-                color: '#e6edf3',
+                color: 'var(--ink)',
                 fontSize: 12,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -124,7 +183,7 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
             </div>
             <span
               className="ma-mono"
-              style={{ color: '#fff', fontSize: 12, textAlign: 'right' }}
+              style={{ color: 'var(--ink)', fontSize: 12, textAlign: 'right' }}
             >
               {r.cpl > 0 ? `$${r.cpl.toFixed(0)}` : '—'}
             </span>

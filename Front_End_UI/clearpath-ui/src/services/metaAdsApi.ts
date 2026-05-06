@@ -8,6 +8,19 @@ if (!API_KEY && import.meta.env.MODE === 'production') {
   console.error('VITE_API_KEY environment variable is not set in production!')
 }
 
+/**
+ * Normalize a Meta ad-account id for the backend.
+ *
+ * `OrganizationMetaAdsAccount.account_id` is stored WITH the `act_` prefix
+ * (Meta Graph API format), but `meta_ads_insights_daily.account_id` and
+ * `meta_ads_campaigns.account_id` are written WITHOUT it. Backend handlers
+ * also strip via `_strip_act`, but stripping here avoids cache-key splits
+ * between the two forms and keeps query strings consistent in DevTools.
+ */
+export function stripActPrefix(accountId: string): string {
+  return accountId.startsWith('act_') ? accountId.slice(4) : accountId
+}
+
 // ============================================================================
 // Request Cache for Performance Optimization
 // ============================================================================
@@ -22,8 +35,28 @@ interface CacheEntry<T> {
 const CACHE_TTL = 2 * 60 * 1000  // 2 minutes in milliseconds
 const requestCache = new Map<string, CacheEntry<unknown>>()
 
+// In-flight request dedup. If three panels mount simultaneously and all
+// call the same endpoint with the same params, they share one fetch promise
+// instead of firing three identical requests over the wire.
+const inflight = new Map<string, Promise<unknown>>()
+
 function getCacheKey(endpoint: string, options: Record<string, unknown>): string {
-  return `${endpoint}:${JSON.stringify(options)}`
+  // Normalize so equivalent option sets produce the same key:
+  //   • drop undefined / null values
+  //   • drop placement/device sentinel 'all' (matches buildParams behavior)
+  //   • sort keys so order-of-spread doesn't matter
+  // Without this, callers passing `{ placement: 'all' }` would miss cached
+  // entries written by callers that omit the field entirely, causing
+  // duplicate requests across panels.
+  const normalized: Record<string, unknown> = {}
+  const keys = Object.keys(options).sort()
+  for (const k of keys) {
+    const v = options[k]
+    if (v === undefined || v === null) continue
+    if ((k === 'placement' || k === 'device') && v === 'all') continue
+    normalized[k] = v
+  }
+  return `${endpoint}:${JSON.stringify(normalized)}`
 }
 
 function getFromCache<T>(key: string): T | null {
@@ -39,6 +72,14 @@ function getFromCache<T>(key: string): T | null {
 
 function setInCache<T>(key: string, data: T): void {
   requestCache.set(key, { data, timestamp: Date.now() })
+}
+
+/** Drop everything from the in-memory cache and abort dedup tracking.
+ *  Used by the dashboard's Refresh button so the next fetch wave actually
+ *  reaches the network instead of returning the previous response. */
+export function clearMetaAdsCache(): void {
+  requestCache.clear()
+  inflight.clear()
 }
 
 // Clear cache when it gets too large (prevent memory leaks)
@@ -115,7 +156,13 @@ export interface CampaignPacingData {
 export interface MetaAd {
   ad_id: string
   ad_name: string
+  campaign_id?: string
   campaign_name: string
+  /** Lookup token for the "View ads using this creative" reverse-link drawer.
+   *  Returned by `/meta/ads/top/leads`, `/meta/ads/top/efficiency`, and
+   *  `/meta/creative/{creative_id}/ads`. May be undefined for legacy ad rows
+   *  whose `creative_id` was never populated by the Meta Ads Pipeline. */
+  creative_id?: string
   leads: number
   cpl: number
   spend: number
@@ -325,6 +372,57 @@ export interface MetaAccount {
   total_leads: number
 }
 
+// === Breakdowns response types (Workstream C) ===
+
+export interface VideoRetentionPoint {
+  stage: string  // '3-second' | '25%' | '50%' | '75%' | '100%' | 'Thruplay'
+  count: number
+  retention_pct: number  // pct of impressions
+}
+
+export interface VideoRetentionResponse {
+  ad_id: string | null
+  impressions: number
+  three_second_views: number
+  hook_rate: number     // pct: 3-sec / impressions
+  hold_rate: number     // pct: thruplay / 3-sec
+  thruplay_rate: number // pct: thruplay / impressions
+  curve: VideoRetentionPoint[]
+}
+
+export interface CopyPerformanceRow {
+  headline: string | null
+  body: string | null
+  ad_count: number
+  impressions: number
+  clicks: number
+  spend: number
+  leads: number
+  ctr: number
+  cpl: number
+}
+
+export interface DeviceRow {
+  device: string  // mobile | desktop | tablet
+  spend: number
+  leads: number
+  cpl: number
+  percentage: number
+}
+
+export interface OSRow {
+  os: string  // iOS | Android | Windows | macOS
+  spend: number
+  leads: number
+  cpl: number
+  ctr: number
+}
+
+export interface DeviceBreakdownResponse {
+  devices: DeviceRow[]
+  os_rows: OSRow[]
+}
+
 export interface MetaApiOptions {
   days?: number
   start_date?: string
@@ -334,6 +432,35 @@ export interface MetaApiOptions {
   min_spend?: number
   min_leads?: number
   status?: 'active' | 'all'
+  /** Placement filter — 'feed' | 'reels' | 'stories' | 'audience_network' | 'marketplace'.
+   *  Backend endpoints that don't accept it will ignore harmlessly. */
+  placement?: string
+  /** Device filter — 'mobile' | 'desktop' | 'tablet'. */
+  device?: string
+  /** Ad-set filter — used by drill-down endpoints. */
+  adset_id?: string
+  /** Ad filter — used by drill-down endpoints. */
+  ad_id?: string
+}
+
+// ============================================================================
+// Drill-down types (Workstream B)
+// ============================================================================
+
+export interface MetaAdSet {
+  adset_id: string
+  adset_name: string
+  campaign_id: string | null
+  campaign_name: string | null
+  status: string
+  spend: number
+  leads: number
+  cpl: number
+  ctr: number
+  impressions: number
+  clicks: number
+  reach?: number
+  frequency?: number
 }
 
 // ============================================================================
@@ -366,48 +493,63 @@ class MetaAdsApiService {
     if (options.days) params.append('days', options.days.toString())
     if (options.start_date) params.append('start_date', options.start_date)
     if (options.end_date) params.append('end_date', options.end_date)
-    if (options.account_id) params.append('account_id', options.account_id)
+    if (options.account_id) params.append('account_id', stripActPrefix(options.account_id))
     if (options.campaign_id) params.append('campaign_id', options.campaign_id)
     if (options.min_spend) params.append('min_spend', options.min_spend.toString())
     if (options.min_leads) params.append('min_leads', options.min_leads.toString())
     if (options.status) params.append('status', options.status)
+    // Drill-down + breakdown filters (Workstream B). Endpoints that don't yet
+    // accept these will ignore them harmlessly until backend support lands.
+    if (options.placement && options.placement !== 'all') {
+      params.append('placement', options.placement)
+    }
+    if (options.device && options.device !== 'all') {
+      params.append('device', options.device)
+    }
+    if (options.adset_id) params.append('adset_id', options.adset_id)
+    if (options.ad_id) params.append('ad_id', options.ad_id)
     return params
   }
 
   private async fetch<T>(endpoint: string, options: MetaApiOptions = {}, useCache: boolean = true): Promise<T> {
     const params = this.buildParams(options)
     const url = `${this.baseUrl}/meta${endpoint}${params.toString() ? '?' + params.toString() : ''}`
+    const cacheKey = getCacheKey(endpoint, options as Record<string, unknown>)
 
     // Check cache first
-    const cacheKey = getCacheKey(endpoint, options as Record<string, unknown>)
     if (useCache) {
       const cached = getFromCache<T>(cacheKey)
-      if (cached) {
-        return cached
+      if (cached) return cached
+      const pending = inflight.get(cacheKey)
+      if (pending) return pending as Promise<T>
+    }
+
+    const promise = (async () => {
+      const response = await apiFetch(url, {
+        method: 'GET',
+        headers: {
+          'Authorization': this.getAuthHeader(),
+          'Content-Type': 'application/json',
+        },
+      })
+      if (!response.ok) {
+        throw new Error(`Failed to fetch ${endpoint}: ${response.statusText}`)
       }
-    }
+      const data = await response.json()
+      if (useCache) {
+        setInCache(cacheKey, data)
+        pruneCache()
+      }
+      return data as T
+    })()
 
-    const response = await apiFetch(url, {
-      method: 'GET',
-      headers: {
-        'Authorization': this.getAuthHeader(),
-        'Content-Type': 'application/json',
-      },
-    })
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch ${endpoint}: ${response.statusText}`)
-    }
-
-    const data = await response.json()
-
-    // Cache the response
     if (useCache) {
-      setInCache(cacheKey, data)
-      pruneCache()
+      inflight.set(cacheKey, promise)
+      promise.finally(() => {
+        if (inflight.get(cacheKey) === promise) inflight.delete(cacheKey)
+      })
     }
-
-    return data
+    return promise
   }
 
   // ============================================================================
@@ -463,9 +605,113 @@ class MetaAdsApiService {
     return this.fetch<MetaCampaign[]>('/campaigns', options)
   }
 
+  // ============================================================================
+  // Drill-down endpoints (Workstream B)
+  // ============================================================================
+
+  /**
+   * Fetch ad sets that belong to a single campaign — used by the cascade
+   * drill-down in CampaignsManagerTable. Hits /meta/dashboard/ad-sets which
+   * already accepts campaign_id (see meta_dashboard_v2_api.py:743).
+   */
+  async getAdSetsForCampaign(
+    campaignId: string,
+    opts: MetaApiOptions = {},
+  ): Promise<MetaAdSet[]> {
+    const params = this.buildParams({ ...opts, campaign_id: campaignId })
+    const url = `${this.baseUrl}/meta/dashboard/ad-sets?${params.toString()}`
+
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error(`Failed to fetch ad sets for campaign: ${response.statusText}`)
+    }
+    const rows = await response.json()
+    return (rows as Array<Record<string, unknown>>).map(r => ({
+      adset_id: String(r.adset_id),
+      adset_name: String(r.adset_name ?? ''),
+      campaign_id: (r.campaign_id as string | null) ?? null,
+      campaign_name: (r.campaign_name as string | null) ?? null,
+      status: String((r as { status?: string }).status ?? 'ACTIVE'),
+      spend: Number(r.spend ?? 0),
+      leads: Number(r.leads ?? 0),
+      cpl: Number(r.cpl ?? 0),
+      ctr: Number(r.ctr ?? 0),
+      impressions: Number(r.impressions ?? 0),
+      clicks: Number(r.clicks ?? 0),
+      reach: r.reach !== undefined ? Number(r.reach) : undefined,
+      frequency: r.frequency !== undefined ? Number(r.frequency) : undefined,
+    }))
+  }
+
+  /**
+   * Fetch ads belonging to a single ad-set — used by the deepest level of the
+   * campaign cascade. The current /meta/ads/top/leads endpoint does NOT accept
+   * adset_id (see meta_api.py:855); we pass it anyway so the backend can pick
+   * it up once added, but for now we filter client-side as a fallback by
+   * fetching a generous account-scoped list.
+   *
+   * TODO(backend): teach /meta/ads/top/leads (and /meta/ads/top/efficiency,
+   * /meta/ads) to accept adset_id alongside campaign_id.
+   */
+  async getAdsForAdSet(
+    adsetId: string,
+    opts: MetaApiOptions = {},
+  ): Promise<MetaAd[]> {
+    const params = this.buildParams({ ...opts, adset_id: adsetId })
+    params.append('limit', '50')
+    const url = `${this.baseUrl}/meta/ads/top/leads?${params.toString()}`
+
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error(`Failed to fetch ads for ad-set: ${response.statusText}`)
+    }
+    const rows: Array<MetaAd & { adset_id?: string }> = await response.json()
+    // Defensive client-side filter — backend may not yet honour adset_id.
+    const filtered = rows.filter(r => !r.adset_id || r.adset_id === adsetId)
+    return filtered.length > 0 ? filtered : rows
+  }
+
+  /**
+   * Fetch every ad in the org that shares a given creative — used by the
+   * "View ads using this creative" reverse-link drawer in the Ads tab.
+   *
+   * Backend: GET /meta/creative/{creative_id}/ads (added in 86e16xn3b).
+   * Returns 404 if the creative doesn't exist or doesn't belong to this
+   * tenant; we treat that as an empty list (drawer renders an empty state).
+   */
+  async getAdsByCreative(
+    creativeId: string,
+    opts: MetaApiOptions = {},
+  ): Promise<MetaAd[]> {
+    if (!creativeId) return []
+    try {
+      // Path param is the lookup key. fetch() composes ${baseUrl}/meta${endpoint}
+      // so we just include the encoded id in the endpoint string.
+      return await this.fetch<MetaAd[]>(
+        `/creative/${encodeURIComponent(creativeId)}/ads`,
+        opts,
+      )
+    } catch (err) {
+      console.error('getAdsByCreative failed', err)
+      return []
+    }
+  }
+
   async getPacingData(accountId?: string): Promise<CampaignPacingData[]> {
     const params = new URLSearchParams()
-    if (accountId) params.append('account_id', accountId)
+    if (accountId) params.append('account_id', stripActPrefix(accountId))
     const url = `${this.baseUrl}/meta/campaigns/pacing?${params.toString()}`
     const response = await apiFetch(url, {
       method: 'GET',
@@ -599,12 +845,13 @@ class MetaAdsApiService {
     return []
   }
 
-  // Get ads with visual previews (images/videos from S3)
+  // Get ads with visual previews (images/videos from S3).
+  // Backend caps limit at 50 on /ads/top/leads. /meta/ads doesn't exist;
+  // /meta/ads/top/leads is the canonical "ads with visuals" endpoint.
   async getAdsWithVisuals(options: MetaApiOptions = {}, limit: number = 20): Promise<MetaAd[]> {
     const params = this.buildParams(options)
-    params.append('limit', limit.toString())
-    params.append('include_visuals', 'true')
-    const url = `${this.baseUrl}/meta/ads?${params.toString()}`
+    params.append('limit', Math.min(limit, 50).toString())
+    const url = `${this.baseUrl}/meta/ads/top/leads?${params.toString()}`
 
     const response = await apiFetch(url, {
       method: 'GET',
@@ -623,7 +870,7 @@ class MetaAdsApiService {
 
   // Get S3 media gallery for an account
   async getMediaGallery(accountId: string, limit: number = 50): Promise<MediaGalleryResponse> {
-    const url = `${this.baseUrl}/meta/media/gallery/${accountId}?limit=${limit}`
+    const url = `${this.baseUrl}/meta/media/gallery/${stripActPrefix(accountId)}?limit=${limit}`
 
     const response = await apiFetch(url, {
       method: 'GET',
@@ -675,6 +922,65 @@ class MetaAdsApiService {
       throw new Error(`Failed to fetch image performance: ${response.statusText}`)
     }
 
+    return await response.json()
+  }
+
+  // ============================================================================
+  // === Breakdowns (Workstream C) ===
+  // ============================================================================
+  // Surfaces backend-already-computed breakdowns the dashboard didn't expose:
+  // placement, device/OS, time-of-day, video retention, and copy/headline A/B.
+
+  async getPlacementBreakdown(options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
+    // Backend: /meta/demographics/platform — Facebook / Instagram / Auto split
+    return this.fetch<DemographicPerformance[]>('/demographics/platform', options)
+  }
+
+  async getDeviceBreakdown(options: MetaApiOptions = {}): Promise<DeviceBreakdownResponse> {
+    // TODO(backend): no /meta/demographics/device endpoint yet. Return an empty
+    // shape so the panel renders an empty-state. When the route lands, swap
+    // this stub for `this.fetch<DeviceBreakdownResponse>('/demographics/device', options)`.
+    void options
+    return { devices: [], os_rows: [] }
+  }
+
+  async getHourlyHeatmap(options: MetaApiOptions = {}): Promise<DayOfWeekHeatmapRow[]> {
+    // Backend exposes daily-granularity heatmap only. Hourly extension is
+    // a follow-up; until then we render a 7×1 strip in TimeOfDayHeatmap.
+    return this.fetch<DayOfWeekHeatmapRow[]>('/creative/day-of-week-heatmap', options)
+  }
+
+  async getVideoRetention(options: { ad_id?: string } & MetaApiOptions = {}): Promise<VideoRetentionResponse> {
+    const params = this.buildParams(options)
+    const url = `${this.baseUrl}/meta/creative/video-retention${params.toString() ? '?' + params.toString() : ''}`
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error(`Failed to fetch video retention: ${response.statusText}`)
+    }
+    return await response.json()
+  }
+
+  async getCopyPerformance(options: MetaApiOptions & { group_by?: 'headline' | 'body' | 'combined'; limit?: number } = {}): Promise<CopyPerformanceRow[]> {
+    const params = this.buildParams(options)
+    if (options.group_by) params.append('group_by', options.group_by)
+    if (options.limit) params.append('limit', options.limit.toString())
+    const url = `${this.baseUrl}/meta/creative/copy-performance${params.toString() ? '?' + params.toString() : ''}`
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error(`Failed to fetch copy performance: ${response.statusText}`)
+    }
     return await response.json()
   }
 

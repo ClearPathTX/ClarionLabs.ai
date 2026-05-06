@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context
+from app.routes.meta_api import _strip_act
 from app.models.sqlalchemy_models import (
     MetaAdsInsightsDaily,
     MetaAdsInsightsDemographics,
@@ -167,6 +168,7 @@ async def video_retention(
     Parse meta_ads_insights_daily JSONB video columns into a drop-off curve.
     video_play_actions contains {action_type: 'video_view', value: N} for 3-sec views.
     """
+    account_id = _strip_act(account_id)
     start, end = _date_range(days, start_date, end_date)
     q = db.query(MetaAdsInsightsDaily).filter(
         MetaAdsInsightsDaily.organization_id == tenant.org_id,
@@ -242,6 +244,7 @@ async def copy_performance(
     Aggregate performance by unique headline / body across creatives.
     Joins meta_ads_creatives → meta_ads_ads → meta_ads_insights_daily.
     """
+    account_id = _strip_act(account_id)
     start, end = _date_range(days, start_date, end_date)
 
     if group_by not in ("headline", "body", "combined"):
@@ -350,6 +353,7 @@ async def object_story_decomposition(
     Parse meta_ads_creatives.object_story_spec JSONB and aggregate performance
     by (cta_type, link_domain).
     """
+    account_id = _strip_act(account_id)
     start, end = _date_range(days, start_date, end_date)
 
     ads_q = db.query(MetaAdsAd.ad_id, MetaAdsAd.creative_id).filter(
@@ -458,6 +462,7 @@ async def demographics_time_series(
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
+    account_id = _strip_act(account_id)
     start, end = _date_range(days, start_date, end_date)
     q = (
         db.query(
@@ -699,6 +704,7 @@ async def extended_kpis(
     """
     Hook rate, hold rate, thruplay rate, cost/LPV, quality-ranking portfolio rollup.
     """
+    account_id = _strip_act(account_id)
     start, end = _date_range(days, start_date, end_date)
     q = db.query(
         MetaAdsInsightsDaily.impressions,

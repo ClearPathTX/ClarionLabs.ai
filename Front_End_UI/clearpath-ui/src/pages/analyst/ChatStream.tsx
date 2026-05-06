@@ -1,16 +1,20 @@
-import { useEffect, useRef } from 'react'
-import { Folder, Share2, MoreHorizontal, Pin } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Folder, Share2, Pin } from 'lucide-react'
 import type { Project } from '../../services/projectsApi'
+import { conversationApi, type Conversation } from '../../services/conversationApi'
 import type { AnalystBlock, HeadlineBlock, MessagePart } from '../../types/analystBlocks'
 import { LensMark } from '../../components/auth/LensMark'
 import { MessageBubble, type AnalystMessage } from './MessageBubble'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { Composer } from './Composer'
+import { ShareConversationModal } from '../../components/messaging/ShareConversationModal'
 
 interface ChatStreamProps {
   project: Project | null
   conversationTitle: string | null
   conversationId: number | null
+  /** Full conversation record so we can read `is_pinned` for the header pin button. */
+  currentConversation?: Conversation | null
   messages: AnalystMessage[]
   input: string
   onInputChange: (v: string) => void
@@ -19,6 +23,12 @@ interface ChatStreamProps {
   isStreaming: boolean
   suggestionChips: string[]
   onChipClick: (chip: string) => void
+  /** Per-message regenerate callback wired up by AnalystV3. */
+  onRegenerate?: (messageId: string | number) => void
+  /** Banner / notice rendered immediately above the composer (e.g. error retry). */
+  composerBanner?: React.ReactNode
+  /** Fired after a successful conversation patch so the parent can refresh sidebar lists. */
+  onConversationUpdated?: () => void
 }
 
 function findHeroHeadline(messages: AnalystMessage[]): {
@@ -57,6 +67,7 @@ export function ChatStream({
   project,
   conversationTitle,
   conversationId,
+  currentConversation,
   messages,
   input,
   onInputChange,
@@ -65,8 +76,13 @@ export function ChatStream({
   isStreaming,
   suggestionChips,
   onChipClick,
+  onRegenerate,
+  composerBanner,
+  onConversationUpdated,
 }: ChatStreamProps) {
   const streamRef = useRef<HTMLDivElement>(null)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [pinBusy, setPinBusy] = useState(false)
 
   // Auto-scroll to the bottom as new content streams in.
   useEffect(() => {
@@ -77,6 +93,21 @@ export function ChatStream({
 
   const hero = findHeroHeadline(messages)
   const heroBlockId = hero?.block.block_id
+  const isPinned = currentConversation?.is_pinned ?? false
+
+  const handleTogglePin = async () => {
+    if (conversationId == null || pinBusy) return
+    setPinBusy(true)
+    try {
+      await conversationApi.togglePin(conversationId, !isPinned)
+      onConversationUpdated?.()
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('Toggle pin failed:', err)
+    } finally {
+      setPinBusy(false)
+    }
+  }
 
   return (
     <main className="cla-chat">
@@ -107,14 +138,28 @@ export function ChatStream({
           </div>
         </div>
         <div className="cla-chat-hdright">
-          <button className="cla-actbtn" title="Pin conversation" disabled={!conversationId}>
-            <Pin size={12} /> Pin
+          <button
+            type="button"
+            className={`cla-actbtn${isPinned ? ' cla-actbtn-primary' : ''}`}
+            title={isPinned ? 'Unpin conversation' : 'Pin conversation'}
+            disabled={!conversationId || pinBusy}
+            onClick={handleTogglePin}
+          >
+            <Pin
+              size={12}
+              fill={isPinned ? 'currentColor' : 'none'}
+              strokeWidth={isPinned ? 2.2 : 1.8}
+            />
+            {isPinned ? 'Pinned' : 'Pin'}
           </button>
-          <button className="cla-iconbtn" title="Share" disabled={!conversationId}>
+          <button
+            type="button"
+            className="cla-iconbtn"
+            title="Share"
+            disabled={!conversationId}
+            onClick={() => setShareOpen(true)}
+          >
             <Share2 size={14} />
-          </button>
-          <button className="cla-iconbtn" title="More">
-            <MoreHorizontal size={14} />
           </button>
         </div>
       </div>
@@ -158,10 +203,15 @@ export function ChatStream({
               message={{ ...msg, parts: partsToRender }}
               projectId={project?.id ?? null}
               conversationId={conversationId}
+              onRegenerate={onRegenerate}
+              regenerateDisabled={isStreaming}
+              onChipClick={onChipClick}
             />
           )
         })}
       </div>
+
+      {composerBanner}
 
       <Composer
         value={input}
@@ -177,6 +227,15 @@ export function ChatStream({
             : 'Ask about campaigns, leads, keywords…'
         }
       />
+
+      {conversationId != null ? (
+        <ShareConversationModal
+          isOpen={shareOpen}
+          onClose={() => setShareOpen(false)}
+          conversationId={conversationId}
+          conversationTitle={conversationTitle ?? ''}
+        />
+      ) : null}
     </main>
   )
 }

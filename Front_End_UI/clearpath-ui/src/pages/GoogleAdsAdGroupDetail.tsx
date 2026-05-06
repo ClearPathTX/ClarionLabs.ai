@@ -1,180 +1,115 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { DrillHeader } from '../components/googleads/DrillHeader'
+import { useMemo } from 'react'
+import { useParams, useSearchParams } from 'react-router-dom'
+import '../styles/clarion-tokens.css'
+import '../styles/google-ads-v2.css'
+import { GlobalNav } from '../components/navigation/GlobalNav'
+import { GADrillHeader } from '../components/google-ads/v2/shared/GADrillHeader'
+import { ExecutiveKPIGrid } from '../components/google-ads/v2/overview/ExecutiveKPIGrid'
+import { PerformanceChart } from '../components/google-ads/v2/overview/PerformanceChart'
+import { AdsTable } from '../components/google-ads/v2/ads/AdsTable'
+import { DeviceSplitPanel } from '../components/google-ads/v2/ad-groups/DeviceSplitPanel'
+import { DayDeviceHeatmap } from '../components/google-ads/v2/ad-groups/DayDeviceHeatmap'
+import { KeywordsTable } from '../components/google-ads/v2/keywords/KeywordsTable'
+import { QualityScoreTrend } from '../components/google-ads/v2/keywords/QualityScoreTrend'
+import { SearchTermsTable } from '../components/google-ads/v2/search-terms/SearchTermsTable'
 import {
-  AdsTable,
-  KeywordsTable,
-  SearchTermsTable,
-} from '../components/googleads/ScopedTables'
-import {
-  googleAdsDashboardApi,
-  type GoogleAdsKPIs,
-  type AdRow,
-  type KeywordRow,
-  type SearchTermRow,
-  type GoogleAdsApiOptions,
-} from '../services/googleAdsDashboardApi'
-
-type Tab = 'ads' | 'keywords' | 'search-terms'
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'ads', label: 'Ads' },
-  { id: 'keywords', label: 'Keywords' },
-  { id: 'search-terms', label: 'Search Terms' },
-]
+  getDashboardBasePath,
+  type PanelProps,
+} from '../components/google-ads/v2/shared/panelOptions'
 
 export const GoogleAdsAdGroupDetail = () => {
-  const { campaignId = '', adGroupId = '' } = useParams<{ campaignId: string; adGroupId: string }>()
-  const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
+  const { campaignId, adGroupId } = useParams<{ campaignId: string; adGroupId: string }>()
+  const [searchParams] = useSearchParams()
 
-  const customerId = searchParams.get('customer_id') || ''
-  const days = Number(searchParams.get('days') || 30)
-  const startDate = searchParams.get('start_date') || undefined
-  const endDate = searchParams.get('end_date') || undefined
-  const activeTab = (searchParams.get('tab') as Tab) || 'ads'
+  const customerId = searchParams.get('customer_id') ?? ''
+  const days = searchParams.get('days') ?? '30'
+  const startDate = searchParams.get('start_date') ?? ''
+  const endDate = searchParams.get('end_date') ?? ''
 
-  const apiOptions = useMemo<GoogleAdsApiOptions>(
+  const panelProps = useMemo<PanelProps>(
     () => ({
-      campaign_id: campaignId,
-      ad_group_id: adGroupId,
-      customer_id: customerId || undefined,
-      days: startDate && endDate ? undefined : days,
-      start_date: startDate,
-      end_date: endDate,
+      customerId,
+      campaignId: campaignId ?? '',
+      adGroupId: adGroupId ?? '',
+      days,
+      startDate,
+      endDate,
     }),
-    [campaignId, adGroupId, customerId, days, startDate, endDate],
+    [customerId, campaignId, adGroupId, days, startDate, endDate],
   )
 
-  const [campaignName, setCampaignName] = useState<string>('')
-  const [adGroupName, setAdGroupName] = useState<string>('')
-  const [kpis, setKpis] = useState<GoogleAdsKPIs | null>(null)
-
-  const [ads, setAds] = useState<AdRow[]>([])
-  const [keywords, setKeywords] = useState<KeywordRow[]>([])
-  const [searchTerms, setSearchTerms] = useState<SearchTermRow[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [retryNonce, setRetryNonce] = useState(0)
-
-  // Resolve campaign name
-  useEffect(() => {
-    if (!customerId) return
-    googleAdsDashboardApi
-      .getCampaigns({ customer_id: customerId })
-      .then(opts => {
-        const match = opts.find(o => String(o.campaign_id) === String(campaignId))
-        setCampaignName(match?.campaign_name || `Campaign ${campaignId}`)
-      })
-      .catch(() => setCampaignName(`Campaign ${campaignId}`))
-  }, [campaignId, customerId])
-
-  // Resolve ad group name (use /ad-groups filtered to this scope)
-  useEffect(() => {
-    googleAdsDashboardApi
-      .getAdGroups(apiOptions)
-      .then(rows => {
-        const match = rows.find(r => String(r.ad_group_id) === String(adGroupId))
-        setAdGroupName(match?.ad_group_name || `Ad Group ${adGroupId}`)
-      })
-      .catch(() => setAdGroupName(`Ad Group ${adGroupId}`))
-  }, [apiOptions, adGroupId])
-
-  // KPIs
-  useEffect(() => {
-    googleAdsDashboardApi
-      .getKPIs(apiOptions)
-      .then(setKpis)
-      .catch(err => console.error('Failed to load ad group KPIs', err))
-  }, [apiOptions])
-
-  // Tab data
-  useEffect(() => {
-    setLoading(true)
-    setError(null)
-    const load = async () => {
-      try {
-        if (activeTab === 'ads') setAds(await googleAdsDashboardApi.getAds(apiOptions))
-        else if (activeTab === 'keywords') setKeywords(await googleAdsDashboardApi.getKeywords(apiOptions))
-        else if (activeTab === 'search-terms') setSearchTerms(await googleAdsDashboardApi.getSearchTerms(apiOptions))
-      } catch (err) {
-        console.error('Ad group detail tab load error', err)
-        setError(err instanceof Error ? err.message : 'Failed to load data')
-      } finally {
-        setLoading(false)
-      }
-    }
-    load()
-  }, [activeTab, apiOptions, retryNonce])
-
-  const navQuery = useMemo(() => {
-    const p = new URLSearchParams()
-    if (customerId) p.set('customer_id', customerId)
-    if (startDate && endDate) {
-      p.set('start_date', startDate)
-      p.set('end_date', endDate)
-    } else {
-      p.set('days', String(days))
-    }
-    return p.toString()
-  }, [customerId, days, startDate, endDate])
-
-  const goToAd = (_agId: string, adId: string) =>
-    navigate(
-      `/google-ads-dashboard/campaign/${campaignId}/ad-group/${adGroupId}/ad/${adId}?${navQuery}`,
-    )
-
-  const setTab = (t: Tab) => {
-    const next = new URLSearchParams(searchParams)
-    next.set('tab', t)
-    setSearchParams(next, { replace: true })
-  }
+  const backQuery = searchParams.toString()
+  const basePath = getDashboardBasePath()
+  const campaignBack = `${basePath}/campaign/${campaignId}?${backQuery}`
 
   return (
-    <div className="min-h-screen bg-background p-6">
-      <div className="max-w-[1440px] mx-auto">
-        <DrillHeader
+    <div className="gads-v2">
+      <GlobalNav
+        module={{ title: 'Google Ads', path: basePath }}
+        trailing={[
+          { label: `Campaign ${campaignId}`, path: campaignBack },
+          { label: `Ad group ${adGroupId}` },
+        ]}
+      />
+
+      <div className="gads-page">
+        <GADrillHeader
           breadcrumb={[
-            { label: 'Google Ads', to: `/google-ads-dashboard?${navQuery}` },
-            { label: campaignName || 'Campaign', to: `/google-ads-dashboard/campaign/${campaignId}?${navQuery}` },
-            { label: adGroupName || 'Ad Group' },
+            { label: 'Google Ads', to: `${basePath}?${backQuery}` },
+            { label: `Campaign ${campaignId}`, to: campaignBack },
+            { label: `Ad group ${adGroupId}` },
           ]}
-          title={adGroupName || 'Ad Group'}
-          subtitle={`Ad Group ID ${adGroupId}`}
-          kpis={kpis}
+          title={`Ad group ${adGroupId}`}
+          subtitle="Ads, keywords & search terms scoped to this ad group"
+          backTo={campaignBack}
         />
 
-        <div className="flex gap-1 border-b border-slate-800 mb-4 overflow-x-auto">
-          {TABS.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`px-4 py-2 text-sm font-medium whitespace-nowrap transition-colors border-b-2 ${
-                activeTab === t.id
-                  ? 'text-cyan-300 border-cyan-500'
-                  : 'text-slate-400 border-transparent hover:text-slate-200'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        <ExecutiveKPIGrid {...panelProps} />
+
+        <div style={{ marginBottom: 28 }}>
+          <PerformanceChart {...panelProps} />
         </div>
 
-        {loading && <div className="text-sm text-slate-400 py-8 text-center">Loading…</div>}
+        <div className="gads-sec-head">
+          <h2>Device &amp; day patterns</h2>
+          <div className="gads-sec-rule" />
+        </div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 20,
+            marginBottom: 28,
+          }}
+        >
+          <DeviceSplitPanel {...panelProps} />
+          <DayDeviceHeatmap {...panelProps} />
+        </div>
 
-        {!loading && error && (
-          <div className="py-8 text-center text-sm text-red-400">
-            {error} — <button className="underline" onClick={() => setRetryNonce(n => n + 1)}>retry</button>
-          </div>
-        )}
+        <div className="gads-sec-head">
+          <h2>Ads in this group</h2>
+          <div className="gads-sec-rule" />
+        </div>
+        <div style={{ marginBottom: 28 }}>
+          <AdsTable {...panelProps} />
+        </div>
 
-        {!loading && !error && activeTab === 'ads' && (
-          <AdsTable rows={ads} onDrill={goToAd} showAdGroupCol={false} />
-        )}
-        {!loading && !error && activeTab === 'keywords' && (
-          <KeywordsTable rows={keywords} showAdGroupCol={false} />
-        )}
-        {!loading && !error && activeTab === 'search-terms' && <SearchTermsTable rows={searchTerms} />}
+        <div className="gads-sec-head">
+          <h2>Keyword quality &amp; trend</h2>
+          <div className="gads-sec-rule" />
+        </div>
+        <div style={{ marginBottom: 28 }}>
+          <QualityScoreTrend {...panelProps} />
+        </div>
+        <div style={{ marginBottom: 28 }}>
+          <KeywordsTable {...panelProps} />
+        </div>
+
+        <div className="gads-sec-head">
+          <h2>Search terms</h2>
+          <div className="gads-sec-rule" />
+        </div>
+        <SearchTermsTable {...panelProps} />
       </div>
     </div>
   )

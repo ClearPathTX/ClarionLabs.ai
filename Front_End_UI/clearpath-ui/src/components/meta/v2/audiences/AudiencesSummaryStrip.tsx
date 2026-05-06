@@ -8,6 +8,8 @@ import {
 interface Props {
   accountId?: string
   days: number
+  placement?: string
+  device?: string
   refreshNonce?: number
 }
 
@@ -18,7 +20,13 @@ const fmtCompact = (n: number): string =>
       ? `${(n / 1000).toFixed(0)}K`
       : n.toLocaleString(undefined, { maximumFractionDigits: 0 })
 
-export const AudiencesSummaryStrip = ({ accountId, days, refreshNonce }: Props) => {
+export const AudiencesSummaryStrip = ({
+  accountId,
+  days,
+  placement,
+  device,
+  refreshNonce,
+}: Props) => {
   const [kpis, setKpis] = useState<MetaKPIResponse | null>(null)
   const [age, setAge] = useState<DemographicPerformance[]>([])
   const [loading, setLoading] = useState(true)
@@ -26,9 +34,15 @@ export const AudiencesSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    const opts = {
+      account_id: accountId || undefined,
+      days,
+      ...(placement && placement !== 'all' ? { placement } : {}),
+      ...(device && device !== 'all' ? { device } : {}),
+    } as Parameters<typeof metaAdsApi.getKPIs>[0]
     Promise.all([
-      metaAdsApi.getKPIs({ account_id: accountId || undefined, days }),
-      metaAdsApi.getPerformanceByAge({ account_id: accountId || undefined, days }),
+      metaAdsApi.getKPIs(opts),
+      metaAdsApi.getPerformanceByAge(opts),
     ])
       .then(([k, a]) => {
         if (cancelled) return
@@ -45,7 +59,7 @@ export const AudiencesSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [accountId, days, placement, device, refreshNonce])
 
   if (loading && !kpis) {
     return (
@@ -72,7 +86,7 @@ export const AudiencesSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
   const spreadRatio = minCpl > 0 ? maxCpl / minCpl : 0
 
   const freqColor =
-    kpis.frequency.value >= 3 ? '#f5c85d' : '#9ccc65'
+    kpis.frequency.value >= 3 ? 'var(--warn)' : 'var(--ok)'
 
   return (
     <div
@@ -87,11 +101,16 @@ export const AudiencesSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
         <div className="ma-kpi-label">Active age segments</div>
         <div
           className="ma-mono"
-          style={{ fontSize: 22, color: '#fff', fontWeight: 600, marginTop: 6 }}
+          style={{
+            fontSize: 22,
+            color: 'var(--ink)',
+            fontWeight: 600,
+            marginTop: 6,
+          }}
         >
           {activeSegments}
         </div>
-        <div style={{ fontSize: 10.5, color: '#8b95a5', marginTop: 2 }}>
+        <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
           {age.length} buckets total
         </div>
       </div>
@@ -100,11 +119,16 @@ export const AudiencesSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
         <div className="ma-kpi-label">Total reach</div>
         <div
           className="ma-mono"
-          style={{ fontSize: 22, color: '#00e6e6', fontWeight: 600, marginTop: 6 }}
+          style={{
+            fontSize: 22,
+            color: 'var(--accent)',
+            fontWeight: 600,
+            marginTop: 6,
+          }}
         >
           {kpis.reach.value > 0 ? fmtCompact(kpis.reach.value) : '—'}
         </div>
-        <div style={{ fontSize: 10.5, color: '#8b95a5', marginTop: 2 }}>
+        <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
           Uniques · {days}d
         </div>
       </div>
@@ -115,14 +139,14 @@ export const AudiencesSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
           className="ma-mono"
           style={{
             fontSize: 22,
-            color: spreadRatio > 2.5 ? '#f5c85d' : '#fff',
+            color: spreadRatio > 2.5 ? 'var(--warn)' : 'var(--ink)',
             fontWeight: 600,
             marginTop: 6,
           }}
         >
           {cpls.length > 0 ? `$${minCpl.toFixed(0)} – $${maxCpl.toFixed(0)}` : '—'}
         </div>
-        <div style={{ fontSize: 10.5, color: '#8b95a5', marginTop: 2 }}>
+        <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
           {spreadRatio > 0 ? `${spreadRatio.toFixed(1)}× variance across ages` : 'Across ages'}
         </div>
       </div>
@@ -135,7 +159,7 @@ export const AudiencesSummaryStrip = ({ accountId, days, refreshNonce }: Props) 
         >
           {kpis.frequency.value > 0 ? kpis.frequency.value.toFixed(1) : '—'}
         </div>
-        <div style={{ fontSize: 10.5, color: '#8b95a5', marginTop: 2 }}>
+        <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
           Target &lt; 3.0
         </div>
       </div>

@@ -9,6 +9,10 @@ import {
 interface Props {
   accountId?: string
   days: number
+  /** Placement filter — accepted for prop pass-through. */
+  placement?: string
+  /** Device filter — accepted for prop pass-through. */
+  device?: string
   refreshNonce?: number
 }
 
@@ -60,10 +64,10 @@ const FormatMixPanel = ({ accountId, days, refreshNonce }: Props) => {
     <div className="ma-panel" style={{ padding: 16 }}>
       <div className="ma-kpi-label">Format mix · spend</div>
       {loading && (
-        <div style={{ padding: '16px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '16px 0', color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       )}
       {!loading && rows.length === 0 && (
-        <div style={{ padding: '16px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '16px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No ad spend this window.
         </div>
       )}
@@ -105,7 +109,7 @@ const FormatMixPanel = ({ accountId, days, refreshNonce }: Props) => {
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
-                  color: '#b8c1cc',
+                  color: 'var(--ink-soft)',
                 }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -169,10 +173,10 @@ const BestFormatPanel = ({ accountId, days, refreshNonce }: Props) => {
     <div className="ma-panel" style={{ padding: 16 }}>
       <div className="ma-kpi-label">Best performing format</div>
       {loading && (
-        <div style={{ padding: '16px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '16px 0', color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       )}
       {!loading && !winner && (
-        <div style={{ padding: '16px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '16px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           Not enough data to rank formats.
         </div>
       )}
@@ -182,13 +186,13 @@ const BestFormatPanel = ({ accountId, days, refreshNonce }: Props) => {
             style={{
               fontSize: 22,
               fontWeight: 600,
-              color: '#fff',
+              color: 'var(--ink)',
               letterSpacing: '-0.015em',
             }}
           >
             {formatLabel(winner.format)}
           </div>
-          <div style={{ fontSize: 12, color: '#b8c1cc', marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 4 }}>
             CPL{' '}
             <span className="ma-mono" style={{ color: '#9ccc65' }}>
               ${winner.cpl.toFixed(0)}
@@ -208,7 +212,7 @@ const BestFormatPanel = ({ accountId, days, refreshNonce }: Props) => {
               border: '1px solid rgba(107,157,62,0.3)',
               borderRadius: 10,
               fontSize: 11.5,
-              color: '#b8c1cc',
+              color: 'var(--ink-soft)',
               lineHeight: 1.5,
               display: 'flex',
               gap: 8,
@@ -259,10 +263,10 @@ const RotationHealthPanel = ({ accountId, days, refreshNonce }: Props) => {
     <div className="ma-panel" style={{ padding: 16 }}>
       <div className="ma-kpi-label">Creative rotation health</div>
       {loading && (
-        <div style={{ padding: '16px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '16px 0', color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       )}
       {!loading && !data && (
-        <div style={{ padding: '16px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '16px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           Not enough data.
         </div>
       )}
@@ -278,7 +282,7 @@ const RotationHealthPanel = ({ accountId, days, refreshNonce }: Props) => {
           >
             {data.fatigued_count} / {data.total_ads} fatigued
           </div>
-          <div style={{ fontSize: 12, color: '#b8c1cc', marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 4 }}>
             Running &gt; 21 days with declining CTR
           </div>
           <div style={{ marginTop: 12 }}>
@@ -291,7 +295,7 @@ const RotationHealthPanel = ({ accountId, days, refreshNonce }: Props) => {
                       display: 'flex',
                       justifyContent: 'space-between',
                       fontSize: 11,
-                      color: '#8b95a5',
+                      color: 'var(--ink-mute)',
                       marginBottom: 4,
                     }}
                   >

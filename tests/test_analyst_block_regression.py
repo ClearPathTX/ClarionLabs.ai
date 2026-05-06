@@ -318,6 +318,108 @@ class TestDataSummaryBlock:
     def test_none_when_empty(self):
         assert block_adapters.build_data_summary_block([]) is None
 
+    def test_build_data_summary_block_unions_facilities_from_all_platforms(self):
+        """Facilities from multiple summaries are unioned, deduped, order preserved."""
+        summaries = [
+            {
+                "tool": "fetch_google_ads_data",
+                "platform": "google",
+                "facilities": ["Forward Recovery", "Coastal House"],
+                "summary": {"total_cost": 100},
+            },
+            {
+                "tool": "fetch_meta_ads_data",
+                "platform": "meta",
+                # Overlap with first summary should be deduped; new facility appended.
+                "facilities": ["Coastal House", "Riverside Detox"],
+                "summary": {"total_spend": 50},
+            },
+        ]
+        block = block_adapters.build_data_summary_block(summaries)
+        assert block is not None
+        assert block.facilities == ["Forward Recovery", "Coastal House", "Riverside Detox"]
+
+    def test_build_data_summary_block_emits_freshness_per_platform(self):
+        """Freshness is keyed by platform and only includes platforms with data."""
+        summaries = [
+            {
+                "tool": "fetch_google_ads_data",
+                "platform": "google",
+                "last_synced_at": "2026-04-30T12:00:00Z",
+                "days_stale": 1,
+                "summary": {"total_cost": 100},
+            },
+            {
+                "tool": "fetch_meta_ads_data",
+                "platform": "meta",
+                "summary": {
+                    # Nested freshness shape — adapter must walk both levels.
+                    "last_synced_at": "2026-04-25T08:00:00Z",
+                    "total_spend": 50,
+                },
+            },
+            {
+                # Platform with NO freshness keys must be omitted from the dict.
+                "tool": "fetch_dialer_analytics",
+                "platform": "power_dialer",
+                "summary": {"total_calls": 99},
+            },
+        ]
+        block = block_adapters.build_data_summary_block(summaries)
+        assert block is not None
+        assert isinstance(block.freshness, dict)
+        assert set(block.freshness.keys()) == {"google", "meta"}
+        assert block.freshness["google"]["last_synced_at"] == "2026-04-30T12:00:00Z"
+        assert block.freshness["google"]["days_stale"] == 1
+        assert block.freshness["meta"]["last_synced_at"] == "2026-04-25T08:00:00Z"
+        # days_stale is computed from last_synced_at when not explicitly provided.
+        assert isinstance(block.freshness["meta"]["days_stale"], int)
+        assert block.freshness["meta"]["days_stale"] >= 0
+        # Platforms without freshness are not present.
+        assert "power_dialer" not in block.freshness
+
+    def test_build_data_summary_block_no_freshness_returns_none(self):
+        """When no summary carries any freshness key, freshness field is None."""
+        summaries = [
+            {
+                "tool": "fetch_google_ads_data",
+                "platform": "google",
+                "summary": {"total_cost": 100},
+            },
+            {
+                "tool": "fetch_meta_ads_data",
+                "platform": "meta",
+                "summary": {"total_spend": 50},
+            },
+        ]
+        block = block_adapters.build_data_summary_block(summaries)
+        assert block is not None
+        assert block.freshness is None
+
+    def test_build_data_summary_block_unions_warnings(self):
+        """Warnings/anomaly_flags from per-platform summaries are unioned + deduped."""
+        summaries = [
+            {
+                "tool": "fetch_google_ads_data",
+                "platform": "google",
+                "warnings": ["Google Ads: data missing for 2026-04-29"],
+                "summary": {"total_cost": 100, "anomaly_flags": ["high cost variance"]},
+            },
+            {
+                "tool": "fetch_meta_ads_data",
+                "platform": "meta",
+                # Duplicate warning — must be deduped.
+                "warnings": ["high cost variance", "Meta: stale insights"],
+                "summary": {"total_spend": 50},
+            },
+        ]
+        block = block_adapters.build_data_summary_block(summaries)
+        assert block is not None
+        assert "Google Ads: data missing for 2026-04-29" in block.warnings
+        assert "high cost variance" in block.warnings
+        assert "Meta: stale insights" in block.warnings
+        assert len(block.warnings) == 3  # deduped
+
 
 # ---------------------------------------------------------------------------
 # Feature-flag gate: legacy events must be unchanged when flag is off

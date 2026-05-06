@@ -1,19 +1,52 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
 import { ProtectedRoute } from './components/ProtectedRoute'
+
+/* Eagerly imported: auth + landing routes the user hits on first paint.
+ * Everything else is lazy-loaded so the initial JS bundle stops dragging
+ * along the entire dashboard surface. Pages with named exports are wrapped
+ * in `lazyNamed(...)` so React.lazy still gets a {default} module. */
 import { Login } from './pages/Login'
 import { ClientLogin } from './pages/ClientLogin'
 import { ResetPassword } from './pages/ResetPassword'
 import { ForgotPassword } from './pages/ForgotPassword'
 import { Home } from './pages/Home'
-import { Database } from './pages/Database'
-import { Dashboard } from './pages/Dashboard'
-import { ClientDashboard } from './pages/ClientDashboard'
-import { CampaignDetail } from './pages/CampaignDetail'
-import { Analyst } from './pages/Analyst'
-import AnalystV3 from './pages/analyst/AnalystV3'
-import { Settings } from './pages/Settings'
+
+function lazyNamed<K extends string>(
+  loader: () => Promise<{ [P in K]: React.ComponentType<any> }>,
+  name: K,
+) {
+  return lazy(() => loader().then(m => ({ default: m[name] })))
+}
+
+/* Suspense fallback while a lazy route chunk is downloading. Intentionally
+ * minimal — most chunks land in <100ms on a warm network and the user never
+ * sees this; making it heavier would just flash on slow connections. */
+const RouteLoadingFallback = () => (
+  <div
+    style={{
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: 'var(--canvas, #0a1628)',
+      color: 'var(--ink-mute, rgba(240, 246, 255, 0.38))',
+      fontSize: 13,
+    }}
+  >
+    <span>Loading…</span>
+  </div>
+)
+
+const Database = lazyNamed(() => import('./pages/Database'), 'Database')
+const Dashboard = lazyNamed(() => import('./pages/Dashboard'), 'Dashboard')
+const ClientDashboard = lazyNamed(() => import('./pages/ClientDashboard'), 'ClientDashboard')
+const CampaignDetail = lazyNamed(() => import('./pages/CampaignDetail'), 'CampaignDetail')
+const Analyst = lazyNamed(() => import('./pages/Analyst'), 'Analyst')
+const AnalystV3 = lazy(() => import('./pages/analyst/AnalystV3'))
+const Settings = lazyNamed(() => import('./pages/Settings'), 'Settings')
 
 // Feature flag: V3 is the default Analyst experience. Set
 // VITE_USE_ANALYST_V3=false to fall back to the legacy single-file page if a
@@ -24,49 +57,53 @@ const USE_ANALYST_V3 = (() => {
   return v !== '0' && v !== 'false' && v !== 'no'
 })()
 const AnalystPage: React.ComponentType = USE_ANALYST_V3 ? AnalystV3 : Analyst
-import { BlogpostJournalist } from './pages/BlogpostJournalist'
-import { GoogleAdsGenerator } from './pages/GoogleAdsGenerator'
-import { CRMHome } from './pages/CRMHome'
-import MyLeads from './pages/MyLeads'
-import { Prospects } from './pages/Prospects'
-import { ProspectDetail } from './pages/ProspectDetail'
-import { Opportunities } from './pages/Opportunities'
-import { OpportunityDetail } from './pages/OpportunityDetail'
-import { Contacts } from './pages/Contacts'
-import { ContactDetail } from './pages/ContactDetail'
-import { ContactImport } from './pages/ContactImport'
-import { CRMDashboard } from './pages/CRMDashboard'
-import { LeadDetail } from './pages/LeadDetail'
-import { MetaLeadDetail } from './pages/MetaLeadDetail'
-import { ActivityInsights } from './pages/ActivityInsights'
-import { CRMCalendar } from './pages/CRMCalendar'
-import { CRMSettings } from './pages/CRMSettings'
-import { CRMReportBuilder } from './pages/CRMReportBuilder'
-import { VOBDashboard } from './pages/VOBDashboard'
-import DataImportWizard from './pages/DataImportWizard'
-import Recommendations from './pages/Recommendations'
-import OutcomesDashboard from './pages/OutcomesDashboard'
-import Messages from './pages/Messages'
-import { LeadProspector } from './pages/LeadProspector'
-import Tasks from './pages/Tasks'
-import { WebsiteBuilder } from './pages/WebsiteBuilder'
-import { WebsitePreview } from './pages/WebsitePreview'
-import { MediaGenerator } from './pages/MediaGenerator'
-import { MetaDashboard } from './pages/MetaDashboard'
-import { GoogleAdsDashboard } from './pages/GoogleAdsDashboard'
-import { GoogleAdsCampaignDetail } from './pages/GoogleAdsCampaignDetail'
-import { GoogleAdsAdGroupDetail } from './pages/GoogleAdsAdGroupDetail'
-import { GoogleAdsAdDetail } from './pages/GoogleAdsAdDetail'
-import { BEN } from './pages/BEN'
-import { AutoDialer } from './pages/AutoDialer'
-import { ActivityDashboard } from './pages/ActivityDashboard'
-import { RepMonitor } from './pages/RepMonitor'
-import { SMSInbox } from './pages/SMSInbox'
-import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
-import { MessengerInbox } from './pages/MessengerInbox'
-import { LiveCallCoach } from './pages/LiveCallCoach'
-import { CTMDashboard } from './pages/CTMDashboard'
-import { CTMAgentProfile } from './pages/CTMAgentProfile'
+const BlogpostJournalist = lazyNamed(() => import('./pages/BlogpostJournalist'), 'BlogpostJournalist')
+const GoogleAdsGenerator = lazyNamed(() => import('./pages/GoogleAdsGenerator'), 'GoogleAdsGenerator')
+const CRMHome = lazyNamed(() => import('./pages/CRMHome'), 'CRMHome')
+const MyLeads = lazy(() => import('./pages/MyLeads'))
+const Prospects = lazyNamed(() => import('./pages/Prospects'), 'Prospects')
+const ProspectDetail = lazyNamed(() => import('./pages/ProspectDetail'), 'ProspectDetail')
+const Opportunities = lazyNamed(() => import('./pages/Opportunities'), 'Opportunities')
+const OpportunityDetail = lazyNamed(() => import('./pages/OpportunityDetail'), 'OpportunityDetail')
+const Contacts = lazyNamed(() => import('./pages/Contacts'), 'Contacts')
+const ContactDetail = lazyNamed(() => import('./pages/ContactDetail'), 'ContactDetail')
+const ContactImport = lazyNamed(() => import('./pages/ContactImport'), 'ContactImport')
+const CRMDashboard = lazyNamed(() => import('./pages/CRMDashboard'), 'CRMDashboard')
+const LeadDetail = lazyNamed(() => import('./pages/LeadDetail'), 'LeadDetail')
+const MetaLeadDetail = lazyNamed(() => import('./pages/MetaLeadDetail'), 'MetaLeadDetail')
+const ActivityInsights = lazyNamed(() => import('./pages/ActivityInsights'), 'ActivityInsights')
+const CRMCalendar = lazyNamed(() => import('./pages/CRMCalendar'), 'CRMCalendar')
+const CRMSettings = lazyNamed(() => import('./pages/CRMSettings'), 'CRMSettings')
+const CRMReportBuilder = lazyNamed(() => import('./pages/CRMReportBuilder'), 'CRMReportBuilder')
+const VOBDashboard = lazyNamed(() => import('./pages/VOBDashboard'), 'VOBDashboard')
+const DataImportWizard = lazy(() => import('./pages/DataImportWizard'))
+const Recommendations = lazy(() => import('./pages/Recommendations'))
+const OutcomesDashboard = lazy(() => import('./pages/OutcomesDashboard'))
+const Messages = lazy(() => import('./pages/Messages'))
+const LeadProspector = lazyNamed(() => import('./pages/LeadProspector'), 'LeadProspector')
+const Tasks = lazy(() => import('./pages/Tasks'))
+const WebsiteBuilder = lazyNamed(() => import('./pages/WebsiteBuilder'), 'WebsiteBuilder')
+const WebsitePreview = lazyNamed(() => import('./pages/WebsitePreview'), 'WebsitePreview')
+const MediaGenerator = lazyNamed(() => import('./pages/MediaGenerator'), 'MediaGenerator')
+const MetaDashboard = lazyNamed(() => import('./pages/MetaDashboard'), 'MetaDashboard')
+const GoogleAdsDashboard = lazyNamed(() => import('./pages/GoogleAdsDashboard'), 'GoogleAdsDashboard')
+const GoogleAdsCampaignDetail = lazyNamed(() => import('./pages/GoogleAdsCampaignDetail'), 'GoogleAdsCampaignDetail')
+const GoogleAdsAdGroupDetail = lazyNamed(() => import('./pages/GoogleAdsAdGroupDetail'), 'GoogleAdsAdGroupDetail')
+const GoogleAdsAdDetail = lazyNamed(() => import('./pages/GoogleAdsAdDetail'), 'GoogleAdsAdDetail')
+const GoogleAdsKeywordDetail = lazyNamed(() => import('./pages/GoogleAdsKeywordDetail'), 'GoogleAdsKeywordDetail')
+const GoogleAdsSearchTermDetail = lazyNamed(() => import('./pages/GoogleAdsSearchTermDetail'), 'GoogleAdsSearchTermDetail')
+const GoogleAdsConversionActionDetail = lazyNamed(() => import('./pages/GoogleAdsConversionActionDetail'), 'GoogleAdsConversionActionDetail')
+const GoogleAdsLandingPageDetail = lazyNamed(() => import('./pages/GoogleAdsLandingPageDetail'), 'GoogleAdsLandingPageDetail')
+const BEN = lazyNamed(() => import('./pages/BEN'), 'BEN')
+const AutoDialer = lazyNamed(() => import('./pages/AutoDialer'), 'AutoDialer')
+const ActivityDashboard = lazyNamed(() => import('./pages/ActivityDashboard'), 'ActivityDashboard')
+const RepMonitor = lazyNamed(() => import('./pages/RepMonitor'), 'RepMonitor')
+const SMSInbox = lazyNamed(() => import('./pages/SMSInbox'), 'SMSInbox')
+const AdminSyncDashboard = lazyNamed(() => import('./pages/AdminSyncDashboard'), 'AdminSyncDashboard')
+const MessengerInbox = lazyNamed(() => import('./pages/MessengerInbox'), 'MessengerInbox')
+const LiveCallCoach = lazyNamed(() => import('./pages/LiveCallCoach'), 'LiveCallCoach')
+const CTMDashboard = lazyNamed(() => import('./pages/CTMDashboard'), 'CTMDashboard')
+const CTMAgentProfile = lazyNamed(() => import('./pages/CTMAgentProfile'), 'CTMAgentProfile')
 // SynthReport is mounted via MissionControl (Home initialView="synth"),
 // not as a top-level route — direct import was leftover from earlier
 // routing and was failing the build with TS6133 (unused).
@@ -75,35 +112,34 @@ import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
-import { MLVersioning } from './pages/MLVersioning'
-import { MetaCtmPage } from './pages/MetaCtmPage'
+const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
+const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 import { authApi } from './services/authApi'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
-// SaaS Platform imports
-import { SaaSRegister } from './pages/saas/SaaSRegister'
-import { SaaSDashboard } from './pages/saas/SaaSDashboard'
-// SaaSConnections and SaaSProfile routes now redirect to /saas/settings
-import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
-import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
-import { MetaPagePicker } from './pages/saas/MetaPagePicker'
-import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
-import { SaaSGoogleAdsDashboard } from './pages/saas/SaaSGoogleAdsDashboard'
-import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
-// SaaSTeamManagement route now redirects to /saas/settings?tab=team
-import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
-import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
-// SaaSAdminConsole route now redirects to /saas/settings?tab=organization
-import { SaaSUnifiedSettings } from './pages/saas/SaaSUnifiedSettings'
-import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
+// SaaS Platform — eager pages are auth + utility (verify email, accept invite,
+// SSO callback) that hit first paint. The dashboards are lazy.
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { SSOCallback } from './pages/saas/SSOCallback'
+import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
 import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
-import { AuditLog } from './pages/AuditLog'
+
+const SaaSRegister = lazyNamed(() => import('./pages/saas/SaaSRegister'), 'SaaSRegister')
+const SaaSDashboard = lazyNamed(() => import('./pages/saas/SaaSDashboard'), 'SaaSDashboard')
+const SaaSCheckoutSuccess = lazy(() => import('./pages/saas/SaaSCheckoutSuccess'))
+const MetaAccountPicker = lazyNamed(() => import('./pages/saas/MetaAccountPicker'), 'MetaAccountPicker')
+const MetaPagePicker = lazyNamed(() => import('./pages/saas/MetaPagePicker'), 'MetaPagePicker')
+const SaaSMetaDashboard = lazyNamed(() => import('./pages/saas/SaaSMetaDashboard'), 'SaaSMetaDashboard')
+const SaaSGoogleAdsDashboard = lazyNamed(() => import('./pages/saas/SaaSGoogleAdsDashboard'), 'SaaSGoogleAdsDashboard')
+const SaaSSyncDashboard = lazyNamed(() => import('./pages/saas/SaaSSyncDashboard'), 'SaaSSyncDashboard')
+const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboard'), 'SaaSUsageDashboard')
+const SaaSUnifiedSettings = lazyNamed(() => import('./pages/saas/SaaSUnifiedSettings'), 'SaaSUnifiedSettings')
+const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
+const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
@@ -187,6 +223,7 @@ function App() {
       <ToastProvider>
         <BrowserRouter>
           <AnalystWidgetProvider>
+          <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
         <Route path="/" element={<Login />} />
@@ -254,6 +291,10 @@ function App() {
         <Route path="/google-ads-dashboard/campaign/:campaignId" element={<ProtectedRoute><RepGuard><GoogleAdsCampaignDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId" element={<ProtectedRoute><RepGuard><GoogleAdsAdGroupDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId/ad/:adId" element={<ProtectedRoute><RepGuard><GoogleAdsAdDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/keyword" element={<ProtectedRoute><RepGuard><GoogleAdsKeywordDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/search-term" element={<ProtectedRoute><RepGuard><GoogleAdsSearchTermDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/conversion-action/:actionId" element={<ProtectedRoute><RepGuard><GoogleAdsConversionActionDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/landing-page" element={<ProtectedRoute><RepGuard><GoogleAdsLandingPageDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard/agent/:agentName" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMAgentProfile /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -327,6 +368,13 @@ function App() {
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/campaign/:campaignId" element={<SaaSProtectedRoute><GoogleAdsCampaignDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/campaign/:campaignId/ad-group/:adGroupId" element={<SaaSProtectedRoute><GoogleAdsAdGroupDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/campaign/:campaignId/ad-group/:adGroupId/ad/:adId" element={<SaaSProtectedRoute><GoogleAdsAdDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/keyword" element={<SaaSProtectedRoute><GoogleAdsKeywordDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/search-term" element={<SaaSProtectedRoute><GoogleAdsSearchTermDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/conversion-action/:actionId" element={<SaaSProtectedRoute><GoogleAdsConversionActionDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/landing-page" element={<SaaSProtectedRoute><GoogleAdsLandingPageDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
@@ -370,6 +418,7 @@ function App() {
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
+          </Suspense>
           <PendingDeletionBannerGlobal />
           <PhoneWidgetGlobal />
           <HelpWidgetGlobal />

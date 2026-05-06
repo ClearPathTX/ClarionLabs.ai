@@ -2,6 +2,9 @@ import { useId } from 'react'
 
 interface MASparkProps {
   data: number[]
+  /** SVG stroke/fill color. Defaults to the Clarion teal via
+   *  `var(--accent)` so sparklines flip with the theme. Callers
+   *  can pass a different token (e.g. `var(--ok)`) or hex. */
   color?: string
   height?: number
   width?: number
@@ -11,7 +14,7 @@ interface MASparkProps {
 
 export const MASpark = ({
   data,
-  color = '#00e6e6',
+  color = 'var(--accent)',
   height = 22,
   width = 80,
   fill = true,
@@ -33,13 +36,23 @@ export const MASpark = ({
     .join(' ')
   const area = `${d} L${xs(data.length - 1)},${H - pad} L${pad},${H - pad} Z`
   const gid = `mas-${id.replace(/[^a-z0-9]/gi, '')}`
+  // Use currentColor for the actual paint so consumers can drive the
+  // tone via CSS (e.g. setting color: var(--ok) on a wrapping element).
+  // We pass the resolved `color` through as inline style on a <g> so
+  // the gradient stops below can reference currentColor cleanly.
   return (
-    <svg width={W} height={H} className="ma-spark" viewBox={`0 0 ${W} ${H}`}>
+    <svg
+      width={W}
+      height={H}
+      className="ma-spark"
+      viewBox={`0 0 ${W} ${H}`}
+      style={{ color }}
+    >
       {fill && (
         <defs>
           <linearGradient id={gid} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity="0.35" />
-            <stop offset="100%" stopColor={color} stopOpacity="0" />
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.35" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
           </linearGradient>
         </defs>
       )}
@@ -47,7 +60,7 @@ export const MASpark = ({
       <path
         d={d}
         fill="none"
-        stroke={color}
+        stroke="currentColor"
         strokeWidth="1.5"
         strokeDasharray={dashed ? '3 2' : undefined}
         strokeLinejoin="round"

@@ -21,6 +21,7 @@ from app.models.sqlalchemy_models import (
     User,
     Organization,
     OrganizationMember,
+    OrganizationPipelineStage,
     OrganizationSalesforceObject,
     OrganizationSalesforceField,
     OrganizationStageMapping,
@@ -28,6 +29,10 @@ from app.models.sqlalchemy_models import (
     OrganizationLeadSourceCampaignMapping,
     GoogleAdsCampaign,
     MetaAdsCampaign,
+)
+from app.services.sf_mapping_seed import (
+    ensure_pipeline_stages_seeded,
+    VALID_OBJECT_SCOPES,
 )
 from app.core.saas_security import get_current_saas_user
 from app.constants.salesforce_mapping import (
@@ -103,6 +108,153 @@ def _resolve_concept_data_source(field: OrganizationSalesforceField) -> Optional
         safe_key = (field.field_api_name or "").replace("'", "''")
         return table, f"NULLIF(custom_fields ->> '{safe_key}', '')"
     return table, std_column
+
+
+def _picklist_values_for_field(
+    db: Session,
+    org_id: str,
+    field: OrganizationSalesforceField,
+) -> set[str]:
+    """Return the set of source values usable on this field — declared
+    picklist values (from describe metadata) merged with values present in
+    actual synced data. Mirrors the merge logic in GET /picklist-values so
+    the migration matches what the wizard would have shown the user."""
+    seen: set[str] = set()
+
+    raw = field.picklist_values
+    if isinstance(raw, str):
+        import json as _json
+        try:
+            raw = _json.loads(raw)
+        except (ValueError, TypeError):
+            raw = None
+    if isinstance(raw, list):
+        for pv in raw:
+            val = (
+                pv.get("value") if isinstance(pv, dict)
+                else pv if isinstance(pv, str)
+                else None
+            )
+            if val:
+                seen.add(val)
+
+    # Merge in values present in the synced table (custom fields included)
+    source = _resolve_concept_data_source(field)
+    if source is not None:
+        table, expr = source
+        try:
+            rows = db.execute(
+                text(
+                    f"SELECT DISTINCT {expr} FROM {table} "
+                    f"WHERE organization_id = :org_id AND {expr} IS NOT NULL"
+                ),
+                {"org_id": str(org_id)},
+            ).fetchall()
+            for r in rows:
+                if r[0]:
+                    seen.add(r[0])
+        except Exception as e:
+            logger.warning(
+                f"[SF-MAPPING] Could not query {table} for picklist values "
+                f"during migration: {e}"
+            )
+    return seen
+
+
+def _migrate_value_mappings_on_field_change(
+    db: Session,
+    org_id: str,
+    old_field: OrganizationSalesforceField,
+    new_field: OrganizationSalesforceField,
+) -> dict:
+    """When a concept's underlying field changes, copy any value-level
+    mappings (stage mappings + lead-source mappings) from the old field to
+    the new one. Skips values that don't exist on the new field's picklist
+    or actual data, since they could never fire there. Soft-deletes the
+    old rows (`is_active=False`) so historical queries can still resolve
+    them but new attribution queries ignore them.
+
+    Idempotent: skips inserts that would duplicate an existing row on the
+    new field (matched by source_value).
+
+    Returns a small report dict for logging.
+    """
+    if old_field.id == new_field.id:
+        return {"copied_stage": 0, "copied_source": 0, "skipped": 0}
+
+    new_values = _picklist_values_for_field(db, org_id, new_field)
+    report = {"copied_stage": 0, "copied_source": 0, "skipped": 0}
+
+    # ---- organization_stage_mappings ----
+    existing_new_keys = {
+        r[0] for r in db.execute(text(
+            "SELECT source_value FROM organization_stage_mappings "
+            "WHERE organization_id = :o AND source_field_id = :fid"
+        ), {"o": org_id, "fid": new_field.id}).fetchall()
+    }
+    old_stage_rows = db.query(OrganizationStageMapping).filter(
+        OrganizationStageMapping.organization_id == org_id,
+        OrganizationStageMapping.source_field_id == old_field.id,
+        OrganizationStageMapping.is_active == True,  # noqa: E712
+    ).all()
+    for row in old_stage_rows:
+        if row.source_value not in new_values:
+            report["skipped"] += 1
+            continue
+        if row.source_value in existing_new_keys:
+            continue
+        db.add(OrganizationStageMapping(
+            organization_id=org_id,
+            source_field_id=new_field.id,
+            source_value=row.source_value,
+            standard_stage=row.standard_stage,
+            display_order=row.display_order,
+            is_active=True,
+        ))
+        existing_new_keys.add(row.source_value)
+        report["copied_stage"] += 1
+    # Soft-delete old rows so attribution queries stop using them
+    if old_stage_rows:
+        for row in old_stage_rows:
+            row.is_active = False
+            row.updated_at = datetime.now(timezone.utc)
+
+    # ---- organization_lead_source_mappings ----
+    existing_new_keys = {
+        r[0] for r in db.execute(text(
+            "SELECT source_value FROM organization_lead_source_mappings "
+            "WHERE organization_id = :o AND source_field_id = :fid"
+        ), {"o": org_id, "fid": new_field.id}).fetchall()
+    }
+    old_source_rows = db.query(OrganizationLeadSourceMapping).filter(
+        OrganizationLeadSourceMapping.organization_id == org_id,
+        OrganizationLeadSourceMapping.source_field_id == old_field.id,
+        OrganizationLeadSourceMapping.is_active == True,  # noqa: E712
+    ).all()
+    for row in old_source_rows:
+        if row.source_value not in new_values:
+            report["skipped"] += 1
+            continue
+        if row.source_value in existing_new_keys:
+            continue
+        db.add(OrganizationLeadSourceMapping(
+            organization_id=org_id,
+            source_field_id=new_field.id,
+            source_value=row.source_value,
+            group_name=row.group_name,
+            group_label=row.group_label,
+            is_default_group=row.is_default_group,
+            display_order=row.display_order,
+            is_active=True,
+        ))
+        existing_new_keys.add(row.source_value)
+        report["copied_source"] += 1
+    if old_source_rows:
+        for row in old_source_rows:
+            row.is_active = False
+            row.updated_at = datetime.now(timezone.utc)
+
+    return report
 
 
 # =============================================================================
@@ -205,9 +357,12 @@ class StageMappingItem(BaseModel):
     @field_validator('standard_stage')
     @classmethod
     def validate_stage(cls, v):
-        if v not in ALL_STANDARD_STAGES:
-            raise ValueError(f"Invalid standard stage: {v}. Must be one of: {', '.join(sorted(ALL_STANDARD_STAGES))}")
-        return v
+        # Per-org validation against organization_pipeline_stages happens in
+        # the route handler now (orgs can define custom buckets). This base
+        # validator just enforces the value is non-empty and slug-shaped.
+        if not v or not v.strip():
+            raise ValueError("standard_stage cannot be empty")
+        return v.strip()
 
 
 class SaveStageMappingsRequest(BaseModel):
@@ -405,6 +560,15 @@ async def save_field_mappings(
     concepts_being_set = {m.mapped_to_standard for m in request.mappings}
     new_field_ids_per_concept = {m.mapped_to_standard: m.field_id for m in request.mappings}
 
+    # Track concept → old field so we can migrate value mappings after the
+    # new field is applied. This is essential UX: when a user remaps
+    # `lead_source` (or any value-mapping concept) from old → new field,
+    # without auto-migration their previously-saved picklist value mappings
+    # (Google Ads / Meta Ads / Affiliates / pipeline stages) become orphans
+    # tied to the now-unmapped old field, and the synth report silently goes
+    # to zero. See _migrate_value_mappings_on_field_change for the rules.
+    concept_to_old_field: dict[str, OrganizationSalesforceField] = {}
+
     if concepts_being_set:
         conflicts = db.query(OrganizationSalesforceField).filter(
             OrganizationSalesforceField.organization_id == org_id,
@@ -412,6 +576,8 @@ async def save_field_mappings(
         ).all()
         for f in conflicts:
             if new_field_ids_per_concept.get(f.mapped_to_standard) != f.id:
+                # Field is losing its concept — remember it for the migration.
+                concept_to_old_field[f.mapped_to_standard] = f
                 f.mapped_to_standard = None
                 f.mapping_confidence = None
                 f.is_auto_mapped = False
@@ -438,14 +604,43 @@ async def save_field_mappings(
         field.mapping_confidence = 1.0
         field.updated_at = datetime.now(timezone.utc)
 
+    # Migrate value-level mappings (stage + lead source) from any old field
+    # that just lost its concept to the new field that took its place.
+    # Done in the same transaction so a partial migration can never persist.
+    migration_summary: dict = {}
+    for m in request.mappings:
+        old_field = concept_to_old_field.get(m.mapped_to_standard)
+        if old_field is None:
+            continue
+        new_field = field_map[m.field_id]
+        report = _migrate_value_mappings_on_field_change(
+            db, str(org_id), old_field, new_field
+        )
+        if any(report.values()):
+            migration_summary[m.mapped_to_standard] = {
+                "old_field_id": old_field.id,
+                "new_field_id": new_field.id,
+                **report,
+            }
+
     db.commit()
+
+    if migration_summary:
+        logger.info(
+            f"[SF-MAPPING] Auto-migrated value mappings for org {org_id}: "
+            f"{migration_summary}"
+        )
 
     logger.info(
         f"Saved {len(request.mappings)} field mappings for org {org_id} "
         f"(same_as_phone={request.same_as_phone})"
     )
 
-    return {"status": "ok", "mappings_saved": len(request.mappings)}
+    return {
+        "status": "ok",
+        "mappings_saved": len(request.mappings),
+        "value_mapping_migration": migration_summary or None,
+    }
 
 
 @router.get("/picklist-values", response_model=PicklistValuesResponse)
@@ -533,11 +728,28 @@ async def get_picklist_values(
         except Exception as e:
             logger.warning(f"[SF-MAPPING] Could not query {table} for data values: {e}")
 
-    # Build standard stages dict for the UI
-    stages_out = {
-        k: {"label": v["label"], "color": v["color"], "order": v["order"]}
-        for k, v in STANDARD_STAGES.items()
-    }
+    # Build the stage dict for the UI — prefer the org's pipeline_stages
+    # configuration (which includes any custom buckets they created) and
+    # fall back to the predefined STANDARD_STAGES constants if the field
+    # isn't tied to a known scope.
+    scope = _scope_for_field(field)
+    if scope is not None:
+        ensure_pipeline_stages_seeded(db, str(org_id), scope)
+        db.commit()
+        rows = db.query(OrganizationPipelineStage).filter(
+            OrganizationPipelineStage.organization_id == org_id,
+            OrganizationPipelineStage.object_scope == scope,
+            OrganizationPipelineStage.is_enabled == True,  # noqa: E712
+        ).order_by(OrganizationPipelineStage.display_order.asc()).all()
+        stages_out = {
+            r.stage_key: {"label": r.label, "color": r.color, "order": r.display_order}
+            for r in rows
+        }
+    else:
+        stages_out = {
+            k: {"label": v["label"], "color": v["color"], "order": v["order"]}
+            for k, v in STANDARD_STAGES.items()
+        }
 
     return PicklistValuesResponse(
         field_id=field.id,
@@ -571,6 +783,27 @@ async def save_stage_mappings(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Field ID {request.source_field_id} not found for this organization."
         )
+
+    # Derive object scope from the field's mapped concept and validate each
+    # target standard_stage against the org's pipeline stages for that scope.
+    scope = _scope_for_field(field)
+    if scope is not None:
+        ensure_pipeline_stages_seeded(db, str(org_id), scope)
+        valid_keys = {
+            row.stage_key for row in db.query(OrganizationPipelineStage.stage_key).filter(
+                OrganizationPipelineStage.organization_id == org_id,
+                OrganizationPipelineStage.object_scope == scope,
+            ).all()
+        }
+        bad = [m.standard_stage for m in request.mappings if m.standard_stage not in valid_keys]
+        if bad:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Unknown standard_stage(s) for {scope} pipeline: {sorted(set(bad))}. "
+                    f"Valid keys: {sorted(valid_keys)}"
+                ),
+            )
 
     # Delete existing mappings for this field that are not in the new request
     new_values = {m.source_value for m in request.mappings}
@@ -906,24 +1139,40 @@ async def get_lead_source_groups(
 
 @router.get("/lead-source-values")
 async def get_lead_source_values(
+    concept: Optional[str] = None,
     user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
-    """Get the lead_source picklist values from the mapped lead_source field.
+    """Get the lead_source picklist values from the mapped field(s).
 
-    Returns distinct values from both Lead and Opportunity objects if available.
-    """
+    When `concept` is omitted, returns the union of values from both
+    Lead-side (`lead_source`) and Opportunity-side (`opp_lead_source`)
+    fields — the legacy behavior, kept for backward compatibility.
+
+    When `concept` is `lead_source` or `opp_lead_source`, returns just
+    that scope's values plus the source_field_id and the field's existing
+    value-level mappings. The wizard uses this to render two separate
+    sections (one per object) with independent value mappings."""
     org_id = _get_user_org_id(user.id, db)
 
-    # Pull values from BOTH the Lead-side and Opportunity-side mappings. This
-    # is what surfaces in the lead-source-grouping screen — it should reflect
-    # every value the user actually attributes opportunities and leads to,
-    # regardless of which object that value lives on.
+    if concept is not None and concept not in ("lead_source", "opp_lead_source"):
+        raise HTTPException(
+            status_code=400,
+            detail="concept must be 'lead_source' or 'opp_lead_source' (or omitted)",
+        )
+
+    if concept is not None:
+        concepts_to_load = [concept]
+    else:
+        concepts_to_load = ["lead_source", "opp_lead_source"]
+
+    # Pull values from the requested mapping(s). When concept is omitted we
+    # merge both sides so the legacy single-section UI keeps working.
     source_fields = (
         db.query(OrganizationSalesforceField)
         .filter(
             OrganizationSalesforceField.organization_id == org_id,
-            OrganizationSalesforceField.mapped_to_standard.in_(["lead_source", "opp_lead_source"]),
+            OrganizationSalesforceField.mapped_to_standard.in_(concepts_to_load),
         )
         .all()
     )
@@ -931,9 +1180,12 @@ async def get_lead_source_values(
     if not source_fields:
         return {
             "values": [],
+            "source_field_id": None,
             "message": (
-                "No field mapped to 'lead_source' or 'opp_lead_source'. "
-                "Complete field mapping for both Lead and Opportunity first."
+                f"No field mapped to {concept!r}. Complete field mapping first."
+                if concept is not None
+                else "No field mapped to 'lead_source' or 'opp_lead_source'. "
+                     "Complete field mapping for both Lead and Opportunity first."
             ),
         }
 
@@ -980,16 +1232,24 @@ async def get_lead_source_values(
 
     unique_values = sorted(all_values)
 
-    # Get current mappings
+    # Restrict mapping lookup to the field(s) we're loading so per-object
+    # responses don't leak Lead-side mappings into the Opp-side view.
+    field_ids = [f.id for f in source_fields]
     current_mappings = (
         db.query(OrganizationLeadSourceMapping)
         .filter(
             OrganizationLeadSourceMapping.organization_id == org_id,
-            OrganizationLeadSourceMapping.is_active == True,
+            OrganizationLeadSourceMapping.source_field_id.in_(field_ids),
+            OrganizationLeadSourceMapping.is_active == True,  # noqa: E712
         )
         .all()
     )
     mapped = {m.source_value: {"group_name": m.group_name, "group_label": m.group_label} for m in current_mappings}
+
+    # When the caller asks about a single concept we return the field id so
+    # the wizard knows where to send the save. With both concepts merged
+    # (legacy mode) field id is ambiguous, so omit it.
+    source_field_id = source_fields[0].id if (concept is not None and len(source_fields) == 1) else None
 
     return {
         "values": [
@@ -999,6 +1259,7 @@ async def get_lead_source_values(
             }
             for v in unique_values
         ],
+        "source_field_id": source_field_id,
     }
 
 
@@ -1225,3 +1486,508 @@ async def get_available_campaigns(
         })
 
     return {"campaigns": campaigns}
+
+
+# ---------------------------------------------------------------------------
+# Pipeline Stage CRUD — per-org, per-object-scope custom funnel buckets
+# ---------------------------------------------------------------------------
+
+# Mapping from field-mapping concept → object scope used by pipeline stages.
+_CONCEPT_TO_SCOPE = {
+    "lead_status": "Lead",
+    "lead_source": "Lead",
+    "opp_stage": "Opportunity",
+    "opp_lead_source": "Opportunity",
+}
+
+
+def _scope_for_field(field: OrganizationSalesforceField) -> Optional[str]:
+    """Return 'Lead' / 'Opportunity' for a stage-mapping field, or None if the
+    field's concept doesn't drive a funnel."""
+    return _CONCEPT_TO_SCOPE.get(field.mapped_to_standard or "")
+
+
+def _slugify(label: str) -> str:
+    """Generate a stable machine slug from a user-supplied label."""
+    slug = "".join(c.lower() if c.isalnum() else "_" for c in (label or "").strip())
+    slug = "_".join(filter(None, slug.split("_")))  # collapse runs of _
+    return slug or "stage"
+
+
+def _validate_scope(scope: str) -> str:
+    if scope not in VALID_OBJECT_SCOPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"object_scope must be one of {sorted(VALID_OBJECT_SCOPES)}",
+        )
+    return scope
+
+
+def _stage_to_dict(s: OrganizationPipelineStage) -> dict:
+    return {
+        "id": s.id,
+        "object_scope": s.object_scope,
+        "stage_key": s.stage_key,
+        "label": s.label,
+        "color": s.color,
+        "description": s.description,
+        "is_predefined": s.is_predefined,
+        "is_enabled": s.is_enabled,
+        "display_order": s.display_order,
+        "is_funnel_stage": s.is_funnel_stage,
+        "parent_stage_key": s.parent_stage_key,
+    }
+
+
+def _detect_cycle(
+    stages: List[OrganizationPipelineStage],
+    child_key: str,
+    new_parent_key: Optional[str],
+) -> bool:
+    """Return True if setting child_key.parent = new_parent_key would create a
+    cycle in the funnel tree."""
+    if new_parent_key is None or new_parent_key == child_key:
+        return new_parent_key == child_key
+    by_key = {s.stage_key: s for s in stages}
+    cur: Optional[str] = new_parent_key
+    seen: set = set()
+    while cur is not None:
+        if cur == child_key:
+            return True
+        if cur in seen:
+            return True
+        seen.add(cur)
+        nxt = by_key.get(cur)
+        cur = nxt.parent_stage_key if nxt else None
+    return False
+
+
+class PipelineStageOut(BaseModel):
+    id: int
+    object_scope: str
+    stage_key: str
+    label: str
+    color: str
+    description: Optional[str] = None
+    is_predefined: bool
+    is_enabled: bool
+    display_order: int
+    is_funnel_stage: bool
+    parent_stage_key: Optional[str] = None
+
+
+class CreatePipelineStageRequest(BaseModel):
+    object_scope: str
+    label: str
+    color: str = "#6b7280"
+    description: Optional[str] = None
+    is_funnel_stage: bool = True
+    parent_stage_key: Optional[str] = None
+    # When True and parent_stage_key has existing children in this scope, the
+    # server atomically re-parents those children to the new stage (linear
+    # insert). When False, the new stage becomes a sibling branch.
+    repoint_existing_children: bool = False
+
+
+class UpdatePipelineStageRequest(BaseModel):
+    label: Optional[str] = None
+    color: Optional[str] = None
+    description: Optional[str] = None
+    is_enabled: Optional[bool] = None
+    is_funnel_stage: Optional[bool] = None
+    parent_stage_key: Optional[str] = None
+    # Distinguish "field omitted" from "field set to null" for parent_stage_key.
+    # Frontend sets this true when the user explicitly clears the parent.
+    clear_parent: bool = False
+
+
+class ReorderItem(BaseModel):
+    id: int
+    display_order: int
+    parent_stage_key: Optional[str] = None
+    clear_parent: bool = False
+
+
+class ReorderPipelineStagesRequest(BaseModel):
+    object_scope: str
+    items: List[ReorderItem]
+
+
+@router.get("/pipeline-stages", response_model=List[PipelineStageOut])
+async def list_pipeline_stages(
+    object_scope: str,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """List all pipeline stages (predefined + custom) for an org+scope.
+
+    Seeds the 5 predefined defaults on first call. Returned ordered by
+    display_order; the frontend reconstructs the funnel tree from
+    parent_stage_key.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+    _validate_scope(object_scope)
+
+    ensure_pipeline_stages_seeded(db, str(org_id), object_scope)
+    db.commit()
+
+    rows = db.query(OrganizationPipelineStage).filter(
+        OrganizationPipelineStage.organization_id == org_id,
+        OrganizationPipelineStage.object_scope == object_scope,
+    ).order_by(OrganizationPipelineStage.display_order.asc()).all()
+
+    return [PipelineStageOut(**_stage_to_dict(r)) for r in rows]
+
+
+@router.post("/pipeline-stages", response_model=PipelineStageOut)
+async def create_pipeline_stage(
+    request: CreatePipelineStageRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Create a custom pipeline stage. The 5 predefined stages are seeded
+    on first read and cannot be created via this endpoint.
+
+    When is_funnel_stage=True and repoint_existing_children=True, every
+    existing child of parent_stage_key is re-parented to the new stage in
+    the same transaction (linear insert). When False, the new stage joins
+    parent_stage_key's children as a sibling branch.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+    scope = _validate_scope(request.object_scope)
+
+    ensure_pipeline_stages_seeded(db, str(org_id), scope)
+
+    # Load all stages in scope for validation + display_order computation
+    all_in_scope = db.query(OrganizationPipelineStage).filter(
+        OrganizationPipelineStage.organization_id == org_id,
+        OrganizationPipelineStage.object_scope == scope,
+    ).all()
+
+    label = (request.label or "").strip()
+    if not label:
+        raise HTTPException(status_code=400, detail="label is required")
+
+    # Generate unique slug
+    base = _slugify(label)
+    existing_keys = {s.stage_key for s in all_in_scope}
+    stage_key = base
+    suffix = 2
+    while stage_key in existing_keys:
+        stage_key = f"{base}_{suffix}"
+        suffix += 1
+
+    # Funnel/non-funnel rules
+    parent_key: Optional[str] = None
+    if request.is_funnel_stage:
+        parent_key = request.parent_stage_key
+        if parent_key is not None:
+            parent = next((s for s in all_in_scope if s.stage_key == parent_key), None)
+            if parent is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"parent_stage_key {parent_key!r} does not exist in {scope} scope",
+                )
+            if not parent.is_funnel_stage:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"parent_stage_key {parent_key!r} is not a funnel stage",
+                )
+        else:
+            # Funnel stage with no parent = root. Reject if a root already exists.
+            existing_root = next(
+                (s for s in all_in_scope if s.is_funnel_stage and s.parent_stage_key is None),
+                None,
+            )
+            if existing_root is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"A root funnel stage already exists ({existing_root.stage_key!r}). "
+                        f"Pick a parent_stage_key for the new bucket."
+                    ),
+                )
+    # Non-funnel: parent_key stays None regardless of input.
+
+    # Compute display_order — append at the end of the current display list
+    next_order = (max((s.display_order for s in all_in_scope), default=0) + 1)
+
+    new_row = OrganizationPipelineStage(
+        organization_id=org_id,
+        object_scope=scope,
+        stage_key=stage_key,
+        label=label,
+        color=request.color or "#6b7280",
+        description=request.description,
+        is_predefined=False,
+        is_enabled=True,
+        display_order=next_order,
+        is_funnel_stage=request.is_funnel_stage,
+        parent_stage_key=parent_key,
+    )
+    db.add(new_row)
+    db.flush()  # get new_row.id
+
+    # Linear-insert mode: re-parent existing children of parent_key to new stage
+    if (
+        request.is_funnel_stage
+        and request.repoint_existing_children
+        and parent_key is not None
+    ):
+        for s in all_in_scope:
+            if (
+                s.is_funnel_stage
+                and s.parent_stage_key == parent_key
+                and s.stage_key != stage_key
+            ):
+                s.parent_stage_key = stage_key
+                s.updated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(new_row)
+    logger.info(
+        f"[pipeline-stages] Created stage {stage_key!r} (id={new_row.id}) "
+        f"for org={org_id} scope={scope} parent={parent_key!r} "
+        f"repoint={request.repoint_existing_children}"
+    )
+    return PipelineStageOut(**_stage_to_dict(new_row))
+
+
+@router.put("/pipeline-stages/{stage_id}", response_model=PipelineStageOut)
+async def update_pipeline_stage(
+    stage_id: int,
+    request: UpdatePipelineStageRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Update a pipeline stage. Predefined stages cannot have their
+    stage_key or is_predefined changed but everything else is editable.
+
+    Server enforces no-cycles, single-root, and that funnel parents
+    reference funnel stages."""
+    org_id = _get_user_org_id(current_user.id, db)
+
+    row = db.query(OrganizationPipelineStage).filter(
+        OrganizationPipelineStage.organization_id == org_id,
+        OrganizationPipelineStage.id == stage_id,
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"pipeline stage {stage_id} not found")
+
+    scope_rows = db.query(OrganizationPipelineStage).filter(
+        OrganizationPipelineStage.organization_id == org_id,
+        OrganizationPipelineStage.object_scope == row.object_scope,
+    ).all()
+
+    if request.label is not None:
+        new_label = request.label.strip()
+        if not new_label:
+            raise HTTPException(status_code=400, detail="label cannot be empty")
+        row.label = new_label
+    if request.color is not None:
+        row.color = request.color
+    if request.description is not None:
+        row.description = request.description
+    if request.is_enabled is not None:
+        row.is_enabled = request.is_enabled
+
+    new_is_funnel = (
+        request.is_funnel_stage if request.is_funnel_stage is not None
+        else row.is_funnel_stage
+    )
+
+    # Determine new parent
+    if request.clear_parent:
+        new_parent: Optional[str] = None
+    elif request.parent_stage_key is not None:
+        new_parent = request.parent_stage_key
+    else:
+        new_parent = row.parent_stage_key
+
+    if not new_is_funnel:
+        # Non-funnel: parent must be null
+        new_parent = None
+    else:
+        # Funnel parent validations
+        if new_parent is not None:
+            parent = next((s for s in scope_rows if s.stage_key == new_parent), None)
+            if parent is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"parent_stage_key {new_parent!r} does not exist in this scope",
+                )
+            if not parent.is_funnel_stage and not (
+                request.is_funnel_stage is not None and request.is_funnel_stage is False
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"parent_stage_key {new_parent!r} is not a funnel stage",
+                )
+            # No cycles
+            if _detect_cycle(scope_rows, row.stage_key, new_parent):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Setting that parent would create a cycle in the funnel tree",
+                )
+        else:
+            # Funnel root — reject if a different root already exists
+            existing_root = next(
+                (s for s in scope_rows
+                 if s.is_funnel_stage and s.parent_stage_key is None and s.id != row.id),
+                None,
+            )
+            if existing_root is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"A root funnel stage already exists ({existing_root.stage_key!r}). "
+                        f"Funnel stages need a parent."
+                    ),
+                )
+
+    row.is_funnel_stage = new_is_funnel
+    row.parent_stage_key = new_parent
+    row.updated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(row)
+    return PipelineStageOut(**_stage_to_dict(row))
+
+
+@router.put("/pipeline-stages-reorder", response_model=List[PipelineStageOut])
+async def reorder_pipeline_stages(
+    request: ReorderPipelineStagesRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Atomically apply display_order + (optional) parent_stage_key changes
+    across many stages in one transaction. Used by the wizard's drag-to-reorder
+    save."""
+    org_id = _get_user_org_id(current_user.id, db)
+    scope = _validate_scope(request.object_scope)
+
+    rows = db.query(OrganizationPipelineStage).filter(
+        OrganizationPipelineStage.organization_id == org_id,
+        OrganizationPipelineStage.object_scope == scope,
+    ).all()
+    by_id = {r.id: r for r in rows}
+
+    # Apply parent changes first (with cycle checks against the post-update state)
+    pending_parent_changes: dict = {}
+    for item in request.items:
+        if item.id not in by_id:
+            raise HTTPException(status_code=404, detail=f"stage {item.id} not in scope")
+        if item.clear_parent:
+            pending_parent_changes[by_id[item.id].stage_key] = None
+        elif item.parent_stage_key is not None:
+            pending_parent_changes[by_id[item.id].stage_key] = item.parent_stage_key
+
+    # Build a virtual view of post-update parents for cycle detection
+    virtual = {r.stage_key: r.parent_stage_key for r in rows}
+    for k, v in pending_parent_changes.items():
+        virtual[k] = v
+
+    def _virtual_cycle(child_key: str, new_parent: Optional[str]) -> bool:
+        if new_parent is None:
+            return False
+        if new_parent == child_key:
+            return True
+        cur: Optional[str] = new_parent
+        seen: set = set()
+        while cur is not None:
+            if cur == child_key:
+                return True
+            if cur in seen:
+                return True
+            seen.add(cur)
+            cur = virtual.get(cur)
+        return False
+
+    for k, v in pending_parent_changes.items():
+        if _virtual_cycle(k, v):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Reorder would create a cycle at stage {k!r}",
+            )
+
+    # Apply
+    now = datetime.now(timezone.utc)
+    for item in request.items:
+        row = by_id[item.id]
+        row.display_order = item.display_order
+        if item.clear_parent:
+            row.parent_stage_key = None
+        elif item.parent_stage_key is not None:
+            row.parent_stage_key = item.parent_stage_key
+        row.updated_at = now
+
+    # Single-root invariant
+    roots = [
+        r for r in rows
+        if r.is_funnel_stage and r.parent_stage_key is None
+    ]
+    if len(roots) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Reorder would leave more than one root funnel stage: "
+                f"{[r.stage_key for r in roots]}"
+            ),
+        )
+
+    db.commit()
+
+    refreshed = db.query(OrganizationPipelineStage).filter(
+        OrganizationPipelineStage.organization_id == org_id,
+        OrganizationPipelineStage.object_scope == scope,
+    ).order_by(OrganizationPipelineStage.display_order.asc()).all()
+    return [PipelineStageOut(**_stage_to_dict(r)) for r in refreshed]
+
+
+@router.delete("/pipeline-stages/{stage_id}")
+async def delete_pipeline_stage(
+    stage_id: int,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Delete a custom pipeline stage. Predefined stages cannot be deleted —
+    disable them instead. Re-parents any funnel children of the deleted stage
+    to the deleted stage's own parent so the tree stays connected."""
+    org_id = _get_user_org_id(current_user.id, db)
+
+    row = db.query(OrganizationPipelineStage).filter(
+        OrganizationPipelineStage.organization_id == org_id,
+        OrganizationPipelineStage.id == stage_id,
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"pipeline stage {stage_id} not found")
+
+    if row.is_predefined:
+        raise HTTPException(
+            status_code=400,
+            detail="Predefined pipeline stages cannot be deleted. Disable them instead.",
+        )
+
+    # Re-parent children of this stage to its own parent
+    children = db.query(OrganizationPipelineStage).filter(
+        OrganizationPipelineStage.organization_id == org_id,
+        OrganizationPipelineStage.object_scope == row.object_scope,
+        OrganizationPipelineStage.parent_stage_key == row.stage_key,
+    ).all()
+    for c in children:
+        c.parent_stage_key = row.parent_stage_key
+        c.updated_at = datetime.now(timezone.utc)
+
+    # Cascade-delete any organization_stage_mappings rows that point to this stage_key
+    db.query(OrganizationStageMapping).filter(
+        OrganizationStageMapping.organization_id == org_id,
+        OrganizationStageMapping.standard_stage == row.stage_key,
+    ).delete(synchronize_session=False)
+
+    db.delete(row)
+    db.commit()
+    logger.info(
+        f"[pipeline-stages] Deleted custom stage {row.stage_key!r} (id={stage_id}) "
+        f"for org={org_id}, re-parented {len(children)} children"
+    )
+    return {"status": "ok", "deleted_id": stage_id, "children_reparented": len(children)}

@@ -1,0 +1,644 @@
+/* ============================================================
+ * Google Ads V2 — Clarion-aligned dashboard styles
+ * ------------------------------------------------------------
+ * Builds on Clarion tokens (var(--ink), var(--surface), etc.)
+ * so panels flip cleanly between light and dark modes. The
+ * `.gads-v2` namespace scopes everything to the dashboard.
+ *
+ * Module accent is `--mod-gads` (#f5b800 dark / #cc8b00 light).
+ * Action accent is the standard --accent (teal).
+ * ============================================================ */
+
+.gads-v2 {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--f-body);
+  min-height: 100vh;
+}
+
+/* ---- Subnav (title eyebrow + tab pills) ---- */
+.gads-v2 .gads-subnav {
+  padding: 18px 28px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--canvas);
+}
+.gads-v2 .gads-subnav-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gads-v2 .gads-subnav-title-text {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.gads-v2 .gads-subnav-sub {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  letter-spacing: var(--t-eyebrow-ls);
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.gads-v2 .gads-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 14px;
+}
+.gads-v2 .gads-tab {
+  padding: 8px 16px;
+  border: 1px solid var(--hairline-2);
+  background: var(--surface);
+  color: var(--ink-soft);
+  border-radius: var(--r-md);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: all var(--dur-fast) var(--ease);
+  white-space: nowrap;
+}
+.gads-v2 .gads-tab:hover {
+  color: var(--ink);
+  border-color: var(--accent-line);
+}
+.gads-v2 .gads-tab-active {
+  background: var(--accent-soft);
+  color: var(--ink);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
+/* ---- Filters bar ---- */
+.gads-v2 .gads-filters {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 28px 16px;
+  flex-wrap: wrap;
+  background: var(--canvas);
+}
+.gads-v2 .gads-pill-select {
+  appearance: none;
+  padding: 8px 34px 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink);
+  border-radius: var(--r-md);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' stroke='currentColor' stroke-width='1.5' fill='none' stroke-linecap='round' opacity='0.5'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+.gads-v2 .gads-pill-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+.gads-v2 .gads-date-input {
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink);
+  border-radius: var(--r-md);
+  font-family: inherit;
+  font-size: 13px;
+}
+.gads-v2 .gads-date-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* ---- Buttons ---- */
+.gads-v2 .gads-btn {
+  padding: 9px 14px;
+  border-radius: var(--r-md);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  transition: transform var(--dur-fast), box-shadow var(--dur-fast), background var(--dur-fast);
+}
+.gads-v2 .gads-btn:hover {
+  transform: translateY(-1px);
+}
+.gads-v2 .gads-btn-ghost {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--hairline-2);
+}
+.gads-v2 .gads-btn-ghost:hover {
+  border-color: var(--accent-line);
+}
+.gads-v2 .gads-btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+.gads-v2 .gads-btn-primary:hover {
+  box-shadow: 0 0 0 1px var(--accent-line), var(--shadow-sm);
+}
+.gads-v2 .gads-linkbtn {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+.gads-v2 .gads-linkbtn:hover {
+  text-decoration: underline;
+}
+
+/* ---- Page frame ---- */
+.gads-v2 .gads-page {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 20px 28px 80px;
+}
+
+/* ---- Section header ---- */
+.gads-v2 .gads-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.gads-v2 .gads-sec-head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.015em;
+}
+.gads-v2 .gads-sec-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-mute);
+}
+.gads-v2 .gads-sec-rule {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent-line), transparent);
+}
+
+/* ---- Panel (Card) ---- */
+.gads-v2 .gads-panel {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  padding: 22px;
+  position: relative;
+  box-shadow: var(--shadow-sm);
+}
+.gads-v2 .gads-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 18px;
+  gap: 16px;
+}
+.gads-v2 .gads-panel-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gads-v2 .gads-panel-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+
+/* ---- KPI tiles ---- */
+.gads-v2 .gads-kpi-row {
+  display: grid;
+  gap: 14px;
+}
+.gads-v2 .gads-kpi {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  padding: 18px;
+  position: relative;
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.gads-v2 .gads-kpi:hover {
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow-sm);
+}
+.gads-v2 .gads-kpi::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--kpi-accent, var(--accent)), transparent);
+  opacity: 0.7;
+}
+.gads-v2 .gads-kpi-label {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  letter-spacing: var(--t-eyebrow-ls);
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.gads-v2 .gads-kpi-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+}
+.gads-v2 .gads-kpi-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.gads-v2 .gads-kpi-value {
+  margin-top: 10px;
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+}
+.gads-v2 .gads-kpi-delta {
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+}
+.gads-v2 .gads-kpi-delta svg {
+  width: 12px;
+  height: 12px;
+}
+.gads-v2 .gads-up { color: var(--ok); }
+.gads-v2 .gads-down { color: var(--crit); }
+.gads-v2 .gads-warn { color: var(--warn); }
+.gads-v2 .gads-muted { color: var(--ink-mute); }
+
+/* ---- Pills/Badges ---- */
+.gads-v2 .gads-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid;
+  letter-spacing: 0.02em;
+}
+.gads-v2 .gads-pill-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: var(--ok-line);
+}
+.gads-v2 .gads-pill-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: var(--warn-line);
+}
+.gads-v2 .gads-pill-err {
+  background: var(--crit-soft);
+  color: var(--crit);
+  border-color: var(--crit-line);
+}
+.gads-v2 .gads-pill-info {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+.gads-v2 .gads-pill-mute {
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  border-color: var(--hairline-2);
+}
+.gads-v2 .gads-chip-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+}
+
+/* ---- Table ---- */
+.gads-v2 .gads-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.gads-v2 .gads-table thead th {
+  text-align: left;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  color: var(--ink-mute);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--hairline-2);
+}
+.gads-v2 .gads-table th.r,
+.gads-v2 .gads-table td.r {
+  text-align: right;
+}
+.gads-v2 .gads-table tbody td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink);
+}
+.gads-v2 .gads-table tbody tr {
+  transition: background var(--dur-fast);
+}
+.gads-v2 .gads-table tbody tr:hover td {
+  background: var(--surface-2);
+}
+.gads-v2 .gads-table tbody tr.gads-clickable {
+  cursor: pointer;
+}
+.gads-v2 .gads-table-row-primary {
+  color: var(--ink);
+  font-weight: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gads-v2 .gads-table-row-secondary {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+/* ---- Mono utility ---- */
+.gads-v2 .gads-mono {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Insight cards ---- */
+.gads-v2 .gads-insight {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  border-radius: var(--r-lg);
+  border-left-width: 3px;
+}
+.gads-v2 .gads-insight-alert {
+  border-color: var(--crit-line);
+  border-left-color: var(--crit);
+}
+.gads-v2 .gads-insight-warn {
+  border-color: var(--warn-line);
+  border-left-color: var(--warn);
+}
+.gads-v2 .gads-insight-win {
+  border-color: var(--ok-line);
+  border-left-color: var(--ok);
+}
+.gads-v2 .gads-insight-info {
+  border-color: var(--accent-line);
+  border-left-color: var(--accent);
+}
+.gads-v2 .gads-insight-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.gads-v2 .gads-insight-alert .gads-insight-icon {
+  background: var(--crit-soft);
+  color: var(--crit);
+}
+.gads-v2 .gads-insight-warn .gads-insight-icon {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.gads-v2 .gads-insight-win .gads-insight-icon {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.gads-v2 .gads-insight-info .gads-insight-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.gads-v2 .gads-insight-body {
+  flex: 1;
+  min-width: 0;
+}
+.gads-v2 .gads-insight-title {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 600;
+  margin: 0 0 4px;
+  line-height: 1.35;
+}
+.gads-v2 .gads-insight-desc {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  margin: 0;
+  line-height: 1.45;
+}
+
+/* ---- Empty state (small, inline) ---- */
+.gads-v2 .gads-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--ink-mute);
+  font-size: 13px;
+}
+.gads-v2 .gads-empty-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  color: var(--ink-mute);
+}
+
+/* ---- GA4 connect prompt ---- */
+.gads-v2 .gads-ga4-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 24px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px dashed var(--hairline-2);
+  border-radius: var(--r-card);
+}
+.gads-v2 .gads-ga4-prompt-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+.gads-v2 .gads-ga4-prompt h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gads-v2 .gads-ga4-prompt p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+  max-width: 420px;
+  line-height: 1.5;
+}
+
+/* ---- Hero (account health) ---- */
+.gads-v2 .gads-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 24px;
+  align-items: center;
+  padding: 22px 26px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--accent-line);
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface) 60%);
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+.gads-v2 .gads-hero-left {
+  position: relative;
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+.gads-v2 .gads-hero-icon {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.gads-v2 .gads-hero-eyebrow {
+  font-size: 10.5px;
+  color: var(--accent);
+  letter-spacing: var(--t-eyebrow-ls);
+  text-transform: uppercase;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.gads-v2 .gads-hero-title {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.gads-v2 .gads-hero-sub {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  margin-top: 8px;
+}
+.gads-v2 .gads-hero-sub b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ---- Skeleton ---- */
+.gads-v2 .gads-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 50%,
+    var(--surface-2) 100%
+  );
+  background-size: 200% 100%;
+  animation: gads-shimmer 1.5s ease-in-out infinite;
+  border-radius: var(--r-md);
+}
+@keyframes gads-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ---- Tooltip (Recharts) ---- */
+.gads-v2 .gads-tooltip {
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  color: var(--ink);
+}
+.gads-v2 .gads-tooltip-label {
+  color: var(--ink-mute);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  margin-bottom: 4px;
+}
+
+/* ---- Heatmap ---- */
+.gads-v2 .gads-heatmap-grid {
+  display: grid;
+  grid-template-columns: 60px repeat(24, 1fr);
+  gap: 2px;
+  font-size: 10px;
+  color: var(--ink-mute);
+}
+.gads-v2 .gads-heatmap-cell {
+  aspect-ratio: 1;
+  border-radius: 3px;
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: transform var(--dur-fast);
+}
+.gads-v2 .gads-heatmap-cell:hover {
+  transform: scale(1.15);
+  outline: 1px solid var(--accent);
+}
+.gads-v2 .gads-heatmap-label {
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  color: var(--ink-mute);
+  padding-right: 8px;
+}

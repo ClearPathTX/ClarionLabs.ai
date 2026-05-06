@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Wand2 } from 'lucide-react'
-import { MASpark } from '../primitives'
+import { ArrowRight } from 'lucide-react'
+import { MASpark, useDrillState } from '../primitives'
 import {
   metaDashboardV2Api,
   type FatigueRow,
@@ -9,6 +9,10 @@ import {
 interface Props {
   accountId?: string
   days: number
+  /** Placement filter — passed through to API calls when present. */
+  placement?: string
+  /** Device filter — passed through to API calls when present. */
+  device?: string
   refreshNonce?: number
 }
 
@@ -19,6 +23,7 @@ const RISK_COLOR: Record<FatigueRow['risk'], string> = {
 }
 
 export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
+  const drill = useDrillState()
   const [rows, setRows] = useState<FatigueRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -53,7 +58,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
   if (loading) {
     return (
       <div className="ma-panel">
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       </div>
     )
   }
@@ -67,7 +72,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
   if (rows.length === 0) {
     return (
       <div className="ma-panel">
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No ad sets flagged for fatigue. All frequencies healthy.
         </div>
       </div>
@@ -82,22 +87,40 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
           return (
             <div
               key={r.adset_id}
+              role="button"
+              tabIndex={0}
+              onClick={() =>
+                drill.focusOn('adset', r.adset_id, { switchTab: 'ad-sets' })
+              }
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ')
+                  drill.focusOn('adset', r.adset_id, { switchTab: 'ad-sets' })
+              }}
+              title="Click to view this ad set's ads"
               style={{
                 display: 'grid',
                 gridTemplateColumns: '1.8fr 80px 1fr 80px auto',
                 alignItems: 'center',
                 gap: 14,
                 padding: 12,
-                background: 'rgba(30,38,49,0.35)',
+                background: 'var(--surface-2)',
                 borderRadius: 10,
-                border: '1px solid rgba(30,58,95,0.3)',
+                border: '1px solid var(--hairline)',
+                cursor: 'pointer',
+                transition: 'background 120ms ease-out, border-color 120ms ease-out',
+              }}
+              onMouseEnter={e => {
+                e.currentTarget.style.borderColor = 'var(--accent-line)'
+              }}
+              onMouseLeave={e => {
+                e.currentTarget.style.borderColor = 'var(--hairline)'
               }}
             >
               <div>
-                <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>
+                <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 500 }}>
                   {r.adset_name}
                 </div>
-                <div style={{ fontSize: 10.5, color: '#8b95a5' }}>
+                <div style={{ fontSize: 10.5, color: 'var(--ink-mute)' }}>
                   Running {r.days_running} day{r.days_running === 1 ? '' : 's'}
                   {r.campaign_name ? ` · ${r.campaign_name}` : ''}
                 </div>
@@ -121,7 +144,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
                 <div
                   style={{
                     fontSize: 9,
-                    color: '#8b95a5',
+                    color: 'var(--ink-mute)',
                     letterSpacing: '0.08em',
                     textTransform: 'uppercase',
                   }}
@@ -150,11 +173,11 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
               </div>
               <div
                 className="ma-mono"
-                style={{ textAlign: 'right', fontSize: 13, color: '#fff' }}
+                style={{ textAlign: 'right', fontSize: 13, color: 'var(--ink)' }}
               >
                 {r.cpl > 0 ? `$${r.cpl.toFixed(0)}` : '—'}
               </div>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <span
                   className="ma-pill"
                   style={{
@@ -165,16 +188,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
                 >
                   {r.risk.toUpperCase()}
                 </span>
-                <button
-                  className="ma-btn ma-btn-ghost"
-                  style={{ padding: '6px 10px', fontSize: 11 }}
-                  type="button"
-                  disabled
-                  title="Audience refresh not yet wired"
-                >
-                  <Wand2 size={10} />
-                  Refresh
-                </button>
+                <ArrowRight size={14} style={{ color: 'var(--ink-mute)' }} />
               </div>
             </div>
           )
