@@ -15,15 +15,15 @@ Meta-ads-pipeline repo; this migration just guarantees the columns exist
 on the ClarionLabs.ai-managed schema so the ORM and the pacing query
 won't crash when the Pipeline starts writing.
 
-Revision ID: 161_adset_budget_columns
-Revises: 160_meta_form_created_time
+Revision ID: 166_adset_budget_columns
+Revises: 165_meta_lead_crm_link
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '161_adset_budget_columns'
-down_revision = '160_meta_form_created_time'
+revision = '166_adset_budget_columns'
+down_revision = '165_meta_lead_crm_link'
 branch_labels = None
 depends_on = None
 

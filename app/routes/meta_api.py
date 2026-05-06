@@ -994,7 +994,11 @@ async def get_top_ads_by_leads(
     ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get top ads by lead count with S3 media URLs from creatives"""
-    from app.services.s3_meta_media import get_image_url_cached, get_thumbnail_url_cached
+    from app.services.s3_meta_media import (
+        get_creative_thumbnail_url_cached,
+        get_image_url_cached,
+        get_thumbnail_url_cached,
+    )
 
     try:
         account_id = _strip_act(account_id)
@@ -1046,11 +1050,9 @@ async def get_top_ads_by_leads(
         if not top_ad_ids:
             return []
 
-        # Get ad metadata for top ads only — also pull the creative's
-        # thumbnail_url so we have a Meta-CDN fallback when neither image_hash
-        # nor video_id is on file (the Meta Ads Pipeline doesn't always
-        # populate those FKs, so the S3 lookup returns nothing for those ads).
-        # This mirrors the synth-report pattern in synth_report_api.py:2448.
+        # Get ad metadata for top ads only — pull all the columns the
+        # thumbnail-resolution chain needs (see comments below). Mirrors
+        # the synth-report pattern in synth_report_api.py:2448.
         ads = db.query(
             MetaAdsAd.ad_id,
             MetaAdsAd.name.label('ad_name'),
@@ -1062,6 +1064,7 @@ async def get_top_ads_by_leads(
             func.coalesce(MetaAdsAd.image_hash, MetaAdsCreative.image_hash).label('image_hash'),
             func.coalesce(MetaAdsAd.video_id, MetaAdsCreative.video_id).label('video_id'),
             func.coalesce(MetaAdsAd.media_type, MetaAdsCreative.creative_type).label('media_type'),
+            MetaAdsCreative.thumbnail_s3_path.label('creative_thumbnail_s3_path'),
             MetaAdsCreative.thumbnail_url.label('creative_thumbnail_url'),
         ).join(
             MetaAdsCampaign, MetaAdsAd.campaign_id == MetaAdsCampaign.campaign_id
@@ -1076,7 +1079,13 @@ async def get_top_ads_by_leads(
             metrics = ad_metrics.get(a.ad_id, {'spend': 0, 'impressions': 0, 'clicks': 0, 'leads': 0})
             ranking = ad_rankings.get(a.ad_id, {})
 
-            # Get S3 media URLs using cached function
+            # Thumbnail resolution chain (most-preferred first):
+            #   1. image_hash → S3                (image creatives)
+            #   2. video_id   → S3 poster frame   (video creatives)
+            #   3. creative.thumbnail_s3_path → S3 (Pipeline-mirrored fallback,
+            #      permanent — see alembic 166)
+            #   4. creative.thumbnail_url → Meta CDN (signed, expires; only
+            #      used as last resort if S3 mirror hasn't run yet)
             thumbnail_url = None
             preview_url = None
             media_type = a.media_type
@@ -1088,16 +1097,22 @@ async def get_top_ads_by_leads(
                     preview_url = url
                     media_type = 'image'
 
-            if a.video_id and a.account_id:
+            if not thumbnail_url and a.video_id and a.account_id:
                 video_thumb = get_thumbnail_url_cached(a.account_id, a.video_id)
                 if video_thumb:
                     thumbnail_url = video_thumb
                     preview_url = video_thumb
                     media_type = 'video'
 
-            # Last-resort fallback: the creative's Meta-hosted thumbnail URL.
-            # These tokens expire (Meta CDN), but they're better than the
-            # gradient placeholder. Synth report uses the same fallback.
+            if not thumbnail_url and a.creative_thumbnail_s3_path:
+                mirrored = get_creative_thumbnail_url_cached(a.creative_thumbnail_s3_path)
+                if mirrored:
+                    thumbnail_url = mirrored
+                    preview_url = mirrored
+
+            # Last-resort fallback: the Meta-hosted thumbnail URL. These
+            # tokens expire, so they're only good if the S3 mirror job
+            # hasn't run yet for this creative.
             if not thumbnail_url and a.creative_thumbnail_url:
                 thumbnail_url = a.creative_thumbnail_url
                 preview_url = a.creative_thumbnail_url
@@ -1164,10 +1179,15 @@ async def get_ads_by_creative(
     returns so the FE can drop in unchanged.
 
     Thumbnail resolution mirrors get_top_ads_by_leads:
-        MetaAdsAd.image_hash → MetaAdsCreative.image_hash → S3 →
-        fallback to MetaAdsCreative.thumbnail_url (Meta CDN, expires).
+        image_hash → S3 → video_id poster → S3 → creative.thumbnail_s3_path
+        (Pipeline-mirrored, permanent) → creative.thumbnail_url (Meta CDN,
+        expires; last-resort).
     """
-    from app.services.s3_meta_media import get_image_url_cached, get_thumbnail_url_cached
+    from app.services.s3_meta_media import (
+        get_creative_thumbnail_url_cached,
+        get_image_url_cached,
+        get_thumbnail_url_cached,
+    )
 
     try:
         account_id = _strip_act(account_id)
@@ -1198,6 +1218,7 @@ async def get_ads_by_creative(
             func.coalesce(MetaAdsAd.image_hash, MetaAdsCreative.image_hash).label('image_hash'),
             func.coalesce(MetaAdsAd.video_id, MetaAdsCreative.video_id).label('video_id'),
             func.coalesce(MetaAdsAd.media_type, MetaAdsCreative.creative_type).label('media_type'),
+            MetaAdsCreative.thumbnail_s3_path.label('creative_thumbnail_s3_path'),
             MetaAdsCreative.thumbnail_url.label('creative_thumbnail_url'),
         ).join(
             MetaAdsCampaign, MetaAdsAd.campaign_id == MetaAdsCampaign.campaign_id
@@ -1269,12 +1290,18 @@ async def get_ads_by_creative(
                     preview_url = url
                     media_type = 'image'
 
-            if a.video_id and a.account_id:
+            if not thumbnail_url and a.video_id and a.account_id:
                 video_thumb = get_thumbnail_url_cached(a.account_id, a.video_id)
                 if video_thumb:
                     thumbnail_url = video_thumb
                     preview_url = video_thumb
                     media_type = 'video'
+
+            if not thumbnail_url and a.creative_thumbnail_s3_path:
+                mirrored = get_creative_thumbnail_url_cached(a.creative_thumbnail_s3_path)
+                if mirrored:
+                    thumbnail_url = mirrored
+                    preview_url = mirrored
 
             if not thumbnail_url and a.creative_thumbnail_url:
                 thumbnail_url = a.creative_thumbnail_url

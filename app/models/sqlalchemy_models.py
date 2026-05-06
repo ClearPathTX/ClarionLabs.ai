@@ -2128,6 +2128,13 @@ class MetaAdsCreative(Base):
     image_hash = Column(String(100), nullable=True, index=True)
     video_id = Column(String(50), nullable=True, index=True)
     thumbnail_url = Column(Text, nullable=True)
+    # Permanent S3 mirror of the Meta-CDN `thumbnail_url` above. The CDN URL
+    # expires (signed token); the S3 path persists. Pipeline-side worker
+    # downloads the thumbnail and writes both columns. See alembic 166.
+    thumbnail_s3_path = Column(String(500), nullable=True)
+    thumbnail_download_status = Column(
+        String(20), nullable=False, server_default='pending', index=True
+    )
     creative_type = Column(String(50), nullable=True)
     object_story_spec = Column(JSONB, nullable=True)
     asset_feed_spec = Column(JSONB, nullable=True)
@@ -3831,6 +3838,7 @@ class Organization(Base):
     salesforce_objects = relationship("OrganizationSalesforceObject", back_populates="organization", cascade="all, delete-orphan")
     salesforce_fields = relationship("OrganizationSalesforceField", back_populates="organization", cascade="all, delete-orphan")
     stage_mappings = relationship("OrganizationStageMapping", back_populates="organization", cascade="all, delete-orphan")
+    pipeline_stages = relationship("OrganizationPipelineStage", back_populates="organization", cascade="all, delete-orphan")
     lead_source_mappings = relationship("OrganizationLeadSourceMapping", back_populates="organization", cascade="all, delete-orphan")
     lead_source_campaign_mappings = relationship("OrganizationLeadSourceCampaignMapping", back_populates="organization", cascade="all, delete-orphan")
     report_saved_views = relationship("ReportSavedView", back_populates="organization", cascade="all, delete-orphan")
@@ -4977,6 +4985,61 @@ class OrganizationStageMapping(Base):
     )
 
 
+class OrganizationPipelineStage(Base):
+    """Per-org, per-object pipeline bucket definitions.
+
+    Each row is one bucket the org uses for funnel reporting on either the
+    Lead or Opportunity object. The 5 predefined stages (new, pending_vob,
+    viable_vob, pitched, admitted) seed automatically per org+scope as a
+    linear chain via parent_stage_key. Orgs can disable predefined stages
+    and add custom buckets.
+
+    Funnel topology is a tree: each funnel stage names its parent_stage_key.
+    Cumulative counts walk the subtree rooted at a stage. Sibling stages
+    (same parent) are mutually exclusive branches and do NOT roll into each
+    other. Non-funnel buckets (is_funnel_stage=False) sit outside the tree
+    and render in a separate row of the synth report.
+    """
+    __tablename__ = "organization_pipeline_stages"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    # 'Lead' or 'Opportunity'
+    object_scope = Column(String(50), nullable=False)
+
+    # Stable machine slug — predefined uses constants from STANDARD_STAGES;
+    # custom is auto-generated from the user's label.
+    stage_key = Column(String(100), nullable=False)
+
+    # Display
+    label = Column(String(255), nullable=False)
+    color = Column(String(20), nullable=False)
+    description = Column(Text)
+
+    # Bucket type
+    is_predefined = Column(Boolean, nullable=False, default=False)
+    is_enabled = Column(Boolean, nullable=False, default=True)
+    display_order = Column(Integer, nullable=False, default=0)
+
+    # Funnel topology
+    is_funnel_stage = Column(Boolean, nullable=False, default=True)
+    # NULL for non-funnel buckets and for the funnel root. Otherwise must
+    # reference another row's stage_key in the same (org, object_scope).
+    parent_stage_key = Column(String(100))
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    organization = relationship("Organization", back_populates="pipeline_stages")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'object_scope', 'stage_key', name='uq_org_pipeline_stage'),
+        Index('ix_org_pipeline_stages_scope', 'organization_id', 'object_scope', 'is_enabled'),
+        Index('ix_org_pipeline_stages_parent', 'organization_id', 'object_scope', 'parent_stage_key'),
+    )
+
+
 class OrganizationLeadSourceMapping(Base):
     """Maps Salesforce lead_source picklist values to standard grouping buckets.
 
@@ -5939,9 +6002,17 @@ class LeadStageTransition(Base):
     salesforce_id = Column(String(18))
 
     from_stage_status = Column(String(100))
-    to_stage_status = Column(String(100), nullable=False)
+    # Now nullable: trigger fires on either stage_status OR custom_fields
+    # changes; transitions driven by custom_fields-only updates have no
+    # standard-column "to" value to record.
+    to_stage_status = Column(String(100))
     from_status = Column(String(100))
     to_status = Column(String(100))
+    # Snapshots of `custom_fields` JSONB from before/after the update so the
+    # synth report can resolve user-mapped lead_status fields that live in
+    # custom SF fields rather than the standard Status column.
+    from_custom_fields = Column(JSONB)
+    to_custom_fields = Column(JSONB)
 
     transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -5961,7 +6032,14 @@ class OppStageTransition(Base):
     salesforce_id = Column(String(18))
 
     from_stage_name = Column(String(100))
-    to_stage_name = Column(String(100), nullable=False)
+    # Now nullable: trigger fires on either stage_name OR custom_fields
+    # changes; transitions driven by custom_fields-only updates have no
+    # standard-column "to" value to record.
+    to_stage_name = Column(String(100))
+    # Snapshots of `custom_fields` JSONB so synth-report queries can resolve
+    # user-mapped opp_stage fields that point at custom SF fields.
+    from_custom_fields = Column(JSONB)
+    to_custom_fields = Column(JSONB)
 
     transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 

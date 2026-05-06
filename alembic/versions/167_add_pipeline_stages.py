@@ -9,16 +9,16 @@ existing orgs.
 Funnel topology is a tree expressed via parent_stage_key. Cumulative
 counts in the synth report walk the subtree rooted at each stage.
 
-Revision ID: 162_add_pipeline_stages
-Revises: 161_adset_budget_columns
+Revision ID: 167_add_pipeline_stages
+Revises: 166_adset_budget_columns
 Create Date: 2026-05-05
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '162_add_pipeline_stages'
-down_revision = '161_adset_budget_columns'
+revision = '167_add_pipeline_stages'
+down_revision = '166_adset_budget_columns'
 branch_labels = None
 depends_on = None
 
