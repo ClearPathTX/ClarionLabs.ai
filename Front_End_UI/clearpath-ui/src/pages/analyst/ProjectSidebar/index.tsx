@@ -11,6 +11,7 @@ import { SidebarSearch } from './SidebarSearch'
 import { ProjectGroup } from './ProjectGroup'
 import { SearchResultsPanel } from './SearchResultsPanel'
 import { AnomaliesSection } from '../AnomaliesSection'
+import { TemplatesSection } from '../TemplatesSection'
 
 const INBOX_PROJECT_ID = 0 // sentinel for "no project" / uncategorized
 
@@ -167,6 +168,11 @@ export function ProjectSidebar({
           onExpand={onToggleCollapsed}
           refreshToken={refreshToken}
         />
+        <TemplatesSection
+          collapsed
+          onExpand={onToggleCollapsed}
+          refreshToken={refreshToken}
+        />
       </aside>
     )
   }
@@ -195,6 +201,8 @@ export function ProjectSidebar({
       </button>
 
       <AnomaliesSection refreshToken={refreshToken} />
+
+      <TemplatesSection refreshToken={refreshToken} />
 
       <SidebarSearch query={search} onQueryChange={setSearch} />
 

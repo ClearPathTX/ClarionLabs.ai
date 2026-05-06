@@ -2630,3 +2630,534 @@
   border: 1px solid var(--surface);
   letter-spacing: 0;
 }
+
+/* =========================================================================
+   Templates section (Phase 7 Track B1)
+   Sidebar group between AnomaliesSection and the project tree, plus the
+   list/detail pages and "Save as template" modal. All values resolve through
+   Clarion design tokens — never hard-code colors.
+   ========================================================================= */
+
+.cla .cla-templates-section {
+  padding: 4px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-templates-add {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.cla .cla-templates-add:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+
+.cla .cla-templates-empty {
+  padding: 6px 8px 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--ink-soft);
+}
+
+.cla .cla-templates-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cla .cla-templates-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cla .cla-templates-group-label {
+  padding: 2px 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  letter-spacing: 0.04em;
+}
+
+.cla .cla-templates-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cla .cla-templates-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.cla .cla-templates-row:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+}
+.cla .cla-templates-row:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-row-ic {
+  color: var(--ink-mute);
+  flex: 0 0 auto;
+}
+.cla .cla-templates-row-name {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Rail-mode collapsed icon. */
+.cla .cla-templates-rail {
+  position: relative;
+}
+
+/* ── Templates page (full-surface list) ─────────────────────────────── */
+.cla .cla-templates-page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.cla .cla-templates-page-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.cla .cla-templates-page-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0;
+}
+.cla .cla-templates-page-title-ic {
+  color: var(--accent-2);
+}
+
+.cla .cla-templates-page-empty {
+  padding: 32px 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  color: var(--ink-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cla .cla-templates-page-empty-hint {
+  font-size: 12.5px;
+  color: var(--ink-mute);
+  font-style: italic;
+}
+
+.cla .cla-templates-page-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cla .cla-templates-page-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--canvas-2);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.cla .cla-templates-page-row:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+}
+.cla .cla-templates-page-row:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.cla .cla-templates-page-row-ic {
+  color: var(--accent-2);
+  margin-top: 2px;
+}
+.cla .cla-templates-page-row-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cla .cla-templates-page-row-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-templates-page-row-desc {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+.cla .cla-templates-page-row-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+  margin-top: 4px;
+}
+
+/* ── Template detail page ─────────────────────────────────────────── */
+.cla .cla-templates-detail {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.cla .cla-templates-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cla .cla-templates-detail-loading,
+.cla .cla-templates-detail-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.cla .cla-templates-detail-error {
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--ink);
+}
+
+.cla .cla-templates-spin {
+  animation: cla-templates-spin 1s linear infinite;
+}
+@keyframes cla-templates-spin {
+  to { transform: rotate(360deg); }
+}
+
+.cla .cla-templates-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas-2);
+}
+
+.cla .cla-templates-detail-name h1 {
+  font-family: 'Inter', sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0;
+}
+
+.cla .cla-templates-detail-name-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+}
+.cla .cla-templates-detail-name-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-detail-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-templates-detail-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  resize: vertical;
+}
+.cla .cla-templates-detail-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-detail-seed {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cla .cla-templates-detail-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.cla .cla-templates-detail-meta p {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cla .cla-templates-detail-muted {
+  color: var(--ink-soft);
+  font-style: italic;
+  font-size: 12.5px;
+}
+
+.cla .cla-templates-detail-runrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.cla .cla-templates-detail-schedules-slot {
+  padding: 18px 24px;
+  border: 1px dashed var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ── "Save as template" modal ─────────────────────────────────────── */
+.cla .cla-templates-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+  padding: 24px;
+}
+
+.cla .cla-templates-modal {
+  width: 100%;
+  max-width: 540px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, 0.25));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cla .cla-templates-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cla .cla-templates-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-templates-modal-title svg {
+  color: var(--accent-2);
+}
+
+.cla .cla-templates-modal-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cla .cla-templates-modal-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.cla .cla-templates-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-modal-hint {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.cla .cla-templates-modal-select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+}
+.cla .cla-templates-modal-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas-2);
+}
+
+/* ── Conversation header overflow menu ─────────────────────────────── */
+.cla .cla-conv-overflow-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cla .cla-conv-overflow-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 180px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md, 0 8px 20px rgba(0, 0, 0, 0.18));
+  padding: 4px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+}
+
+.cla .cla-conv-overflow-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease;
+}
+.cla .cla-conv-overflow-item:hover {
+  background: var(--surface-2);
+}
+.cla .cla-conv-overflow-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
