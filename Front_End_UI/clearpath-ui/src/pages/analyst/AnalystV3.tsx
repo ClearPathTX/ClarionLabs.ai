@@ -141,9 +141,23 @@ function AnalystV3Surface() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     readCollapsed(SIDEBAR_COLLAPSED_KEY)
   )
-  const [canvasCollapsed, setCanvasCollapsed] = useState<boolean>(() =>
-    readCollapsed(CANVAS_COLLAPSED_KEY)
-  )
+  // Phase 10 Track B2 — right-rail auto-collapse on first load.
+  // Detect the "never explicitly toggled" case by reading raw localStorage
+  // (readCollapsed coerces to a boolean and loses the null signal). When
+  // the key is unset we default to collapsed so the rail doesn't eat 15%
+  // of horizontal real estate before the user has any active project.
+  // First-time users get a tighter chat, and an explicit expand toggles
+  // the persistent preference for every reload thereafter.
+  const [canvasCollapsed, setCanvasCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      const raw = window.localStorage.getItem(CANVAS_COLLAPSED_KEY)
+      if (raw === null) return true
+    } catch {
+      return true
+    }
+    return readCollapsed(CANVAS_COLLAPSED_KEY)
+  })
   const abortRef = useRef<AbortController | null>(null)
   const lastTurnRef = useRef<LastTurn | null>(null)
   // Grounding ids (brief/takeaway row ids) seeded from URL params on mount.
