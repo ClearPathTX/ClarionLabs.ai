@@ -620,44 +620,58 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                   </div>
 
                   {/*
-                    Out-of-Network — only render when the parser surfaced any
-                    OON values. Hidden for HMO-style plans that legitimately
-                    have no OON benefits.
+                    Out-of-Network. Render when the parser surfaced any OON
+                    value at either coverage level. Many Aetna POS plans
+                    return OON only at the family level (with `coverageLevelCode:
+                    FAM` and `inPlanNetworkIndicatorCode: N`) — the individual
+                    fields stay null and a strict-individual check would hide a
+                    populated family deductible. Display individual when
+                    available, otherwise fall back to family with a "(Family)"
+                    label.
                   */}
-                  {(result.ind_deductible_oon_remaining != null
-                    || result.ind_oop_oon_remaining != null
-                    || result.copay_oon_amount != null
-                    || result.coinsurance_oon_percent != null) && (
-                    <div>
-                      <p className="text-xs font-semibold text-orange-400 uppercase tracking-wider mb-2">Out-of-Network</p>
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                          <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Deductible Remaining</p>
-                          <p className="text-2xl font-bold text-cyan-400">
-                            {result.ind_deductible_oon_remaining != null ? `$${result.ind_deductible_oon_remaining.toLocaleString()}` : '—'}
-                          </p>
-                        </div>
-                        <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                          <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">OOP Remaining</p>
-                          <p className="text-2xl font-bold text-purple-400">
-                            {result.ind_oop_oon_remaining != null ? `$${result.ind_oop_oon_remaining.toLocaleString()}` : '—'}
-                          </p>
-                        </div>
-                        <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                          <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
-                          <p className="text-2xl font-bold text-green-400">
-                            {result.copay_oon_amount != null ? `$${result.copay_oon_amount.toLocaleString()}` : '—'}
-                          </p>
-                        </div>
-                        <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                          <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
-                          <p className="text-2xl font-bold text-amber-400">
-                            {result.coinsurance_oon_percent != null ? `${result.coinsurance_oon_percent}%` : '—'}
-                          </p>
+                  {(() => {
+                    const oonDed = result.ind_deductible_oon_remaining ?? result.fam_deductible_oon_remaining
+                    const oonDedIsFamily = result.ind_deductible_oon_remaining == null && result.fam_deductible_oon_remaining != null
+                    const oonOop = result.ind_oop_oon_remaining ?? result.fam_oop_oon_remaining
+                    const oonOopIsFamily = result.ind_oop_oon_remaining == null && result.fam_oop_oon_remaining != null
+                    const hasAnyOon = oonDed != null || oonOop != null || result.copay_oon_amount != null || result.coinsurance_oon_percent != null
+                    if (!hasAnyOon) return null
+                    return (
+                      <div>
+                        <p className="text-xs font-semibold text-orange-400 uppercase tracking-wider mb-2">Out-of-Network</p>
+                        <div className="grid grid-cols-2 gap-4">
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">
+                              Deductible Remaining{oonDedIsFamily && <span className="ml-1 text-gray-600 normal-case">(Family)</span>}
+                            </p>
+                            <p className="text-2xl font-bold text-cyan-400">
+                              {oonDed != null ? `$${oonDed.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">
+                              OOP Remaining{oonOopIsFamily && <span className="ml-1 text-gray-600 normal-case">(Family)</span>}
+                            </p>
+                            <p className="text-2xl font-bold text-purple-400">
+                              {oonOop != null ? `$${oonOop.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
+                            <p className="text-2xl font-bold text-green-400">
+                              {result.copay_oon_amount != null ? `$${result.copay_oon_amount.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
+                            <p className="text-2xl font-bold text-amber-400">
+                              {result.coinsurance_oon_percent != null ? `${result.coinsurance_oon_percent}%` : '—'}
+                            </p>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )
+                  })()}
 
                   {/* Prior Auth */}
                   {result.prior_auth_required !== null && (

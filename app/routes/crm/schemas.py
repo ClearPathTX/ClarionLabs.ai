@@ -908,8 +908,13 @@ class RunVobCheckResponse(BaseModel):
     coinsurance_percent: Optional[float] = None
     # Out-of-network — populated whenever the 271 carries OON deductible/OOP
     # entries (or net="W" entries that the parser mirrors into OON columns).
+    # Many Aetna POS plans return OON only at the FAMILY coverage level (no
+    # individual breakdown), so the family fields are surfaced in addition to
+    # individual to keep the modal accurate for those plans.
     ind_deductible_oon_remaining: Optional[float] = None
     ind_oop_oon_remaining: Optional[float] = None
+    fam_deductible_oon_remaining: Optional[float] = None
+    fam_oop_oon_remaining: Optional[float] = None
     copay_oon_amount: Optional[float] = None
     coinsurance_oon_percent: Optional[float] = None
     prior_auth_required: Optional[bool] = None

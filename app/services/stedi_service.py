@@ -752,7 +752,8 @@ class StediService:
             group_number=group_number,
         )
 
-        logger.info(f"Stedi eligibility check: payer={payer_id}, member={member_id or '(group lookup)'}")
+        from app.core.pii_masking import mask_member_id
+        logger.info(f"Stedi eligibility check: payer={payer_id}, member={mask_member_id(member_id) if member_id else '(group lookup)'}")
         logger.debug(f"Request payload: {_redact_payload_for_log(request_payload)}")
 
         last_error = None

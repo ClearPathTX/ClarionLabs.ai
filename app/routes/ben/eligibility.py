@@ -57,6 +57,7 @@ from app.services.insurance_normalizer import normalize_insurance
 from app.routes.ben.helpers import build_check_response
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.core.pii_encryption import compute_pii_hash
+from app.core.pii_masking import mask_name, mask_member_id
 
 router = APIRouter(tags=["B.E.N. - Eligibility"])
 
@@ -138,8 +139,8 @@ async def _maybe_fep_dependent_retry(
         return parsed, response_payload, request_payload
 
     logger.info(
-        f"{check_label} FEP mismatch — requested '{first_name} {last_name}' "
-        f"but 271 subscriber is '{response_subscriber}'. Retrying with patient "
+        f"{check_label} FEP mismatch — requested '{mask_name(f'{first_name} {last_name}')}' "
+        f"but 271 subscriber is '{mask_name(response_subscriber)}'. Retrying with patient "
         f"as dependent and 271 subscriber as subscriber."
     )
     try:
@@ -168,8 +169,8 @@ async def _maybe_fep_dependent_retry(
         if fep_dependent == requested or fep_parsed.get("is_active") is not None:
             logger.info(
                 f"{check_label} FEP dependent retry returned "
-                f"subscriber='{fep_parsed.get('subscriber_name')}' "
-                f"dependent='{fep_parsed.get('dependent_name')}' "
+                f"subscriber='{mask_name(fep_parsed.get('subscriber_name') or '')}' "
+                f"dependent='{mask_name(fep_parsed.get('dependent_name') or '')}' "
                 f"is_active={fep_parsed.get('is_active')}"
             )
             return fep_parsed, fep_resp, fep_req
@@ -389,7 +390,7 @@ async def check_eligibility(
                                 f"(prefix-suggested {prefix_info['name']})"
                             )
                 except Exception as pe:
-                    logger.warning(f"BCBS prefix lookup failed for '{policy.member_id}': {pe}")
+                    logger.warning(f"BCBS prefix lookup failed for '{mask_member_id(policy.member_id)}': {pe}")
 
             if not resolved_payer_id and norm.stedi_payer_id:
                 resolved_payer_id = norm.stedi_payer_id

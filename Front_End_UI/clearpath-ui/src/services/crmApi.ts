@@ -724,6 +724,8 @@ export interface RunVobCheckResponse {
   coinsurance_percent?: number
   ind_deductible_oon_remaining?: number
   ind_oop_oon_remaining?: number
+  fam_deductible_oon_remaining?: number
+  fam_oop_oon_remaining?: number
   copay_oon_amount?: number
   coinsurance_oon_percent?: number
   prior_auth_required?: boolean

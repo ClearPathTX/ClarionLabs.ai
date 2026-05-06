@@ -185,7 +185,12 @@ def auto_reverify_census(
                             "change_type": "lapsed" if was_active and not is_now_active else "activated",
                         }
                         results["alerts"].append(alert)
-                        logger.warning(f"Coverage change detected: {alert}")
+                        # Log non-PHI fields only — alert dict carries patient_name + member_id
+                        # which downstream handlers need but logs should not.
+                        logger.warning(
+                            f"Coverage change detected: patient_id={patient.id} "
+                            f"payer='{policy.payer_name}' change_type={alert['change_type']}"
+                        )
 
                 else:
                     results["failed"] += 1
@@ -210,7 +215,11 @@ def auto_reverify_census(
         if results["alerts"]:
             send_coverage_lapse_alerts.delay(results["alerts"])
 
-        logger.info(f"Auto re-verification complete: {results}")
+        # Log a PHI-free summary; the full results dict (including alerts) is
+        # returned to the caller for downstream email/persistence handling.
+        results_summary = {k: v for k, v in results.items() if k != "alerts"}
+        results_summary["alert_count"] = len(results.get("alerts", []))
+        logger.info(f"Auto re-verification complete: {results_summary}")
         return results
 
     except Exception as e:
@@ -237,7 +246,11 @@ def send_coverage_lapse_alerts(alerts: List[Dict[str, Any]]):
     except ImportError:
         logger.warning("Email service not available, logging alerts only")
         for alert in alerts:
-            logger.warning(f"COVERAGE ALERT: {alert}")
+            # Don't log full alert — patient_name + member_id are PHI.
+            logger.warning(
+                f"COVERAGE ALERT: patient_id={alert.get('patient_id')} "
+                f"payer={alert.get('payer')} change_type={alert.get('change_type')}"
+            )
         return {"sent": 0, "logged": len(alerts)}
 
     admin_email = os.getenv("ADMIN_EMAIL", "benjamin@clearpathtx.com")

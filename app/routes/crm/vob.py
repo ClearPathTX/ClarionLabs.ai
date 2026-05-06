@@ -538,6 +538,8 @@ async def run_vob_check_from_lead(
                 coinsurance_percent=float(db_check.coinsurance_percent) if db_check.coinsurance_percent else None,
                 ind_deductible_oon_remaining=float(db_check.ind_deductible_oon_remaining) if db_check.ind_deductible_oon_remaining else None,
                 ind_oop_oon_remaining=float(db_check.ind_oop_oon_remaining) if db_check.ind_oop_oon_remaining else None,
+                fam_deductible_oon_remaining=float(db_check.fam_deductible_oon_remaining) if db_check.fam_deductible_oon_remaining else None,
+                fam_oop_oon_remaining=float(db_check.fam_oop_oon_remaining) if db_check.fam_oop_oon_remaining else None,
                 copay_oon_amount=float(db_check.copay_oon_amount) if db_check.copay_oon_amount else None,
                 coinsurance_oon_percent=float(db_check.coinsurance_oon_percent) if db_check.coinsurance_oon_percent else None,
                 prior_auth_required=db_check.prior_auth_required,

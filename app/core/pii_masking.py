@@ -60,3 +60,18 @@ def mask_dob(dob) -> str:
     if len(dob_str) >= 10 and dob_str[4] == "-":
         return f"****-**-{dob_str[8:10]}"
     return "***"
+
+
+def mask_member_id(member_id: str) -> str:
+    """Mask insurance member/subscriber ID, showing only last 4 chars. '***1234'
+
+    Insurance member IDs are PHI under HIPAA — they're enough on their own to
+    re-identify a patient through a payer's system. Keep the last 4 chars so
+    log lines remain useful for correlating to a specific request.
+    """
+    if not member_id:
+        return "***"
+    s = str(member_id).strip()
+    if len(s) <= 4:
+        return "***"
+    return f"***{s[-4:]}"
