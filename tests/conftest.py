@@ -132,6 +132,8 @@ from app.models.sqlalchemy_models import (
     # Phase 6 — anomaly detector reads UserPreferences for sensitivity
     # gating; insights tables source the daily series.
     UserPreferences, MetaAdsInsightsDaily,
+    # Phase 7 — workflow multipliers (templates / schedules / runs / notes).
+    Template, TemplateSchedule, TemplateRun, MessageNote,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.models.saas_models import SaaSRefreshToken
@@ -188,6 +190,14 @@ _TEST_TABLES = [
     # --- Phase 6 — anomaly detector deps ---
     UserPreferences.__table__,
     MetaAdsInsightsDaily.__table__,
+    # --- Phase 7 — workflow multipliers. Templates FK to Project/Conversation/
+    # Message (all already above). Schedules + Runs FK to Templates. MessageNote
+    # FKs to Message + User (both already above). Order matters under SQLite FK
+    # enforcement — register parents first.
+    Template.__table__,
+    TemplateSchedule.__table__,
+    TemplateRun.__table__,
+    MessageNote.__table__,
 ]
 
 # Import only the route modules needed for tenant isolation tests

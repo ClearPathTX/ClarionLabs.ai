@@ -55,6 +55,19 @@ export interface AnalystChatRequest {
    *  ARTIFACT (ANOMALY)" addendum so the analyst grounds its first
    *  response in the same evidence the detector saw. */
   context_notification_id?: number
+  /** Phase 7 Track A — template-run grounding. Set when the user reached
+   *  the analyst by clicking a "your scheduled report ran" notification
+   *  or a recent-runs sidebar row. The backend reads the run's stored
+   *  `result_blocks` and grounds the follow-up in those findings — so
+   *  the user can drill in without re-running tools. */
+  context_template_run_id?: number
+  /** Phase 7 Track A — "What changed" view. Both fields must be set
+   *  together (or both null). The backend composes a paired-period
+   *  directive that uses Phase 5's Compare-to substrate at the response
+   *  level — no new BlockType. ISO 8601 strings; the backend parses to
+   *  datetime. */
+  change_window_start?: string
+  change_window_end?: string
 }
 
 export interface AnalystDataSummary {

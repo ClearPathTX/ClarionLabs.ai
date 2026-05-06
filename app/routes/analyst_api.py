@@ -11,6 +11,7 @@ Data Isolation:
 
 import json
 import os
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -47,6 +48,9 @@ from app.llm.block_adapters import (
 from app.llm.block_schemas import DataPointer, block_to_sse_events
 from app.llm.data_pointer_grounding import _build_data_pointer_section
 from app.llm.anomaly_grounding import _build_anomaly_grounding_section
+# Phase 7 Track A1 — workflow-multiplier grounding sources.
+from app.llm.template_run_grounding import _build_template_run_grounding_section
+from app.llm.change_window_grounding import _build_change_window_grounding_section
 from app.services.circuit_breaker import CircuitBreakerOpen
 
 
@@ -125,6 +129,23 @@ class AnalystChatRequest(BaseModel):
     # response in the same evidence the detector saw — instead of
     # re-detecting from raw data and possibly disagreeing.
     context_notification_id: Optional[int] = None
+    # Phase 7 Track A1 — template-run grounding. Set when the user reached
+    # the analyst by clicking a "your scheduled report ran" notification
+    # (or by clicking the "Continue this thread" CTA on a stored run's
+    # detail page). The backend loads the run's `seed_question` and
+    # `result_blocks` and composes a "GROUNDING ARTIFACT (TEMPLATE RUN)"
+    # addendum so the analyst can ground a follow-up in the findings
+    # already produced — without re-running tools.
+    context_template_run_id: Optional[int] = None
+    # Phase 7 Track A1 — "What changed" view. Set when the user fired the
+    # sidebar "since last login" CTA or the dashboard custom date-range
+    # picker. The backend composes a "WHAT-CHANGED ARTIFACT" addendum
+    # that directs the analyst to compute paired-period deltas across the
+    # user's primary metrics between these two windows and emit
+    # `comparison_summary` + `trend_summary` blocks. Both fields are
+    # required together — either both set or both null.
+    change_window_start: Optional[datetime] = None
+    change_window_end: Optional[datetime] = None
 
 
 # ---------------------------------------------------------------------------
@@ -627,6 +648,26 @@ def _assemble_system_prompt(
     # doesn't exist / belongs to another org / isn't an anomaly_detected.
     system_prompt += _build_anomaly_grounding_section(
         db, org_id, request.context_notification_id
+    )
+
+    # Phase 7 Track A1 — template-run grounding. When the user clicked a
+    # "your scheduled report ran" notification or a recent-runs sidebar
+    # row, the run's stored `seed_question` + `result_blocks` are pulled
+    # and composed into a "GROUNDING ARTIFACT (TEMPLATE RUN)" addendum
+    # so the analyst can ground a follow-up in the findings already
+    # produced — without re-running tools. Silent no-op for missing /
+    # cross-org / incomplete runs.
+    system_prompt += _build_template_run_grounding_section(
+        db, org_id, request.context_template_run_id
+    )
+
+    # Phase 7 Track A1 — "What changed" view. When the user fired the
+    # sidebar "since last login" CTA or the dashboard custom date-range
+    # picker, the two timestamps ride in on the request and get composed
+    # into a "WHAT-CHANGED ARTIFACT" addendum. Silent no-op when either
+    # window is None or end <= start. Pure prompt-driven — no DB lookup.
+    system_prompt += _build_change_window_grounding_section(
+        request.change_window_start, request.change_window_end
     )
 
     return system_prompt

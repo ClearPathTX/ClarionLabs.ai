@@ -86,6 +86,9 @@ celery_app = Celery(
         # detector that writes Notification rows with notification_type
         # 'anomaly_detected' for the analyst sidebar inbox.
         'app.workers.anomaly_detection_tasks',
+        # Phase 7 — workflow multipliers. tick_template_schedules fires
+        # every minute and enqueues run_template per due row.
+        'app.workers.template_scheduler_tasks',
         # Dialer watchdog — hard-kills stuck calls when a rep's tab dies
         # while awaiting_decision=True.
         'app.workers.dialer_watchdog_tasks',
@@ -140,6 +143,7 @@ celery_config['task_routes'] = {
     'app.workers.clarion_brief_tasks.*':            {'queue': 'batch'},
     'app.workers.clarion_starter_tasks.*':          {'queue': 'batch'},
     'app.workers.anomaly_detection_tasks.*':        {'queue': 'batch'},
+    'app.workers.template_scheduler_tasks.*':       {'queue': 'batch'},
     'app.workers.call_notes_embedding_tasks.*':     {'queue': 'batch'},
     'app.workers.learning_quality_tasks.*':         {'queue': 'batch'},
     'app.workers.search_term_learning_tasks.*':     {'queue': 'batch'},
@@ -594,6 +598,16 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.anomaly_detection_tasks.detect_anomalies',
         'schedule': crontab(minute=15, hour='9-17'),
         'options': {'expires': 3000},
+    },
+    # Phase 7 — workflow multipliers. tick_template_schedules fires every
+    # minute, picks up template_schedules rows whose next_run_at has passed,
+    # and enqueues per-row run_template. The minute cadence is the polling
+    # interval — actual firings respect each schedule's cadence + user TZ
+    # + quiet_hours. expires=50 so a missed tick never stacks.
+    'tick-template-schedules-every-minute': {
+        'task': 'app.workers.template_scheduler_tasks.tick_template_schedules',
+        'schedule': crontab(),  # every minute
+        'options': {'expires': 50},
     },
     # =========================================================================
     # DIALER WATCHDOG — hard-kills calls when the rep's browser stalls

@@ -13,6 +13,9 @@ import { ClientDashboard } from './pages/ClientDashboard'
 import { CampaignDetail } from './pages/CampaignDetail'
 import { Analyst } from './pages/Analyst'
 import AnalystV3 from './pages/analyst/AnalystV3'
+import TemplatesPage from './pages/analyst/TemplatesPage'
+import TemplateDetail from './pages/analyst/TemplateDetail'
+import TemplateRunDetail from './pages/analyst/TemplateRunDetail'
 import { Settings } from './pages/Settings'
 
 // Feature flag: V3 is the default Analyst experience. Set
@@ -202,6 +205,9 @@ function App() {
         <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* AI Analyst - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/templates" element={<ProtectedRoute><RepGuard><TemplatesPage /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/templates/:id" element={<ProtectedRoute><RepGuard><TemplateDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/template-runs/:id" element={<ProtectedRoute><RepGuard><TemplateRunDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/blogpost" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><BlogpostJournalist /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/googleads" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><GoogleAdsGenerator /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -318,6 +324,9 @@ function App() {
 
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/templates" element={<SaaSProtectedRoute><TemplatesPage /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/templates/:id" element={<SaaSProtectedRoute><TemplateDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/template-runs/:id" element={<SaaSProtectedRoute><TemplateRunDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />

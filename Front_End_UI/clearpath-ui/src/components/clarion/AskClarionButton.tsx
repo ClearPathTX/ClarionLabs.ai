@@ -34,6 +34,21 @@ export type AskClarionContext =
       // string is the only carry-over. Optional metadata for telemetry.
       chartContext?: { reportType: string; metric: string; window: string }
     }
+  // Phase 7 Track A — template-run deep-link. Used by the "your scheduled
+  // report ran" notification render branch and the recent-runs sidebar
+  // section so the analyst grounds the follow-up in stored result_blocks.
+  | { kind: 'template_run'; templateRunId: number; seed: string }
+  // Phase 7 Track A — "What changed" view. Both windows ride into the
+  // analyst URL; the backend composes a paired-period directive that
+  // re-uses Phase 5's Compare-to substrate at the response level (no new
+  // BlockType). Used by the sidebar "since last login" CTA AND the
+  // dashboard date-range picker.
+  | {
+      kind: 'change_view'
+      windowStartIso: string
+      windowEndIso: string
+      seed: string
+    }
 
 export type AskClarionVariant = 'primary' | 'inline' | 'overlay'
 
@@ -116,6 +131,15 @@ export function buildAskClarionUrl(
       break
     case 'chart':
       // No grounding id — the seed prompt is the only payload.
+      break
+    case 'template_run':
+      params.set('context_template_run_id', String(context.templateRunId))
+      break
+    case 'change_view':
+      // Both windows ride together; backend is a silent no-op if either
+      // is missing or end <= start.
+      params.set('change_window_start', context.windowStartIso)
+      params.set('change_window_end', context.windowEndIso)
       break
   }
   return `${analystPath}?${params.toString()}`

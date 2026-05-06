@@ -25,6 +25,8 @@ from app.routes.device_api import router as device_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
 from app.routes.analyst_api import router as analyst_router
+# Phase 7 Track A1 — workflow-multiplier routers (templates + schedules + notes).
+from app.routes import templates_api, notes_api
 from app.routes.command_center_api import router as command_center_router
 from app.routes import live_coach_api
 from app.routes import synth_report_api
@@ -152,6 +154,9 @@ app.include_router(analytics_api.router)
 app.include_router(conversation_api.router)  # Protected routes (requires authentication)
 app.include_router(projects_api.router)  # Analyst V3 projects (folders) + pinned artifacts
 app.include_router(notification_api.router)  # Notification endpoints
+# Phase 7 Track A1 — workflow multipliers.
+app.include_router(templates_api.router)  # Saved analyses (templates) + schedules + runs
+app.include_router(notes_api.router)      # Inline per-message notes + FTS search
 app.include_router(user_preferences_api.router)  # Per-user sync-across-devices preferences
 app.include_router(data_validation.router)  # Data validation and accuracy verification
 app.include_router(blogpost_api.router)  # Blogpost generation endpoints

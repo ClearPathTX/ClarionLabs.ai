@@ -46,6 +46,7 @@ from app.db.session import get_unscoped_session
 from app.models.sqlalchemy_models import (
     Conversation,
     Message,
+    MessageNote,
     Project,
     ProjectMemory,
 )
@@ -121,15 +122,43 @@ _TOPIC_LABEL_SYSTEM = (
 )
 
 
-def _build_rolling_summary_user_prompt(turn_summaries: List[str]) -> str:
+def _build_rolling_summary_user_prompt(
+    turn_summaries: List[str],
+    user_notes: Optional[List[str]] = None,
+) -> str:
     """Bundle a list of per-turn summaries into a single prompt for the
-    rolling-summary synthesizer."""
-    joined = "\n".join(f"- {s.strip()}" for s in turn_summaries if s and s.strip())
-    return (
-        "RECENT THREAD SUMMARIES FROM THIS PROJECT (oldest first):\n"
-        f"{joined}\n\n"
-        "Synthesize these into one paragraph as instructed."
+    rolling-summary synthesizer.
+
+    Phase 7: when `user_notes` is provided, weave them in as a separate
+    "user-flagged commentary" section. Notes are higher signal than raw
+    turn summaries — the user explicitly flagged these as important — so
+    the synthesizer should weight them accordingly. Unchanged behavior
+    when notes is None / empty (back-compat for older callers + tests).
+    """
+    joined_summaries = "\n".join(
+        f"- {s.strip()}" for s in turn_summaries if s and s.strip()
     )
+    parts = [
+        "RECENT THREAD SUMMARIES FROM THIS PROJECT (oldest first):",
+        joined_summaries,
+    ]
+
+    cleaned_notes = [n.strip() for n in (user_notes or []) if n and n.strip()]
+    if cleaned_notes:
+        joined_notes = "\n".join(f"- {n}" for n in cleaned_notes)
+        parts.extend([
+            "",
+            "USER-FLAGGED COMMENTARY (newest first — the user attached these "
+            "notes to specific Clarion responses, so they are higher-signal "
+            "than the auto-summaries above):",
+            joined_notes,
+        ])
+
+    parts.extend([
+        "",
+        "Synthesize these into one paragraph as instructed.",
+    ])
+    return "\n".join(parts)
 
 
 def _build_topic_label_user_prompt(examples: List[str]) -> str:
@@ -145,10 +174,18 @@ def _build_topic_label_user_prompt(examples: List[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _synthesize_rolling_summary(turn_summaries: List[str]) -> Optional[str]:
+def _synthesize_rolling_summary(
+    turn_summaries: List[str],
+    user_notes: Optional[List[str]] = None,
+) -> Optional[str]:
     """Call Sonnet 4.6 once for the rolling-summary paragraph. Returns
-    None if nothing useful was produced (the caller will skip the write)."""
-    if not turn_summaries:
+    None if nothing useful was produced (the caller will skip the write).
+
+    Phase 7: when `user_notes` is provided, the synthesizer is told to
+    weight them higher than auto-summaries. Falls back to summaries-only
+    when notes is empty (back-compat). When *both* are empty, returns None.
+    """
+    if not turn_summaries and not user_notes:
         return None
     try:
         from app.llm.llm_service import ClaudeService
@@ -161,7 +198,9 @@ def _synthesize_rolling_summary(turn_summaries: List[str]) -> Optional[str]:
             messages=[
                 {
                     "role": "user",
-                    "content": _build_rolling_summary_user_prompt(turn_summaries),
+                    "content": _build_rolling_summary_user_prompt(
+                        turn_summaries, user_notes
+                    ),
                 }
             ],
         )
@@ -507,6 +546,40 @@ def _recent_turn_summaries(
     return summaries
 
 
+# Cap on how many user notes we feed into the rolling-summary prompt.
+# Notes are short by design — 25 covers a heavy week of annotations
+# without blowing past Sonnet's reasonable context window for one cell.
+_RECENT_NOTES_PER_PROJECT = 25
+
+
+def _recent_user_notes(
+    db: Session,
+    *,
+    project_id: int,
+    owner_user_id: int,
+    limit: int = _RECENT_NOTES_PER_PROJECT,
+) -> List[str]:
+    """Phase 7 Track A1.7 — pull the project owner's recent notes for
+    messages in this project's conversations.
+
+    Returns newest-first so the synthesizer reads the freshest annotations
+    first (the rolling-summary prompt explicitly says "newest first" for
+    this section). Soft-deleted notes are skipped via the partial index.
+    """
+    rows = (
+        db.query(MessageNote.note_text, MessageNote.created_at)
+        .join(Message, Message.id == MessageNote.message_id)
+        .join(Conversation, Conversation.id == Message.conversation_id)
+        .filter(Conversation.project_id == project_id)
+        .filter(MessageNote.author_user_id == owner_user_id)
+        .filter(MessageNote.deleted_at.is_(None))
+        .order_by(MessageNote.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [(r.note_text or "").strip() for r in rows if (r.note_text or "").strip()]
+
+
 @celery_app.task(
     name="app.workers.project_memory_tasks.refresh_project_memory",
     bind=True,
@@ -548,10 +621,27 @@ def refresh_project_memory(self, project_id: int) -> dict:
                 "reason": "no_new_activity",
             }
 
-        # Build the rolling summary input.
+        # Build the rolling summary input. Phase 7 Track A1.7 weaves in the
+        # project-owner's recent inline notes — they're higher signal than
+        # auto-summaries because the user explicitly flagged them.
         turn_summaries = _recent_turn_summaries(db, project_id=project_id)
+        try:
+            user_notes = _recent_user_notes(
+                db, project_id=project_id, owner_user_id=project.user_id
+            )
+        except Exception as e:  # pragma: no cover — best-effort
+            # If the message_notes table doesn't exist yet (migration not run)
+            # or the join fails, fall through with no notes. The summary is
+            # still synthesized from turn_summaries alone.
+            logger.warning(
+                f"_recent_user_notes failed for project {project_id}: {e!r}"
+            )
+            user_notes = []
+
         rolling_summary = (
-            _synthesize_rolling_summary(turn_summaries) if turn_summaries else None
+            _synthesize_rolling_summary(turn_summaries, user_notes)
+            if (turn_summaries or user_notes)
+            else None
         )
 
         # Discover recurring topics + label them.

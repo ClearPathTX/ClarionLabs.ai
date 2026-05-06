@@ -2607,6 +2607,189 @@
   color: var(--ink);
 }
 
+/* --------------------------------------------------------------------------
+   Phase 7 Track B4 — Inline notes (composer + list) under each assistant
+   message, plus the "Notes" search-tab styling for the sidebar.
+   -------------------------------------------------------------------------- */
+
+.cla .cla-msg-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline);
+}
+.cla .cla-msg-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+}
+.cla .cla-msg-note-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cla .cla-msg-note-time {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  font-family: 'JetBrains Mono', monospace;
+}
+.cla .cla-msg-note-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.cla .cla-msg-note:hover .cla-msg-note-actions,
+.cla .cla-msg-note:focus-within .cla-msg-note-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cla .cla-msg-note-actions {
+    opacity: 1;
+  }
+}
+.cla .cla-msg-note-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cla .cla-msg-note-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cla .cla-msg-note-textarea {
+  width: 100%;
+  min-height: 60px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  outline: none;
+  resize: vertical;
+}
+.cla .cla-msg-note-textarea:focus {
+  border-color: var(--accent);
+}
+.cla .cla-msg-note-edit-actions {
+  display: inline-flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.cla .cla-msg-note-error {
+  font-size: 11.5px;
+  color: var(--negative, #ef4444);
+}
+.cla .cla-msg-note-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+.cla .cla-msg-note-toast-undo {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 11.5px;
+  padding: 0;
+}
+.cla .cla-msg-note-toast-undo:hover {
+  text-decoration: underline;
+}
+
+.cla .cla-msg-note-composer {
+  margin-top: 6px;
+}
+.cla .cla-msg-note-composer--collapsed {
+  display: flex;
+}
+.cla .cla-msg-note-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+  color: var(--ink-mute);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: color 120ms ease, background 120ms ease;
+}
+.cla .cla-msg-note-add:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-msg-note-composer--expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--canvas-2);
+  border: 1px solid var(--accent-line);
+}
+
+/* Sidebar search tabs (Messages / Notes). */
+.cla .cla-sb-search-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-sb-search-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px 6px 0;
+}
+.cla .cla-sb-search-tab {
+  background: transparent;
+  border: 0;
+  color: var(--ink-mute);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.cla .cla-sb-search-tab:hover {
+  background: var(--canvas-2);
+  color: var(--ink);
+}
+.cla .cla-sb-search-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cla .cla-search-result-link {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* Rail-mode (collapsed sidebar) — single icon button with corner badge. */
 .cla .cla-anomalies-rail {
   position: relative;
@@ -2629,4 +2812,880 @@
   border-radius: 999px;
   border: 1px solid var(--surface);
   letter-spacing: 0;
+}
+
+/* =========================================================================
+   Templates section (Phase 7 Track B1)
+   Sidebar group between AnomaliesSection and the project tree, plus the
+   list/detail pages and "Save as template" modal. All values resolve through
+   Clarion design tokens — never hard-code colors.
+   ========================================================================= */
+
+.cla .cla-templates-section {
+  padding: 4px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-templates-add {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.cla .cla-templates-add:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+
+.cla .cla-templates-empty {
+  padding: 6px 8px 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--ink-soft);
+}
+
+.cla .cla-templates-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cla .cla-templates-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cla .cla-templates-group-label {
+  padding: 2px 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  letter-spacing: 0.04em;
+}
+
+.cla .cla-templates-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cla .cla-templates-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.cla .cla-templates-row:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+}
+.cla .cla-templates-row:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-row-ic {
+  color: var(--ink-mute);
+  flex: 0 0 auto;
+}
+.cla .cla-templates-row-name {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Rail-mode collapsed icon. */
+.cla .cla-templates-rail {
+  position: relative;
+}
+
+/* ── Templates page (full-surface list) ─────────────────────────────── */
+.cla .cla-templates-page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.cla .cla-templates-page-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.cla .cla-templates-page-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0;
+}
+.cla .cla-templates-page-title-ic {
+  color: var(--accent-2);
+}
+
+.cla .cla-templates-page-empty {
+  padding: 32px 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  color: var(--ink-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cla .cla-templates-page-empty-hint {
+  font-size: 12.5px;
+  color: var(--ink-mute);
+  font-style: italic;
+}
+
+.cla .cla-templates-page-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cla .cla-templates-page-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--canvas-2);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.cla .cla-templates-page-row:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+}
+.cla .cla-templates-page-row:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.cla .cla-templates-page-row-ic {
+  color: var(--accent-2);
+  margin-top: 2px;
+}
+.cla .cla-templates-page-row-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cla .cla-templates-page-row-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-templates-page-row-desc {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+.cla .cla-templates-page-row-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+  margin-top: 4px;
+}
+
+/* ── Template detail page ─────────────────────────────────────────── */
+.cla .cla-templates-detail {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.cla .cla-templates-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cla .cla-templates-detail-loading,
+.cla .cla-templates-detail-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.cla .cla-templates-detail-error {
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--ink);
+}
+
+.cla .cla-templates-spin {
+  animation: cla-templates-spin 1s linear infinite;
+}
+@keyframes cla-templates-spin {
+  to { transform: rotate(360deg); }
+}
+
+.cla .cla-templates-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas-2);
+}
+
+.cla .cla-templates-detail-name h1 {
+  font-family: 'Inter', sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0;
+}
+
+.cla .cla-templates-detail-name-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+}
+.cla .cla-templates-detail-name-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-detail-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-templates-detail-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  resize: vertical;
+}
+.cla .cla-templates-detail-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-detail-seed {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cla .cla-templates-detail-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.cla .cla-templates-detail-meta p {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cla .cla-templates-detail-muted {
+  color: var(--ink-soft);
+  font-style: italic;
+  font-size: 12.5px;
+}
+
+.cla .cla-templates-detail-runrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.cla .cla-templates-detail-schedules-slot {
+  padding: 18px 24px;
+  border: 1px dashed var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ── "Save as template" modal ─────────────────────────────────────── */
+.cla .cla-templates-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+  padding: 24px;
+}
+
+.cla .cla-templates-modal {
+  width: 100%;
+  max-width: 540px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, 0.25));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cla .cla-templates-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cla .cla-templates-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-templates-modal-title svg {
+  color: var(--accent-2);
+}
+
+.cla .cla-templates-modal-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cla .cla-templates-modal-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.cla .cla-templates-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-modal-hint {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.cla .cla-templates-modal-select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+}
+.cla .cla-templates-modal-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas-2);
+}
+
+/* ── Conversation header overflow menu ─────────────────────────────── */
+.cla .cla-conv-overflow-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cla .cla-conv-overflow-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 180px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md, 0 8px 20px rgba(0, 0, 0, 0.18));
+  padding: 4px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+}
+
+.cla .cla-conv-overflow-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease;
+}
+.cla .cla-conv-overflow-item:hover {
+  background: var(--surface-2);
+}
+.cla .cla-conv-overflow-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────
+ * Phase 7 Track B2 — Schedules UI + Recent runs sidebar + run-detail page
+ * ──────────────────────────────────────────────────────────────────── */
+
+/* Recent runs sidebar section — reuses anomalies row scaffolding for
+   visual consistency. Section wrapper matches anomalies-section spacing. */
+.cla .cla-recent-runs-section {
+  padding: 8px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Reusable spinner — wrapper for any <Loader2> element. */
+.cla .cla-spin {
+  animation: cla-spin 1s linear infinite;
+}
+@keyframes cla-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* Schedule list — sits inside TemplateDetail. */
+.cla .cla-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.cla .cla-schedule-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-schedule-list-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-schedule-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+}
+
+.cla .cla-schedule-row-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cla .cla-schedule-row-cadence {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-row-next {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+}
+
+.cla .cla-schedule-row-status {
+  margin-top: 3px;
+}
+
+.cla .cla-schedule-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Schedule editor — inline form. */
+.cla .cla-schedule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+}
+
+.cla .cla-schedule-editor-row {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: start;
+  gap: 10px;
+}
+
+.cla .cla-schedule-editor-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding-top: 4px;
+}
+
+.cla .cla-schedule-editor-cadence {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cla .cla-schedule-editor-radio,
+.cla .cla-schedule-editor-channel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-editor-channel--disabled {
+  color: var(--ink-mute);
+}
+
+.cla .cla-schedule-editor-channels {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-schedule-editor input[type='time'],
+.cla .cla-schedule-editor input[type='number'],
+.cla .cla-schedule-editor input[type='text'],
+.cla .cla-schedule-editor select {
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-editor input:focus,
+.cla .cla-schedule-editor select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-schedule-editor-tz {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+}
+
+.cla .cla-schedule-editor-helper {
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-style: italic;
+  color: var(--ink-mute);
+  line-height: 1.35;
+}
+
+.cla .cla-schedule-editor-error {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+}
+
+.cla .cla-schedule-editor-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+/* Template-run detail page. */
+.cla .cla-run-detail {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  color: var(--ink);
+}
+
+.cla .cla-run-detail-header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.cla .cla-run-detail-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cla .cla-run-detail-title {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.cla .cla-run-detail-subtitle {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.cla .cla-run-detail-cta {
+  display: inline-flex;
+}
+
+.cla .cla-run-detail-loading,
+.cla .cla-run-detail-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+}
+
+.cla .cla-run-detail-error,
+.cla .cla-run-detail-failed {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+}
+
+.cla .cla-run-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cla .cla-run-detail-prose {
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.cla .cla-run-detail-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cla .cla-run-detail-json {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--ink-soft);
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: 360px;
+  margin: 0;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────────
+ *  WhatChangedCTA — Phase 7 Track B3.
+ *  Sidebar entry to the "what changed since you were last here" view.
+ *  Sits beneath B2's RecentRunsSection in the sidebar tree.
+ * ──────────────────────────────────────────────────────────────────────── */
+.cla .cla-what-changed-section {
+  padding: 8px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cla .cla-what-changed-header {
+  padding: 4px 6px 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-what-changed-cta {
+  margin: 0 6px;
+  width: calc(100% - 12px);
+  justify-content: flex-start;
+}
+
+.cla .cla-what-changed-rail {
+  /* Rail-mode icon button — same dimensions as other rail actions. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }

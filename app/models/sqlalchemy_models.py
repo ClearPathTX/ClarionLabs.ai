@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
-from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
-    Index, UniqueConstraint, Numeric, func, JSON
+from sqlalchemy import Column, Integer, String, Float, DateTime, Date, Time, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
+    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
 
 # Optional pgvector support (for RAG/embeddings)
@@ -87,6 +87,9 @@ class User(Base):
 
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
+    # Phase 7 — owned templates and per-message notes (cascade-on-user-delete).
+    templates = relationship("Template", back_populates="owner", cascade="all, delete-orphan", foreign_keys="Template.owner_user_id")
+    message_notes = relationship("MessageNote", back_populates="author", cascade="all, delete-orphan", foreign_keys="MessageNote.author_user_id")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
     custom_columns = relationship("ProspectorCustomColumn", back_populates="user", cascade="all, delete-orphan")
     prospector_folders = relationship("ProspectorFolder", back_populates="user", cascade="all, delete-orphan")
@@ -715,6 +718,9 @@ class Project(Base):
         uselist=False,
         cascade="all, delete-orphan",
     )
+    # Phase 7 — templates scoped to this project. Project deletion sets
+    # template.project_id to NULL (template survives, becomes user-global).
+    templates = relationship("Template", back_populates="project")
 
     __table_args__ = (
         Index('ix_project_org_user_archived', 'organization_id', 'user_id', 'is_archived'),
@@ -869,6 +875,9 @@ class Message(Base):
 
     # Relationship to conversation
     conversation = relationship("Conversation", back_populates="messages")
+    # Phase 7 — per-user durable commentary. Cascade so a deleted message takes
+    # its notes with it.
+    notes = relationship("MessageNote", back_populates="message", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_message_conversation_created', 'conversation_id', 'created_at'),
@@ -1099,6 +1108,209 @@ class Notification(Base):
     __table_args__ = (
         Index('ix_notification_user_read', 'user_id', 'is_read', 'created_at'),
         Index('ix_notification_type_created', 'notification_type', 'created_at'),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 7 — Workflow multipliers (templates, schedules, runs, notes)
+# ---------------------------------------------------------------------------
+# Four tables back the proactive analyst workflow surface:
+#   - Template          → reusable saved analysis (parameterized seed prompt)
+#   - TemplateSchedule  → per-template cron firing in the user's TZ
+#   - TemplateRun       → durable history of every firing (scheduled or run-now)
+#   - MessageNote       → per-user durable commentary on assistant messages
+#
+# Backed by alembic 163_phase7_workflow_multipliers. Notification.notification_type
+# gains a new value 'template_run_complete' (no schema change — column is
+# String(50) and free-form, by convention).
+
+
+# Phase 7 Template cadence values; mirror VARCHAR(20) cadence column.
+TEMPLATE_SCHEDULE_CADENCES = ('daily', 'weekly', 'monthly', 'custom')
+
+# Phase 7 TemplateRun status values; mirror VARCHAR(20) status column.
+TEMPLATE_RUN_STATUSES = ('queued', 'running', 'succeeded', 'failed', 'empty')
+
+
+class Template(Base):
+    """A saved analyst thread that can be re-run on demand against fresh data.
+
+    Templates are reusable PROMPTS, not frozen RESPONSES — replay re-invokes the
+    analyst with current tools so the numbers are always fresh. The `seed_message`
+    is the user's original question with placeholders substituted at run time
+    (see `app/llm/template_substitution.py` whitelist: `{{date_range}}`,
+    `{{previous_period}}`, `{{project_name}}`, `{{user_first_name}}`).
+
+    Owner-scoped in v1 (no org-wide sharing). The optional `frozen_block_kinds`
+    list is woven into the system prompt to softly enforce "this template
+    always emits KPI + Trend + Recommendations."
+    """
+    __tablename__ = "templates"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    owner_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    project_id = Column(Integer, ForeignKey('projects.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    seed_message = Column(Text, nullable=False)
+    system_prompt_addendum = Column(Text, nullable=True)
+    default_params = Column(JSONB, nullable=False, server_default=sa.text("'{}'::jsonb"))
+    frozen_block_kinds = Column(JSONB, nullable=True)  # list[str] | null
+
+    # Provenance — the conversation/message this template was saved from.
+    source_conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='SET NULL'), nullable=True)
+    source_message_id = Column(Integer, ForeignKey('messages.id', ondelete='SET NULL'), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    archived_at = Column(DateTime(timezone=True), nullable=True)
+
+    owner = relationship('User', back_populates='templates')
+    project = relationship('Project', back_populates='templates')
+    schedules = relationship('TemplateSchedule', back_populates='template', cascade='all, delete-orphan')
+    runs = relationship('TemplateRun', back_populates='template', cascade='all, delete-orphan')
+
+    __table_args__ = (
+        Index('ix_templates_owner_active', 'owner_user_id', 'archived_at',
+              postgresql_where=sa.text('archived_at IS NULL')),
+        Index('ix_templates_project_active', 'project_id', 'archived_at',
+              postgresql_where=sa.text('archived_at IS NULL AND project_id IS NOT NULL')),
+    )
+
+
+class TemplateSchedule(Base):
+    """Per-template cron firing owned by the user.
+
+    The minute-tick worker (`app.workers.template_scheduler_tasks.tick_template_schedules`)
+    selects rows with `enabled=true AND next_run_at <= now()` (UTC, partial-
+    index-backed), enqueues per-row `run_template`, and advances `next_run_at`
+    using the user's TZ. Quiet-hours suppression reuses the Phase 6 anomaly
+    worker's `_is_in_quiet_hours` and `_next_business_hour` helpers.
+
+    `delivery_channels` JSONB is `["app"]` (default) or `["app","email"]`.
+    Email is stubbed in v1 — the schedule editor renders it disabled.
+    """
+    __tablename__ = "template_schedules"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    template_id = Column(BigInteger, ForeignKey('templates.id', ondelete='CASCADE'), nullable=False, index=True)
+    owner_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    cadence = Column(String(20), nullable=False)  # daily | weekly | monthly | custom
+    at_local_time = Column(Time, nullable=False)
+    weekday = Column(SmallInteger, nullable=True)        # weekly only — 0=Mon..6=Sun
+    day_of_month = Column(SmallInteger, nullable=True)   # monthly only — 1..28 (29-31 collapse)
+    cron_expr = Column(Text, nullable=True)              # custom only — 5-field cron
+    delivery_channels = Column(JSONB, nullable=False, server_default=sa.text("'[\"app\"]'::jsonb"))
+
+    enabled = Column(Boolean, nullable=False, server_default=sa.text('true'))
+    next_run_at = Column(DateTime(timezone=True), nullable=False)
+    last_run_at = Column(DateTime(timezone=True), nullable=True)
+    last_run_status = Column(String(20), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+
+    template = relationship('Template', back_populates='schedules')
+    runs = relationship('TemplateRun', back_populates='schedule')
+
+    __table_args__ = (
+        Index('ix_template_schedules_due', 'next_run_at',
+              postgresql_where=sa.text('enabled = true')),
+    )
+
+
+class TemplateRun(Base):
+    """Durable history of every template firing (scheduled OR run-now).
+
+    `result_blocks` stores the structured block array the analyst emitted as
+    JSON, so the run-detail UI can re-render without re-invoking tools. The
+    follow-up grounding flow reads this row via `_build_template_run_grounding_section`
+    when a new analyst chat carries `context_template_run_id=N`.
+
+    `tool_call_log` makes "the run failed at 8 AM" debuggable from the admin
+    UI without rerunning the analyst.
+
+    A `Notification` row with `notification_type='template_run_complete'` and
+    `extra_data={'template_run_id': id, ...}` references this row.
+    """
+    __tablename__ = "template_runs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    template_id = Column(BigInteger, ForeignKey('templates.id', ondelete='CASCADE'), nullable=False, index=True)
+    owner_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    schedule_id = Column(BigInteger, ForeignKey('template_schedules.id', ondelete='SET NULL'), nullable=True)
+
+    scheduled_at = Column(DateTime(timezone=True), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+    seed_question = Column(Text, nullable=False)
+    result_blocks = Column(JSONB, nullable=True)
+    result_text = Column(Text, nullable=True)
+    tool_call_log = Column(JSONB, nullable=True)
+    error_message = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, server_default='queued')
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+
+    template = relationship('Template', back_populates='runs')
+    schedule = relationship('TemplateSchedule', back_populates='runs')
+
+    __table_args__ = (
+        Index('ix_template_runs_owner_scheduled', 'owner_user_id', 'scheduled_at'),
+        Index('ix_template_runs_in_flight', 'status', 'scheduled_at',
+              postgresql_where=sa.text("status IN ('queued','running')")),
+        Index('ix_template_runs_template', 'template_id', 'scheduled_at'),
+    )
+
+
+class MessageNote(Base):
+    """Per-user, durable commentary attached to a specific assistant message.
+
+    Notes are 1:N per message, per-user — multiple users on a shared
+    conversation each annotate independently. Soft-deleted via `deleted_at`
+    so undo is a single timestamp clear.
+
+    Has its own `search_vector` TSVECTOR + GIN index — kept separate from
+    `Message.search_vector` to avoid touching the existing
+    `messages_search_vector_trigger` and to allow per-user filtering on FTS
+    hits cleanly. The `message_notes_search_vector_trigger` is created in
+    migration 163.
+
+    Read by `app.workers.project_memory_tasks._recent_turn_summaries` when
+    composing the rolling-summary prompt — user-flagged notes boost project
+    memory recall on what the user found important.
+    """
+    __tablename__ = "message_notes"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'), nullable=False, index=True)
+    author_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    note_text = Column(Text, nullable=False)
+    # Trigger-maintained — see migration 163. Untyped on the Python side; we
+    # read TSVECTOR via raw SQL in the FTS query path.
+    search_vector = Column(TSVECTOR, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    message = relationship('Message', back_populates='notes')
+    author = relationship('User', back_populates='message_notes')
+
+    __table_args__ = (
+        Index('ix_message_notes_message_author', 'message_id', 'author_user_id',
+              postgresql_where=sa.text('deleted_at IS NULL')),
+        Index('ix_message_notes_author_created', 'author_user_id', 'created_at',
+              postgresql_where=sa.text('deleted_at IS NULL')),
     )
 
 
