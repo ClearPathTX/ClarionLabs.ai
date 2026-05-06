@@ -44,6 +44,10 @@ export interface User {
   theme?: 'light' | 'dark' | null
   deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
   deletion_scheduled_for?: string | null
+  /** ISO 8601 timestamp of the user's previous successful login (the
+   *  Postgres `users.last_login` column). Returned by `/auth/me`. The
+   *  Phase 7 "What changed" CTA reads this to compute its window. */
+  last_login?: string | null
 }
 
 class AuthApiService {

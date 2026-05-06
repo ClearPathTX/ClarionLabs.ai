@@ -2630,3 +2630,38 @@
   border: 1px solid var(--surface);
   letter-spacing: 0;
 }
+
+/* ─────────────────────────────────────────────────────────────────────────
+ *  WhatChangedCTA — Phase 7 Track B3.
+ *  Sidebar entry to the "what changed since you were last here" view.
+ *  Sits beneath B2's RecentRunsSection in the sidebar tree.
+ * ──────────────────────────────────────────────────────────────────────── */
+.cla .cla-what-changed-section {
+  padding: 8px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cla .cla-what-changed-header {
+  padding: 4px 6px 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-what-changed-cta {
+  margin: 0 6px;
+  width: calc(100% - 12px);
+  justify-content: flex-start;
+}
+
+.cla .cla-what-changed-rail {
+  /* Rail-mode icon button — same dimensions as other rail actions. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

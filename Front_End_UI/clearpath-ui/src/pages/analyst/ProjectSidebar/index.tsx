@@ -11,6 +11,7 @@ import { SidebarSearch } from './SidebarSearch'
 import { ProjectGroup } from './ProjectGroup'
 import { SearchResultsPanel } from './SearchResultsPanel'
 import { AnomaliesSection } from '../AnomaliesSection'
+import { WhatChangedCTA } from '../WhatChangedCTA'
 
 const INBOX_PROJECT_ID = 0 // sentinel for "no project" / uncategorized
 
@@ -167,6 +168,10 @@ export function ProjectSidebar({
           onExpand={onToggleCollapsed}
           refreshToken={refreshToken}
         />
+        <WhatChangedCTA
+          collapsed
+          onExpand={onToggleCollapsed}
+        />
       </aside>
     )
   }
@@ -195,6 +200,11 @@ export function ProjectSidebar({
       </button>
 
       <AnomaliesSection refreshToken={refreshToken} />
+
+      {/* Phase 7 Track B3 — sits beneath B2's RecentRunsSection in the
+       *  merged sidebar tree (orchestrator merges B1/B2/B3 with keep-both
+       *  resolution; the order is enforced by the integration plan). */}
+      <WhatChangedCTA />
 
       <SidebarSearch query={search} onQueryChange={setSearch} />
 

@@ -6,6 +6,7 @@ import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { TrialBanner } from '../../components/saas/TrialBanner'
 import { OnboardingWizard } from '../../components/saas/OnboardingWizard'
 import { OnboardingChecklist } from '../../components/saas/OnboardingChecklist'
+import { ChangeWindowPicker } from '../../components/dashboard/ChangeWindowPicker'
 import {
   ProductTour,
   getDashboardTourSteps,
@@ -106,6 +107,10 @@ export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = 
               onStartTour={() => setShowTour(true)}
             />
           )}
+          {/* Phase 7 Track B3 — paired-period entry point. Sits in the
+           *  banners slot above the hero so it reads as part of the page
+           *  chrome alongside Trial/Onboarding banners. */}
+          <ChangeWindowPicker analystPath="/saas/analyst" />
         </>
       }
     >
