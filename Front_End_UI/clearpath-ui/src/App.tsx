@@ -15,6 +15,7 @@ import { Analyst } from './pages/Analyst'
 import AnalystV3 from './pages/analyst/AnalystV3'
 import TemplatesPage from './pages/analyst/TemplatesPage'
 import TemplateDetail from './pages/analyst/TemplateDetail'
+import TemplateRunDetail from './pages/analyst/TemplateRunDetail'
 import { Settings } from './pages/Settings'
 
 // Feature flag: V3 is the default Analyst experience. Set
@@ -206,6 +207,7 @@ function App() {
         <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
         <Route path="/analyst/templates" element={<ProtectedRoute><RepGuard><TemplatesPage /></RepGuard></ProtectedRoute>} />
         <Route path="/analyst/templates/:id" element={<ProtectedRoute><RepGuard><TemplateDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/template-runs/:id" element={<ProtectedRoute><RepGuard><TemplateRunDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/blogpost" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><BlogpostJournalist /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/googleads" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><GoogleAdsGenerator /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -324,6 +326,7 @@ function App() {
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />
         <Route path="/saas/analyst/templates" element={<SaaSProtectedRoute><TemplatesPage /></SaaSProtectedRoute>} />
         <Route path="/saas/analyst/templates/:id" element={<SaaSProtectedRoute><TemplateDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/template-runs/:id" element={<SaaSProtectedRoute><TemplateRunDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
