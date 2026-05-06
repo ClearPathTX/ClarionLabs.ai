@@ -387,6 +387,7 @@ export function ChatStream({
               projectId={project?.id ?? null}
               projectName={project?.name ?? null}
               conversationId={conversationId}
+              conversationTitle={conversationTitle}
               onRegenerate={onRegenerate}
               regenerateDisabled={isStreaming}
               onChipClick={onChipClick}

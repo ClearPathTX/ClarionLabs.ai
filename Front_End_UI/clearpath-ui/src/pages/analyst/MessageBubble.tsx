@@ -19,6 +19,7 @@ import { sortPartsByPyramid } from './blockOrdering'
 import { featureFlags } from '../../lib/featureFlags'
 import { MessageNoteList } from '../../components/notes/MessageNoteList'
 import { MessageNoteComposer } from '../../components/notes/MessageNoteComposer'
+import { ShareAnalysisModal } from '../../components/share/ShareAnalysisModal'
 
 export interface AnalystMessage {
   id: string | number
@@ -47,6 +48,9 @@ interface MessageBubbleProps {
   projectId: number | null
   projectName?: string | null
   conversationId?: number | null
+  /** Phase 10 Track B2 — surfaced in the Share-this-analysis modal as the
+   *  PDF document title and the suggested filename slug. */
+  conversationTitle?: string | null
   /**
    * Persistent (DB) message id. Applied as `data-message-id` to the outer
    * wrapper so ChatStream's deep-link scroll handler can locate the node.
@@ -102,6 +106,7 @@ export function MessageBubble({
   projectId,
   projectName,
   conversationId,
+  conversationTitle,
   messageId,
   onRegenerate,
   regenerateDisabled,
@@ -117,6 +122,9 @@ export function MessageBubble({
   // Phase 7 Track B4 — refresh token bumped by the inline-note composer
   // each time it commits a new note. <MessageNoteList> watches it.
   const [notesRefreshToken, setNotesRefreshToken] = useState(0)
+  // Phase 10 Track B2 — share-this-analysis modal open state. Only opens
+  // for assistant messages with a persisted DB id (numeric).
+  const [shareOpen, setShareOpen] = useState(false)
 
   // Phase 5 Track C1 — prefer the backend-emitted FollowUpChipsBlock
   // over the legacy heuristic (`message.followUpChips`). The block lands
@@ -214,6 +222,24 @@ export function MessageBubble({
             messageText={partsToPlainText(message.parts)}
             onRegenerate={() => onRegenerate(message.id)}
             regenerateDisabled={regenerateDisabled}
+            onShare={
+              typeof messageId === 'number'
+                ? () => setShareOpen(true)
+                : undefined
+            }
+          />
+        ) : null}
+        {isAssistant && typeof messageId === 'number' ? (
+          <ShareAnalysisModal
+            isOpen={shareOpen}
+            onClose={() => setShareOpen(false)}
+            messageId={messageId}
+            message={{
+              conversationTitle: conversationTitle || 'Shared analysis',
+              projectName: projectName ?? null,
+              createdAt: message.timestamp,
+              parts: message.parts,
+            }}
           />
         ) : null}
         {/* Phase 7 Track B4 — inline notes. Only render once the message is
