@@ -2607,6 +2607,189 @@
   color: var(--ink);
 }
 
+/* --------------------------------------------------------------------------
+   Phase 7 Track B4 — Inline notes (composer + list) under each assistant
+   message, plus the "Notes" search-tab styling for the sidebar.
+   -------------------------------------------------------------------------- */
+
+.cla .cla-msg-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline);
+}
+.cla .cla-msg-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+}
+.cla .cla-msg-note-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cla .cla-msg-note-time {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  font-family: 'JetBrains Mono', monospace;
+}
+.cla .cla-msg-note-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.cla .cla-msg-note:hover .cla-msg-note-actions,
+.cla .cla-msg-note:focus-within .cla-msg-note-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cla .cla-msg-note-actions {
+    opacity: 1;
+  }
+}
+.cla .cla-msg-note-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cla .cla-msg-note-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cla .cla-msg-note-textarea {
+  width: 100%;
+  min-height: 60px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  outline: none;
+  resize: vertical;
+}
+.cla .cla-msg-note-textarea:focus {
+  border-color: var(--accent);
+}
+.cla .cla-msg-note-edit-actions {
+  display: inline-flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.cla .cla-msg-note-error {
+  font-size: 11.5px;
+  color: var(--negative, #ef4444);
+}
+.cla .cla-msg-note-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+.cla .cla-msg-note-toast-undo {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 11.5px;
+  padding: 0;
+}
+.cla .cla-msg-note-toast-undo:hover {
+  text-decoration: underline;
+}
+
+.cla .cla-msg-note-composer {
+  margin-top: 6px;
+}
+.cla .cla-msg-note-composer--collapsed {
+  display: flex;
+}
+.cla .cla-msg-note-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+  color: var(--ink-mute);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: color 120ms ease, background 120ms ease;
+}
+.cla .cla-msg-note-add:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-msg-note-composer--expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--canvas-2);
+  border: 1px solid var(--accent-line);
+}
+
+/* Sidebar search tabs (Messages / Notes). */
+.cla .cla-sb-search-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-sb-search-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px 6px 0;
+}
+.cla .cla-sb-search-tab {
+  background: transparent;
+  border: 0;
+  color: var(--ink-mute);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.cla .cla-sb-search-tab:hover {
+  background: var(--canvas-2);
+  color: var(--ink);
+}
+.cla .cla-sb-search-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cla .cla-search-result-link {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* Rail-mode (collapsed sidebar) — single icon button with corner badge. */
 .cla .cla-anomalies-rail {
   position: relative;

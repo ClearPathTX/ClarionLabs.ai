@@ -7,13 +7,14 @@ import {
 } from 'lucide-react'
 import { projectsApi, type Project } from '../../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../../services/conversationApi'
-import { SidebarSearch } from './SidebarSearch'
+import { SidebarSearch, type SidebarSearchMode } from './SidebarSearch'
 import { ProjectGroup } from './ProjectGroup'
 import { SearchResultsPanel } from './SearchResultsPanel'
 import { AnomaliesSection } from '../AnomaliesSection'
 import { TemplatesSection } from '../TemplatesSection'
 import { RecentRunsSection } from '../RecentRunsSection'
 import { WhatChangedCTA } from '../WhatChangedCTA'
+import { NotesSearchDrawer } from '../../../components/notes/NotesSearchDrawer'
 
 const INBOX_PROJECT_ID = 0 // sentinel for "no project" / uncategorized
 
@@ -51,6 +52,7 @@ export function ProjectSidebar({
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const [inboxExpanded, setInboxExpanded] = useState(true)
   const [search, setSearch] = useState('')
+  const [searchMode, setSearchMode] = useState<SidebarSearchMode>('messages')
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
 
@@ -212,9 +214,28 @@ export function ProjectSidebar({
       <RecentRunsSection refreshToken={refreshToken} />
       <WhatChangedCTA />
 
-      <SidebarSearch query={search} onQueryChange={setSearch} />
+      <SidebarSearch
+        query={search}
+        onQueryChange={setSearch}
+        mode={searchMode}
+        onModeChange={setSearchMode}
+      />
 
-      {term.length >= 2 ? (
+      {searchMode === 'notes' ? (
+        // Phase 7 Track B4 — when the Notes tab is active the search query
+        // routes through `<NotesSearchDrawer>` instead of the message FTS
+        // panel. The drawer manages its own empty/loading/error states so
+        // the project tree stays hidden whenever the Notes tab is selected.
+        <NotesSearchDrawer
+          query={search}
+          projectId={
+            activeProjectId != null && activeProjectId !== INBOX_PROJECT_ID
+              ? activeProjectId
+              : null
+          }
+          onSelectConversation={(cid, mid) => onSelectConversation(cid, mid)}
+        />
+      ) : term.length >= 2 ? (
         // Server-side message search supersedes the client-side title-only
         // filter once the user has typed enough characters. The project tree
         // is hidden entirely so results aren't competing for vertical space.
