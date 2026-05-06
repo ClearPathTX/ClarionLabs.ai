@@ -69,6 +69,8 @@ celery_app = Celery(
         'app.workers.dialer_watchdog_tasks',
         # CRM import — long-running Salesforce/CSV import jobs (batch queue).
         'app.workers.crm_import_tasks',
+        # CRM prospect sync — daily Google Ads call → prospect intake.
+        'app.workers.crm_prospect_sync_tasks',
     ]
 )
 
@@ -866,5 +868,13 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.dialer_watchdog_tasks.kill_stuck_calls',
         'schedule': _jitter(15.0),
         'options': {'expires': 14}
+    },
+    # =========================================================================
+    # CRM PROSPECT SYNC — Google Ads calls → prospects (universal intake)
+    # =========================================================================
+    'crm-prospect-sync-all-orgs': {
+        'task': 'crm_prospect_sync_all_orgs',
+        'schedule': crontab(hour=4, minute=15),
+        'options': {'expires': 3600}
     },
 }
