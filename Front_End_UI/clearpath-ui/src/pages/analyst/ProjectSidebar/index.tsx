@@ -13,6 +13,7 @@ import { SearchResultsPanel } from './SearchResultsPanel'
 import { AnomaliesSection } from '../AnomaliesSection'
 import { TemplatesSection } from '../TemplatesSection'
 import { RecentRunsSection } from '../RecentRunsSection'
+import { WhatChangedCTA } from '../WhatChangedCTA'
 
 const INBOX_PROJECT_ID = 0 // sentinel for "no project" / uncategorized
 
@@ -174,6 +175,10 @@ export function ProjectSidebar({
           onExpand={onToggleCollapsed}
           refreshToken={refreshToken}
         />
+        <WhatChangedCTA
+          collapsed
+          onExpand={onToggleCollapsed}
+        />
       </aside>
     )
   }
@@ -205,7 +210,7 @@ export function ProjectSidebar({
 
       <TemplatesSection refreshToken={refreshToken} />
       <RecentRunsSection refreshToken={refreshToken} />
-      {/* B3's <WhatChangedCTA> is spliced here by the orchestrator. */}
+      <WhatChangedCTA />
 
       <SidebarSearch query={search} onQueryChange={setSearch} />
 
