@@ -115,6 +115,15 @@ class AnomalyUnreadSummary(BaseModel):
     oldest_unread_at: Optional[datetime] = None
 
 
+# Phase 7 — sidebar "Recent runs" badge for template_run_complete
+# notifications. Mirrors AnomalyUnreadSummary's shape exactly so the
+# frontend can use the same component for both.
+class TemplateRunUnreadSummary(BaseModel):
+    count: int
+    latest_severity: Optional[str] = None
+    oldest_unread_at: Optional[datetime] = None
+
+
 class CampaignMetrics(BaseModel):
     """Campaign performance metrics"""
     total_impressions: int
@@ -680,6 +689,37 @@ def get_anomaly_unread_summary(
     worst = max(rows, key=lambda n: severity_rank.get(n.severity or "info", 0))
 
     return AnomalyUnreadSummary(
+        count=len(rows),
+        latest_severity=worst.severity,
+        oldest_unread_at=rows[0].created_at,
+    )
+
+
+# Phase 7 — sidebar Recent-runs badge. Same shape as the anomaly summary so
+# the frontend can use one component for both inbox sources.
+@router.get("/template-runs/unread-summary", response_model=TemplateRunUnreadSummary)
+def get_template_run_unread_summary(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Return count + latest-severity + oldest-unread for the Recent-runs badge."""
+    rows = db.query(Notification).filter(
+        Notification.user_id == current_user.id,
+        Notification.notification_type == 'template_run_complete',
+        Notification.is_read == False,  # noqa: E712  (SQLAlchemy comparison idiom)
+    ).order_by(Notification.created_at.asc()).all()
+
+    if not rows:
+        return TemplateRunUnreadSummary(count=0)
+
+    # 'warning' is the strongest signal a template_run can carry (failed /
+    # empty); 'info' is the steady-state. Reuse the same rank so a future
+    # 'critical' (e.g. quota exceeded) sorts correctly.
+    severity_rank = {"info": 0, "warning": 1, "critical": 2}
+    worst = max(rows, key=lambda n: severity_rank.get(n.severity or "info", 0))
+
+    return TemplateRunUnreadSummary(
         count=len(rows),
         latest_severity=worst.severity,
         oldest_unread_at=rows[0].created_at,
