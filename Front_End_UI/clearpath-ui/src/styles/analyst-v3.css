@@ -2630,3 +2630,311 @@
   border: 1px solid var(--surface);
   letter-spacing: 0;
 }
+
+/* ─────────────────────────────────────────────────────────────────────
+ * Phase 7 Track B2 — Schedules UI + Recent runs sidebar + run-detail page
+ * ──────────────────────────────────────────────────────────────────── */
+
+/* Recent runs sidebar section — reuses anomalies row scaffolding for
+   visual consistency. Section wrapper matches anomalies-section spacing. */
+.cla .cla-recent-runs-section {
+  padding: 8px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Reusable spinner — wrapper for any <Loader2> element. */
+.cla .cla-spin {
+  animation: cla-spin 1s linear infinite;
+}
+@keyframes cla-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* Schedule list — sits inside TemplateDetail. */
+.cla .cla-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.cla .cla-schedule-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-schedule-list-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-schedule-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+}
+
+.cla .cla-schedule-row-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cla .cla-schedule-row-cadence {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-row-next {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+}
+
+.cla .cla-schedule-row-status {
+  margin-top: 3px;
+}
+
+.cla .cla-schedule-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Schedule editor — inline form. */
+.cla .cla-schedule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+}
+
+.cla .cla-schedule-editor-row {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: start;
+  gap: 10px;
+}
+
+.cla .cla-schedule-editor-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding-top: 4px;
+}
+
+.cla .cla-schedule-editor-cadence {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cla .cla-schedule-editor-radio,
+.cla .cla-schedule-editor-channel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-editor-channel--disabled {
+  color: var(--ink-mute);
+}
+
+.cla .cla-schedule-editor-channels {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-schedule-editor input[type='time'],
+.cla .cla-schedule-editor input[type='number'],
+.cla .cla-schedule-editor input[type='text'],
+.cla .cla-schedule-editor select {
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-editor input:focus,
+.cla .cla-schedule-editor select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-schedule-editor-tz {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+}
+
+.cla .cla-schedule-editor-helper {
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-style: italic;
+  color: var(--ink-mute);
+  line-height: 1.35;
+}
+
+.cla .cla-schedule-editor-error {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+}
+
+.cla .cla-schedule-editor-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+/* Template-run detail page. */
+.cla .cla-run-detail {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  color: var(--ink);
+}
+
+.cla .cla-run-detail-header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.cla .cla-run-detail-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cla .cla-run-detail-title {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.cla .cla-run-detail-subtitle {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.cla .cla-run-detail-cta {
+  display: inline-flex;
+}
+
+.cla .cla-run-detail-loading,
+.cla .cla-run-detail-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+}
+
+.cla .cla-run-detail-error,
+.cla .cla-run-detail-failed {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+}
+
+.cla .cla-run-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cla .cla-run-detail-prose {
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.cla .cla-run-detail-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cla .cla-run-detail-json {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--ink-soft);
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: 360px;
+  margin: 0;
+}
