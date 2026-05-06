@@ -288,26 +288,43 @@ class OrgSFContext:
     # every transition row. These helpers pick the right path based on the
     # org's current field mapping so consumers (e.g. /sf-opps/admits) read
     # the user-mapped value regardless of where SF stores it.
+    #
+    # IMPORTANT: rows pre-dating migration 168 have NULL custom_fields
+    # snapshots. The expressions below fall back to the standard column via
+    # COALESCE so historical transitions still surface for orgs whose
+    # opp_stage / lead_status concept is mapped to a custom field today —
+    # otherwise /sf-opps/admits silently returns 0 for those orgs.
 
     def opp_stage_transition_to_col(self) -> ColumnElement:
-        return self._resolve_concept_col(
-            "opp_stage",
-            OppStageTransition.to_stage_name,
-            OppStageTransition.to_custom_fields,
-        )
+        meta = self._concept_field_meta.get("opp_stage")
+        if not meta:
+            return OppStageTransition.to_stage_name
+        api_name, is_custom = meta
+        if is_custom and api_name:
+            return func.coalesce(
+                OppStageTransition.to_custom_fields.op("->>")(api_name),
+                OppStageTransition.to_stage_name,
+            )
+        return OppStageTransition.to_stage_name
 
     def opp_stage_transition_from_col(self) -> ColumnElement:
-        return self._resolve_concept_col(
-            "opp_stage",
-            OppStageTransition.from_stage_name,
-            OppStageTransition.from_custom_fields,
-        )
+        meta = self._concept_field_meta.get("opp_stage")
+        if not meta:
+            return OppStageTransition.from_stage_name
+        api_name, is_custom = meta
+        if is_custom and api_name:
+            return func.coalesce(
+                OppStageTransition.from_custom_fields.op("->>")(api_name),
+                OppStageTransition.from_stage_name,
+            )
+        return OppStageTransition.from_stage_name
 
     def lead_status_transition_to_col(self) -> ColumnElement:
         # When the user maps lead_status to the standard `Status` column,
         # the transition table preserves it on `to_status`. When they map
         # to `stage_status`, it's on `to_stage_status`. When they map to
-        # a custom field, only `to_custom_fields` carries the value.
+        # a custom field, `to_custom_fields` carries the value (with a
+        # fallback to to_stage_status for pre-168 rows).
         meta = self._concept_field_meta.get("lead_status")
         if not meta:
             # No mapping — default to the conventional stage_status column
@@ -315,7 +332,10 @@ class OrgSFContext:
             return LeadStageTransition.to_stage_status
         api_name, is_custom = meta
         if is_custom and api_name:
-            return LeadStageTransition.to_custom_fields.op("->>")(api_name)
+            return func.coalesce(
+                LeadStageTransition.to_custom_fields.op("->>")(api_name),
+                LeadStageTransition.to_stage_status,
+            )
         # Standard field: which top-level column? Two valid options
         # ("Status" -> to_status, "stage_status" -> to_stage_status).
         if api_name and api_name.lower() in ("status",):
@@ -328,7 +348,10 @@ class OrgSFContext:
             return LeadStageTransition.from_stage_status
         api_name, is_custom = meta
         if is_custom and api_name:
-            return LeadStageTransition.from_custom_fields.op("->>")(api_name)
+            return func.coalesce(
+                LeadStageTransition.from_custom_fields.op("->>")(api_name),
+                LeadStageTransition.from_stage_status,
+            )
         if api_name and api_name.lower() in ("status",):
             return LeadStageTransition.from_status
         return LeadStageTransition.from_stage_status

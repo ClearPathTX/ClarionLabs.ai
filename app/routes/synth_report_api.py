@@ -6398,9 +6398,16 @@ async def get_sf_leads_admits(
 
     ctx = _OrgSFContext(db, org_id)
     lead_source_expr = ctx.lead_source_col()
+    lead_status_expr = ctx.lead_status_col()
     admitted_values = ctx.get_admitted_lead_stage_values()
     if not admitted_values:
         return {"period": {"start": str(start), "end": str(end)}, "total_admits": 0, "daily_trend": [], "by_source": [], "by_owner": [], "admits": []}
+
+    # Resolve transition columns per the org's lead_status mapping. For
+    # custom-field orgs the funnel signal lives in to_custom_fields ->>
+    # '<api_name>' rather than to_stage_status.
+    transition_to_expr = ctx.lead_status_transition_to_col()
+    transition_from_expr = ctx.lead_status_transition_from_col()
 
     # Join transitions to leads, filter by admit date
     owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
@@ -6421,8 +6428,8 @@ async def get_sf_leads_admits(
         ))
         .filter(
             LeadStageTransition.organization_id == org_id,
-            LeadStageTransition.to_stage_status.in_(admitted_values),
-            LeadStageTransition.from_stage_status.isnot(None),  # exclude backfill
+            transition_to_expr.in_(admitted_values),
+            transition_from_expr.isnot(None),  # exclude backfill
             LeadStageTransition.transitioned_at >= start_dt,
             LeadStageTransition.transitioned_at <= end_dt,
         )
@@ -6467,6 +6474,65 @@ async def get_sf_leads_admits(
             "state": row.state,
         })
 
+    # ── Fallback: union with current-state admits ──
+    # Pre-trigger and pre-mig-168 admits are missing from LeadStageTransition.
+    # Pick those up directly: leads currently mapped to admitted whose
+    # last_modified_date sits in the window. Skip ids already seen.
+    current_admit_q = (
+        db.query(
+            OrganizationSalesforceLead.id,
+            OrganizationSalesforceLead.first_name,
+            OrganizationSalesforceLead.last_name,
+            lead_source_expr.label("lead_source"),
+            owner_col.label("owner_name"),
+            OrganizationSalesforceLead.created_date,
+            OrganizationSalesforceLead.state,
+            OrganizationSalesforceLead.last_modified_date,
+        )
+        .filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            lead_status_expr.in_(admitted_values),
+            OrganizationSalesforceLead.last_modified_date >= start_dt,
+            OrganizationSalesforceLead.last_modified_date <= end_dt,
+        )
+        .all()
+    )
+
+    for row in current_admit_q:
+        if row.id in seen_leads:
+            continue
+        seen_leads.add(row.id)
+        admit_date = row.last_modified_date
+        admit_day = str(admit_date.date()) if admit_date else None
+        group = ctx.source_value_to_group.get(row.lead_source, "other")
+        days_to_admit = (
+            (admit_date.date() - row.created_date.date()).days
+            if admit_date and row.created_date
+            else None
+        )
+
+        if admit_day:
+            daily_counts[admit_day] += 1
+        by_source[group] += 1
+        by_owner[row.owner_name] += 1
+        if days_to_admit is not None:
+            total_days.append(days_to_admit)
+
+        admits.append({
+            "id": row.id,
+            "name": f"{row.first_name or ''} {row.last_name or ''}".strip() or None,
+            "lead_source": row.lead_source,
+            "source_group": group,
+            "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
+            "owner_name": row.owner_name,
+            "admit_date": str(admit_date.date()) if admit_date else None,
+            "created_date": str(row.created_date.date()) if row.created_date else None,
+            "days_to_admit": days_to_admit,
+            "state": row.state,
+        })
+
+    admits.sort(key=lambda a: a["admit_date"] or "", reverse=True)
+
     return {
         "period": {"start": str(start), "end": str(end)},
         "total_admits": len(admits),
@@ -6498,6 +6564,7 @@ async def get_sf_opps_admits(
 
     ctx = _OrgSFContext(db, org_id)
     opp_lead_source_expr = ctx.opp_lead_source_col()
+    opp_stage_expr = ctx.opp_stage_col()
     admitted_values = ctx.get_admitted_opp_stage_values()
     if not admitted_values:
         return {"period": {"start": str(start), "end": str(end)}, "total_admits": 0, "daily_trend": [], "by_source": [], "by_owner": [], "admits": []}
@@ -6575,6 +6642,81 @@ async def get_sf_opps_admits(
             "days_to_admit": days_to_admit,
             "amount": round(amt, 2),
         })
+
+    # ── Fallback: union with current-state admits ──
+    # The transition table only has rows the audit trigger captured. Opps
+    # imported as already-admitted, or admitted before the trigger was
+    # deployed (migration 168, 2026-05-06), have no transition row. Pick
+    # those up via the current state of the opp itself when its stage
+    # currently maps to admitted AND last_stage_change_date falls in the
+    # window. Skip any opp already counted via the transition table.
+    current_admit_q = (
+        db.query(
+            OrganizationSalesforceOpportunity.id,
+            OrganizationSalesforceOpportunity.name,
+            opp_lead_source_expr.label("lead_source"),
+            owner_col.label("owner_name"),
+            OrganizationSalesforceOpportunity.created_date,
+            OrganizationSalesforceOpportunity.amount,
+            OrganizationSalesforceOpportunity.last_stage_change_date,
+        )
+        .filter(
+            OrganizationSalesforceOpportunity.organization_id == org_id,
+            opp_stage_expr.in_(admitted_values),
+            # Use last_stage_change_date when present; fall back to
+            # last_modified_date so opps without a stage-change timestamp
+            # still slot into a date bucket.
+            func.coalesce(
+                OrganizationSalesforceOpportunity.last_stage_change_date,
+                OrganizationSalesforceOpportunity.last_modified_date,
+            ) >= start_dt,
+            func.coalesce(
+                OrganizationSalesforceOpportunity.last_stage_change_date,
+                OrganizationSalesforceOpportunity.last_modified_date,
+            ) <= end_dt,
+        )
+        .all()
+    )
+
+    for row in current_admit_q:
+        if row.id in seen_opps:
+            continue
+        seen_opps.add(row.id)
+        admit_date = row.last_stage_change_date
+        admit_day = str(admit_date.date()) if admit_date else None
+        group = ctx.source_value_to_group.get(row.lead_source, "other")
+        days_to_admit = (
+            (admit_date.date() - row.created_date.date()).days
+            if admit_date and row.created_date
+            else None
+        )
+        amt = float(row.amount) if row.amount else 0.0
+
+        if admit_day:
+            daily_counts[admit_day] += 1
+        by_source[group] += 1
+        by_owner[row.owner_name] += 1
+        if days_to_admit is not None:
+            total_days.append(days_to_admit)
+        total_amount += amt
+
+        admits.append({
+            "id": row.id,
+            "name": row.name,
+            "lead_source": row.lead_source,
+            "source_group": group,
+            "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
+            "owner_name": row.owner_name,
+            "admit_date": str(admit_date.date()) if admit_date else None,
+            "created_date": str(row.created_date.date()) if row.created_date else None,
+            "days_to_admit": days_to_admit,
+            "amount": round(amt, 2),
+        })
+
+    # Sort newest-admit-first so the table shows recent activity at the top
+    # regardless of whether each row came from the transition or current-state
+    # path.
+    admits.sort(key=lambda a: a["admit_date"] or "", reverse=True)
 
     return {
         "period": {"start": str(start), "end": str(end)},
