@@ -97,8 +97,9 @@ def apply_facility_filter(query, user: Optional[User], db: Session, model_cls=No
     """Apply facility scoping to a SQLAlchemy query.
 
     Admins / API-key auth: query unchanged.
-    Non-admin users: filtered to their assigned facilities.
-    Users with no assignments: returns empty result set.
+    Non-admin users: filtered to their assigned facilities + unassigned
+    leads (facility_name IS NULL) which are visible to everyone in the org.
+    Users with no facility assignments: see only unassigned leads.
     """
     if is_admin_user(user):
         return query
@@ -106,8 +107,12 @@ def apply_facility_filter(query, user: Optional[User], db: Session, model_cls=No
         model_cls = CRMLead
     facilities = get_rep_facility_names(user.id, db)
     if not facilities:
-        return query.filter(model_cls.id < 0)  # Guaranteed empty
-    return query.filter(model_cls.facility_name.in_(facilities))
+        # No assignments — only see unassigned leads
+        return query.filter(model_cls.facility_name.is_(None))
+    # Assigned facilities + unassigned leads
+    return query.filter(
+        or_(model_cls.facility_name.in_(facilities), model_cls.facility_name.is_(None))
+    )
 
 
 def check_facility_access(user: Optional[User], lead, db: Session):
