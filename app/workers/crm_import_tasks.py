@@ -1,10 +1,16 @@
 """
 CRM Import Background Task — processes large Salesforce exports asynchronously.
 
-Runs on the Celery `batch` queue (30-min time limit). Downloads the ZIP/CSV from S3
+Runs on the Celery `batch` queue (3-hour time limit). Downloads the ZIP/CSV from S3
 to a worker-local /tmp directory, streams rows through the import orchestrator in
 5000-row batches, reports progress to Redis for frontend polling, then cleans up
 both the local file and the S3 object.
+
+Heartbeat / zombie detection:
+  - Lock TTL is 10 minutes, refreshed on every progress callback.
+  - Every progress update writes a `last_heartbeat` ISO timestamp.
+  - The status-polling endpoint checks `last_heartbeat`; if stale (>10 min)
+    it marks the job failed and releases the lock so a new import can start.
 """
 
 import json
@@ -19,21 +25,34 @@ from app.workers.celery_app import celery_app
 from app.services.cache_service import get_redis_client
 
 _PROGRESS_PREFIX = "import_progress:"
-_PROGRESS_TTL = 3600
+_PROGRESS_TTL = 7200       # 2 hours — matches route-side TTL
 _RESULT_TTL = 7200
 _IMPORT_LOCK_PREFIX = "crm_import_lock:"
-_IMPORT_LOCK_TTL = 180 * 60  # 3 hours — matches task time limit
+_LOCK_HEARTBEAT_TTL = 600  # 10 minutes — auto-expires if worker dies
 
 
 def _update_progress(job_id: str, progress: dict):
-    """Update import progress in Redis."""
+    """Update import progress in Redis with a heartbeat timestamp."""
     r = get_redis_client()
     if not r:
         return
     try:
+        progress["last_heartbeat"] = datetime.utcnow().isoformat()
         r.setex(f"{_PROGRESS_PREFIX}{job_id}", _PROGRESS_TTL, json.dumps(progress))
     except Exception as e:
         logger.debug(f"Failed to update progress: {e}")
+
+
+def _refresh_lock(r, lock_key: str, job_id: str):
+    """Extend the lock TTL — proves the worker is still alive."""
+    if not r:
+        return
+    try:
+        # Only refresh if we still own the lock
+        if r.get(lock_key) == job_id.encode():
+            r.expire(lock_key, _LOCK_HEARTBEAT_TTL)
+    except Exception as e:
+        logger.debug(f"Failed to refresh import lock: {e}")
 
 
 @celery_app.task(
@@ -82,12 +101,15 @@ def run_crm_import(
 
     started_at = datetime.utcnow().isoformat()
 
-    # Acquire per-org lock — prevents concurrent imports from racing on the same org's tables
+    # Acquire per-org lock — prevents concurrent imports from racing on the same org's tables.
+    # TTL is intentionally short (10 min). The progress callback refreshes it on every tick,
+    # so a healthy worker keeps it alive indefinitely. If the worker dies, the lock
+    # auto-expires instead of blocking the org for hours.
     r_lock = get_redis_client()
     lock_key = f"{_IMPORT_LOCK_PREFIX}{org_id}"
     lock_acquired = False
     if r_lock:
-        lock_acquired = bool(r_lock.set(lock_key, job_id, nx=True, ex=_IMPORT_LOCK_TTL))
+        lock_acquired = bool(r_lock.set(lock_key, job_id, nx=True, ex=_LOCK_HEARTBEAT_TTL))
         if not lock_acquired:
             existing = r_lock.get(lock_key)
             existing_job = existing.decode() if existing else "unknown"
@@ -186,6 +208,8 @@ def run_crm_import(
                 "error_message": None,
                 "results": None,
             })
+            # Keep the lock alive — proves this worker is still making progress
+            _refresh_lock(r_lock, lock_key, job_id)
             try:
                 db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
                     {

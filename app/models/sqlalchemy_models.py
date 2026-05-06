@@ -199,6 +199,15 @@ class CRMEnhancement(Base):
     lead_source = Column(String)
     notes = Column(Text)
 
+    # VOB workflow fields (Salesforce-parity)
+    rx_bin = Column(String(50))
+    rx_pcn = Column(String(50))
+    rx_group = Column(String(50))
+    vob_pulled_by_user_id = Column(Integer)  # References users.id in app_db (cross-db)
+    vob_priority = Column(String(50))
+    vob_working = Column(Boolean)
+    vob_pulled_date = Column(DateTime)
+
     # Legacy columns from Salesforce import — encrypted at rest
     name = Column(EncryptedString)  # Legacy: Use contact_name instead
     phone = Column(EncryptedString)  # Legacy: Use contact_phone instead
@@ -256,6 +265,7 @@ class CRMEnhancement(Base):
     # Lead Scoring (Feature 1.5)
     lead_score = Column(Integer, default=0, index=True)
     score_breakdown = Column(JSONB, default=dict)  # {"vob_verified": 40, "has_call": 20, ...}
+    probability = Column(Numeric(5, 2))  # 0–100 percent likelihood
 
     # Salesforce-like Fields (Feature 1.7 Extension)
     closer_user_id = Column(Integer, index=True)  # User who closes the deal
@@ -323,6 +333,7 @@ class CRMEnhancement(Base):
     sec_subscriber_dob = Column(String(20))
     sec_plan_type = Column(String(100))
     sec_provider_phone = Column(String(50))
+    sec_subscriber_relationship = Column(String(100))
 
     # VOB flags — stored in facility_vob_flags JSONB (boolean columns retired, still in DB)
     facility_vob_flags = Column(JSONB, default=dict, server_default='{}')
@@ -370,6 +381,16 @@ class CRMEnhancement(Base):
     flight_confirmation = Column(String(100))
     arrival_city_state = Column(String(255))
     departure_city_state = Column(String(255))
+    guest_phone = Column(String(50))
+    travel_description = Column(Text)
+    website_booked_on = Column(String(255))
+    travel_close_date = Column(DateTime)
+    confirmation_number = Column(String(100))
+    ct_paid_for_travel = Column(Boolean)
+    booked_date = Column(DateTime)
+    travel_cost = Column(Numeric(12, 2))
+    promissory_note = Column(Text)
+    travel_admit_alert = Column(Boolean)
 
     # Admit Alert
     first_name_last_initial = Column(String(100))
@@ -1412,6 +1433,7 @@ class ChatRoom(Base):
     description = Column(Text, nullable=True)
     created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     is_private = Column(Boolean, default=True)  # Private = invite only
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True)  # Links room to a CRM lead
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -1422,6 +1444,7 @@ class ChatRoom(Base):
 
     __table_args__ = (
         Index('ix_chat_rooms_updated_at', 'updated_at'),
+        Index('ix_chat_rooms_lead_id', 'lead_id'),
     )
 
 
@@ -5498,6 +5521,9 @@ class OrganizationMetaLead(Base):
     promoted_to_dialer_at = Column(DateTime, nullable=True)
     promoted_lead_id = Column(Integer, nullable=True)  # ID in power_dialer_leads if promoted
 
+    # CRM prospect link
+    crm_lead_id = Column(Integer, nullable=True, index=True)  # ID in crm_enhancement if prospect created
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -6000,6 +6026,28 @@ class CRMNotificationPref(Base):
 
 
 # =============================================================================
+# CRM LEAD FOLLOWERS — users subscribed to lead changes
+# =============================================================================
+
+class CRMLeadFollower(Base):
+    """Tracks which users follow (subscribe to) a lead for change notifications."""
+    __tablename__ = "crm_lead_followers"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('lead_id', 'user_id', name='uq_crm_follower_lead_user'),
+        Index('ix_crm_followers_lead', 'lead_id'),
+        Index('ix_crm_followers_user', 'user_id'),
+        Index('ix_crm_followers_org', 'organization_id'),
+    )
+
+
+# =============================================================================
 # CRM PICKLIST VALUES — org-configurable dropdowns replacing hardcoded enums
 # =============================================================================
 
@@ -6158,6 +6206,113 @@ class CRMPreScreenRecord(Base):
     prior_treatment = Column(Text, nullable=True)
     suicide_risk_level = Column(String(30), nullable=True)  # none, low, moderate, high
     clinical_notes = Column(Text, nullable=True)
+
+    # --- Expanded Salesforce-parity fields (migration 162) ---
+
+    # Section 1: Identity / Header
+    pre_screen_name = Column(String(255), nullable=True)
+    first_name_last_initial = Column(String(100), nullable=True)
+    age = Column(Integer, nullable=True)
+    bmi = Column(Numeric(5, 2), nullable=True)
+    ps_insurance_provider = Column(String(255), nullable=True)
+    created_date_custom = Column(DateTime, nullable=True)
+
+    # Section 2: Consequences
+    consequences_contributing_factors = Column(Text, nullable=True)
+
+    # Section 3: Alcohol
+    alcohol_use = Column(Boolean, nullable=True)
+    alcohol_last_use = Column(String(100), nullable=True)
+    alcohol_amount = Column(String(100), nullable=True)
+    alcohol_frequency = Column(String(100), nullable=True)
+    alcohol_length_of_use = Column(String(100), nullable=True)
+
+    # Section 4: Substances (3 slots)
+    substance_1_name = Column(String(255), nullable=True)
+    substance_1_dolu = Column(String(100), nullable=True)
+    substance_1_amount = Column(String(100), nullable=True)
+    substance_1_frequency = Column(String(100), nullable=True)
+    substance_1_length_of_use = Column(String(100), nullable=True)
+    substance_2_name = Column(String(255), nullable=True)
+    substance_2_dolu = Column(String(100), nullable=True)
+    substance_2_amount = Column(String(100), nullable=True)
+    substance_2_frequency = Column(String(100), nullable=True)
+    substance_2_length_of_use = Column(String(100), nullable=True)
+    substance_3_name = Column(String(255), nullable=True)
+    substance_3_dolu = Column(String(100), nullable=True)
+    substance_3_amount = Column(String(100), nullable=True)
+    substance_3_frequency = Column(String(100), nullable=True)
+    substance_3_length_of_use = Column(String(100), nullable=True)
+    other_substances = Column(Text, nullable=True)
+
+    # Section 5: Overdose / Withdrawal
+    ever_overdosed = Column(Text, nullable=True)
+    seizures_blackouts_dts = Column(Text, nullable=True)
+    current_past_withdrawal = Column(Text, nullable=True)
+    other_addictions = Column(Text, nullable=True)
+    withdrawal_symptoms_checklist = Column(JSONB, default=dict, server_default='{}')
+
+    # Section 6: Treatment History
+    been_to_treatment = Column(Text, nullable=True)
+    treatment_times = Column(Integer, nullable=True)
+    last_3_treatment_centers = Column(Text, nullable=True)
+    loc_length_of_stay = Column(Text, nullable=True)
+    twelve_step_involvement = Column(Text, nullable=True)
+    longest_sobriety = Column(String(100), nullable=True)
+
+    # Section 7: Mental Health conditions checklist
+    mh_conditions_checklist = Column(JSONB, default=dict, server_default='{}')
+
+    # Section 8: Risk Assessment
+    suicide_risk_assessment = Column(Text, nullable=True)
+    helplessness_hopelessness = Column(Text, nullable=True)
+    abuse_history = Column(Text, nullable=True)
+    paranoia_hallucinations = Column(Text, nullable=True)
+    traumatic_events = Column(Text, nullable=True)
+    self_harm_history = Column(Text, nullable=True)
+    eating_disorder = Column(Text, nullable=True)
+    sex_offender_registry = Column(Text, nullable=True)
+    fire_history = Column(Text, nullable=True)
+
+    # Section 9: ADLs / Social
+    adl_impact = Column(Text, nullable=True)
+    marital_problems = Column(Text, nullable=True)
+    currently_employed = Column(Text, nullable=True)
+    occupation_jeopardy = Column(Text, nullable=True)
+    short_term_disability_fmla = Column(Text, nullable=True)
+    living_situation = Column(Text, nullable=True)
+    children = Column(Text, nullable=True)
+    family_support = Column(Text, nullable=True)
+    family_addiction_mh_history = Column(Text, nullable=True)
+
+    # Section 10: Legal
+    legal_history = Column(Text, nullable=True)
+    pending_court_cases = Column(Text, nullable=True)
+
+    # Section 11: Pregnancy / Hospitalization
+    is_pregnant = Column(Text, nullable=True)
+    recent_hospitalizations = Column(Text, nullable=True)
+    nicotine_use = Column(Text, nullable=True)
+    when_why_hospitalized = Column(Text, nullable=True)
+
+    # Section 12: Physical
+    pt_height = Column(String(20), nullable=True)
+    pt_weight = Column(String(20), nullable=True)
+    physical_conditions_checklist = Column(JSONB, default=dict, server_default='{}')
+    physical_other_details = Column(Text, nullable=True)
+    prescription_medications_detail = Column(Text, nullable=True)
+    known_allergies = Column(Text, nullable=True)
+    prescribed_medication_history = Column(Text, nullable=True)
+    dietary_restrictions = Column(Text, nullable=True)
+    willing_to_change_medications = Column(Text, nullable=True)
+
+    # Section 13: Completion / Approval
+    pre_screen_complete = Column(Boolean, nullable=True)
+    ps_program = Column(String(255), nullable=True)
+    ps_approval_status = Column(String(100), nullable=True)
+    clinical_info_needed = Column(Text, nullable=True)
+    pa_reviewed_by_name = Column(String(255), nullable=True)
+    medical_info_needed = Column(Text, nullable=True)
 
     # Clearance tracking
     cleared_at = Column(DateTime, nullable=True)

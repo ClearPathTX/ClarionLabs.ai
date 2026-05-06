@@ -214,7 +214,7 @@ async def run_vob_check_from_lead(
             patient_id = str(uuid.uuid4())
             patient = BenPatient(
                 id=patient_id,
-                lead_id=lead.lead_id,  # Link to CRM lead
+                lead_id=str(lead.id),  # Integer PK → string (ben_patients.lead_id is String(36))
                 first_name=request.first_name,
                 last_name=request.last_name,
                 date_of_birth=dob,

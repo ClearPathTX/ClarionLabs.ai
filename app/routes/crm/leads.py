@@ -35,7 +35,7 @@ from .schemas import (
     CallDetail,
     DataCompleteness,
 )
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role, apply_facility_filter, check_facility_access
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
@@ -153,6 +153,9 @@ async def get_leads(
         # Exclude raw CTM call-only records — these are bulk-synced by CPTS Backend
         # and contain no usable CRM data (no name, email, assignee, or VOB).
         query = query.filter(CRMLead.status != "call_only")
+
+        # Facility scoping (non-admin users see only assigned facilities)
+        query = apply_facility_filter(query, user, db, CRMLead)
 
         # Apply filters
         if status:
@@ -1474,6 +1477,20 @@ async def update_lead_status(
                     title="Lead Assigned to You",
                     message=f"You were assigned {lead_name}",
                     extra_data={"lead_id": lead.id},
+                )
+
+            # Follower notifications — notify everyone following this lead
+            from app.routes.crm.followers import notify_lead_followers
+            changed_fields = [k for k, v in update_data.model_dump(exclude_unset=True).items() if v is not None]
+            if changed_fields:
+                summary = ", ".join(changed_fields[:3])
+                if len(changed_fields) > 3:
+                    summary += f" +{len(changed_fields) - 3} more"
+                notify_lead_followers(
+                    db, lead.id, user.id if user else 0,
+                    title=f"Lead Updated: {lead_name}",
+                    message=f"Fields changed: {summary}",
+                    extra_data={"lead_id": lead.id, "changed_fields": changed_fields},
                 )
 
             db.commit()

@@ -90,16 +90,20 @@ async def get_crm_analytics(
         # Build the org + date filter once; reused across all queries so
         # each one is a single predicate-pushdown pass over the created-at index.
         seven_days_ago = datetime.now() - timedelta(days=7)
-        # Terminal statuses excluded from the active pipeline count so that
+        # Terminal statuses and pre-pipeline prospects excluded so that
         # bulk-imported historical data doesn't inflate the KPI numbers.
         # Case-insensitive comparison: Salesforce imports may use 'Disqualified',
         # 'Closed_Lost', etc.  func.lower() normalises before the IN check.
-        _TERMINAL_STATUSES = (
+        _EXCLUDED_STATUSES = (
             'closed_lost', 'disqualified', 'closed_won', 'inactive', 'deleted', 'lost',
+            'prospect',
         )
         base_filters = [
             or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
-            func.lower(func.coalesce(CRMLead.status, '')).notin_(_TERMINAL_STATUSES),
+            func.lower(func.coalesce(CRMLead.status, '')).notin_(_EXCLUDED_STATUSES),
+            # Exclude Salesforce bulk imports — only CRM-native records
+            # (MANUAL-*, PROSPECT-* converted, IMPORT-* csv) belong in analytics.
+            ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
         ]
         if org_id:
             base_filters.append(CRMLead.organization_id == org_id)
@@ -206,6 +210,8 @@ async def get_conversion_funnel(
 
         query = db.query(CRMLead).filter(
             or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
         )
 
         if org_id:
@@ -780,7 +786,11 @@ async def get_conversion_timeseries(
             func.sum(case((CRMLead.status != "new", 1), else_=0)).label("contacted"),
             func.sum(case((CRMLead.vob_verified == True, 1), else_=0)).label("vob"),
             func.sum(case((CRMLead.admitted == True, 1), else_=0)).label("admitted"),
-        ).filter(CRMLead.is_deleted == False)
+        ).filter(
+            CRMLead.is_deleted == False,
+            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
+        )
 
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
@@ -835,6 +845,8 @@ async def get_lead_geographic(
             func.sum(case((CRMLead.admitted == True, 1), else_=0)).label("admitted"),
         ).filter(
             CRMLead.is_deleted == False,
+            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
             CRMLead.contact_state.isnot(None),
             CRMLead.contact_state != "",
         )
@@ -1207,6 +1219,8 @@ async def get_pipeline_forecast(
     active_filter = and_(
         CRMLead.organization_id == org_id,
         or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+        func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+        ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
     )
 
     # by_stage: status → count

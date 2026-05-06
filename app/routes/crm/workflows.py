@@ -22,7 +22,7 @@ class WorkflowRuleCreate(BaseModel):
     trigger_field: str = Field(..., min_length=1, max_length=100)
     trigger_operator: str = Field(default='equals')  # equals, not_equals, changed, any_change
     trigger_value: Optional[str] = None
-    action_type: str = Field(...)  # create_task, send_notification, change_field
+    action_type: str = Field(...)  # create_task, send_notification, change_field, send_email_blast
     action_config: dict = Field(default_factory=dict)
     is_active: bool = True
 
@@ -78,7 +78,7 @@ async def create_rule(
     org_id = get_org_id_for_user(user, app_db)
     require_role(user, org_id, app_db, 'admin')
 
-    if data.action_type not in ('create_task', 'send_notification', 'change_field'):
+    if data.action_type not in ('create_task', 'send_notification', 'change_field', 'send_email_blast'):
         raise HTTPException(status_code=400, detail="Invalid action_type")
     if data.trigger_operator not in ('equals', 'not_equals', 'changed', 'any_change'):
         raise HTTPException(status_code=400, detail="Invalid trigger_operator")

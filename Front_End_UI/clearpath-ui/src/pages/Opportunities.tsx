@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronRight,
   Filter,
-  X,
   LayoutGrid,
   List,
   Phone,
@@ -27,6 +26,7 @@ import {
 import { DndContext, DragOverlay, closestCenter, PointerSensor, useSensor, useSensors, useDroppable, type DragStartEvent, type DragEndEvent } from '@dnd-kit/core'
 import { useDraggable } from '@dnd-kit/core'
 import { CRMLayout, getCrmBase } from '../components/crm'
+import CreateLeadModal from '../components/crm/CreateLeadModal'
 import { crmApi } from '../services/crmApi'
 import type { OpportunityItem, TeamMember, PicklistValue } from '../services/crmApi'
 import { authApi } from '../services/authApi'
@@ -405,52 +405,15 @@ export const Opportunities = () => {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [viewName] = useState('Recently Viewed')
   const [showCreate, setShowCreate] = useState(false)
-  const [creating, setCreating] = useState(false)
-  const [createError, setCreateError] = useState<string | null>(null)
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list')
   const [draggedOpp, setDraggedOpp] = useState<OpportunityItem | null>(null)
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all')
   const [hoveredRow, setHoveredRow] = useState<string | null>(null)
   const [assignDropdown, setAssignDropdown] = useState<{ oppId: string; x: number; y: number } | null>(null)
-  const [form, setForm] = useState({
-    name: '',
-    contact_name: '',
-    contact_phone: '',
-    contact_email: '',
-    facility_name: '',
-    lead_source: 'Manual Entry',
-    description: '',
-  })
 
   const currentUser = useMemo(() => authApi.getUser(), [])
   const currentUserId = currentUser ? Number(currentUser.id) : null
-
-  const submitCreate = async () => {
-    if (!form.name.trim() && !form.contact_name.trim()) {
-      setCreateError('Name is required')
-      return
-    }
-    setCreating(true)
-    setCreateError(null)
-    try {
-      const created = await crmApi.createOpportunity({
-        name: form.name.trim() || form.contact_name.trim(),
-        lead_source: form.lead_source || 'Manual Entry',
-        contact_name: form.contact_name.trim() || undefined,
-        contact_phone: form.contact_phone.trim() || undefined,
-        contact_email: form.contact_email.trim() || undefined,
-        facility_name: form.facility_name.trim() || undefined,
-        description: form.description.trim() || undefined,
-      })
-      navigate(`${crmBase}/opportunities/${created.id}`)
-    } catch (e: any) {
-      console.error(e)
-      setCreateError(e?.message || 'Failed to create opportunity')
-    } finally {
-      setCreating(false)
-    }
-  }
 
   const fetchData = async () => {
     setLoading(true)
@@ -967,145 +930,14 @@ export const Opportunities = () => {
       )}
 
       {/* New Opportunity modal */}
-      {showCreate && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onClick={() => !creating && setShowCreate(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-xl border border-navy-700/50 bg-navy-800/60 shadow-2xl shadow-black/40"
-          >
-            <div className="px-5 py-4 border-b border-navy-700/50 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-                  <Trophy className="w-4 h-4 text-emerald-400" />
-                </div>
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-emerald-300">New Opportunity</p>
-                  <h3 className="text-sm font-bold text-white">Create Opportunity</h3>
-                </div>
-              </div>
-              <button
-                onClick={() => !creating && setShowCreate(false)}
-                className="text-gray-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4">
-              <div>
-                <label className="text-[11px] uppercase tracking-wider text-gray-400">
-                  Opportunity Name <span className="text-rose-400">*</span>
-                </label>
-                <input
-                  autoFocus
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="e.g. Otis Terry — Detox Admit"
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/30 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] uppercase tracking-wider text-gray-400">Contact Name</label>
-                <input
-                  value={form.contact_name}
-                  onChange={(e) => setForm({ ...form, contact_name: e.target.value })}
-                  placeholder="e.g. Otis Terry"
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/30 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[11px] uppercase tracking-wider text-gray-400">Phone</label>
-                  <input
-                    value={form.contact_phone}
-                    onChange={(e) => setForm({ ...form, contact_phone: e.target.value })}
-                    placeholder="(555) 123-4567"
-                    className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/30 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] uppercase tracking-wider text-gray-400">Email</label>
-                  <input
-                    value={form.contact_email}
-                    onChange={(e) => setForm({ ...form, contact_email: e.target.value })}
-                    placeholder="name@example.com"
-                    className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/30 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[11px] uppercase tracking-wider text-gray-400">Facility / Account</label>
-                  <input
-                    value={form.facility_name}
-                    onChange={(e) => setForm({ ...form, facility_name: e.target.value })}
-                    placeholder="e.g. Wellness Haven"
-                    className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/30 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] uppercase tracking-wider text-gray-400">Lead Source</label>
-                  <select
-                    value={form.lead_source}
-                    onChange={(e) => setForm({ ...form, lead_source: e.target.value })}
-                    className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/30 text-white text-sm focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all"
-                  >
-                    <option value="Manual Entry">Manual Entry</option>
-                    <option value="Google Ads">Google Ads</option>
-                    <option value="Meta Ads">Meta Ads</option>
-                    <option value="Referral">Referral</option>
-                    <option value="Inbound Call">Inbound Call</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-[11px] uppercase tracking-wider text-gray-400">Description</label>
-                <textarea
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  rows={2}
-                  placeholder="Initial context, notes, etc."
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/30 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all resize-none"
-                />
-              </div>
-
-              {createError && (
-                <div className="px-3 py-2 rounded-md bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-                  {createError}
-                </div>
-              )}
-            </div>
-
-            <div className="px-5 py-4 border-t border-navy-700/50 flex items-center justify-end gap-2">
-              <button
-                onClick={() => setShowCreate(false)}
-                disabled={creating}
-                className="px-4 py-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 text-sm disabled:opacity-40"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={submitCreate}
-                disabled={creating}
-                className="px-4 py-1.5 rounded-lg bg-cyan-500 text-white text-sm font-medium hover:bg-cyan-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
-              >
-                {creating ? 'Creating...' : (
-                  <>
-                    <Plus className="w-4 h-4" /> Create Opportunity
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CreateLeadModal
+        isOpen={showCreate}
+        onClose={() => setShowCreate(false)}
+        onSuccess={(lead) => {
+          setShowCreate(false)
+          navigate(`${crmBase}/opportunities/${lead.id}`)
+        }}
+      />
     </CRMLayout>
   )
 }

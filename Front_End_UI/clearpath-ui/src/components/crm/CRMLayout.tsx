@@ -11,6 +11,7 @@ import {
   Settings,
   FileBarChart,
   ClipboardCheck,
+  UserSearch,
 } from 'lucide-react'
 import { GlobalNav } from '../navigation/GlobalNav'
 import { CRMProvider } from '../../contexts/CRMContext'
@@ -30,6 +31,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Home', path: '', icon: Home },
+  { label: 'Prospects', path: '/prospects', icon: UserSearch },
   { label: 'Opportunities', path: '/opportunities', icon: Trophy },
   { label: 'My Opportunities', path: '/my-opportunities', icon: UserCircle2 },
   { label: 'Contacts', path: '/contacts', icon: Users },
