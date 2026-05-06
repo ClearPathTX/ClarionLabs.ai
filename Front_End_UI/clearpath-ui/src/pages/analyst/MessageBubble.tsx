@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
@@ -16,6 +17,8 @@ import {
 } from './ToolsProgressChip'
 import { sortPartsByPyramid } from './blockOrdering'
 import { featureFlags } from '../../lib/featureFlags'
+import { MessageNoteList } from '../../components/notes/MessageNoteList'
+import { MessageNoteComposer } from '../../components/notes/MessageNoteComposer'
 
 export interface AnalystMessage {
   id: string | number
@@ -110,6 +113,10 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isAssistant = message.role === 'assistant'
+
+  // Phase 7 Track B4 — refresh token bumped by the inline-note composer
+  // each time it commits a new note. <MessageNoteList> watches it.
+  const [notesRefreshToken, setNotesRefreshToken] = useState(0)
 
   // Phase 5 Track C1 — prefer the backend-emitted FollowUpChipsBlock
   // over the legacy heuristic (`message.followUpChips`). The block lands
@@ -208,6 +215,21 @@ export function MessageBubble({
             onRegenerate={() => onRegenerate(message.id)}
             regenerateDisabled={regenerateDisabled}
           />
+        ) : null}
+        {/* Phase 7 Track B4 — inline notes. Only render once the message is
+            persisted (numeric DB id). Streaming-in-progress messages with a
+            string id would 404 against the notes API. */}
+        {isAssistant && typeof messageId === 'number' ? (
+          <>
+            <MessageNoteList
+              messageId={messageId}
+              refreshToken={notesRefreshToken}
+            />
+            <MessageNoteComposer
+              messageId={messageId}
+              onCreated={() => setNotesRefreshToken((t) => t + 1)}
+            />
+          </>
         ) : null}
         {isAssistant && backendChips && backendChips.length > 0 ? (
           <div className="cla-msg-followups">
