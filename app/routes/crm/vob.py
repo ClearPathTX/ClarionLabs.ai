@@ -283,6 +283,7 @@ async def run_vob_check_from_lead(
             provider_npi_used=provider_npi,
             provider_name_used=provider_name,
             provider_taxonomy_used=provider_taxonomy,
+            requested_by=str(user.id) if user else None,
             **({"organization_id": org_id} if org_id else {}),
         )
         db.add(db_check)

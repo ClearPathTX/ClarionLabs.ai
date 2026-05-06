@@ -140,6 +140,11 @@ def auto_reverify_census(
                         id=str(uuid.uuid4()),
                         patient_id=patient.id,
                         policy_id=policy.id,
+                        organization_id=patient.organization_id,
+                        # Sentinel — no human triggered this; the periodic
+                        # auto_reverify_census task did. Lets analytics filter
+                        # system-generated checks out of "verified by user" views.
+                        requested_by="system:auto_reverify",
                         status="completed",
                         is_active=parsed.get("is_active"),
                         coverage_status=parsed.get("coverage_status"),
