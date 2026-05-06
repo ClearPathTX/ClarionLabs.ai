@@ -17,6 +17,7 @@ interface CreateLeadModalProps {
   onClose: () => void
   onSuccess: (lead: LeadDetail) => void
   campaigns?: Campaign[]
+  defaultStatus?: string
 }
 
 const US_STATES = [
@@ -96,30 +97,30 @@ const ALUMNI_STAGES = [
   { value: 'inactive', label: 'Inactive' },
 ]
 
-const FACILITIES = [
-  { value: '', label: '--None--' },
-  { value: 'forward_recovery', label: 'Forward Recovery' },
-  { value: 'spark_recovery', label: 'Spark to Recovery' },
-  { value: 'flagler_health', label: 'Flagler Health' },
-  { value: 'maple_moon', label: 'Maple Moon Recovery' },
-  { value: 'stone_river', label: 'Stone River' },
-  { value: 'crossroads', label: 'Crossroads' },
-  { value: 'cliffside', label: 'Cliffside' },
-  { value: 'new_beginnings', label: 'New Beginnings' },
-  { value: 'quest', label: 'Quest Behavioral Health' },
-  { value: 'la_wellness', label: 'LA Wellness Haven' },
-  { value: 'golden_road', label: 'Golden Road Recovery' },
-]
-
 const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
   campaigns = [],
+  defaultStatus,
 }) => {
+  // Dynamic facility list (scoped to user's assigned facilities)
+  const [facilityOptions, setFacilityOptions] = useState<{ value: string; label: string }[]>([{ value: '', label: '--None--' }])
+
+  useEffect(() => {
+    if (isOpen) {
+      crmApi.getMyFacilities().then(names => {
+        setFacilityOptions([
+          { value: '', label: '--None--' },
+          ...names.map(n => ({ value: n, label: n })),
+        ])
+      }).catch(() => {})
+    }
+  }, [isOpen])
+
   // Lead Information
   const [leadSource, setLeadSource] = useState('manual')
-  const [status, setStatus] = useState('open')
+  const [status, setStatus] = useState(defaultStatus || 'open')
   const [leadStatusFlag, setLeadStatusFlag] = useState<'none' | 'red' | 'yellow' | 'green'>('none')
   const [disposition, setDisposition] = useState('')
   const [facility, setFacility] = useState('')
@@ -169,7 +170,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setLeadSource('manual')
-      setStatus('open')
+      setStatus(defaultStatus || 'open')
       setLeadStatusFlag('none')
       setDisposition('')
       setFacility('')
@@ -212,7 +213,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
     setLoading(true)
     try {
       const selectedCampaign = campaigns.find(c => c.id === Number(campaignId))
-      const selectedFacility = FACILITIES.find(f => f.value === facility)
+      const selectedFacility = facilityOptions.find(f => f.value === facility)
 
       const leadData: LeadCreateRequest = {
         lead_source: leadSource,
@@ -431,7 +432,8 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
               {/* Right Column */}
               <div className="space-y-4">
-                {/* Lead Status */}
+                {/* Lead Status — hidden when creating a prospect (status is locked) */}
+                {!defaultStatus && (
                 <div>
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     <span className="text-red-400">*</span> Lead Status
@@ -449,6 +451,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     </SelectContent>
                   </Select>
                 </div>
+                )}
 
                 {/* Disposition */}
                 <div>
@@ -480,7 +483,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                       <SelectValue placeholder="Select facility" />
                     </SelectTrigger>
                     <SelectContent>
-                      {FACILITIES.map((f) => (
+                      {facilityOptions.map((f) => (
                         <SelectItem key={f.value} value={f.value}>
                           {f.label}
                         </SelectItem>

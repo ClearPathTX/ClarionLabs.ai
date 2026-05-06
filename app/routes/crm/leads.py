@@ -35,7 +35,7 @@ from .schemas import (
     CallDetail,
     DataCompleteness,
 )
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role, apply_facility_filter, check_facility_access
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
@@ -153,6 +153,9 @@ async def get_leads(
         # Exclude raw CTM call-only records — these are bulk-synced by CPTS Backend
         # and contain no usable CRM data (no name, email, assignee, or VOB).
         query = query.filter(CRMLead.status != "call_only")
+
+        # Facility scoping (non-admin users see only assigned facilities)
+        query = apply_facility_filter(query, user, db, CRMLead)
 
         # Apply filters
         if status:

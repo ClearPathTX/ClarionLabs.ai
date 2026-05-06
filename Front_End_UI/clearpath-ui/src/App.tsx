@@ -28,6 +28,8 @@ import { BlogpostJournalist } from './pages/BlogpostJournalist'
 import { GoogleAdsGenerator } from './pages/GoogleAdsGenerator'
 import { CRMHome } from './pages/CRMHome'
 import MyLeads from './pages/MyLeads'
+import { Prospects } from './pages/Prospects'
+import { ProspectDetail } from './pages/ProspectDetail'
 import { Opportunities } from './pages/Opportunities'
 import { OpportunityDetail } from './pages/OpportunityDetail'
 import { Contacts } from './pages/Contacts'
@@ -208,6 +210,8 @@ function App() {
 
         {/* CRM - accessible to reps (but still requires auth) */}
         <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRMHome /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/prospects" element={<ProtectedRoute><MediaGeneratorGuard><Prospects /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/prospects/:id" element={<ProtectedRoute><MediaGeneratorGuard><ProspectDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/opportunities" element={<ProtectedRoute><MediaGeneratorGuard><Opportunities /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/opportunities/:id" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/my-opportunities" element={<ProtectedRoute><MediaGeneratorGuard><MyLeads /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -333,6 +337,8 @@ function App() {
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SaaSDashboard initialView="synth" /></SaaSProtectedRoute>} />
         <Route path="/saas/pulse" element={<SaaSProtectedRoute><SaaSDashboard initialView="pulse" /></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/prospects" element={<SaaSProtectedRoute><Prospects /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/prospects/:id" element={<SaaSProtectedRoute><ProspectDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/opportunities" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/opportunities/:id" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/my-opportunities" element={<SaaSProtectedRoute><MyLeads /></SaaSProtectedRoute>} />

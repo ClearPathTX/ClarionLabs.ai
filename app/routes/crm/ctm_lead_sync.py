@@ -222,13 +222,31 @@ async def ctm_lead_sync_webhook(
             }
 
         else:
-            # ── No matching lead — skip creation (Option A) ─────────────
-            # CTM calls without an existing CRM lead are logged and ignored.
-            # Reps create leads manually; the webhook only enriches existing ones.
-            logger.info(
-                f"[CTM-LEAD-SYNC] No matching lead for {normalized_phone} in org {org_id} — skipped"
+            # ── No matching lead — auto-create prospect ─────────────────
+            from app.services.crm_prospect_intake import create_prospect_from_source
+
+            lead, action = create_prospect_from_source(
+                db=crm_db,
+                org_id=org_id,
+                contact_name=caller_name or None,
+                contact_phone=caller_number,
+                lead_source="CTM Inbound Call",
+                attribution_channel="ctm",
+                match_method="phone",
+                ctm_call_id=ctm_call_id,
+                notes=(
+                    f"Auto-created from CTM call. "
+                    f"Status: {call_status or 'unknown'}, "
+                    f"Source: {tracking_source or 'unknown'}"
+                ),
             )
-            return {"status": "ok", "action": "skipped", "reason": "no_existing_lead"}
+            crm_db.commit()
+
+            logger.info(
+                f"[CTM-LEAD-SYNC] {action} prospect {lead.id} for "
+                f"{normalized_phone} in org {org_id}"
+            )
+            return {"status": "ok", "action": action, "lead_id": lead.id}
 
     except HTTPException:
         raise

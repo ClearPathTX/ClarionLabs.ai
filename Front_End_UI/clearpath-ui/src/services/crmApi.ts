@@ -113,6 +113,25 @@ export interface OpportunitiesListResponse {
   total_pages: number
 }
 
+// Prospects (same shape as opportunities but no pipeline stages)
+export interface ProspectsListResponse {
+  prospects: OpportunityItem[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface ProspectsFilters {
+  page?: number
+  page_size?: number
+  search?: string
+  lead_source?: string
+  owner_user_id?: number
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
+}
+
 export interface OpportunitiesFilters {
   page?: number
   page_size?: number
@@ -1583,6 +1602,96 @@ class CRMApiService {
     return response.json()
   }
 
+  // =========================================================================
+  // PROSPECTS
+  // =========================================================================
+
+  async getProspects(filters: ProspectsFilters = {}): Promise<ProspectsListResponse> {
+    const params = new URLSearchParams()
+    if (filters.page) params.set('page', String(filters.page))
+    if (filters.page_size) params.set('page_size', String(filters.page_size))
+    if (filters.search) params.set('search', filters.search)
+    if (filters.lead_source) params.set('lead_source', filters.lead_source)
+    if (filters.owner_user_id) params.set('owner_user_id', String(filters.owner_user_id))
+    if (filters.sort_by) params.set('sort_by', filters.sort_by)
+    if (filters.sort_order) params.set('sort_order', filters.sort_order)
+    const response = await apiFetch(`${this.baseUrl}/prospects/?${params}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to fetch prospects: ${response.status}`)
+    return response.json()
+  }
+
+  async createProspect(body: Record<string, unknown>): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to create prospect')
+    }
+    return response.json()
+  }
+
+  async getProspect(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to fetch prospect: ${response.status}`)
+    return response.json()
+  }
+
+  async updateProspect(id: string, body: OpportunityUpdate): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`Failed to update prospect: ${response.status}`)
+    return response.json()
+  }
+
+  async deleteProspect(id: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to delete prospect: ${response.status}`)
+  }
+
+  async restoreProspect(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}/restore`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to restore prospect: ${response.status}`)
+    return response.json()
+  }
+
+  async convertProspectToOpportunity(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}/convert`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to convert prospect')
+    }
+    return response.json()
+  }
+
+  // ── Facility Access ────────────────────────────────────────────────────
+
+  async getMyFacilities(): Promise<string[]> {
+    const response = await apiFetch(`${this.baseUrl}/my-facilities`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
+    return response.json()
+  }
+
   /**
    * Fetch all org-configurable picklists in one call.
    * Response keyed by picklist_name (e.g. 'lead_status', 'pipeline_stage').
@@ -2308,23 +2417,6 @@ class CRMApiService {
     return response.json()
   }
 
-  // =========================================================================
-  // SMS
-  // =========================================================================
-
-  async sendSMS(leadId: number, data: { message: string; to_phone?: string }): Promise<SMSSendResponse> {
-    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/sms`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}))
-      throw new Error(error.detail || 'Failed to send SMS')
-    }
-    return response.json()
-  }
-
   async sendLeadEmail(leadId: number, data: { subject: string; body: string }): Promise<{ success: boolean; note_id?: string; error?: string }> {
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/email`, {
       method: 'POST',
@@ -2502,14 +2594,6 @@ export interface NotesListResponse {
   notes: LeadNote[]
   total: number
   has_more: boolean
-}
-
-// Types for SMS
-export interface SMSSendResponse {
-  success: boolean
-  message_sid: string | null
-  error: string | null
-  note_id: string | null
 }
 
 // Workflow Rules

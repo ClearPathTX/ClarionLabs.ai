@@ -168,11 +168,6 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
   const [sendToClinicalId, setSendToClinicalId] = useState<string | null>(null)
   const [selectedClinicalUserId, setSelectedClinicalUserId] = useState<number | null>(null)
 
-  // SMS state
-  const [showSmsPanel, setShowSmsPanel] = useState(false)
-  const [smsMessage, setSmsMessage] = useState('')
-  const [smsSending, setSmsSending] = useState(false)
-  const [smsResult, setSmsResult] = useState<{ success: boolean; error?: string } | null>(null)
 
   useEffect(() => {
     if (leadId) {
@@ -360,28 +355,6 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     }
   }
 
-  // SMS handler
-  const handleSendSms = async () => {
-    if (!leadId || !smsMessage.trim()) return
-    setSmsSending(true)
-    setSmsResult(null)
-    try {
-      const result = await crmApi.sendSMS(Number(leadId), { message: smsMessage.trim() })
-      if (result.success) {
-        setSmsResult({ success: true })
-        setSmsMessage('')
-        // Reload notes to show the SMS log entry
-        if (activeTab === 'activity') loadNotes()
-      } else {
-        setSmsResult({ success: false, error: result.error || 'Failed to send' })
-      }
-    } catch (err: any) {
-      setSmsResult({ success: false, error: err.message || 'Failed to send SMS' })
-    } finally {
-      setSmsSending(false)
-      setTimeout(() => setSmsResult(null), 5000)
-    }
-  }
 
   const logger = (...args: unknown[]) => console.error(...args)
 
@@ -554,18 +527,6 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                     <span className="text-sm font-medium">View in Salesforce</span>
                   </a>
                 )}
-                {cleanPII(lead.contact_phone) && (
-                  <button
-                    onClick={() => setShowSmsPanel(!showSmsPanel)}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-lg transition-colors border ${
-                      showSmsPanel ? 'bg-green-500/20 border-green-500/40 text-green-300' : 'bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 border-navy-600/50'
-                    }`}
-                    title="Send SMS"
-                  >
-                    <Phone className="w-4 h-4" />
-                    <span className="text-sm font-medium">SMS</span>
-                  </button>
-                )}
                 <button
                   onClick={() => navigate(`${crmBase}/leads`)}
                   className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
@@ -576,41 +537,6 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
             }
           />
 
-          {/* SMS Panel (slides in below header) */}
-          {showSmsPanel && (
-            <div className="bg-navy-900/95 border-b border-green-500/20 px-6 py-3 backdrop-blur-xl">
-              <div className="max-w-7xl mx-auto">
-                <div className="flex items-center gap-3">
-                  <div className="text-xs text-gray-400 flex-shrink-0">
-                    To: <span className="text-white">{cleanPII(lead.contact_phone) || 'No phone'}</span>
-                  </div>
-                  <input
-                    value={smsMessage}
-                    onChange={(e) => setSmsMessage(e.target.value)}
-                    placeholder="Type your message..."
-                    className="flex-1 bg-gray-800/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-green-500 focus:outline-none"
-                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendSms() } }}
-                    disabled={smsSending}
-                    maxLength={1600}
-                  />
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleSendSms}
-                    disabled={smsSending || !smsMessage.trim()}
-                  >
-                    {smsSending ? 'Sending...' : 'Send'}
-                  </Button>
-                  {smsResult && (
-                    <span className={`text-xs ${smsResult.success ? 'text-green-400' : 'text-red-400'}`}>
-                      {smsResult.success ? 'Sent!' : smsResult.error}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[10px] text-gray-600 mt-1">{smsMessage.length}/1600 &middot; Press Enter to send</p>
-              </div>
-            </div>
-          )}
         </>
       )}
 

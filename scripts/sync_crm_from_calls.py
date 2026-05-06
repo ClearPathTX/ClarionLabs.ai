@@ -2,13 +2,15 @@
 """
 Sync CRM Enhancement data from Call Level Data
 
-This script populates crm_enhancement table from call_level_data
-WITHOUT modifying the database schema - works with existing columns only.
+This script populates crm_enhancement table from call_level_data.
+All new leads enter as status='prospect' so reps can manually qualify
+and convert them to opportunities.
 
 Usage:
-    python3 scripts/sync_crm_from_calls.py [--backfill] [--dry-run]
+    python3 scripts/sync_crm_from_calls.py --org-id <ORG_ID> [--backfill] [--dry-run]
 
 Options:
+    --org-id      Organization ID (required for multi-tenant isolation)
     --backfill    Sync all historical calls (default: only new calls)
     --dry-run     Show what would be synced without making changes
 """
@@ -26,6 +28,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 # Load environment variables
 load_dotenv()
+
+from app.core.pii_encryption import compute_pii_hash
 
 # Database connection
 DB_CONFIG = {
@@ -62,11 +66,12 @@ def get_campaign_name(campaign_id, cursor):
         return f"Campaign {campaign_id}"
 
 
-def sync_calls_to_crm(backfill=False, dry_run=False):
+def sync_calls_to_crm(org_id, backfill=False, dry_run=False):
     """
-    Sync calls from call_level_data to crm_enhancement
+    Sync calls from call_level_data to crm_enhancement as prospects.
 
     Args:
+        org_id: Organization ID (required for multi-tenant isolation).
         backfill: If True, sync all calls. If False, only sync new calls not in CRM.
         dry_run: If True, don't make any changes, just report what would be done.
     """
@@ -144,58 +149,73 @@ def sync_calls_to_crm(backfill=False, dry_run=False):
 
         for call in calls_to_sync:
             try:
-                # Generate lead ID (format: L-{call_id})
-                lead_id = f"L-{call['call_id']}"
+                import uuid as _uuid
+                lead_id = f"PROSPECT-{_uuid.uuid4().hex[:12].upper()}"
 
                 # Get campaign name
                 campaign_name = get_campaign_name(call['campaign_id'], cursor)
 
-                # Determine lead source based on available data
+                # Lead source with optional geo info
                 if call['city'] and call['state']:
                     lead_source = f"Google Ads - {call['city']}, {call['state']}"
                 else:
                     lead_source = "Google Ads"
 
-                # Determine initial status based on call duration
-                # Short calls (<30 sec) = "Not Interested", longer = "New Lead"
-                if call['call_duration_seconds'] and call['call_duration_seconds'] < 30:
-                    status = "Not Interested"
-                elif call['call_duration_seconds'] and call['call_duration_seconds'] >= 180:
-                    status = "Contacted"
-                else:
-                    status = "New Lead"
+                # All leads enter as prospects — reps convert manually
+                status = "prospect"
 
-                # Insert into crm_enhancement (without ON CONFLICT since there's no unique constraint)
+                # Compute phone hash for cross-source dedup
+                phone_hash = None
+                caller_phone = call.get('caller_phone')
+                if caller_phone:
+                    phone_hash = compute_pii_hash(caller_phone, "phone")
+
                 insert_query = """
                     INSERT INTO crm_enhancement (
                         lead_id,
+                        organization_id,
                         gclid,
                         campaign_id,
                         campaign_name,
                         ad_group_id,
                         status,
+                        lead_source,
+                        attribution_channel,
+                        match_method,
+                        contact_phone_hash,
+                        is_manual_entry,
                         lead_created_at,
                         vob_verified,
                         admitted,
-                        lead_source,
-                        created_at
+                        created_at,
+                        updated_at,
+                        last_activity_at
                     ) VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s
                     )
                 """
 
+                now = datetime.now()
                 cursor.execute(insert_query, (
                     lead_id,
+                    org_id,
                     call['gclid'],
                     call['campaign_id'],
                     campaign_name,
                     call['ad_group_id'],
                     status,
-                    call['call_datetime'],  # Use call_datetime as lead_created_at
-                    False,  # vob_verified default to False
-                    False,  # admitted default to False
                     lead_source,
-                    datetime.now()
+                    'google_ads',       # attribution_channel
+                    'gclid',            # match_method
+                    phone_hash,
+                    False,              # is_manual_entry
+                    call['call_datetime'],
+                    False,              # vob_verified
+                    False,              # admitted
+                    now,
+                    now,
+                    now,
                 ))
 
                 conn.commit()  # Commit each record individually
@@ -240,14 +260,20 @@ def main():
         epilog="""
 Examples:
   # Sync only new calls (last 30 days)
-  python3 scripts/sync_crm_from_calls.py
+  python3 scripts/sync_crm_from_calls.py --org-id <ORG_ID>
 
   # Backfill all historical calls
-  python3 scripts/sync_crm_from_calls.py --backfill
+  python3 scripts/sync_crm_from_calls.py --org-id <ORG_ID> --backfill
 
   # Test what would be synced without making changes
-  python3 scripts/sync_crm_from_calls.py --backfill --dry-run
+  python3 scripts/sync_crm_from_calls.py --org-id <ORG_ID> --backfill --dry-run
         """
+    )
+
+    parser.add_argument(
+        '--org-id',
+        required=True,
+        help='Organization ID (required for multi-tenant isolation)'
     )
 
     parser.add_argument(
@@ -265,7 +291,7 @@ Examples:
     args = parser.parse_args()
 
     try:
-        synced = sync_calls_to_crm(backfill=args.backfill, dry_run=args.dry_run)
+        synced = sync_calls_to_crm(org_id=args.org_id, backfill=args.backfill, dry_run=args.dry_run)
 
         if args.dry_run:
             logger.info(f"\n💡 Run without --dry-run to actually sync {synced} records")

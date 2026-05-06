@@ -5516,6 +5516,9 @@ class OrganizationMetaLead(Base):
     promoted_to_dialer_at = Column(DateTime, nullable=True)
     promoted_lead_id = Column(Integer, nullable=True)  # ID in power_dialer_leads if promoted
 
+    # CRM prospect link
+    crm_lead_id = Column(Integer, nullable=True, index=True)  # ID in crm_enhancement if prospect created
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

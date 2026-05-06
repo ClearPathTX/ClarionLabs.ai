@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, asc, or_, and_, func
 from sqlalchemy.orm import Session, load_only
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
 from app.db.session import get_db
 from app.models.crm_models import CRMOpportunity, CRMPicklistValue
 from app.models.sqlalchemy_models import CRMEnhancement
@@ -380,7 +380,11 @@ async def list_opportunities(
         CRMEnhancement.organization_id == org_id,
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
         CRMEnhancement.status != "call_only",
+        CRMEnhancement.status != "prospect",
     )
+
+    # --- facility scoping (non-admin users see only assigned facilities) ---
+    q = apply_facility_filter(q, auth, db, CRMEnhancement)
 
     # --- filters ---
     if search:
@@ -538,6 +542,7 @@ async def get_opportunity(
             CRMEnhancement.organization_id == org_id,
         ).first()
         if lead:
+            check_facility_access(auth, lead, db)
             return _lead_to_opp_dict(lead, status_to_label)
     raise HTTPException(status_code=404, detail="Opportunity not found")
 
@@ -772,7 +777,7 @@ async def opportunities_by_stage(
     org_id = get_org_id_for_user(auth, db)
     status_to_label, _ = _build_stage_maps(db, org_id)
 
-    rows = (
+    stage_q = (
         db.query(
             CRMEnhancement.status,
             func.count(CRMEnhancement.id).label("count"),
@@ -782,10 +787,11 @@ async def opportunities_by_stage(
             CRMEnhancement.organization_id == org_id,
             or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
             CRMEnhancement.status != "call_only",
+            CRMEnhancement.status != "prospect",
         )
-        .group_by(CRMEnhancement.status)
-        .all()
     )
+    stage_q = apply_facility_filter(stage_q, auth, db, CRMEnhancement)
+    rows = stage_q.group_by(CRMEnhancement.status).all()
 
     # Merge statuses that map to the same stage label
     merged: Dict[str, Dict[str, Any]] = {}
