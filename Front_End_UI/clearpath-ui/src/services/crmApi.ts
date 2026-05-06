@@ -1563,7 +1563,10 @@ class CRMApiService {
     const response = await apiFetch(`${this.baseUrl}/opportunities/${id}`, {
       headers: this.getHeaders(),
     })
-    if (!response.ok) throw new Error(`Opportunity not found: ${response.status}`)
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error(err?.detail || `Failed to load opportunity: ${response.status}`)
+    }
     return response.json()
   }
 

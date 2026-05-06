@@ -1128,6 +1128,7 @@ export const OpportunityDetail = () => {
   const [followStatus, setFollowStatus] = useState<FollowStatusResponse>({ is_following: false, follower_count: 0 })
   const [followLoading, setFollowLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   const oppId = id || ''
 
@@ -1136,6 +1137,7 @@ export const OpportunityDetail = () => {
     let cancelled = false
     ;(async () => {
       setLoading(true)
+      setLoadError(null)
       try {
         const [o, team] = await Promise.all([
           crmApi.getOpportunity(oppId),
@@ -1159,8 +1161,9 @@ export const OpportunityDetail = () => {
             setFollowStatus(fs)
           }
         }
-      } catch (e) {
-        console.error(e)
+      } catch (e: any) {
+        console.error('OpportunityDetail load error:', e)
+        if (!cancelled) setLoadError(e?.message || 'Failed to load opportunity')
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -1472,14 +1475,25 @@ export const OpportunityDetail = () => {
   }
 
   if (!opp) {
+    const is403 = loadError?.includes('403')
+    const is500 = loadError?.includes('500')
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
         { label: 'Opportunities', path: `${crmBase}/opportunities` },
-        { label: 'Not Found' },
+        { label: is403 ? 'Access Denied' : 'Not Found' },
       ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
-          <p className="text-white">Opportunity not found.</p>
+          <p className="text-white">
+            {is403
+              ? 'You do not have access to this opportunity.'
+              : is500
+                ? 'Something went wrong loading this opportunity. Please try again.'
+                : 'Opportunity not found.'}
+          </p>
+          {loadError && (
+            <p className="text-xs text-gray-500 max-w-md text-center">{loadError}</p>
+          )}
           <button onClick={() => navigate(`${crmBase}/opportunities`)}
             className="px-4 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20">
             Back to Opportunities
