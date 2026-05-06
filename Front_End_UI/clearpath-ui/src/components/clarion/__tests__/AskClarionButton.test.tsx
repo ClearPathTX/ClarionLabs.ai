@@ -97,6 +97,23 @@ describe('AskClarionButton', () => {
     // Navigation must precede the hook for telemetry semantics.
     expect(navigateMock).toHaveBeenCalled()
   })
+
+  // Phase 7 Track A — change_view variant integration test (lives in this
+  // describe block so the navigateMock.mockClear() in beforeEach applies).
+  it('change_view fires through useNavigate when clicked', async () => {
+    const user = userEvent.setup()
+    const ctx: AskClarionContext = {
+      kind: 'change_view',
+      windowStartIso: '2026-04-01T00:00:00Z',
+      windowEndIso: '2026-05-01T00:00:00Z',
+      seed: 'what changed?',
+    }
+    renderWithRouter(<AskClarionButton context={ctx} />)
+    await user.click(screen.getByRole('button'))
+    const url = String(navigateMock.mock.calls[0][0])
+    expect(url).toContain('change_window_start=')
+    expect(url).toContain('change_window_end=')
+  })
 })
 
 describe('buildAskClarionUrl (pure helper)', () => {
@@ -120,4 +137,33 @@ describe('buildAskClarionUrl (pure helper)', () => {
     expect(url3.match(/context_notification_id=3/)).toBeTruthy()
     expect(url3).not.toContain('context_takeaway_id')
   })
+
+  // Phase 7 Track A — new variants
+  it('template_run kind sets context_template_run_id', () => {
+    const url = buildAskClarionUrl(
+      { kind: 'template_run', templateRunId: 99, seed: 'continue this' },
+      '/analyst',
+    )
+    expect(url).toContain('context_template_run_id=99')
+    expect(url).not.toContain('context_brief_id')
+    expect(url).not.toContain('context_notification_id')
+  })
+
+  it('change_view kind sets both window timestamps and no row id', () => {
+    const url = buildAskClarionUrl(
+      {
+        kind: 'change_view',
+        windowStartIso: '2026-04-01T00:00:00Z',
+        windowEndIso: '2026-05-01T00:00:00Z',
+        seed: 'what changed?',
+      },
+      '/analyst',
+    )
+    expect(url).toContain('change_window_start=2026-04-01T00')
+    expect(url).toContain('change_window_end=2026-05-01T00')
+    // No context_*_id rides on a change-view; the windows are the payload.
+    expect(url).not.toContain('context_brief_id')
+    expect(url).not.toContain('context_template_run_id')
+  })
+
 })

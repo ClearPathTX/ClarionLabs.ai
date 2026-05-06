@@ -51,6 +51,15 @@ interface LastTurn {
    *  marks the underlying notification read on the FIRST stream open;
    *  Retry / Regenerate is idempotent on the read flag. */
   context_notification_id?: number
+  /** Phase 7 Track A — template-run grounding stash. Set when this turn
+   *  arrived from a "your scheduled report ran" notification or a
+   *  recent-runs sidebar row. The backend reads the run's stored
+   *  result_blocks and grounds the follow-up in those findings. */
+  context_template_run_id?: number
+  /** Phase 7 Track A — "What changed" view. Both must be set together;
+   *  pure prompt-driven, no DB lookup. */
+  change_window_start?: string
+  change_window_end?: string
 }
 
 const SUGGESTION_CHIPS = [
@@ -153,6 +162,14 @@ function AnalystV3Surface() {
      *  first system prompt in the notification's evidence and marks the
      *  row read on stream open. */
     context_notification_id?: number
+    /** Phase 7 Track A — template-run id from a recent-runs sidebar
+     *  click or "your scheduled report ran" notification. The backend
+     *  loads the run's seed_question + result_blocks. */
+    context_template_run_id?: number
+    /** Phase 7 Track A — "What changed" view. Both timestamps must be
+     *  set together; the backend composes a paired-period directive. */
+    change_window_start?: string
+    change_window_end?: string
   } | null>(null)
   // Phase 3 (Track FE-C) — message-scroll deep-link target. When the user
   // clicks a search-result row, the sidebar passes us the conversation id
@@ -181,14 +198,15 @@ function AnalystV3Surface() {
     writeCollapsed(CANVAS_COLLAPSED_KEY, canvasCollapsed)
   }, [canvasCollapsed])
 
-  // ── Auto-seed from URL (?q, ?context_brief_id, ?context_takeaway_id, ?context_thread_id, ?context_notification_id, ?project_id) ──
-  // Pulse cards, SynthReport CTAs, dashboard signal previews, and (Phase 5
-  // Track C2) the right-rail recurring-topic deep-link all route to /analyst
-  // with these params. V3 had been silently dropping them. We read them once
-  // on mount, stash any grounding ids into a ref so the very next streamChat
-  // call attaches them, optionally pre-select the project, then clear the
-  // URL (replace, not push) so a refresh doesn't re-fire. The small
-  // setTimeout lets the initial render settle before handleSend runs.
+  // ── Auto-seed from URL (?q, ?context_brief_id, ?context_takeaway_id, ?context_thread_id, ?context_notification_id, ?context_template_run_id, ?change_window_start, ?change_window_end, ?project_id) ──
+  // Pulse cards, SynthReport CTAs, dashboard signal previews, the right-rail
+  // recurring-topic deep-link (Phase 5 C2), the anomaly inbox (Phase 6 B1),
+  // and the templates / "What changed" surfaces (Phase 7 B1/B2/B3) all route
+  // to /analyst with these params. We read them once on mount, stash any
+  // grounding ids into a ref so the very next streamChat call attaches them,
+  // optionally pre-select the project, then clear the URL (replace, not push)
+  // so a refresh doesn't re-fire. The small setTimeout lets the initial
+  // render settle before handleSend runs.
   useEffect(() => {
     if (seededRef.current) return
     const q = (searchParams.get('q') || '').trim()
@@ -196,12 +214,16 @@ function AnalystV3Surface() {
     const takeawayIdRaw = searchParams.get('context_takeaway_id')
     const threadIdRaw = searchParams.get('context_thread_id')
     const notificationIdRaw = searchParams.get('context_notification_id')
+    const templateRunIdRaw = searchParams.get('context_template_run_id')
+    const changeWindowStartRaw = searchParams.get('change_window_start')
+    const changeWindowEndRaw = searchParams.get('change_window_end')
     const projectIdRaw = searchParams.get('project_id')
 
     const briefId = briefIdRaw ? Number(briefIdRaw) : NaN
     const takeawayId = takeawayIdRaw ? Number(takeawayIdRaw) : NaN
     const threadId = threadIdRaw ? Number(threadIdRaw) : NaN
     const notificationId = notificationIdRaw ? Number(notificationIdRaw) : NaN
+    const templateRunId = templateRunIdRaw ? Number(templateRunIdRaw) : NaN
     const projectId = projectIdRaw ? Number(projectIdRaw) : NaN
 
     if (!q && !Number.isFinite(projectId)) return
@@ -217,6 +239,12 @@ function AnalystV3Surface() {
         context_takeaway_id: Number.isFinite(takeawayId) ? takeawayId : undefined,
         context_thread_id: Number.isFinite(threadId) ? threadId : undefined,
         context_notification_id: Number.isFinite(notificationId) ? notificationId : undefined,
+        context_template_run_id: Number.isFinite(templateRunId) ? templateRunId : undefined,
+        // "What changed" — both must be present and parseable for the backend
+        // to splice the WHAT-CHANGED ARTIFACT addendum. The backend is also
+        // defensive (silent no-op when only one is set).
+        change_window_start: changeWindowStartRaw || undefined,
+        change_window_end: changeWindowEndRaw || undefined,
       }
       setTimeout(() => {
         void handleSend(q)
@@ -482,6 +510,14 @@ function AnalystV3Surface() {
        *  body as `context_notification_id`; the backend marks the row
        *  read on stream open. */
       contextNotificationId?: number
+      /** Phase 7 Track A — template-run grounding. Set when this turn
+       *  arrived from a "your scheduled report ran" notification or a
+       *  recent-runs sidebar click. */
+      contextTemplateRunId?: number
+      /** Phase 7 Track A — "What changed" view. Both must be set together
+       *  (both or neither). Pure prompt-driven on the backend. */
+      changeWindowStart?: string
+      changeWindowEnd?: string
     }) => {
       const {
         assistantId,
@@ -493,6 +529,9 @@ function AnalystV3Surface() {
         contextDataPointer,
         contextThreadId,
         contextNotificationId,
+        contextTemplateRunId,
+        changeWindowStart,
+        changeWindowEnd,
       } = params
       const abort = new AbortController()
       abortRef.current = abort
@@ -514,6 +553,9 @@ function AnalystV3Surface() {
             context_data_pointer: contextDataPointer,
             context_thread_id: contextThreadId,
             context_notification_id: contextNotificationId,
+            context_template_run_id: contextTemplateRunId,
+            change_window_start: changeWindowStart,
+            change_window_end: changeWindowEnd,
           },
           {
             onToolCall: (toolName, status) => {
@@ -742,6 +784,9 @@ function AnalystV3Surface() {
       context_data_pointer: dataPointer,
       context_thread_id: grounding.context_thread_id,
       context_notification_id: grounding.context_notification_id,
+      context_template_run_id: grounding.context_template_run_id,
+      change_window_start: grounding.change_window_start,
+      change_window_end: grounding.change_window_end,
     }
 
     await runStream({
@@ -754,6 +799,9 @@ function AnalystV3Surface() {
       contextDataPointer: dataPointer,
       contextThreadId: grounding.context_thread_id,
       contextNotificationId: grounding.context_notification_id,
+      contextTemplateRunId: grounding.context_template_run_id,
+      changeWindowStart: grounding.change_window_start,
+      changeWindowEnd: grounding.change_window_end,
     })
   }, [input, isStreaming, messages, activeConversationId, activeProjectId, runStream])
 
@@ -790,6 +838,9 @@ function AnalystV3Surface() {
       contextDataPointer: turn.context_data_pointer,
       contextThreadId: turn.context_thread_id,
       contextNotificationId: turn.context_notification_id,
+      contextTemplateRunId: turn.context_template_run_id,
+      changeWindowStart: turn.change_window_start,
+      changeWindowEnd: turn.change_window_end,
     })
   }, [isStreaming, runStream])
 
