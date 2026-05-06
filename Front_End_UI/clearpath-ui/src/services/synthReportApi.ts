@@ -154,25 +154,81 @@ export interface MetaCampaignRow {
   cpc: number; ctr: number; cpl: number
 }
 
+// --- Per-org pipeline-stage definitions (drives all dynamic rendering) ---
+// Returned by every funnel-bearing endpoint as `stage_definitions`. Frontend
+// consumers iterate this to lay out cards (tree-grid via parent_stage_key),
+// build the conversion grid, render source-breakdown columns, and decide
+// which KPI tiles to show. There is NO hardcoded 5-stage funnel anywhere
+// downstream of this payload.
+export interface StageDefinition {
+  key: string
+  label: string
+  color: string
+  display_order: number
+  parent_stage_key: string | null
+  is_predefined: boolean
+  is_funnel_stage: boolean
+}
+
+export interface StageDefinitionsPayload {
+  // Funnel-stage tree (parent_stage_key chains; root has parent === null).
+  funnel: StageDefinition[]
+  // Standalone buckets (e.g. "Not Viable") that render outside the funnel.
+  standalone: StageDefinition[]
+}
+
+// One row per parent → child edge in the funnel tree. Replaces the
+// hardcoded `convSteps` arrays the frontend used to build inline. For a
+// branching parent (e.g. Pending VOB → {Viable VOB, Referred Out}) there
+// will be one row per child.
+export interface StageToStageRate {
+  from_key: string
+  from_label: string
+  to_key: string
+  to_label: string
+  rate: number
+}
+
 // --- SF Leads ---
 export interface StatusBreakdownItem {
   status: string; count: number; funnel_stage: string
+  // bucket_key/label name the user's actual mapped bucket for this status
+  // (could be a predefined funnel stage like "pending_vob" OR a custom one
+  // like "referred_out"). When present, the drawer groups by these so the
+  // user sees the bucket label they configured rather than the bubble-up
+  // funnel category.
+  bucket_key?: string | null
+  bucket_label?: string | null
 }
 
 export interface SFFunnelStage {
   stage: string; label: string; color: string; count: number; rate: number
   amount?: number
   status_breakdown?: StatusBreakdownItem[]
+  // Present on user-defined custom buckets (`Referred Out`, `Not Viable`,
+  // etc.) returned alongside the 5 predefined funnel stages. is_funnel_stage
+  // === false means the bucket renders as a standalone card outside the
+  // cumulative cascade. parent_stage_key, when set, names the predefined
+  // stage that the custom funnel-stage branches off of in the org's tree.
+  is_funnel_stage?: boolean
+  parent_stage_key?: string | null
 }
 
 export interface SFConversionMetrics {
-  vob_rate: number; viable_rate: number; admit_rate: number
+  // Now nullable: returns null when the corresponding predefined funnel
+  // stage isn't enabled for the org. Frontend hides the KPI tile in
+  // that case rather than computing meaningless rates.
+  vob_rate: number | null
+  viable_rate: number | null
+  admit_rate: number | null
 }
 
 export interface SFLeadsSummary {
   period: { start: string; end: string }
   total_leads: number; unmapped_count: number; funnel: SFFunnelStage[]
   conversion_metrics: SFConversionMetrics
+  stage_definitions?: StageDefinitionsPayload
+  stage_to_stage_rates?: StageToStageRate[]
 }
 
 export interface SFLeadRow {
@@ -275,6 +331,8 @@ export interface SFOppsSummary {
   total_opportunities: number; total_amount: number; unmapped_count: number
   funnel: SFFunnelStage[]
   conversion_metrics: SFOppConversionMetrics
+  stage_definitions?: StageDefinitionsPayload
+  stage_to_stage_rates?: StageToStageRate[]
 }
 
 export interface SFOppRow {
@@ -379,6 +437,10 @@ export interface SFLeadsBatchResponse {
   status_distribution?: { status: string; count: number }[]
   state_breakdown?: { state: string; count: number }[]
   leads: SFLeadsListResponse
+  // Org pipeline-stage tree + conversion edges. Drives all dynamic
+  // rendering (cards, conversion grid, source-breakdown columns, KPI tiles).
+  stage_definitions?: StageDefinitionsPayload
+  stage_to_stage_rates?: StageToStageRate[]
 }
 
 export interface SFOppsBatchResponse {
@@ -399,6 +461,8 @@ export interface SFOppsBatchResponse {
   referred_out_count?: number
   status_distribution?: { status: string; count: number }[]
   leads: SFOppsListResponse
+  stage_definitions?: StageDefinitionsPayload
+  stage_to_stage_rates?: StageToStageRate[]
 }
 
 // --- Source Group Detail ---
@@ -443,6 +507,8 @@ export interface SourceGroupDetailResponse {
   has_campaign_mappings?: boolean
   period_breakdown?: PeriodBreakdownRow[]
   source_values: SourceGroupLeadValue[]
+  stage_definitions?: StageDefinitionsPayload
+  stage_to_stage_rates?: StageToStageRate[]
 }
 
 export interface SourceGroupOppValue {
@@ -473,6 +539,8 @@ export interface OppSourceGroupDetailResponse {
   summary: OppSourceGroupDetailSummary
   has_campaign_mappings?: boolean
   source_values: SourceGroupOppValue[]
+  stage_definitions?: StageDefinitionsPayload
+  stage_to_stage_rates?: StageToStageRate[]
 }
 
 // --- Actualized Admits ---
@@ -570,6 +638,9 @@ export interface OverviewResponse {
   opp_summary: {
     total_opportunities: number; total_amount: number; pipeline_value: number
     win_rate: number; admitted_count: number
+    // Tree-aware Opp funnel — empty when the org has no opp data in the window.
+    // Same SFFunnelStage shape as lead_summary.funnel.
+    funnel?: SFFunnelStage[]
   }
   efficiency: {
     overall_cpl: number; google_cpl: number; meta_cpl: number
@@ -579,6 +650,14 @@ export interface OverviewResponse {
   channel_comparison: ChannelComparisonRow[]
   staleness: StalenessData
   top_owners: TopOwnerRow[]
+  // Per-scope stage metadata + edge rates so the Overview can render Lead and
+  // Opp funnels with their own (potentially different) tree topology. The Lead
+  // pair stays at the response root for backward-compat; the Opp pair lives
+  // alongside it.
+  stage_definitions?: StageDefinitionsPayload
+  stage_to_stage_rates?: StageToStageRate[]
+  opp_stage_definitions?: StageDefinitionsPayload
+  opp_stage_to_stage_rates?: StageToStageRate[]
 }
 
 // --- Saved Views ---
