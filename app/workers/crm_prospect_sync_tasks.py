@@ -2,7 +2,8 @@
 CRM Prospect Sync — daily Google Ads call sync across all active orgs.
 
 Loops through every active organization and syncs new calls from
-call_level_data into crm_enhancement as status='prospect'.
+call_level_data into crm_enhancement as status='prospect' via the
+universal intake service.
 """
 
 from celery import shared_task
@@ -26,7 +27,6 @@ def crm_prospect_sync_all_orgs():
         orgs = db.query(Organization.id, Organization.name).filter(
             Organization.status == "active",
         ).all()
-        db.close()
 
         logger.info(f"[PROSPECT-SYNC] Starting daily sync for {len(orgs)} active org(s)")
 
@@ -35,7 +35,7 @@ def crm_prospect_sync_all_orgs():
 
         for org_id, org_name in orgs:
             try:
-                count = sync_calls_to_crm(org_id=org_id, backfill=False, dry_run=False)
+                count = sync_calls_to_crm(org_id=org_id, backfill=False, dry_run=False, db=db)
                 total_synced += count
                 if count > 0:
                     logger.info(f"[PROSPECT-SYNC] {org_name}: synced {count} calls as prospects")
