@@ -56,6 +56,7 @@ from app.services.smart_payer_service import get_smart_payer_service
 from app.services.insurance_normalizer import normalize_insurance
 from app.routes.ben.helpers import build_check_response
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.pii_encryption import compute_pii_hash
 
 router = APIRouter(tags=["B.E.N. - Eligibility"])
 
@@ -1465,157 +1466,192 @@ async def smart_verify(
         verified_payer_name = identified_payer_name
 
     # -------------------------------------------------------------------------
-    # Step 4: Optionally save to DB if patient_id provided
+    # Step 4: Persist the check. If patient_id wasn't supplied (or didn't
+    # resolve), auto-create a stub so quick-checks aren't a black hole.
+    # Repeated checks for the same name+DOB+org match the existing patient
+    # via the PII hash columns rather than proliferating duplicate stubs.
     # -------------------------------------------------------------------------
     saved_check_id = None
-    if request.patient_id:
-        try:
+    try:
+        patient = None
+        if request.patient_id:
             patient = db.query(BenPatient).filter(
                 BenPatient.id == request.patient_id,
                 BenPatient.organization_id == ctx.org_id,
             ).first()
 
-            if patient:
-                # Find or create a policy for this member_id + payer
-                policy = None
-                if request.policy_id:
-                    policy = db.query(BenInsurancePolicy).filter(
-                        BenInsurancePolicy.id == request.policy_id,
-                        BenInsurancePolicy.organization_id == ctx.org_id,
-                    ).first()
-
-                if not policy:
-                    policy = db.query(BenInsurancePolicy).filter(
-                        BenInsurancePolicy.patient_id == patient.id,
-                        BenInsurancePolicy.member_id == member_id_clean,
-                    ).first()
-
-                if not policy:
-                    policy = BenInsurancePolicy(
-                        patient_id=patient.id,
-                        payer_id=identified_payer_id,
-                        payer_name=verified_payer_name,
-                        member_id=member_id_clean,
-                        subscriber_relationship=request.subscriber_relationship or "Self",
-                        is_primary=True,
-                        organization_id=ctx.org_id,
-                    )
-                    db.add(policy)
-                    db.flush()
-                elif policy.payer_name != verified_payer_name:
-                    policy.payer_name = verified_payer_name
-
-                saved_check_id = str(uuid.uuid4())
-                db_check = BenEligibilityCheck(
-                    id=saved_check_id,
-                    patient_id=patient.id,
-                    policy_id=policy.id,
-                    service_type_codes=service_codes,
-                    status="success" if parsed.get("status") == "success" else "error",
-                    response_received_at=datetime.utcnow(),
-                    provider_npi_used=provider_npi,
-                    provider_name_used=provider_name,
-                    provider_taxonomy_used=provider_taxonomy,
+        if not patient:
+            first_name_clean = request.first_name.strip()
+            last_name_clean = request.last_name.strip()
+            fn_hash = compute_pii_hash(first_name_clean, "name")
+            ln_hash = compute_pii_hash(last_name_clean, "name")
+            dob_hash = compute_pii_hash(str(request.date_of_birth), "default")
+            patient = db.query(BenPatient).filter(
+                BenPatient.first_name_hash == fn_hash,
+                BenPatient.last_name_hash == ln_hash,
+                BenPatient.dob_hash == dob_hash,
+                BenPatient.organization_id == ctx.org_id,
+            ).first()
+            if not patient:
+                patient = BenPatient(
+                    id=str(uuid.uuid4()),
                     organization_id=ctx.org_id,
-                    requested_by=str(ctx.user.id) if ctx.user else None,
-                    is_active=parsed.get("is_active"),
-                    coverage_status=parsed.get("coverage_status"),
-                    plan_name=parsed.get("plan_name"),
-                    plan_type=parsed.get("plan_type"),
-                    plan_begin_date=parsed.get("plan_begin_date"),
-                    plan_end_date=parsed.get("plan_end_date"),
-                    subscriber_name=parsed.get("subscriber_name"),
-                    subscriber_member_id=parsed.get("subscriber_member_id"),
-                    subscriber_group_number=parsed.get("subscriber_group_number"),
-                    group_number_from_response=parsed.get("group_number_from_response"),
-                    group_name=parsed.get("group_name"),
-                    payer_name_from_response=verified_payer_name,
-                    payer_id_from_response=parsed.get("payer_id_from_response"),
-                    payer_contact_info=parsed.get("payer_contact_info"),
-                    ind_deductible_total=parsed.get("ind_deductible_total"),
-                    ind_deductible_met=parsed.get("ind_deductible_met"),
-                    ind_deductible_remaining=parsed.get("ind_deductible_remaining"),
-                    fam_deductible_total=parsed.get("fam_deductible_total"),
-                    fam_deductible_met=parsed.get("fam_deductible_met"),
-                    fam_deductible_remaining=parsed.get("fam_deductible_remaining"),
-                    ind_oop_max=parsed.get("ind_oop_max"),
-                    ind_oop_met=parsed.get("ind_oop_met"),
-                    ind_oop_remaining=parsed.get("ind_oop_remaining"),
-                    fam_oop_max=parsed.get("fam_oop_max"),
-                    fam_oop_met=parsed.get("fam_oop_met"),
-                    fam_oop_remaining=parsed.get("fam_oop_remaining"),
-                    copay_amount=parsed.get("copay_amount"),
-                    coinsurance_percent=parsed.get("coinsurance_percent"),
-                    mh_copay=parsed.get("mh_copay"),
-                    mh_coinsurance_percent=parsed.get("mh_coinsurance_percent"),
-                    mh_inpatient_days_remaining=parsed.get("mh_inpatient_days_remaining"),
-                    mh_outpatient_visits_remaining=parsed.get("mh_outpatient_visits_remaining"),
-                    sa_copay=parsed.get("sa_copay"),
-                    sa_coinsurance_percent=parsed.get("sa_coinsurance_percent"),
-                    sa_inpatient_days_remaining=parsed.get("sa_inpatient_days_remaining"),
-                    sa_detox_days_remaining=parsed.get("sa_detox_days_remaining"),
-                    # Out-of-network summary fields
-                    ind_deductible_oon_total=parsed.get("ind_deductible_oon_total"),
-                    ind_deductible_oon_remaining=parsed.get("ind_deductible_oon_remaining"),
-                    ind_oop_oon_max=parsed.get("ind_oop_oon_max"),
-                    ind_oop_oon_remaining=parsed.get("ind_oop_oon_remaining"),
-                    copay_oon_amount=parsed.get("copay_oon_amount"),
-                    coinsurance_oon_percent=parsed.get("coinsurance_oon_percent"),
-                    mh_copay_oon=parsed.get("mh_copay_oon"),
-                    mh_coinsurance_oon_percent=parsed.get("mh_coinsurance_oon_percent"),
-                    sa_copay_oon=parsed.get("sa_copay_oon"),
-                    sa_coinsurance_oon_percent=parsed.get("sa_coinsurance_oon_percent"),
-                    prior_auth_required=parsed.get("prior_auth_required"),
-                    response_payload=response_payload,
+                    first_name=first_name_clean.title(),
+                    last_name=last_name_clean.title(),
+                    date_of_birth=request.date_of_birth,
+                    gender=request.gender,
+                    first_name_hash=fn_hash,
+                    last_name_hash=ln_hash,
+                    dob_hash=dob_hash,
                 )
-                db.add(db_check)
-                db.flush()  # flush so saved_check_id is usable as FK below
+                db.add(patient)
+                db.flush()
+                logger.info(
+                    f"Smart verify: auto-created patient {patient.id} "
+                    "(no patient_id supplied)"
+                )
 
-                # Persist per-benefit detail rows so In-Network and Out-of-Network
-                # tabs render data after Smart Verify (was previously only saved
-                # by the explicit /eligibility/check path).
-                try:
-                    for benefit_data in stedi_service.extract_benefits(response_payload):
-                        db.add(BenBenefit(
-                            id=benefit_data.get("id") or str(uuid.uuid4()),
-                            check_id=saved_check_id,
-                            organization_id=ctx.org_id,
-                            code=benefit_data.get("code"),
-                            name=benefit_data.get("name"),
-                            service_type_codes=benefit_data.get("service_type_codes"),
-                            service_types=benefit_data.get("service_types"),
-                            coverage_level_code=benefit_data.get("coverage_level_code"),
-                            coverage_level=benefit_data.get("coverage_level"),
-                            in_plan_network_indicator=benefit_data.get("in_plan_network_indicator"),
-                            is_in_network=benefit_data.get("is_in_network"),
-                            benefit_amount=benefit_data.get("benefit_amount"),
-                            benefit_percent=benefit_data.get("benefit_percent"),
-                            benefit_quantity=benefit_data.get("benefit_quantity"),
-                            benefit_quantity_qualifier=benefit_data.get("benefit_quantity_qualifier"),
-                            benefit_quantity_qualifier_name=benefit_data.get("benefit_quantity_qualifier_name"),
-                            time_qualifier_code=benefit_data.get("time_qualifier_code"),
-                            time_qualifier=benefit_data.get("time_qualifier"),
-                            auth_or_cert_indicator=benefit_data.get("auth_or_cert_indicator"),
-                            additional_info=benefit_data.get("additional_info"),
-                            related_entities=benefit_data.get("related_entities"),
-                            raw_benefit=benefit_data.get("raw_benefit"),
-                            plan_coverage=benefit_data.get("plan_coverage"),
-                            insurance_type_code=benefit_data.get("insurance_type_code"),
-                            insurance_type=benefit_data.get("insurance_type"),
-                            description=benefit_data.get("description"),
-                            message_text=benefit_data.get("message_text"),
-                            benefits_date_info=benefit_data.get("benefits_date_info"),
-                            place_of_service=benefit_data.get("place_of_service"),
-                            place_of_service_code=benefit_data.get("place_of_service_code"),
-                        ))
-                except Exception as benefit_err:
-                    logger.warning(f"Smart verify: benefit extraction failed (check still saved): {benefit_err}")
+        if patient:
+            # Find or create a policy for this member_id + payer
+            policy = None
+            if request.policy_id:
+                policy = db.query(BenInsurancePolicy).filter(
+                    BenInsurancePolicy.id == request.policy_id,
+                    BenInsurancePolicy.organization_id == ctx.org_id,
+                ).first()
 
-                db.commit()
-                logger.info(f"Smart verify: saved check {saved_check_id} for patient {patient.id}")
-        except Exception as e:
-            logger.error(f"Smart verify: DB save failed (check still succeeded): {e}")
-            db.rollback()
+            if not policy:
+                policy = db.query(BenInsurancePolicy).filter(
+                    BenInsurancePolicy.patient_id == patient.id,
+                    BenInsurancePolicy.member_id == member_id_clean,
+                ).first()
+
+            if not policy:
+                policy = BenInsurancePolicy(
+                    patient_id=patient.id,
+                    payer_id=identified_payer_id,
+                    payer_name=verified_payer_name,
+                    member_id=member_id_clean,
+                    subscriber_relationship=request.subscriber_relationship or "Self",
+                    is_primary=True,
+                    organization_id=ctx.org_id,
+                )
+                db.add(policy)
+                db.flush()
+            elif policy.payer_name != verified_payer_name:
+                policy.payer_name = verified_payer_name
+
+            saved_check_id = str(uuid.uuid4())
+            db_check = BenEligibilityCheck(
+                id=saved_check_id,
+                patient_id=patient.id,
+                policy_id=policy.id,
+                service_type_codes=service_codes,
+                status="success" if parsed.get("status") == "success" else "error",
+                response_received_at=datetime.utcnow(),
+                provider_npi_used=provider_npi,
+                provider_name_used=provider_name,
+                provider_taxonomy_used=provider_taxonomy,
+                organization_id=ctx.org_id,
+                requested_by=str(ctx.user.id) if ctx.user else None,
+                is_active=parsed.get("is_active"),
+                coverage_status=parsed.get("coverage_status"),
+                plan_name=parsed.get("plan_name"),
+                plan_type=parsed.get("plan_type"),
+                plan_begin_date=parsed.get("plan_begin_date"),
+                plan_end_date=parsed.get("plan_end_date"),
+                subscriber_name=parsed.get("subscriber_name"),
+                subscriber_member_id=parsed.get("subscriber_member_id"),
+                subscriber_group_number=parsed.get("subscriber_group_number"),
+                group_number_from_response=parsed.get("group_number_from_response"),
+                group_name=parsed.get("group_name"),
+                payer_name_from_response=verified_payer_name,
+                payer_id_from_response=parsed.get("payer_id_from_response"),
+                payer_contact_info=parsed.get("payer_contact_info"),
+                ind_deductible_total=parsed.get("ind_deductible_total"),
+                ind_deductible_met=parsed.get("ind_deductible_met"),
+                ind_deductible_remaining=parsed.get("ind_deductible_remaining"),
+                fam_deductible_total=parsed.get("fam_deductible_total"),
+                fam_deductible_met=parsed.get("fam_deductible_met"),
+                fam_deductible_remaining=parsed.get("fam_deductible_remaining"),
+                ind_oop_max=parsed.get("ind_oop_max"),
+                ind_oop_met=parsed.get("ind_oop_met"),
+                ind_oop_remaining=parsed.get("ind_oop_remaining"),
+                fam_oop_max=parsed.get("fam_oop_max"),
+                fam_oop_met=parsed.get("fam_oop_met"),
+                fam_oop_remaining=parsed.get("fam_oop_remaining"),
+                copay_amount=parsed.get("copay_amount"),
+                coinsurance_percent=parsed.get("coinsurance_percent"),
+                mh_copay=parsed.get("mh_copay"),
+                mh_coinsurance_percent=parsed.get("mh_coinsurance_percent"),
+                mh_inpatient_days_remaining=parsed.get("mh_inpatient_days_remaining"),
+                mh_outpatient_visits_remaining=parsed.get("mh_outpatient_visits_remaining"),
+                sa_copay=parsed.get("sa_copay"),
+                sa_coinsurance_percent=parsed.get("sa_coinsurance_percent"),
+                sa_inpatient_days_remaining=parsed.get("sa_inpatient_days_remaining"),
+                sa_detox_days_remaining=parsed.get("sa_detox_days_remaining"),
+                # Out-of-network summary fields
+                ind_deductible_oon_total=parsed.get("ind_deductible_oon_total"),
+                ind_deductible_oon_remaining=parsed.get("ind_deductible_oon_remaining"),
+                ind_oop_oon_max=parsed.get("ind_oop_oon_max"),
+                ind_oop_oon_remaining=parsed.get("ind_oop_oon_remaining"),
+                copay_oon_amount=parsed.get("copay_oon_amount"),
+                coinsurance_oon_percent=parsed.get("coinsurance_oon_percent"),
+                mh_copay_oon=parsed.get("mh_copay_oon"),
+                mh_coinsurance_oon_percent=parsed.get("mh_coinsurance_oon_percent"),
+                sa_copay_oon=parsed.get("sa_copay_oon"),
+                sa_coinsurance_oon_percent=parsed.get("sa_coinsurance_oon_percent"),
+                prior_auth_required=parsed.get("prior_auth_required"),
+                response_payload=response_payload,
+            )
+            db.add(db_check)
+            db.flush()  # flush so saved_check_id is usable as FK below
+
+            # Persist per-benefit detail rows so In-Network and Out-of-Network
+            # tabs render data after Smart Verify (was previously only saved
+            # by the explicit /eligibility/check path).
+            try:
+                for benefit_data in stedi_service.extract_benefits(response_payload):
+                    db.add(BenBenefit(
+                        id=benefit_data.get("id") or str(uuid.uuid4()),
+                        check_id=saved_check_id,
+                        organization_id=ctx.org_id,
+                        code=benefit_data.get("code"),
+                        name=benefit_data.get("name"),
+                        service_type_codes=benefit_data.get("service_type_codes"),
+                        service_types=benefit_data.get("service_types"),
+                        coverage_level_code=benefit_data.get("coverage_level_code"),
+                        coverage_level=benefit_data.get("coverage_level"),
+                        in_plan_network_indicator=benefit_data.get("in_plan_network_indicator"),
+                        is_in_network=benefit_data.get("is_in_network"),
+                        benefit_amount=benefit_data.get("benefit_amount"),
+                        benefit_percent=benefit_data.get("benefit_percent"),
+                        benefit_quantity=benefit_data.get("benefit_quantity"),
+                        benefit_quantity_qualifier=benefit_data.get("benefit_quantity_qualifier"),
+                        benefit_quantity_qualifier_name=benefit_data.get("benefit_quantity_qualifier_name"),
+                        time_qualifier_code=benefit_data.get("time_qualifier_code"),
+                        time_qualifier=benefit_data.get("time_qualifier"),
+                        auth_or_cert_indicator=benefit_data.get("auth_or_cert_indicator"),
+                        additional_info=benefit_data.get("additional_info"),
+                        related_entities=benefit_data.get("related_entities"),
+                        raw_benefit=benefit_data.get("raw_benefit"),
+                        plan_coverage=benefit_data.get("plan_coverage"),
+                        insurance_type_code=benefit_data.get("insurance_type_code"),
+                        insurance_type=benefit_data.get("insurance_type"),
+                        description=benefit_data.get("description"),
+                        message_text=benefit_data.get("message_text"),
+                        benefits_date_info=benefit_data.get("benefits_date_info"),
+                        place_of_service=benefit_data.get("place_of_service"),
+                        place_of_service_code=benefit_data.get("place_of_service_code"),
+                    ))
+            except Exception as benefit_err:
+                logger.warning(f"Smart verify: benefit extraction failed (check still saved): {benefit_err}")
+
+            db.commit()
+            logger.info(f"Smart verify: saved check {saved_check_id} for patient {patient.id}")
+    except Exception as e:
+        logger.error(f"Smart verify: DB save failed (check still succeeded): {e}")
+        db.rollback()
 
     # Build payer_phone from contact info
     payer_contact = parsed.get("payer_contact_info") or {}
