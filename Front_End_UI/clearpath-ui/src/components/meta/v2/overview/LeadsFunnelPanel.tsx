@@ -116,10 +116,22 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
   // Qualification depth bars on the right. Each bar that maps to an
   // OrganizationMetaLead.status is clickable and opens the
   // LeadsByStatusDrawer filtered to that status.
+  //
+  // Two data sources at play here:
+  //   - `leads` (form submits) come from MetaAdsInsightsDaily — Meta's own
+  //     count of lead-form submissions, available without any CRM import.
+  //   - `vob_verified` / `admitted` come from OrganizationMetaLead — empty
+  //     for accounts whose leads haven't been ingested into the CRM yet.
+  // When CRM-side counts are zero but Meta-side submits are not, the
+  // un-qualified row would otherwise read "<submits> Un-qualified", which
+  // is misleading: those leads aren't disqualified by the CRM, they just
+  // aren't *in* the CRM yet. Relabel + dim the row in that case so the
+  // user understands the gap is an import issue, not a qualification issue.
   const admitted = Number(funnel.admitted) || 0
   const qualified = Number(funnel.vob_verified) || 0
   const leads = Number(funnel.leads) || 0
   const unqualified = Math.max(0, leads - qualified)
+  const crmHasNoData = leads > 0 && qualified === 0 && admitted === 0
 
   const breakdown: Array<{
     label: string
@@ -131,7 +143,16 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
     { label: 'Admitted', value: admitted, color: 'var(--ok)', total: leads, drillStatus: 'promoted' },
     { label: 'Qualified', value: qualified, color: 'var(--accent)', total: leads, drillStatus: 'qualified' },
     { label: 'Lead submitted', value: leads, color: 'var(--accent)', total: leads, drillStatus: 'all' },
-    { label: 'Un-qualified', value: unqualified, color: 'var(--ink-mute)', total: leads, drillStatus: 'new' },
+    crmHasNoData
+      ? {
+          label: 'Awaiting CRM import',
+          value: unqualified,
+          color: 'var(--ink-mute)',
+          total: leads,
+          // Not clickable — drawer would show 0 rows since CRM doesn't have them.
+          drillStatus: null,
+        }
+      : { label: 'Un-qualified', value: unqualified, color: 'var(--ink-mute)', total: leads, drillStatus: 'new' },
   ]
 
   return (
@@ -140,7 +161,12 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
         <div className="ma-funnel">
           {STEPS.map((s, i) => {
             const Icon = s.icon
-            const clickable = s.drillStatus !== null
+            // Suppress click-to-drawer for the "Lead form submits" step
+            // when the CRM hasn't imported these leads — drawer would be
+            // empty. Qualified step stays clickable (it's CRM-sourced).
+            const clickable =
+              s.drillStatus !== null &&
+              !(crmHasNoData && s.key === 'leads')
             return (
               <div key={s.label}>
                 <div
@@ -297,6 +323,23 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
                 {((qualified / leads) * 100).toFixed(1)}% of submitted leads
               </span>{' '}
               are qualified in the last {days} days.
+            </div>
+          )}
+          {crmHasNoData && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: '8px 10px',
+                fontSize: 11,
+                lineHeight: 1.5,
+                color: 'var(--ink-soft)',
+                background: 'var(--surface-2)',
+                border: '1px solid var(--hairline)',
+                borderRadius: 6,
+              }}
+            >
+              Form submits come from Meta. Qualification mix becomes available
+              once leads are imported into the CRM.
             </div>
           )}
         </div>

@@ -14,11 +14,20 @@ interface Props {
 
 interface PacingBarProps {
   v: number
+  /** Lifetime budgets have no time-of-day expected %, so the bar is just
+   *  "burn so far" — render neutral, not red/amber. */
+  neutral?: boolean
 }
 
-const PacingBar = ({ v }: PacingBarProps) => {
+const PacingBar = ({ v, neutral }: PacingBarProps) => {
   const pct = Math.max(0, Math.min(140, Math.round(v)))
-  const color = pct < 70 ? '#ff6b6b' : pct > 110 ? '#f5c85d' : '#6B9D3E'
+  const color = neutral
+    ? 'var(--ink-soft)'
+    : pct < 70
+      ? '#ff6b6b'
+      : pct > 110
+        ? '#f5c85d'
+        : '#6B9D3E'
   return (
     <div
       style={{
@@ -76,21 +85,40 @@ const fmtCompact = (n: number): string =>
       ? `${(n / 1000).toFixed(1)}K`
       : n.toLocaleString(undefined, { maximumFractionDigits: 0 })
 
-const statusPillClass = (pacingPct: number | undefined, status: string): string => {
+/**
+ * Pill styling derived from the backend's authoritative `pacing_status`.
+ * Lifetime budgets always come back as `on_track` from the backend (we
+ * can't compute a daily expected % without flight start/end), so we don't
+ * reclassify them by raw pacing_pct on the frontend — that's what caused
+ * lifetime campaigns to flash "Under-delivery" at low burn levels.
+ */
+const statusPillClass = (
+  pacingStatus: CampaignPacingData['pacing_status'] | undefined,
+  status: string,
+): string => {
   if (status === 'PAUSED' || status === 'ARCHIVED') return 'ma-pill-mute'
-  if (pacingPct === undefined) return 'ma-pill-ok'
-  if (pacingPct < 50) return 'ma-pill-err'
-  if (pacingPct < 70 || pacingPct > 120) return 'ma-pill-warn'
+  if (!pacingStatus) return 'ma-pill-ok'
+  if (pacingStatus === 'paused' || pacingStatus === 'no_budget') return 'ma-pill-mute'
+  if (pacingStatus === 'underpacing') return 'ma-pill-warn'
+  if (pacingStatus === 'overpacing') return 'ma-pill-warn'
   return 'ma-pill-ok'
 }
 
-const statusLabel = (pacingPct: number | undefined, status: string): string => {
+const statusLabel = (
+  pacingStatus: CampaignPacingData['pacing_status'] | undefined,
+  status: string,
+  budgetType: CampaignPacingData['budget_type'] | undefined,
+): string => {
   if (status === 'PAUSED') return 'Paused'
   if (status === 'ARCHIVED') return 'Archived'
-  if (pacingPct === undefined) return 'Active'
-  if (pacingPct < 50) return 'Under-delivery'
-  if (pacingPct < 70) return 'Underpacing'
-  if (pacingPct > 120) return 'Overpacing'
+  if (!pacingStatus) return 'Active'
+  if (pacingStatus === 'paused') return 'Paused'
+  if (pacingStatus === 'no_budget') return 'No budget'
+  // Lifetime budgets: backend always returns "on_track" — show a neutral
+  // label instead of "Active" so the user knows pacing isn't applicable.
+  if (budgetType === 'lifetime') return 'Lifetime'
+  if (pacingStatus === 'underpacing') return 'Underpacing'
+  if (pacingStatus === 'overpacing') return 'Overpacing'
   return 'Active'
 }
 
@@ -173,8 +201,9 @@ export const TopCampaignsTable = ({ accountId, days, refreshNonce }: Props) => {
             {campaigns.map(c => {
               const pRow = pacingById.get(c.campaign_id)
               const pPct = pRow?.pacing_pct
-              const pill = statusPillClass(pPct, c.status)
-              const label = statusLabel(pPct, c.status)
+              const pill = statusPillClass(pRow?.pacing_status, c.status)
+              const label = statusLabel(pRow?.pacing_status, c.status, pRow?.budget_type)
+              const isLifetime = pRow?.budget_type === 'lifetime'
               return (
                 <tr
                   key={c.campaign_id}
@@ -207,7 +236,11 @@ export const TopCampaignsTable = ({ accountId, days, refreshNonce }: Props) => {
                     {fmtCurrency(c.spend)}
                   </td>
                   <td className="r">
-                    {pPct !== undefined ? <PacingBar v={pPct} /> : <span style={{ color: '#8b95a5' }}>—</span>}
+                    {pPct !== undefined ? (
+                      <PacingBar v={pPct} neutral={isLifetime} />
+                    ) : (
+                      <span style={{ color: '#8b95a5' }}>—</span>
+                    )}
                   </td>
                   <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
                     {fmtCompact(c.impressions)}
