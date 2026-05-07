@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, asc, or_, and_, func
 from sqlalchemy.orm import Session, load_only
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
 from app.db.session import get_db
 from app.models.crm_models import CRMOpportunity, CRMPicklistValue
 from app.models.sqlalchemy_models import CRMEnhancement
@@ -380,7 +380,13 @@ async def list_opportunities(
         CRMEnhancement.organization_id == org_id,
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
         CRMEnhancement.status != "call_only",
+        CRMEnhancement.status != "prospect",
+        # Exclude Salesforce bulk imports — only CRM-native records in pipeline
+        ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
     )
+
+    # --- facility scoping (non-admin users see only assigned facilities) ---
+    q = apply_facility_filter(q, auth, db, CRMEnhancement)
 
     # --- filters ---
     if search:
@@ -504,6 +510,58 @@ async def create_opportunity(
 
 
 # =============================================================================
+# STAGE SUMMARY (for pipeline bar) — queries leads
+# Must be defined BEFORE the {opp_id} parameterized route so FastAPI doesn't
+# capture "stats" as an opp_id.
+# =============================================================================
+
+@router.get("/opportunities/stats/by-stage")
+async def opportunities_by_stage(
+    request: Request,
+    db: Session = Depends(get_db),
+    auth=Depends(get_user_or_api_key),
+):
+    org_id = get_org_id_for_user(auth, db)
+    status_to_label, _ = _build_stage_maps(db, org_id)
+
+    stage_q = (
+        db.query(
+            CRMEnhancement.status,
+            func.count(CRMEnhancement.id).label("count"),
+            func.sum(CRMEnhancement.rate).label("total_amount"),
+        )
+        .filter(
+            CRMEnhancement.organization_id == org_id,
+            or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+            CRMEnhancement.status != "call_only",
+            CRMEnhancement.status != "prospect",
+            ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
+        )
+    )
+    stage_q = apply_facility_filter(stage_q, auth, db, CRMEnhancement)
+    rows = stage_q.group_by(CRMEnhancement.status).all()
+
+    # Merge statuses that map to the same stage label
+    merged: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        label = status_to_label.get(r.status or "new", r.status or "Unknown")
+        if label not in merged:
+            merged[label] = {"count": 0, "total_amount": 0.0}
+        merged[label]["count"] += r.count
+        if r.total_amount:
+            merged[label]["total_amount"] += float(r.total_amount)
+
+    return [
+        {
+            "stage_name": stage,
+            "count": data["count"],
+            "total_amount": data["total_amount"],
+        }
+        for stage, data in merged.items()
+    ]
+
+
+# =============================================================================
 # DETAIL
 # =============================================================================
 
@@ -517,28 +575,40 @@ async def get_opportunity(
     org_id = get_org_id_for_user(auth, db)
     status_to_label, _ = _build_stage_maps(db, org_id)
 
-    opp = db.query(CRMOpportunity).filter(
-        CRMOpportunity.id == opp_id,
-        CRMOpportunity.organization_id == org_id,
-        CRMOpportunity.is_deleted == False,
-    ).first()
-    # Fallback: frontend often navigates with lead_id instead of opportunity id
-    if not opp and opp_id.isdigit():
+    # --- Try native CRMOpportunity first (wrapped so table issues don't
+    #     prevent the lead-fallback from running) ---
+    opp = None
+    try:
         opp = db.query(CRMOpportunity).filter(
-            CRMOpportunity.lead_id == int(opp_id),
+            CRMOpportunity.id == opp_id,
             CRMOpportunity.organization_id == org_id,
             CRMOpportunity.is_deleted == False,
         ).first()
+        # Fallback: frontend often navigates with lead_id instead of opportunity id
+        if not opp and opp_id.isdigit():
+            opp = db.query(CRMOpportunity).filter(
+                CRMOpportunity.lead_id == int(opp_id),
+                CRMOpportunity.organization_id == org_id,
+                CRMOpportunity.is_deleted == False,
+            ).first()
+    except Exception:
+        logger.warning("CRMOpportunity lookup failed for opp_id={}, falling back to lead", opp_id, exc_info=True)
+        db.rollback()
+
     if opp:
         return _opp_to_dict(opp)
-    # Final fallback: treat ID as a lead ID and synthesize an opportunity response
+
+    # --- Lead fallback: treat ID as a lead PK and synthesize opportunity ---
     if opp_id.isdigit():
         lead = db.query(CRMEnhancement).filter(
             CRMEnhancement.id == int(opp_id),
             CRMEnhancement.organization_id == org_id,
         ).first()
         if lead:
+            check_facility_access(auth, lead, db)
             return _lead_to_opp_dict(lead, status_to_label)
+
+    logger.info("Opportunity not found: opp_id={}, org_id={}", opp_id, org_id)
     raise HTTPException(status_code=404, detail="Opportunity not found")
 
 
@@ -559,17 +629,23 @@ async def update_opportunity(
     status_to_label, label_to_status = _build_stage_maps(db, org_id)
 
     # --- Try native CRMOpportunity first ---
-    opp = db.query(CRMOpportunity).filter(
-        CRMOpportunity.id == opp_id,
-        CRMOpportunity.organization_id == org_id,
-        CRMOpportunity.is_deleted == False,
-    ).first()
-    if not opp and opp_id.isdigit():
+    opp = None
+    try:
         opp = db.query(CRMOpportunity).filter(
-            CRMOpportunity.lead_id == int(opp_id),
+            CRMOpportunity.id == opp_id,
             CRMOpportunity.organization_id == org_id,
             CRMOpportunity.is_deleted == False,
         ).first()
+        if not opp and opp_id.isdigit():
+            opp = db.query(CRMOpportunity).filter(
+                CRMOpportunity.lead_id == int(opp_id),
+                CRMOpportunity.organization_id == org_id,
+                CRMOpportunity.is_deleted == False,
+            ).first()
+    except Exception:
+        logger.warning("CRMOpportunity lookup failed for opp_id={}, falling back to lead", opp_id, exc_info=True)
+        db.rollback()
+
     if opp:
         changes = body.model_dump(exclude_none=True)
         if "custom_fields" in changes and opp.custom_fields:
@@ -666,17 +742,22 @@ async def delete_opportunity(
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
 
-    opp = db.query(CRMOpportunity).filter(
-        CRMOpportunity.id == opp_id,
-        CRMOpportunity.organization_id == org_id,
-        CRMOpportunity.is_deleted == False,
-    ).first()
-    if not opp and opp_id.isdigit():
+    opp = None
+    try:
         opp = db.query(CRMOpportunity).filter(
-            CRMOpportunity.lead_id == int(opp_id),
+            CRMOpportunity.id == opp_id,
             CRMOpportunity.organization_id == org_id,
             CRMOpportunity.is_deleted == False,
         ).first()
+        if not opp and opp_id.isdigit():
+            opp = db.query(CRMOpportunity).filter(
+                CRMOpportunity.lead_id == int(opp_id),
+                CRMOpportunity.organization_id == org_id,
+                CRMOpportunity.is_deleted == False,
+            ).first()
+    except Exception:
+        logger.warning("CRMOpportunity lookup failed for opp_id={}, falling back to lead", opp_id, exc_info=True)
+        db.rollback()
 
     if opp:
         opp.is_deleted = True
@@ -723,17 +804,23 @@ async def restore_opportunity(
     org_id = get_org_id_for_user(auth, db)
     status_to_label, _ = _build_stage_maps(db, org_id)
 
-    opp = db.query(CRMOpportunity).filter(
-        CRMOpportunity.id == opp_id,
-        CRMOpportunity.organization_id == org_id,
-        CRMOpportunity.is_deleted == True,
-    ).first()
-    if not opp and opp_id.isdigit():
+    opp = None
+    try:
         opp = db.query(CRMOpportunity).filter(
-            CRMOpportunity.lead_id == int(opp_id),
+            CRMOpportunity.id == opp_id,
             CRMOpportunity.organization_id == org_id,
             CRMOpportunity.is_deleted == True,
         ).first()
+        if not opp and opp_id.isdigit():
+            opp = db.query(CRMOpportunity).filter(
+                CRMOpportunity.lead_id == int(opp_id),
+                CRMOpportunity.organization_id == org_id,
+                CRMOpportunity.is_deleted == True,
+            ).first()
+    except Exception:
+        logger.warning("CRMOpportunity restore lookup failed for opp_id={}", opp_id, exc_info=True)
+        db.rollback()
+
     if opp:
         opp.is_deleted = False
         opp.deleted_at = None
@@ -757,51 +844,3 @@ async def restore_opportunity(
             return _lead_to_opp_dict(lead, status_to_label)
 
     raise HTTPException(status_code=404, detail="Deleted opportunity not found")
-
-
-# =============================================================================
-# STAGE SUMMARY (for pipeline bar) — queries leads
-# =============================================================================
-
-@router.get("/opportunities/stats/by-stage")
-async def opportunities_by_stage(
-    request: Request,
-    db: Session = Depends(get_db),
-    auth=Depends(get_user_or_api_key),
-):
-    org_id = get_org_id_for_user(auth, db)
-    status_to_label, _ = _build_stage_maps(db, org_id)
-
-    rows = (
-        db.query(
-            CRMEnhancement.status,
-            func.count(CRMEnhancement.id).label("count"),
-            func.sum(CRMEnhancement.rate).label("total_amount"),
-        )
-        .filter(
-            CRMEnhancement.organization_id == org_id,
-            or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-            CRMEnhancement.status != "call_only",
-        )
-        .group_by(CRMEnhancement.status)
-        .all()
-    )
-
-    # Merge statuses that map to the same stage label
-    merged: Dict[str, Dict[str, Any]] = {}
-    for r in rows:
-        label = status_to_label.get(r.status or "new", r.status or "Unknown")
-        if label not in merged:
-            merged[label] = {"count": 0, "total_amount": 0.0}
-        merged[label]["count"] += r.count
-        if r.total_amount:
-            merged[label]["total_amount"] += float(r.total_amount)
-
-    return [
-        {
-            "stage_name": stage,
-            "count": data["count"],
-            "total_amount": data["total_amount"],
-        }
-        for stage, data in merged.items()
-    ]

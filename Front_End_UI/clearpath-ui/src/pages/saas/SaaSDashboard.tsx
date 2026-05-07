@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
 
 import { MissionControl } from '../../components/mission-control/MissionControl'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { TrialBanner } from '../../components/saas/TrialBanner'
+import { SubscriptionStatusBanner } from '../../components/saas/SubscriptionStatusBanner'
 import { OnboardingWizard } from '../../components/saas/OnboardingWizard'
 import { OnboardingChecklist } from '../../components/saas/OnboardingChecklist'
 import {
-  ProductTour,
-  getDashboardTourSteps,
   isTourCompleted,
   syncTourStatus,
 } from '../../components/saas/ProductTour'
+import { useTour } from '../../contexts/TourContext'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 import { getSaasVisibleCategories } from '../../config/modules'
@@ -32,15 +31,10 @@ export interface SaaSDashboardProps {
 }
 
 export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = {}) => {
-  const navigate = useNavigate()
+  const tour = useTour()
   const [user, setUser] = useState<SaaSUser | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [showChecklist, setShowChecklist] = useState(false)
-  const [showTour, setShowTour] = useState(false)
-
-  const handleTourCompleted = useCallback((tourId: string) => {
-    saasApi.markTourCompleted(tourId).catch(() => {})
-  }, [])
 
   useEffect(() => {
     const loadData = async () => {
@@ -49,8 +43,8 @@ export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = 
         setUser(profileData)
 
         const toursCompleted = await syncTourStatus(() => saasApi.getTourStatus())
-        if (!toursCompleted.dashboard && !isTourCompleted('dashboard')) {
-          setTimeout(() => setShowTour(true), 1500)
+        if (!toursCompleted.welcome && !isTourCompleted('welcome')) {
+          setTimeout(() => tour.start('welcome'), 1500)
         }
 
         try {
@@ -75,6 +69,8 @@ export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = 
       }
     }
     loadData()
+    // tour identity is stable through context; only run on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const categories = getSaasVisibleCategories()
@@ -84,44 +80,33 @@ export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = 
     <MissionControl
       userFirstName={firstName}
       categories={categories}
-      profileSlot={
-        <SaaSProfileButton
-          onStartTour={() => setShowTour(true)}
-          onShowChecklist={() => setShowChecklist(true)}
-        />
-      }
+      profileSlot={<SaaSProfileButton />}
       analystPath="/saas/analyst"
       initialView={initialView}
       topBanners={
         <>
           {user && (
             <TrialBanner
-              daysRemaining={user.trial_days_remaining ?? null}
-              isExpired={user.is_trial_expired ?? false}
+              daysRemaining={
+                user.subscription_status === 'trialing'
+                  ? (user.trial_days_remaining ?? null)
+                  : null
+              }
             />
           )}
+          {user && <SubscriptionStatusBanner user={user} />}
           {showChecklist && !showOnboarding && (
             <OnboardingChecklist
               onDismiss={() => setShowChecklist(false)}
-              onStartTour={() => setShowTour(true)}
             />
           )}
         </>
       }
     >
-      {/* Modal/overlay-style children — wizard + tour float over the page. */}
+      {/* Modal/overlay-style children. The product tour is mounted globally
+          by TourProvider in App.tsx so it can survive cross-route navigation. */}
       {showOnboarding && (
         <OnboardingWizard onDismiss={() => setShowOnboarding(false)} />
-      )}
-
-      {showTour && (
-        <ProductTour
-          steps={getDashboardTourSteps(navigate)}
-          tourId="dashboard"
-          onComplete={() => setShowTour(false)}
-          onDismiss={() => setShowTour(false)}
-          onTourCompleted={handleTourCompleted}
-        />
       )}
     </MissionControl>
   )

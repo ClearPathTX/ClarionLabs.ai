@@ -32,6 +32,23 @@
     />
   </head>
   <body>
+    <script>
+      // Pre-paint theme bootstrap. ThemeContext (React) sets body.mode-dark /
+      // body.mode-light from a useEffect on mount, which runs *after* the
+      // first paint — without this script every refresh would flash the dark
+      // default before the user's preference is applied. Read the same
+      // localStorage key ThemeContext uses and apply the class synchronously.
+      (function () {
+        try {
+          var t = localStorage.getItem('theme');
+          if (t !== 'light' && t !== 'dark') t = 'light';
+          document.body.classList.add(t === 'dark' ? 'mode-dark' : 'mode-light');
+          if (t === 'dark') document.documentElement.classList.add('dark');
+        } catch (_) {
+          document.body.classList.add('mode-light');
+        }
+      })();
+    </script>
     <div id="root"></div>
     <noscript><a href="/privacy.html">Privacy Policy</a></noscript>
     <a href="/privacy.html" style="position:fixed;bottom:8px;left:50%;transform:translateX(-50%);font-size:12px;color:#6b7280;text-decoration:underline;font-family:sans-serif;z-index:0;">Privacy Policy</a>

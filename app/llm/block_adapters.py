@@ -14,6 +14,7 @@ break the existing `content`/`data_summary`/`tool_call` stream.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
@@ -560,12 +561,160 @@ def adapt_tool_output(tool_output: Dict[str, Any]) -> List[Block]:
 
 # ---------- Aggregate data_summary block ----------
 
+_FACILITY_KEYS = ("facilities", "facility_names", "facility_ids")
+_FRESHNESS_KEYS = ("last_synced_at", "freshness_hours", "days_stale", "data_through")
+_WARNING_KEYS = ("warnings", "anomaly_flags")
+
+
+def _coerce_facility_value(value: Any) -> List[str]:
+    """Normalize a facility-shaped value into a list of strings.
+
+    Accepts: list, tuple, str, dict (uses values()). Anything else → []."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        return [str(v) for v in value.values() if v not in (None, "")]
+    if isinstance(value, (list, tuple, set)):
+        out: List[str] = []
+        for v in value:
+            if v is None:
+                continue
+            if isinstance(v, (str, int, float)):
+                s = str(v).strip()
+                if s:
+                    out.append(s)
+            elif isinstance(v, dict):
+                # Some upstream sources may emit [{"id": .., "name": ..}]
+                name = v.get("name") or v.get("facility_name") or v.get("label")
+                if name:
+                    out.append(str(name))
+        return out
+    return []
+
+
+def _extract_facilities(summary_dict: Dict[str, Any]) -> List[str]:
+    """Pull facility names from a single summary dict using priority order."""
+    # Per-summary, walk both the top-level and the nested "summary" sub-dict
+    # — fetcher outputs vary on which level carries the facility names.
+    candidates: List[Dict[str, Any]] = [summary_dict]
+    nested = summary_dict.get("summary")
+    if isinstance(nested, dict):
+        candidates.append(nested)
+    tool_input = summary_dict.get("tool_input")
+    if isinstance(tool_input, dict):
+        candidates.append(tool_input)
+
+    for src in candidates:
+        for key in _FACILITY_KEYS:
+            if key in src and src[key] not in (None, "", [], {}):
+                vals = _coerce_facility_value(src[key])
+                if vals:
+                    return vals
+        # Fall back to a singular `facility_name` key on any candidate.
+        single = src.get("facility_name") if isinstance(src, dict) else None
+        if isinstance(single, str) and single.strip():
+            return [single]
+    return []
+
+
+def _compute_days_stale(last_synced_at: Optional[str]) -> Optional[int]:
+    """Best-effort ISO8601 → days-since-now. Returns None on parse failure."""
+    if not last_synced_at or not isinstance(last_synced_at, str):
+        return None
+    try:
+        ts = last_synced_at.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(ts)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = datetime.now(timezone.utc) - dt
+        return max(0, int(delta.total_seconds() // 86400))
+    except (ValueError, TypeError):
+        return None
+
+
+def _extract_freshness(summary_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Pull a freshness sub-dict from a summary if any freshness-shaped key exists.
+
+    Returns None if no freshness data is present, otherwise a dict with at
+    least one of: last_synced_at, days_stale.
+    """
+    sources: List[Dict[str, Any]] = [summary_dict]
+    nested = summary_dict.get("summary")
+    if isinstance(nested, dict):
+        sources.append(nested)
+    freshness = summary_dict.get("freshness")
+    if isinstance(freshness, dict):
+        sources.insert(0, freshness)  # explicit freshness dict wins
+
+    last_synced_at: Optional[str] = None
+    days_stale: Optional[int] = None
+    data_through: Optional[str] = None
+
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        if last_synced_at is None and isinstance(src.get("last_synced_at"), str):
+            last_synced_at = src["last_synced_at"]
+        if days_stale is None and isinstance(src.get("days_stale"), (int, float)):
+            days_stale = int(src["days_stale"])
+        if days_stale is None and isinstance(src.get("freshness_hours"), (int, float)):
+            days_stale = max(0, int(float(src["freshness_hours"]) // 24))
+        if data_through is None and isinstance(src.get("data_through"), str):
+            data_through = src["data_through"]
+
+    if last_synced_at is None and days_stale is None and data_through is None:
+        return None
+
+    if days_stale is None and last_synced_at:
+        days_stale = _compute_days_stale(last_synced_at)
+
+    out: Dict[str, Any] = {}
+    if last_synced_at is not None:
+        out["last_synced_at"] = last_synced_at
+    if days_stale is not None:
+        out["days_stale"] = days_stale
+    if data_through is not None:
+        out["data_through"] = data_through
+    return out or None
+
+
+def _extract_warnings(summary_dict: Dict[str, Any]) -> List[str]:
+    """Union warnings/anomaly_flags from top-level and nested summary."""
+    out: List[str] = []
+    sources: List[Dict[str, Any]] = [summary_dict]
+    nested = summary_dict.get("summary")
+    if isinstance(nested, dict):
+        sources.append(nested)
+    for src in sources:
+        for key in _WARNING_KEYS:
+            v = src.get(key)
+            if isinstance(v, str) and v.strip():
+                out.append(v.strip())
+            elif isinstance(v, (list, tuple)):
+                for w in v:
+                    if isinstance(w, str) and w.strip():
+                        out.append(w.strip())
+    return out
+
+
 def build_data_summary_block(
     fetched_summaries: List[Dict[str, Any]],
 ) -> Optional[DataSummaryBlock]:
     """Translate the existing `fetched_summaries` breadcrumb (unchanged) into a
     DataSummaryBlock. Produces a single block regardless of how many tools
-    ran."""
+    ran.
+
+    Populates:
+      - platforms_queried: dedup list of platform names (preserve first-seen order)
+      - date_ranges: list of {start, end} dicts as emitted by fetchers
+      - tools_executed: ordered list of tool names
+      - facilities: union of facility names found across summaries (deduped)
+      - warnings: union of `warnings` and `anomaly_flags` arrays/strings (deduped)
+      - freshness: per-platform freshness dict; None if no platform exposes any
+        freshness-shaped key. We only emit platforms that actually have data.
+    """
     if not fetched_summaries:
         return None
 
@@ -574,6 +723,10 @@ def build_data_summary_block(
     date_ranges: List[dict] = []
     tools: List[str] = []
     warnings: List[str] = []
+    seen_warnings: set = set()
+    facilities: List[str] = []
+    seen_facilities: set = set()
+    freshness_by_platform: Dict[str, Dict[str, Any]] = {}
 
     for s in fetched_summaries:
         platform = s.get("platform") or s.get("tool") or "unknown"
@@ -584,6 +737,20 @@ def build_data_summary_block(
         if "date_range" in s:
             date_ranges.append(s["date_range"])
 
+        for f in _extract_facilities(s):
+            if f not in seen_facilities:
+                seen_facilities.add(f)
+                facilities.append(f)
+
+        for w in _extract_warnings(s):
+            if w not in seen_warnings:
+                seen_warnings.add(w)
+                warnings.append(w)
+
+        fresh = _extract_freshness(s)
+        if fresh and platform not in freshness_by_platform:
+            freshness_by_platform[platform] = fresh
+
     return DataSummaryBlock(
         block_id=_new_block_id(),
         title="Data sources",
@@ -591,9 +758,9 @@ def build_data_summary_block(
         platforms_queried=platforms,
         date_ranges=date_ranges,
         tools_executed=tools,
-        facilities=[],
+        facilities=facilities,
         warnings=warnings,
-        freshness=None,
+        freshness=freshness_by_platform if freshness_by_platform else None,
     )
 
 

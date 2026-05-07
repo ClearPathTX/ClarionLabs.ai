@@ -45,6 +45,7 @@ _EXEMPT_PATH_PREFIXES = (
     "/auto-dialer/webhook/",
     "/live-coach/webhook/",
     "/webhooks/ses",
+    "/crm/ctm-lead-sync/webhook",
     # Mac Mini device agents — server-to-server with X-Device-Key auth, not browsers
     "/device/",
     # Public website intake — unauthenticated form submissions from external websites

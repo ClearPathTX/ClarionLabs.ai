@@ -6,11 +6,30 @@ insurance-by-campaign breakdowns, and campaign grouping helpers.
 """
 
 from typing import Dict, List, Optional
-from datetime import date as date_type, timedelta
+from datetime import date as date_type, datetime, timedelta
+from zoneinfo import ZoneInfo
 from sqlalchemy import func, and_, Integer
 from loguru import logger
 
 from app.models.sqlalchemy_models import CRMEnhancement
+
+
+_UTC = ZoneInfo("UTC")
+_DEFAULT_TZ = "America/New_York"
+
+
+def _to_utc_bounds(start: date_type, end: date_type, tz_name: Optional[str]):
+    """Convert calendar-day bounds in the org's TZ into naive-UTC datetimes."""
+    try:
+        tz = ZoneInfo(tz_name or _DEFAULT_TZ)
+    except Exception:
+        tz = ZoneInfo(_DEFAULT_TZ)
+    start_local = datetime.combine(start, datetime.min.time(), tzinfo=tz)
+    end_local = datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+    return (
+        start_local.astimezone(_UTC).replace(tzinfo=None),
+        end_local.astimezone(_UTC).replace(tzinfo=None),
+    )
 
 
 class CrmFetcherMixin:
@@ -24,9 +43,12 @@ class CrmFetcherMixin:
     ) -> Dict:
         """Fetch CRM/lead data."""
         try:
+            start_utc, end_utc = _to_utc_bounds(
+                start_date, end_date, getattr(self, "org_timezone", None)
+            )
             query = self.db.query(CRMEnhancement).filter(
-                CRMEnhancement.lead_created_at >= start_date,
-                CRMEnhancement.lead_created_at < end_date + timedelta(days=1)
+                CRMEnhancement.lead_created_at >= start_utc,
+                CRMEnhancement.lead_created_at < end_utc,
             )
 
             if getattr(self, 'organization_id', None):

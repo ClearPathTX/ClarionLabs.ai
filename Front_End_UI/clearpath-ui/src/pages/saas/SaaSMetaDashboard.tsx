@@ -6,7 +6,7 @@
  * picked, the dashboard renders the same V2 component the internal
  * /meta-dashboard route uses.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { MetaDashboard } from '../MetaDashboard'
 import { saasApi } from '../../services/saasApi'
@@ -21,17 +21,29 @@ import {
   ArrowLeft,
 } from 'lucide-react'
 
-// Minimal sticky header for fallback states
+// Minimal sticky header for fallback states. Uses Clarion tokens so it
+// theme-flips with the rest of the app (light surface in light mode, dark
+// in dark) — previously hardcoded to bg-navy-700 which always rendered
+// dark even when the user picked light.
 const FallbackHeader = () => {
   const navigate = useNavigate()
   return (
-    <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm sticky top-0 z-10">
+    <div
+      className="sticky top-0 z-10 backdrop-blur-sm"
+      style={{
+        background: 'var(--surface)',
+        borderBottom: '1px solid var(--hairline)',
+      }}
+    >
       <div className="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between">
         <button
           onClick={() => navigate('/saas/dashboard')}
-          className="p-2 rounded-lg hover:bg-navy-700 transition-colors"
+          className="p-2 rounded-lg transition-colors"
+          style={{ color: 'var(--ink-soft)' }}
+          onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--surface-2)')}
+          onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
         >
-          <ArrowLeft className="w-5 h-5 text-gray-400" />
+          <ArrowLeft className="w-5 h-5" />
         </button>
         <SaaSProfileButton />
       </div>
@@ -63,97 +75,111 @@ export const SaaSMetaDashboard = () => {
     }
   }
 
+  // Shared shell wrapper for all fallback states. Uses Clarion canvas so
+  // the background paints the user's chosen theme instead of hardcoded navy.
+  const fallbackShell = (children: ReactNode) => (
+    <div className="min-h-screen" style={{ background: 'var(--canvas)', color: 'var(--ink)' }}>
+      <FallbackHeader />
+      <div
+        className="flex items-center justify-center p-6"
+        style={{ minHeight: 'calc(100vh - 73px)' }}
+      >
+        {children}
+      </div>
+    </div>
+  )
+
   // Loading state
   if (loading) {
-    return (
-      <div className="min-h-screen bg-navy-900">
-        <FallbackHeader />
-        <div className="flex items-center justify-center" style={{ minHeight: 'calc(100vh - 73px)' }}>
-          <div className="text-center">
-            <Loader2 className="w-12 h-12 text-cyan-500 animate-spin mx-auto mb-4" />
-            <p className="text-gray-400">Checking connection...</p>
-          </div>
-        </div>
-      </div>
+    return fallbackShell(
+      <div className="text-center">
+        <Loader2
+          className="w-12 h-12 animate-spin mx-auto mb-4"
+          style={{ color: 'var(--accent)' }}
+        />
+        <p style={{ color: 'var(--ink-soft)' }}>Checking connection...</p>
+      </div>,
     )
   }
 
   // Error state
   if (error) {
-    return (
-      <div className="min-h-screen bg-navy-900">
-        <FallbackHeader />
-        <div className="flex items-center justify-center p-6" style={{ minHeight: 'calc(100vh - 73px)' }}>
-          <Card className="max-w-md w-full p-8 text-center">
-            <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-red-500/20 mb-4">
-              <AlertCircle className="w-8 h-8 text-red-400" />
-            </div>
-            <h2 className="text-xl font-bold text-white mb-2">Error</h2>
-            <p className="text-gray-400 mb-6">{error}</p>
-            <Button
-              variant="secondary"
-              onClick={() => navigate('/saas/settings?tab=connections')}
-            >
-              Go to Connections
-            </Button>
-          </Card>
+    return fallbackShell(
+      <Card className="max-w-md w-full p-8 text-center">
+        <div
+          className="inline-flex items-center justify-center p-3 rounded-2xl mb-4"
+          style={{ background: 'var(--crit-soft)' }}
+        >
+          <AlertCircle className="w-8 h-8" style={{ color: 'var(--crit)' }} />
         </div>
-      </div>
+        <h2 className="text-xl font-bold mb-2" style={{ color: 'var(--ink)' }}>
+          Error
+        </h2>
+        <p className="mb-6" style={{ color: 'var(--ink-soft)' }}>
+          {error}
+        </p>
+        <Button
+          variant="secondary"
+          onClick={() => navigate('/saas/settings?tab=connections')}
+        >
+          Go to Connections
+        </Button>
+      </Card>,
     )
   }
 
   // Not connected state
   if (!connected) {
-    return (
-      <div className="min-h-screen bg-navy-900">
-        <FallbackHeader />
-        <div className="flex items-center justify-center p-6" style={{ minHeight: 'calc(100vh - 73px)' }}>
-          <Card className="max-w-md w-full p-8 text-center">
-            <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-indigo-500/20 mb-4">
-              <Facebook className="w-8 h-8 text-indigo-400" />
-            </div>
-            <h2 className="text-xl font-bold text-white mb-2">Connect Meta Ads</h2>
-            <p className="text-gray-400 mb-6">
-              Connect your Meta (Facebook/Instagram) Ads account to view your campaign performance.
-            </p>
-            <Button
-              variant="glow"
-              onClick={() => navigate('/saas/settings?tab=connections')}
-              className="flex items-center gap-2 mx-auto"
-            >
-              <Link2 className="w-4 h-4" />
-              Go to Connections
-            </Button>
-          </Card>
+    return fallbackShell(
+      <Card className="max-w-md w-full p-8 text-center">
+        <div
+          className="inline-flex items-center justify-center p-3 rounded-2xl mb-4"
+          style={{ background: 'var(--accent-soft)' }}
+        >
+          <Facebook className="w-8 h-8" style={{ color: 'var(--accent)' }} />
         </div>
-      </div>
+        <h2 className="text-xl font-bold mb-2" style={{ color: 'var(--ink)' }}>
+          Connect Meta Ads
+        </h2>
+        <p className="mb-6" style={{ color: 'var(--ink-soft)' }}>
+          Connect your Meta (Facebook/Instagram) Ads account to view your campaign performance.
+        </p>
+        <Button
+          variant="clarion"
+          onClick={() => navigate('/saas/settings?tab=connections')}
+          className="flex items-center gap-2 mx-auto"
+        >
+          <Link2 className="w-4 h-4" />
+          Go to Connections
+        </Button>
+      </Card>,
     )
   }
 
   // Account not selected state
   if (!accountSelected) {
-    return (
-      <div className="min-h-screen bg-navy-900">
-        <FallbackHeader />
-        <div className="flex items-center justify-center p-6" style={{ minHeight: 'calc(100vh - 73px)' }}>
-          <Card className="max-w-md w-full p-8 text-center">
-            <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-yellow-500/20 mb-4">
-              <AlertCircle className="w-8 h-8 text-yellow-400" />
-            </div>
-            <h2 className="text-xl font-bold text-white mb-2">Select an Ad Account</h2>
-            <p className="text-gray-400 mb-6">
-              Your Meta account is connected, but you haven't selected which ad account to view.
-            </p>
-            <Button
-              variant="glow"
-              onClick={() => navigate('/saas/meta-accounts')}
-              className="flex items-center gap-2 mx-auto"
-            >
-              Select Account
-            </Button>
-          </Card>
+    return fallbackShell(
+      <Card className="max-w-md w-full p-8 text-center">
+        <div
+          className="inline-flex items-center justify-center p-3 rounded-2xl mb-4"
+          style={{ background: 'var(--warn-soft)' }}
+        >
+          <AlertCircle className="w-8 h-8" style={{ color: 'var(--warn)' }} />
         </div>
-      </div>
+        <h2 className="text-xl font-bold mb-2" style={{ color: 'var(--ink)' }}>
+          Select an Ad Account
+        </h2>
+        <p className="mb-6" style={{ color: 'var(--ink-soft)' }}>
+          Your Meta account is connected, but you haven't selected which ad account to view.
+        </p>
+        <Button
+          variant="clarion"
+          onClick={() => navigate('/saas/meta-accounts')}
+          className="flex items-center gap-2 mx-auto"
+        >
+          Select Account
+        </Button>
+      </Card>,
     )
   }
 

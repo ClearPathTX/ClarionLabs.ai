@@ -2,6 +2,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { AnalystBlock, MessagePart } from '../../types/analystBlocks'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
+import { MessageActionRow } from './MessageActionRow'
 
 export interface AnalystMessage {
   id: string | number
@@ -11,12 +12,20 @@ export interface AnalystMessage {
   error?: boolean
   timestamp?: string
   toolsStatus?: string | null
+  /** Contextual follow-up chips populated after the assistant turn finishes. */
+  followUpChips?: string[]
 }
 
 interface MessageBubbleProps {
   message: AnalystMessage
   projectId: number | null
   conversationId?: number | null
+  /** Callback for the per-message Regenerate button. Only invoked on assistant messages. */
+  onRegenerate?: (messageId: string | number) => void
+  /** Disabled state for Regenerate (e.g. while a stream is in flight). */
+  regenerateDisabled?: boolean
+  /** Click handler for follow-up chips — drops chip text into the composer. */
+  onChipClick?: (text: string) => void
 }
 
 function formatTime(ts?: string): string {
@@ -29,7 +38,23 @@ function formatTime(ts?: string): string {
   }
 }
 
-export function MessageBubble({ message, projectId, conversationId }: MessageBubbleProps) {
+/** Stitch together every text part into a single plain-text string for copy. */
+function partsToPlainText(parts: MessagePart[]): string {
+  return parts
+    .filter((p) => p.kind === 'text')
+    .map((p) => (p as { kind: 'text'; text: string }).text)
+    .join('\n')
+    .trim()
+}
+
+export function MessageBubble({
+  message,
+  projectId,
+  conversationId,
+  onRegenerate,
+  regenerateDisabled,
+  onChipClick,
+}: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isAssistant = message.role === 'assistant'
 
@@ -73,6 +98,27 @@ export function MessageBubble({ message, projectId, conversationId }: MessageBub
             )
           })}
         </div>
+        {isAssistant && onRegenerate ? (
+          <MessageActionRow
+            messageText={partsToPlainText(message.parts)}
+            onRegenerate={() => onRegenerate(message.id)}
+            regenerateDisabled={regenerateDisabled}
+          />
+        ) : null}
+        {isAssistant && message.followUpChips && message.followUpChips.length > 0 ? (
+          <div className="cla-msg-followups">
+            {message.followUpChips.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                className="cla-chip"
+                onClick={() => onChipClick?.(chip)}
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   )

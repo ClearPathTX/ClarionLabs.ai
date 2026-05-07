@@ -49,13 +49,13 @@ const DualListbox: React.FC<DualListboxProps> = ({
   }
 
   const listClass =
-    'w-full bg-navy-800/50 border border-navy-600 rounded-lg overflow-y-auto text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50'
+    'w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg overflow-y-auto text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50'
 
   return (
     <div className="flex items-stretch gap-3">
       {/* Available */}
       <div className="flex-1">
-        <div className="text-xs text-gray-400 mb-1">{availableLabel}</div>
+        <div className="text-xs text-(--ink-soft) mb-1">{availableLabel}</div>
         <select
           multiple
           value={selectedAvailable}
@@ -80,7 +80,7 @@ const DualListbox: React.FC<DualListboxProps> = ({
           type="button"
           onClick={moveAllRight}
           disabled={!available.length}
-          className="p-1.5 rounded bg-navy-700 hover:bg-navy-600 disabled:opacity-30 text-gray-300"
+          className="p-1.5 rounded bg-(--surface-3) hover:bg-(--surface-3) disabled:opacity-30 text-(--ink-soft)"
           title="Move all to Chosen"
         >
           <ChevronsRight className="h-4 w-4" />
@@ -89,7 +89,7 @@ const DualListbox: React.FC<DualListboxProps> = ({
           type="button"
           onClick={moveRight}
           disabled={!selectedAvailable.length}
-          className="p-1.5 rounded bg-navy-700 hover:bg-navy-600 disabled:opacity-30 text-gray-300"
+          className="p-1.5 rounded bg-(--surface-3) hover:bg-(--surface-3) disabled:opacity-30 text-(--ink-soft)"
           title="Move selected to Chosen"
         >
           <ChevronRight className="h-4 w-4" />
@@ -98,7 +98,7 @@ const DualListbox: React.FC<DualListboxProps> = ({
           type="button"
           onClick={moveLeft}
           disabled={!selectedChosen.length}
-          className="p-1.5 rounded bg-navy-700 hover:bg-navy-600 disabled:opacity-30 text-gray-300"
+          className="p-1.5 rounded bg-(--surface-3) hover:bg-(--surface-3) disabled:opacity-30 text-(--ink-soft)"
           title="Move selected to Available"
         >
           <ChevronLeft className="h-4 w-4" />
@@ -107,7 +107,7 @@ const DualListbox: React.FC<DualListboxProps> = ({
           type="button"
           onClick={moveAllLeft}
           disabled={!chosen.length}
-          className="p-1.5 rounded bg-navy-700 hover:bg-navy-600 disabled:opacity-30 text-gray-300"
+          className="p-1.5 rounded bg-(--surface-3) hover:bg-(--surface-3) disabled:opacity-30 text-(--ink-soft)"
           title="Move all to Available"
         >
           <ChevronsLeft className="h-4 w-4" />
@@ -116,7 +116,7 @@ const DualListbox: React.FC<DualListboxProps> = ({
 
       {/* Chosen */}
       <div className="flex-1">
-        <div className="text-xs text-gray-400 mb-1">{chosenLabel}</div>
+        <div className="text-xs text-(--ink-soft) mb-1">{chosenLabel}</div>
         <select
           multiple
           value={selectedChosen}

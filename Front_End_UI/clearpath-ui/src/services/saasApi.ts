@@ -9,6 +9,30 @@ import { apiFetch } from './apiFetch'
 
 const SAAS_BASE_URL = `${API_URL}/saas`
 
+/**
+ * Thrown when a write hits a `require_access` gate and the org is below the
+ * required tier (read_only or locked). Carries the structured 402 body so
+ * UI can surface the upgrade CTA + tier-specific copy instead of a generic
+ * "request failed" toast.
+ *
+ * Also fires `saas:subscription-inactive` on `window` so any global handler
+ * (toast, modal) can react without each call site needing its own branch.
+ */
+export class SubscriptionInactiveError extends Error {
+  status = 402
+  tier: string
+  required: string
+  upgradeUrl: string
+
+  constructor(detail: { tier?: string; required?: string; upgrade_url?: string; message?: string }) {
+    super(detail.message || 'Your subscription is inactive. Add billing to continue.')
+    this.name = 'SubscriptionInactiveError'
+    this.tier = detail.tier || 'locked'
+    this.required = detail.required || 'banner_only'
+    this.upgradeUrl = detail.upgrade_url || '/saas/settings?tab=billing'
+  }
+}
+
 // =============================================================================
 // Types
 // =============================================================================
@@ -30,10 +54,24 @@ export interface SaaSUser {
   deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
   deletion_scheduled_for?: string | null
   subscription_tier: 'free' | 'standard' | 'internal'
-  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
+  subscription_status:
+    | 'trialing'
+    | 'active'
+    | 'grace_period'
+    | 'canceled'
+    | 'past_due'
+    | 'trial_expired'
   trial_ends_at?: string
+  /** Set while the org is in the post-trial grace window. */
+  grace_ends_at?: string | null
   trial_days_remaining?: number | null
   is_trial_expired?: boolean
+  /** Resolved subscription access tier — drives `SubscriptionStatusBanner`
+   *  and matches the gate the API enforces via `require_access`. */
+  access_level?: 'full' | 'banner_only' | 'read_only' | 'locked'
+  /** Days until the next state transition (trial end or grace end). */
+  days_until_next_deadline?: number | null
+  next_deadline_at?: string | null
   created_at: string
 }
 
@@ -1943,6 +1981,26 @@ class SaaSApiService {
       throw new Error('Session expired')
     }
 
+    // Subscription tier gate (read_only / locked). Backend's `require_access`
+    // dependency returns a structured 402 with `{error, tier, required,
+    // upgrade_url, message}`. Surface it as a typed error so callers can
+    // branch instead of the generic "request failed" path, and fire a global
+    // event so a listener can show an upgrade toast / modal without each
+    // call site wiring its own UI.
+    if (response.status === 402) {
+      const body = await response.clone().json().catch(() => null)
+      const detail = body && typeof body === 'object' && 'detail' in body
+        ? (body as { detail: unknown }).detail
+        : body
+      if (detail && typeof detail === 'object' && (detail as { error?: string }).error === 'subscription_inactive') {
+        const err = new SubscriptionInactiveError(detail as { tier?: string; required?: string; upgrade_url?: string; message?: string })
+        try {
+          window.dispatchEvent(new CustomEvent('saas:subscription-inactive', { detail: err }))
+        } catch { /* SSR / non-DOM env */ }
+        throw err
+      }
+    }
+
     // Sliding window: pick up renewed token from server
     const newToken = response.headers.get('X-New-Access-Token')
     if (newToken) {
@@ -2107,10 +2165,13 @@ class SaaSApiService {
     return response.json()
   }
 
-  async getLeadSourceValues(): Promise<{ values: LeadSourceValue[] }> {
-    const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/salesforce-mapping/lead-source-values`
-    )
+  async getLeadSourceValues(
+    concept?: 'lead_source' | 'opp_lead_source',
+  ): Promise<{ values: LeadSourceValue[]; source_field_id?: number | null }> {
+    const url = concept
+      ? `${SAAS_BASE_URL}/salesforce-mapping/lead-source-values?concept=${concept}`
+      : `${SAAS_BASE_URL}/salesforce-mapping/lead-source-values`
+    const response = await this.authenticatedFetch(url)
     if (!response.ok) throw new Error('Failed to fetch lead source values')
     return response.json()
   }
@@ -2155,6 +2216,82 @@ class SaaSApiService {
     return response.json()
   }
 
+  // ----- Pipeline stages (custom funnel buckets) -----
+
+  async getPipelineStages(scope: PipelineStageScope): Promise<PipelineStage[]> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages?object_scope=${scope}`
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch pipeline stages' }))
+      throw new Error(error.detail || 'Failed to fetch pipeline stages')
+    }
+    return response.json()
+  }
+
+  async createPipelineStage(input: CreatePipelineStageInput): Promise<PipelineStage> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create pipeline stage' }))
+      throw new Error(error.detail || 'Failed to create pipeline stage')
+    }
+    return response.json()
+  }
+
+  async updatePipelineStage(stageId: number, input: UpdatePipelineStageInput): Promise<PipelineStage> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages/${stageId}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update pipeline stage' }))
+      throw new Error(error.detail || 'Failed to update pipeline stage')
+    }
+    return response.json()
+  }
+
+  async reorderPipelineStages(
+    scope: PipelineStageScope,
+    items: ReorderPipelineStagesItem[],
+  ): Promise<PipelineStage[]> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages-reorder`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ object_scope: scope, items }),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to reorder pipeline stages' }))
+      throw new Error(error.detail || 'Failed to reorder pipeline stages')
+    }
+    return response.json()
+  }
+
+  async deletePipelineStage(stageId: number): Promise<{ status: string; deleted_id: number; children_reparented: number }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages/${stageId}`,
+      { method: 'DELETE' }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to delete pipeline stage' }))
+      throw new Error(error.detail || 'Failed to delete pipeline stage')
+    }
+    return response.json()
+  }
+
   // Campaign mappings
   async getCampaignMappings(): Promise<{ mappings: Array<{ id: number; source_value: string; platform: string; campaign_id: string; campaign_name: string }> }> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/salesforce-mapping/campaign-mappings`)
@@ -2176,6 +2313,147 @@ class SaaSApiService {
   async getAvailableCampaigns(): Promise<{ campaigns: Array<{ campaign_id: string; campaign_name: string; platform: string; status: string | null; spend_30d?: number }> }> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/salesforce-mapping/available-campaigns`)
     if (!response.ok) throw new Error('Failed to fetch available campaigns')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // CTM Webhook Integration
+  // ===========================================================================
+
+  async getCTMWebhookConfig(): Promise<CTMWebhookConfig> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config`)
+    if (!response.ok) throw new Error('Failed to fetch CTM webhook config')
+    return response.json()
+  }
+
+  async enableCTMWebhook(ctmAccountId: string): Promise<CTMEnableWebhookResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config/enable`, {
+      method: 'POST',
+      body: JSON.stringify({ ctm_account_id: ctmAccountId })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to enable webhook' }))
+      throw new Error(error.detail || 'Failed to enable CTM webhook')
+    }
+    return response.json()
+  }
+
+  async regenerateCTMSecret(): Promise<CTMEnableWebhookResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config/regenerate-secret`, {
+      method: 'POST'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to regenerate secret' }))
+      throw new Error(error.detail || 'Failed to regenerate secret')
+    }
+    return response.json()
+  }
+
+  async testCTMWebhook(): Promise<{ status: string; response_code?: number; message?: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config/test`, {
+      method: 'POST'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Test failed' }))
+      throw new Error(error.detail || 'Webhook test failed')
+    }
+    return response.json()
+  }
+
+  async disableCTMWebhook(): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to disable webhook')
+  }
+
+  async getCTMTrackingNumbers(): Promise<CTMTrackingNumber[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers`)
+    if (!response.ok) throw new Error('Failed to fetch tracking numbers')
+    return response.json()
+  }
+
+  async saveCTMTrackingNumber(data: CTMTrackingNumberInput): Promise<CTMTrackingNumber> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to save tracking number')
+    return response.json()
+  }
+
+  async updateCTMTrackingNumber(id: string, data: CTMTrackingNumberInput): Promise<CTMTrackingNumber> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to update tracking number')
+    return response.json()
+  }
+
+  async deleteCTMTrackingNumber(id: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers/${id}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to delete tracking number')
+  }
+
+  async discoverCTMTrackingNumbers(): Promise<CTMDiscoveredNumber[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers/discover`, {
+      method: 'POST'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Discovery failed' }))
+      throw new Error(error.detail || 'Failed to discover tracking numbers')
+    }
+    return response.json()
+  }
+
+  async getCTMRoutingRules(): Promise<CTMRoutingRule[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules`)
+    if (!response.ok) throw new Error('Failed to fetch routing rules')
+    return response.json()
+  }
+
+  async createCTMRoutingRule(data: CTMRoutingRuleInput): Promise<CTMRoutingRule> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to create routing rule')
+    return response.json()
+  }
+
+  async updateCTMRoutingRule(id: string, data: CTMRoutingRuleInput): Promise<CTMRoutingRule> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to update routing rule')
+    return response.json()
+  }
+
+  async deleteCTMRoutingRule(id: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules/${id}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to delete routing rule')
+  }
+
+  async reorderCTMRoutingRules(ruleIds: string[]): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify(ruleIds)
+    })
+    if (!response.ok) throw new Error('Failed to reorder routing rules')
+  }
+
+  async testCTMRoutingRule(data: { tracking_number_id?: string; source_label?: string; facility_id?: string }): Promise<{ matched_rule: string | null; assigned_to: string | null }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules/test`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to test routing rule')
     return response.json()
   }
 }
@@ -2319,6 +2597,121 @@ export interface LeadSourceGroup {
 export interface LeadSourceValue {
   value: string
   mapped_to: { group_name: string; group_label: string } | null
+}
+
+export type PipelineStageScope = 'Lead' | 'Opportunity'
+
+export interface PipelineStage {
+  id: number
+  object_scope: PipelineStageScope
+  stage_key: string
+  label: string
+  color: string
+  description: string | null
+  is_predefined: boolean
+  is_enabled: boolean
+  display_order: number
+  is_funnel_stage: boolean
+  parent_stage_key: string | null
+}
+
+export interface CreatePipelineStageInput {
+  object_scope: PipelineStageScope
+  label: string
+  color?: string
+  description?: string | null
+  is_funnel_stage?: boolean
+  parent_stage_key?: string | null
+  // When true and parent_stage_key has existing children, server re-parents
+  // those children to the new stage (linear insert). When false, the new
+  // stage joins as a sibling branch.
+  repoint_existing_children?: boolean
+}
+
+export interface UpdatePipelineStageInput {
+  label?: string
+  color?: string
+  description?: string | null
+  is_enabled?: boolean
+  is_funnel_stage?: boolean
+  parent_stage_key?: string | null
+  // Set true to explicitly clear parent_stage_key (distinguishes from "field omitted")
+  clear_parent?: boolean
+}
+
+export interface ReorderPipelineStagesItem {
+  id: number
+  display_order: number
+  parent_stage_key?: string | null
+  clear_parent?: boolean
+}
+
+// ===========================================================================
+// CTM Webhook Integration Types
+// ===========================================================================
+
+export interface CTMWebhookConfig {
+  enabled: boolean
+  ctm_account_id: string | null
+  last_webhook_at: string | null
+  last_webhook_status: string | null
+  last_error_message: string | null
+  webhooks_received_today: number
+  webhook_url: string
+  created_at: string | null
+}
+
+export interface CTMEnableWebhookResponse {
+  signing_secret: string
+  webhook_url: string
+  enabled: boolean
+}
+
+export interface CTMTrackingNumber {
+  id: string
+  ctm_tracking_number_id: string
+  phone_number: string
+  source_label: string
+  campaign_label: string | null
+  facility_id: string | null
+  is_active: boolean
+}
+
+export interface CTMTrackingNumberInput {
+  ctm_tracking_number_id: string
+  phone_number: string
+  source_label: string
+  campaign_label?: string | null
+  facility_id?: string | null
+  is_active?: boolean
+}
+
+export interface CTMDiscoveredNumber {
+  ctm_tracking_number_id: string
+  phone_number: string
+  name: string
+  source: string
+  already_mapped: boolean
+}
+
+export interface CTMRoutingRule {
+  id: string
+  priority: number
+  name: string
+  match_type: string
+  match_value: string | null
+  assignment_type: string
+  assignment_target: string | null
+  is_active: boolean
+}
+
+export interface CTMRoutingRuleInput {
+  name: string
+  match_type: string
+  match_value?: string | null
+  assignment_type: string
+  assignment_target?: string | null
+  is_active?: boolean
 }
 
 // Export singleton instance

@@ -44,11 +44,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "metrics_focus": {
                     "type": "array",
@@ -91,11 +99,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "include_demographics": {
                     "type": "boolean",
@@ -124,11 +140,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
             },
             "required": ["start_date", "end_date"],
@@ -192,11 +216,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "properties": {
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "data_sections": {
                     "type": "array",
@@ -248,11 +280,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "properties": {
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "focus": {
                     "type": "array",
@@ -311,6 +351,7 @@ class AnalystToolExecutor:
         accessible_meta_accounts: Optional[List[str]] = None,
         user_type: str = "saas",
         is_rep_admin: bool = False,
+        org_timezone: Optional[str] = None,
     ):
         self.db = db
         self.organization_id = organization_id
@@ -318,6 +359,7 @@ class AnalystToolExecutor:
         self.accessible_meta_accounts = accessible_meta_accounts
         self.user_type = user_type
         self.is_rep_admin = is_rep_admin
+        self.org_timezone = org_timezone
         self.fetched_summaries: List[Dict[str, Any]] = []
         # Additive capture for V3 block adapters: stores {tool, tool_input, data}
         # for each handler invocation. Data is a reference to the fetched dict;
@@ -344,7 +386,8 @@ class AnalystToolExecutor:
         if self._google_fetcher is None:
             from app.llm.data_fetcher import EnhancedDataFetcher
             self._google_fetcher = EnhancedDataFetcher(
-                self.db, organization_id=self.organization_id
+                self.db, organization_id=self.organization_id,
+                org_timezone=self.org_timezone,
             )
         return self._google_fetcher
 
@@ -353,7 +396,8 @@ class AnalystToolExecutor:
         if self._meta_fetcher is None:
             from app.llm.meta_data_fetcher import MetaDataFetcher
             self._meta_fetcher = MetaDataFetcher(
-                self.db, organization_id=self.organization_id
+                self.db, organization_id=self.organization_id,
+                org_timezone=self.org_timezone,
             )
         return self._meta_fetcher
 
@@ -362,7 +406,8 @@ class AnalystToolExecutor:
         if self._ga4_fetcher is None:
             from app.llm.ga4_fetcher import GA4DataFetcher
             self._ga4_fetcher = GA4DataFetcher(
-                self.db, organization_id=self.organization_id
+                self.db, organization_id=self.organization_id,
+                org_timezone=self.org_timezone,
             )
         return self._ga4_fetcher
 

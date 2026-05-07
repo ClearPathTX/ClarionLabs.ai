@@ -184,7 +184,7 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
     const parts = content.split(/(@[A-Za-z0-9][A-Za-z0-9_.]*)/g)
     return parts.map((part, i) =>
       part.startsWith('@') ? (
-        <span key={i} className="inline-flex items-center px-1 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[11px] font-medium border border-cyan-500/20">
+        <span key={i} className="inline-flex items-center px-1 py-0.5 rounded bg-(--accent-soft) text-(--accent) text-[11px] font-medium border border-(--accent-line)">
           {part}
         </span>
       ) : (
@@ -208,7 +208,7 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
     const hue = Math.abs(hash) % 360
     const size = small ? 'w-7 h-7 text-[10px]' : 'w-8 h-8 text-[11px]'
     return (
-      <div className={`${size} rounded-full flex items-center justify-center font-bold text-white shrink-0`}
+      <div className={`${size} rounded-full flex items-center justify-center font-bold text-(--ink) shrink-0`}
         style={{ backgroundColor: `hsl(${hue}, 50%, 40%)` }} title={name}>
         {initials || '?'}
       </div>
@@ -219,8 +219,8 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <Loader2 className="w-5 h-5 text-cyan-400 animate-spin" />
-        <span className="ml-2 text-sm text-gray-400">Loading messenger...</span>
+        <Loader2 className="w-5 h-5 text-(--accent) animate-spin" />
+        <span className="ml-2 text-sm text-(--ink-soft)">Loading messenger...</span>
       </div>
     )
   }
@@ -228,37 +228,37 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
   if (error && !room) {
     return (
       <div className="flex flex-col items-center justify-center py-20 gap-3">
-        <p className="text-sm text-rose-400">{error}</p>
-        <button onClick={init} className="px-4 py-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-sm hover:bg-cyan-500/20">Retry</button>
+        <p className="text-sm text-(--accent-2)">{error}</p>
+        <button onClick={init} className="px-4 py-1.5 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) text-sm hover:bg-(--accent-soft)">Retry</button>
       </div>
     )
   }
 
   return (
-    <div className="flex flex-col h-[600px] rounded-xl border border-navy-700/50 bg-navy-900/40 overflow-hidden">
+    <div className="flex flex-col h-[600px] rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden">
       {/* Header */}
-      <div className="px-4 py-3 border-b border-navy-700/40 bg-navy-800/40 flex items-center justify-between shrink-0">
+      <div className="px-4 py-3 border-b border-(--hairline) bg-(--surface-2) flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
-          <MessageSquare className="w-4 h-4 text-purple-400" />
-          <span className="text-sm font-semibold text-white">Internal Messenger</span>
-          {leadName && <span className="text-xs text-gray-500">— {leadName}</span>}
+          <MessageSquare className="w-4 h-4 text-(--accent-2)" />
+          <span className="text-sm font-semibold text-(--ink)">Internal Messenger</span>
+          {leadName && <span className="text-xs text-(--ink-mute)">— {leadName}</span>}
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setNotificationsEnabled(!notificationsEnabled)}
-            className={`p-1.5 rounded-lg transition-colors ${notificationsEnabled ? 'text-cyan-400 hover:bg-cyan-500/10' : 'text-gray-600 hover:bg-navy-700/40'}`}
+            className={`p-1.5 rounded-lg transition-colors ${notificationsEnabled ? 'text-(--accent) hover:bg-(--accent-soft)' : 'text-(--ink-mute) hover:bg-(--surface-3)'}`}
             title={notificationsEnabled ? 'Notifications on' : 'Notifications muted'}
           >
             {notificationsEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
           </button>
           <button
             onClick={() => setShowAddMember(!showAddMember)}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-cyan-300 hover:bg-cyan-500/10 transition-colors"
+            className="p-1.5 rounded-lg text-(--ink-soft) hover:text-(--accent) hover:bg-(--accent-soft) transition-colors"
             title="Add team member"
           >
             <UserPlus className="w-3.5 h-3.5" />
           </button>
-          <div className="flex items-center gap-1 text-xs text-gray-500">
+          <div className="flex items-center gap-1 text-xs text-(--ink-mute)">
             <Users className="w-3.5 h-3.5" />
             <span>{room?.member_count || 0}</span>
           </div>
@@ -267,27 +267,27 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
 
       {/* Add member panel */}
       {showAddMember && (
-        <div className="px-4 py-3 border-b border-navy-700/40 bg-navy-800/60">
+        <div className="px-4 py-3 border-b border-(--hairline) bg-(--surface-2)">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-semibold text-white">Add Team Member</span>
-            <button onClick={() => setShowAddMember(false)} className="text-gray-500 hover:text-white"><X className="w-3.5 h-3.5" /></button>
+            <span className="text-xs font-semibold text-(--ink)">Add Team Member</span>
+            <button onClick={() => setShowAddMember(false)} className="text-(--ink-mute) hover:text-(--ink)"><X className="w-3.5 h-3.5" /></button>
           </div>
           <div className="space-y-1 max-h-40 overflow-y-auto">
             {teamMembers.filter(m => m.user_id !== currentUserId && !roomMembers.includes(m.user_id)).map(m => {
               const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
               return (
-                <div key={m.user_id} className="flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-navy-700/40">
+                <div key={m.user_id} className="flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-(--surface-3)">
                   <div className="flex items-center gap-2">
                     <Avatar name={name} small />
                     <div>
-                      <p className="text-xs text-white font-medium">{name}</p>
-                      <p className="text-[10px] text-gray-500">{m.email}</p>
+                      <p className="text-xs text-(--ink) font-medium">{name}</p>
+                      <p className="text-[10px] text-(--ink-mute)">{m.email}</p>
                     </div>
                   </div>
                   <button
                     onClick={() => handleAddMember(m.user_id)}
                     disabled={addingMemberId === m.user_id}
-                    className="px-2.5 py-1 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[10px] font-medium hover:bg-cyan-500/20 disabled:opacity-40"
+                    className="px-2.5 py-1 rounded-md bg-(--accent-soft) border border-(--accent-line) text-(--accent) text-[10px] font-medium hover:bg-(--accent-soft) disabled:opacity-40"
                   >
                     {addingMemberId === m.user_id ? '...' : 'Add'}
                   </button>
@@ -295,7 +295,7 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
               )
             })}
             {teamMembers.filter(m => m.user_id !== currentUserId && !roomMembers.includes(m.user_id)).length === 0 && (
-              <p className="text-xs text-gray-500 text-center py-2">All team members are in this room</p>
+              <p className="text-xs text-(--ink-mute) text-center py-2">All team members are in this room</p>
             )}
           </div>
         </div>
@@ -305,9 +305,9 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {messages.length === 0 && (
           <div className="flex flex-col items-center justify-center py-16 gap-2">
-            <MessageSquare className="w-8 h-8 text-gray-600" />
-            <p className="text-sm text-gray-500">No messages yet</p>
-            <p className="text-xs text-gray-600">Start the conversation about this lead</p>
+            <MessageSquare className="w-8 h-8 text-(--ink-mute)" />
+            <p className="text-sm text-(--ink-mute)">No messages yet</p>
+            <p className="text-xs text-(--ink-mute)">Start the conversation about this lead</p>
           </div>
         )}
         {messages.map((msg, i) => {
@@ -326,19 +326,19 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
               <div className={`max-w-[70%] ${isMe ? 'items-end' : 'items-start'}`}>
                 {!sameSender && (
                   <div className={`flex items-center gap-2 mb-0.5 ${isMe ? 'flex-row-reverse' : ''}`}>
-                    <span className="text-[11px] font-semibold text-gray-300">{senderName}</span>
-                    <span className="text-[10px] text-gray-600">{fmt(msg.created_at)}</span>
+                    <span className="text-[11px] font-semibold text-(--ink-soft)">{senderName}</span>
+                    <span className="text-[10px] text-(--ink-mute)">{fmt(msg.created_at)}</span>
                   </div>
                 )}
                 <div className={`px-3 py-2 rounded-xl text-sm leading-relaxed whitespace-pre-wrap break-words ${
                   isMe
-                    ? 'bg-cyan-600/20 text-cyan-50 border border-cyan-500/20 rounded-tr-sm'
-                    : 'bg-navy-800/60 text-gray-200 border border-navy-700/40 rounded-tl-sm'
+                    ? 'bg-(--accent)/20 text-(--accent) border border-(--accent-line) rounded-tr-sm'
+                    : 'bg-(--surface-2) text-(--ink) border border-(--hairline) rounded-tl-sm'
                 }`}>
                   {renderContent(msg.content)}
                 </div>
                 {sameSender && (
-                  <span className={`text-[9px] text-gray-600 mt-0.5 block ${isMe ? 'text-right' : ''}`}>{fmt(msg.created_at)}</span>
+                  <span className={`text-[9px] text-(--ink-mute) mt-0.5 block ${isMe ? 'text-right' : ''}`}>{fmt(msg.created_at)}</span>
                 )}
               </div>
             </div>
@@ -349,13 +349,13 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
 
       {/* Error banner */}
       {error && (
-        <div className="px-4 py-1.5 bg-rose-500/10 border-t border-rose-500/20 text-rose-300 text-xs">
+        <div className="px-4 py-1.5 bg-(--accent-2-soft) border-t border-(--accent-2-line) text-(--accent-2) text-xs">
           {error}
         </div>
       )}
 
       {/* Composer with @mention support */}
-      <div className="px-4 py-3 border-t border-navy-700/40 bg-navy-800/40 shrink-0">
+      <div className="px-4 py-3 border-t border-(--hairline) bg-(--surface-2) shrink-0">
         <div className="flex items-end gap-2">
           <div className="flex-1">
             <MentionAutocomplete
@@ -364,13 +364,13 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
               onSubmit={handleSend}
               placeholder="Type a message... use @ to mention (Enter to send)"
               rows={1}
-              className="w-full px-3 py-2 rounded-xl bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 resize-none focus:outline-none focus:border-cyan-500/40 focus:ring-1 focus:ring-cyan-500/30 max-h-32 overflow-y-auto"
+              className="w-full px-3 py-2 rounded-xl bg-(--surface) border border-(--hairline-2) text-(--ink) text-sm placeholder-gray-500 resize-none focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) max-h-32 overflow-y-auto"
             />
           </div>
           <button
             onClick={handleSend}
             disabled={!draft.trim() || sending}
-            className="p-2.5 rounded-xl bg-cyan-600 text-white hover:bg-cyan-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+            className="p-2.5 rounded-xl bg-(--accent) text-(--ink) hover:bg-(--accent) transition-colors disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
           >
             {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
           </button>

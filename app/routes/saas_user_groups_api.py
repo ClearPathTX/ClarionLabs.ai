@@ -18,7 +18,7 @@ from app.models.sqlalchemy_models import (
     OrganizationUserGroup,
     OrganizationUserGroupMember,
 )
-from app.core.tenant import TenantContext, get_tenant_context
+from app.core.tenant import TenantContext, get_tenant_context, require_access
 from app.core.feature_gate import require_admin_role
 from app.services.audit_service import (
     log_audit,
@@ -118,7 +118,10 @@ async def list_user_groups(
     }
 
 
-@router.post("/")
+@router.post(
+    "/",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def create_user_group(
     payload: UserGroupCreate,
     http_request: Request,
@@ -158,7 +161,10 @@ async def create_user_group(
     return _serialize_group(group, 0)
 
 
-@router.put("/{group_id}")
+@router.put(
+    "/{group_id}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def update_user_group(
     group_id: str,
     payload: UserGroupUpdate,
@@ -203,7 +209,10 @@ async def update_user_group(
     return _serialize_group(group, member_count)
 
 
-@router.delete("/{group_id}")
+@router.delete(
+    "/{group_id}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def delete_user_group(
     group_id: str,
     http_request: Request,
@@ -248,7 +257,10 @@ async def list_group_members(
     return {"members": [_serialize_member(m) for m in members]}
 
 
-@router.post("/{group_id}/members")
+@router.post(
+    "/{group_id}/members",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def add_group_member(
     group_id: str,
     payload: UserGroupMemberAdd,
@@ -304,7 +316,10 @@ async def add_group_member(
     return _serialize_member(membership)
 
 
-@router.delete("/{group_id}/members/{user_id}")
+@router.delete(
+    "/{group_id}/members/{user_id}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def remove_group_member(
     group_id: str,
     user_id: int,

@@ -6,6 +6,7 @@ import type React from 'react';
 import {
   synthReportApi,
   type OppSourceGroupDetailResponse,
+  type StageDefinition,
 } from '../../../../services/synthReportApi';
 import { formatCurrency, formatNumber } from '../../../../lib/utils';
 import {
@@ -183,6 +184,23 @@ export function SourceGroupDetailOpps(props: SourceGroupDetailOppsProps): React.
   const { summary, source_values } = data;
   const hasSpend = (data.has_campaign_mappings || source_values.some((sv) => sv.spend && sv.spend > 0)) ?? false;
 
+  // ----- Dynamic stage columns -----
+  // Honours per-org pipeline layout from /sf-opps/source-group-detail.
+  // Legacy responses without stage_definitions fall back to the predefined
+  // 5-stage list so older tenants keep rendering.
+  const stageColumns: StageDefinition[] =
+    data.stage_definitions && data.stage_definitions.funnel.length > 0
+      ? [...data.stage_definitions.funnel].sort((a, b) => a.display_order - b.display_order)
+      : FUNNEL_STAGES.map((k, i) => ({
+          key: k,
+          label: STAGE_LABEL[k],
+          color: '#6b7280',
+          display_order: i,
+          parent_stage_key: i > 0 ? FUNNEL_STAGES[i - 1] : null,
+          is_predefined: true,
+          is_funnel_stage: true,
+        }));
+
   // ---------- KPIs ----------
   const kpis: KpiItem[] = [
     { label: 'Total Opps', value: formatNumber(summary.total_count) },
@@ -246,7 +264,7 @@ export function SourceGroupDetailOpps(props: SourceGroupDetailOppsProps): React.
         bv = b.cpl ?? 999;
         break;
       default:
-        if ((FUNNEL_STAGES as readonly string[]).includes(sortField)) {
+        if (stageColumns.some((s) => s.key === sortField)) {
           av = a.funnel[sortField]?.count || 0;
           bv = b.funnel[sortField]?.count || 0;
         } else {
@@ -301,13 +319,13 @@ export function SourceGroupDetailOpps(props: SourceGroupDetailOppsProps): React.
       sortable: true,
       render: (row) => formatNumber(row.total_count),
     },
-    ...FUNNEL_STAGES.map((s) => ({
-      key: s,
-      label: STAGE_LABEL[s],
+    ...stageColumns.map((stage) => ({
+      key: stage.key,
+      label: stage.label,
       align: 'right' as const,
       sortable: true,
       defaultTone: 'mute' as const,
-      render: (row: Row) => formatNumber(row.funnel[s]?.count || 0),
+      render: (row: Row) => formatNumber(row.funnel[stage.key]?.count || 0),
     })),
     {
       key: 'lvob',
@@ -477,6 +495,7 @@ export function SourceGroupDetailOpps(props: SourceGroupDetailOppsProps): React.
           sortDir={sortDir}
           onSort={handleSort}
           hasSpend={hasSpend}
+          stageColumns={stageColumns}
         />
       </Slab>
 
@@ -519,8 +538,9 @@ function CompTable<Row extends OppSourceGroupDetailResponse['source_values'][num
   sortDir: SortDir;
   onSort: (key: string) => void;
   hasSpend: boolean;
+  stageColumns: StageDefinition[];
 }): React.JSX.Element {
-  const { columns, rows, expandedRow, setExpandedRow, sortField, sortDir, onSort, hasSpend } = props;
+  const { columns, rows, expandedRow, setExpandedRow, sortField, sortDir, onSort, hasSpend, stageColumns } = props;
 
   const colCount = columns.length;
   const hasGroups = columns.some((c) => Boolean(c.group));
@@ -616,7 +636,7 @@ function CompTable<Row extends OppSourceGroupDetailResponse['source_values'][num
                   {isExpanded && (
                     <tr>
                       <td colSpan={colCount} style={{ background: 'var(--canvas-2)', padding: 16 }}>
-                        <SourceValueDrawer row={row} hasSpend={hasSpend} />
+                        <SourceValueDrawer row={row} hasSpend={hasSpend} stageColumns={stageColumns} />
                       </td>
                     </tr>
                   )}
@@ -633,8 +653,9 @@ function CompTable<Row extends OppSourceGroupDetailResponse['source_values'][num
 function SourceValueDrawer(props: {
   row: OppSourceGroupDetailResponse['source_values'][number];
   hasSpend: boolean;
+  stageColumns: StageDefinition[];
 }): React.JSX.Element {
-  const { row } = props;
+  const { row, stageColumns } = props;
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 18 }}>
       {/* Campaigns */}
@@ -700,7 +721,9 @@ function SourceValueDrawer(props: {
                 className="syn-conv-cell"
                 style={{ borderRadius: 8, padding: 10, textAlign: 'center', background: 'var(--surface-2)' }}
               >
-                <div className="syn-conv-label" style={{ fontSize: 8.5 }}>{STAGE_LABEL[fs]}</div>
+                <div className="syn-conv-label" style={{ fontSize: 8.5 }}>
+                  {stageColumns.find((s) => s.key === fs)?.label ?? STAGE_LABEL[fs]}
+                </div>
                 <div className="syn-conv-value" style={{ fontSize: 16, color: colorByTone }}>
                   {v != null ? `${v}d` : '—'}
                 </div>

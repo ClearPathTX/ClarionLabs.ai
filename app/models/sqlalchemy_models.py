@@ -2102,6 +2102,11 @@ class MetaAdsAdSet(Base):
     billing_event = Column(String(100), nullable=True)
     destination_type = Column(String(100), nullable=True)
     targeting = Column(JSONB, nullable=True)  # Contains geo_locations, interests, etc.
+    # ABO budgets — Meta's default. Stored in cents to match Campaign budgets.
+    # The Meta Ads Pipeline (separate repo) populates these; until ABO sync
+    # ships there, the columns stay NULL for everyone. See ClickUp 86e17zmb2.
+    daily_budget = Column(BigInteger, nullable=True)
+    lifetime_budget = Column(BigInteger, nullable=True)
     meta_created_time = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -2123,6 +2128,13 @@ class MetaAdsCreative(Base):
     image_hash = Column(String(100), nullable=True, index=True)
     video_id = Column(String(50), nullable=True, index=True)
     thumbnail_url = Column(Text, nullable=True)
+    # Permanent S3 mirror of the Meta-CDN `thumbnail_url` above. The CDN URL
+    # expires (signed token); the S3 path persists. Pipeline-side worker
+    # downloads the thumbnail and writes both columns. See alembic 166.
+    thumbnail_s3_path = Column(String(500), nullable=True)
+    thumbnail_download_status = Column(
+        String(20), nullable=False, server_default='pending', index=True
+    )
     creative_type = Column(String(50), nullable=True)
     object_story_spec = Column(JSONB, nullable=True)
     asset_feed_spec = Column(JSONB, nullable=True)
@@ -3796,8 +3808,23 @@ class Organization(Base):
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
     stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
     subscription_tier = Column(String(50), default='internal', nullable=False)  # internal, free, professional
-    subscription_status = Column(String(50), default='active', nullable=False)  # active, trialing, canceled, past_due
+    # Trial dunning ladder: trialing -> grace_period -> trial_expired.
+    # Worker (`app/workers/trial_tasks.py`) advances the state machine; the
+    # access-tier resolver (`app/core/access.py`) maps each state to a UI
+    # tier (full / banner_only / read_only / locked). `grace_period` is the
+    # 7-day soft-landing window after `trial_ends_at`.
+    subscription_status = Column(String(50), default='active', nullable=False)  # active, trialing, grace_period, trial_expired, canceled, past_due
     trial_ends_at = Column(DateTime, nullable=True)
+    # Set when an org transitions `trialing` -> `grace_period` (worker fills
+    # this with `trial_ends_at + 7 days`). NULL for orgs that never entered
+    # the grace period (pre-2026-05-04 rows, or active subscriptions).
+    grace_ends_at = Column(DateTime, nullable=True)
+    # Dunning-email idempotency: timestamp of the last `send_dunning_reminders`
+    # send for each pinch-point email. The worker filters orgs whose timestamp
+    # is within the last 20 hours so a manual run + scheduled tick on the same
+    # UTC day cannot double-send. NULL = never sent.
+    trial_ending_tomorrow_email_at = Column(DateTime, nullable=True)
+    grace_final_warning_email_at = Column(DateTime, nullable=True)
     subscription_current_period_end = Column(DateTime, nullable=True)
     subscription_cancel_at_period_end = Column(Boolean, default=False)
 
@@ -3826,6 +3853,7 @@ class Organization(Base):
     salesforce_objects = relationship("OrganizationSalesforceObject", back_populates="organization", cascade="all, delete-orphan")
     salesforce_fields = relationship("OrganizationSalesforceField", back_populates="organization", cascade="all, delete-orphan")
     stage_mappings = relationship("OrganizationStageMapping", back_populates="organization", cascade="all, delete-orphan")
+    pipeline_stages = relationship("OrganizationPipelineStage", back_populates="organization", cascade="all, delete-orphan")
     lead_source_mappings = relationship("OrganizationLeadSourceMapping", back_populates="organization", cascade="all, delete-orphan")
     lead_source_campaign_mappings = relationship("OrganizationLeadSourceCampaignMapping", back_populates="organization", cascade="all, delete-orphan")
     report_saved_views = relationship("ReportSavedView", back_populates="organization", cascade="all, delete-orphan")
@@ -4972,6 +5000,61 @@ class OrganizationStageMapping(Base):
     )
 
 
+class OrganizationPipelineStage(Base):
+    """Per-org, per-object pipeline bucket definitions.
+
+    Each row is one bucket the org uses for funnel reporting on either the
+    Lead or Opportunity object. The 5 predefined stages (new, pending_vob,
+    viable_vob, pitched, admitted) seed automatically per org+scope as a
+    linear chain via parent_stage_key. Orgs can disable predefined stages
+    and add custom buckets.
+
+    Funnel topology is a tree: each funnel stage names its parent_stage_key.
+    Cumulative counts walk the subtree rooted at a stage. Sibling stages
+    (same parent) are mutually exclusive branches and do NOT roll into each
+    other. Non-funnel buckets (is_funnel_stage=False) sit outside the tree
+    and render in a separate row of the synth report.
+    """
+    __tablename__ = "organization_pipeline_stages"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    # 'Lead' or 'Opportunity'
+    object_scope = Column(String(50), nullable=False)
+
+    # Stable machine slug — predefined uses constants from STANDARD_STAGES;
+    # custom is auto-generated from the user's label.
+    stage_key = Column(String(100), nullable=False)
+
+    # Display
+    label = Column(String(255), nullable=False)
+    color = Column(String(20), nullable=False)
+    description = Column(Text)
+
+    # Bucket type
+    is_predefined = Column(Boolean, nullable=False, default=False)
+    is_enabled = Column(Boolean, nullable=False, default=True)
+    display_order = Column(Integer, nullable=False, default=0)
+
+    # Funnel topology
+    is_funnel_stage = Column(Boolean, nullable=False, default=True)
+    # NULL for non-funnel buckets and for the funnel root. Otherwise must
+    # reference another row's stage_key in the same (org, object_scope).
+    parent_stage_key = Column(String(100))
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    organization = relationship("Organization", back_populates="pipeline_stages")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'object_scope', 'stage_key', name='uq_org_pipeline_stage'),
+        Index('ix_org_pipeline_stages_scope', 'organization_id', 'object_scope', 'is_enabled'),
+        Index('ix_org_pipeline_stages_parent', 'organization_id', 'object_scope', 'parent_stage_key'),
+    )
+
+
 class OrganizationLeadSourceMapping(Base):
     """Maps Salesforce lead_source picklist values to standard grouping buckets.
 
@@ -5516,7 +5599,17 @@ class OrganizationMetaLead(Base):
     promoted_to_dialer_at = Column(DateTime, nullable=True)
     promoted_lead_id = Column(Integer, nullable=True)  # ID in power_dialer_leads if promoted
 
+    # CRM prospect link
+    crm_lead_id = Column(Integer, nullable=True, index=True)  # ID in crm_enhancement if prospect created
+
     # Timestamps
+    # NOTE: created_at is a naive DateTime (not DateTime(timezone=True)) but
+    # the column is implicitly UTC — the default=datetime.utcnow contract
+    # locks all writes to UTC, and synth_report / meta_attribution_fetcher
+    # apply UTC bounds derived from the org's TZ on top of that. Any new
+    # writer must use datetime.utcnow (or aware-then-converted-to-UTC) to
+    # preserve this. A follow-up should switch to DateTime(timezone=True)
+    # for symmetry with the SF lead/opp timestamps.
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -5931,9 +6024,17 @@ class LeadStageTransition(Base):
     salesforce_id = Column(String(18))
 
     from_stage_status = Column(String(100))
-    to_stage_status = Column(String(100), nullable=False)
+    # Now nullable: trigger fires on either stage_status OR custom_fields
+    # changes; transitions driven by custom_fields-only updates have no
+    # standard-column "to" value to record.
+    to_stage_status = Column(String(100))
     from_status = Column(String(100))
     to_status = Column(String(100))
+    # Snapshots of `custom_fields` JSONB from before/after the update so the
+    # synth report can resolve user-mapped lead_status fields that live in
+    # custom SF fields rather than the standard Status column.
+    from_custom_fields = Column(JSONB)
+    to_custom_fields = Column(JSONB)
 
     transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -5953,7 +6054,14 @@ class OppStageTransition(Base):
     salesforce_id = Column(String(18))
 
     from_stage_name = Column(String(100))
-    to_stage_name = Column(String(100), nullable=False)
+    # Now nullable: trigger fires on either stage_name OR custom_fields
+    # changes; transitions driven by custom_fields-only updates have no
+    # standard-column "to" value to record.
+    to_stage_name = Column(String(100))
+    # Snapshots of `custom_fields` JSONB so synth-report queries can resolve
+    # user-mapped opp_stage fields that point at custom SF fields.
+    from_custom_fields = Column(JSONB)
+    to_custom_fields = Column(JSONB)
 
     transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -6504,3 +6612,73 @@ class EmailSuppression(Base):
     # events without breaking the suppression record.
     source_event_id = Column(String(36), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# CTM Webhook Integration — Per-org real-time lead capture config
+# ---------------------------------------------------------------------------
+
+class CTMWebhookConfig(Base):
+    """Per-org CTM webhook configuration for real-time lead capture.
+
+    One row per org. Stores the signing secret (encrypted) used to verify
+    HMAC-SHA1 signatures on inbound CTM webhooks, plus health/status metadata.
+    """
+    __tablename__ = "ctm_webhook_config"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, unique=True, index=True)
+    ctm_account_id = Column(String(64), nullable=False, index=True)
+    signing_secret_encrypted = Column(Text, nullable=False)
+    enabled = Column(Boolean, default=False, nullable=False)
+    last_webhook_at = Column(DateTime, nullable=True)
+    last_webhook_status = Column(String(32), nullable=True)  # ok | signature_failed | org_not_found | error
+    last_error_message = Column(Text, nullable=True)
+    webhooks_received_today = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class CTMTrackingNumberMapping(Base):
+    """Maps CTM tracking numbers to source/campaign/facility labels.
+
+    When a CTM webhook arrives with a tracking_number_id, we look up
+    this table to enrich the lead with attribution data.
+    """
+    __tablename__ = "ctm_tracking_number_mapping"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "ctm_tracking_number_id", name="uq_ctm_tracking_org_number"),
+    )
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, index=True)
+    ctm_tracking_number_id = Column(String(64), nullable=False)
+    phone_number = Column(String(20), nullable=False)  # Normalized E.164
+    source_label = Column(String(128), nullable=False)  # e.g. "Google Ads - Brand"
+    campaign_label = Column(String(128), nullable=True)
+    facility_id = Column(String(36), nullable=True)  # FK to crm_facilities if multi-facility
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class CTMLeadRoutingRule(Base):
+    """Per-org rules for assigning CTM-sourced leads to reps/queues.
+
+    Rules are evaluated in priority order (lower = first). The first
+    matching rule determines the assignment. A default catch-all rule
+    (priority 999, match_type='any') is seeded on first save.
+    """
+    __tablename__ = "ctm_lead_routing_rule"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, index=True)
+    priority = Column(Integer, nullable=False)  # Lower = evaluated first
+    name = Column(String(128), nullable=False)
+    match_type = Column(String(32), nullable=False)  # tracking_number | source | facility | time_of_day | any
+    match_value = Column(String(255), nullable=True)  # e.g. tracking_number_id or "Google Ads"
+    assignment_type = Column(String(32), nullable=False)  # round_robin | specific_user | queue | unassigned
+    assignment_target = Column(String(128), nullable=True)  # user_id or queue name
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

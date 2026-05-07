@@ -128,10 +128,10 @@ const Tasks: React.FC = () => {
     const diffTime = due.getTime() - today.getTime();
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
-    if (diffDays < 0) return { status: 'overdue', days: Math.abs(diffDays), color: 'text-red-400', bgColor: 'bg-red-500/10', borderColor: 'border-red-500/30' };
-    if (diffDays === 0) return { status: 'today', days: 0, color: 'text-amber-400', bgColor: 'bg-amber-500/10', borderColor: 'border-amber-500/30' };
-    if (diffDays <= 3) return { status: 'soon', days: diffDays, color: 'text-yellow-400', bgColor: 'bg-yellow-500/10', borderColor: 'border-yellow-500/30' };
-    return { status: 'future', days: diffDays, color: 'text-gray-400', bgColor: 'bg-gray-500/10', borderColor: 'border-gray-500/20' };
+    if (diffDays < 0) return { status: 'overdue', days: Math.abs(diffDays), color: 'text-(--crit)', bgColor: 'bg-(--crit-soft)', borderColor: 'border-(--crit-line)' };
+    if (diffDays === 0) return { status: 'today', days: 0, color: 'text-(--warn)', bgColor: 'bg-(--warn-soft)', borderColor: 'border-(--warn-line)' };
+    if (diffDays <= 3) return { status: 'soon', days: diffDays, color: 'text-(--warn)', bgColor: 'bg-(--warn-soft)', borderColor: 'border-(--warn)/30' };
+    return { status: 'future', days: diffDays, color: 'text-(--ink-soft)', bgColor: 'bg-gray-500/10', borderColor: 'border-(--hairline-2)/20' };
   };
 
   // Helper: Get priority color
@@ -515,7 +515,7 @@ const Tasks: React.FC = () => {
             stroke="currentColor"
             strokeWidth={strokeWidth}
             fill="none"
-            className="text-navy-700"
+            className="text-(--surface-3)"
           />
           {/* Progress circle */}
           <circle
@@ -526,7 +526,7 @@ const Tasks: React.FC = () => {
             strokeWidth={strokeWidth}
             fill="none"
             strokeLinecap="round"
-            className="text-cyan-500 transition-all duration-500 ease-out"
+            className="text-(--accent) transition-all duration-500 ease-out"
             style={{
               strokeDasharray: circumference,
               strokeDashoffset: offset,
@@ -535,7 +535,7 @@ const Tasks: React.FC = () => {
         </svg>
         {/* Center text */}
         <div className="absolute inset-0 flex items-center justify-center">
-          <span className="text-lg font-bold text-white">{Math.round(progress)}%</span>
+          <span className="text-lg font-bold text-(--ink)">{Math.round(progress)}%</span>
         </div>
       </div>
     );
@@ -559,12 +559,12 @@ const Tasks: React.FC = () => {
       <div
         className={`group relative flex items-start gap-3 p-4 rounded-xl transition-all duration-200 ${priorityBorder} ${
           isSelected
-            ? 'bg-orange-500/20 border border-orange-500/50'
+            ? 'bg-(--warn-soft) border border-(--warn)/50'
             : isCompleted
-            ? 'bg-navy-800/30 opacity-60'
+            ? 'bg-(--surface-2) opacity-60'
             : isAnimating
-            ? 'bg-green-500/20 scale-[0.98]'
-            : 'bg-navy-800/50 hover:bg-navy-700/50'
+            ? 'bg-(--ok-soft) scale-[0.98]'
+            : 'bg-(--surface-2) hover:bg-(--surface-3)'
         }`}
       >
         {/* Selection checkbox - only in selection mode */}
@@ -578,8 +578,8 @@ const Tasks: React.FC = () => {
             }}
             className={`flex-shrink-0 mt-0.5 w-6 h-6 rounded border-2 flex items-center justify-center transition-all ${
               isSelected
-                ? 'bg-orange-500 border-orange-500 text-white'
-                : 'border-gray-500 hover:border-orange-400'
+                ? 'bg-(--warn-soft)0 border-(--warn) text-(--ink)'
+                : 'border-(--hairline-2) hover:border-(--warn)'
             }`}
           >
             {isSelected && <Check className="w-4 h-4" />}
@@ -591,8 +591,8 @@ const Tasks: React.FC = () => {
           onClick={() => handleComplete(task.id, isCompleted)}
           className={`flex-shrink-0 mt-0.5 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${
             isCompleted || isAnimating
-              ? 'bg-green-500 border-green-500 text-white scale-110'
-              : 'border-gray-500 hover:border-cyan-400 hover:bg-cyan-400/10'
+              ? 'bg-(--ok) border-(--ok) text-(--ink) scale-110'
+              : 'border-(--hairline-2) hover:border-(--accent) hover:bg-(--accent)/10'
           }`}
         >
           {(isCompleted || isAnimating) && (
@@ -614,12 +614,12 @@ const Tasks: React.FC = () => {
                 type="text"
                 value={editText}
                 onChange={(e) => setEditText(e.target.value)}
-                className="flex-1 bg-navy-700 border border-navy-600 rounded-lg px-3 py-1.5 text-white focus:outline-none focus:border-cyan-500"
+                className="flex-1 bg-(--surface-3) border border-(--hairline-2) rounded-lg px-3 py-1.5 text-(--ink) focus:outline-none focus:border-(--accent)"
                 autoFocus
               />
               <button
                 type="submit"
-                className="px-3 py-1.5 bg-cyan-500 text-white rounded-lg hover:bg-cyan-400"
+                className="px-3 py-1.5 bg-(--accent) text-(--ink) rounded-lg hover:bg-(--accent)"
               >
                 Save
               </button>
@@ -629,7 +629,7 @@ const Tasks: React.FC = () => {
                   setEditingTaskId(null);
                   setEditText('');
                 }}
-                className="px-3 py-1.5 bg-navy-600 text-gray-300 rounded-lg hover:bg-navy-500"
+                className="px-3 py-1.5 bg-(--surface-3) text-(--ink-soft) rounded-lg hover:bg-(--surface-3)"
               >
                 Cancel
               </button>
@@ -638,7 +638,7 @@ const Tasks: React.FC = () => {
             <>
               <p
                 className={`text-base ${
-                  isCompleted ? 'line-through text-gray-500' : 'text-white'
+                  isCompleted ? 'line-through text-(--ink-mute)' : 'text-(--ink)'
                 }`}
               >
                 {task.task_text}
@@ -646,7 +646,7 @@ const Tasks: React.FC = () => {
 
               {/* Description - Truncated preview, hide for Fireflies tasks */}
               {task.description && task.source !== 'fireflies' && (
-                <p className="mt-1 text-sm text-gray-400 line-clamp-2">
+                <p className="mt-1 text-sm text-(--ink-soft) line-clamp-2">
                   {task.description.length > 150
                     ? `${task.description.substring(0, 150)}...`
                     : task.description}
@@ -658,20 +658,20 @@ const Tasks: React.FC = () => {
                 <div className="mt-1.5 flex items-center gap-2">
                   <button
                     onClick={() => setMeetingDetailTask(task)}
-                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 hover:bg-cyan-500/20 transition-colors"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-(--accent-soft) border border-(--accent-line) hover:bg-(--accent-soft) transition-colors"
                   >
-                    <Zap className="w-3 h-3 text-cyan-400" />
-                    <span className="text-xs text-cyan-400">From Meeting</span>
-                    <Info className="w-3 h-3 text-cyan-400 ml-1" />
+                    <Zap className="w-3 h-3 text-(--accent)" />
+                    <span className="text-xs text-(--accent)">From Meeting</span>
+                    <Info className="w-3 h-3 text-(--accent) ml-1" />
                   </button>
                   {task.source_context && (
-                    <span className="text-xs text-gray-400 italic">"{task.source_context}"</span>
+                    <span className="text-xs text-(--ink-soft) italic">"{task.source_context}"</span>
                   )}
                 </div>
               )}
 
               {/* Meta info */}
-              <div className="flex items-center gap-3 mt-1.5 text-sm text-gray-400 flex-wrap">
+              <div className="flex items-center gap-3 mt-1.5 text-sm text-(--ink-soft) flex-wrap">
                 {dueDateStatus && (
                   <span
                     className={`flex items-center gap-1 px-2 py-0.5 rounded ${dueDateStatus.bgColor} ${dueDateStatus.color} border ${dueDateStatus.borderColor}`}
@@ -690,29 +690,29 @@ const Tasks: React.FC = () => {
                   <span
                     className={`px-2 py-0.5 rounded text-xs font-medium ${
                       task.priority === 'high'
-                        ? 'bg-red-500/20 text-red-400'
+                        ? 'bg-(--crit-soft) text-(--crit)'
                         : task.priority === 'medium'
-                        ? 'bg-yellow-500/20 text-yellow-400'
-                        : 'bg-blue-500/20 text-blue-400'
+                        ? 'bg-(--warn-soft) text-(--warn)'
+                        : 'bg-(--accent-soft) text-(--accent)'
                     }`}
                   >
                     {task.priority}
                   </span>
                 )}
                 {showAssignee && task.assignee_name && (
-                  <span className="flex items-center gap-1 text-cyan-400">
+                  <span className="flex items-center gap-1 text-(--accent)">
                     <User className="w-3.5 h-3.5" />
                     {task.assignee_name}
                   </span>
                 )}
                 {showCreator && task.creator_name && (
-                  <span className="flex items-center gap-1 text-purple-400">
+                  <span className="flex items-center gap-1 text-(--accent-2)">
                     <UserPlus className="w-3.5 h-3.5" />
                     From: {task.creator_name}
                   </span>
                 )}
                 {task.tags.length > 0 && (
-                  <span className="text-gray-500">
+                  <span className="text-(--ink-mute)">
                     {task.tags.map((tag) => `#${tag}`).join(' ')}
                   </span>
                 )}
@@ -730,7 +730,7 @@ const Tasks: React.FC = () => {
                 setEditingTaskId(task.id);
                 setEditText(task.task_text);
               }}
-              className="p-2 rounded-lg hover:bg-navy-600 text-gray-400 hover:text-white transition-colors"
+              className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors"
               title="Edit task"
             >
               <Edit3 className="w-4 h-4" />
@@ -738,7 +738,7 @@ const Tasks: React.FC = () => {
             {/* Assign button */}
             <button
               onClick={() => setAssigningTaskId(task.id)}
-              className="p-2 rounded-lg hover:bg-navy-600 text-gray-400 hover:text-cyan-400 transition-colors"
+              className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--accent) transition-colors"
               title="Assign to team member"
             >
               <UserPlus className="w-4 h-4" />
@@ -746,14 +746,14 @@ const Tasks: React.FC = () => {
             {/* Quick delete button */}
             <button
               onClick={() => handleDeleteClick(task.id)}
-              className="p-2 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-400 transition-colors"
+              className="p-2 rounded-lg hover:bg-(--crit-soft) text-(--ink-soft) hover:text-(--crit) transition-colors"
               title="Delete task"
             >
               <Trash2 className="w-4 h-4" />
             </button>
             <button
               onClick={() => setMenuTaskId(showMenu ? null : task.id)}
-              className="p-2 rounded-lg hover:bg-navy-600 text-gray-400 hover:text-white transition-colors"
+              className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors"
               title="More options"
             >
               <MoreHorizontal className="w-5 h-5" />
@@ -761,27 +761,27 @@ const Tasks: React.FC = () => {
 
             {/* Dropdown menu */}
             {showMenu && (
-              <div className="absolute right-0 top-full mt-1 z-20 bg-navy-800 border border-navy-600 rounded-xl shadow-xl py-2 min-w-[180px]">
-                <div className="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <div className="absolute right-0 top-full mt-1 z-20 bg-(--surface-2) border border-(--hairline-2) rounded-xl shadow-xl py-2 min-w-[180px]">
+                <div className="px-4 py-2 text-xs font-medium text-(--ink-mute) uppercase tracking-wider">
                   Move to
                 </div>
                 <button
                   onClick={() => handleMove(task.id, 'today')}
-                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left text-gray-300 hover:bg-navy-700 hover:text-white"
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)"
                 >
                   <Sun className="w-4 h-4" />
                   Move to Today
                 </button>
                 <button
                   onClick={() => handleMove(task.id, 'upcoming')}
-                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left text-gray-300 hover:bg-navy-700 hover:text-white"
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)"
                 >
                   <Calendar className="w-4 h-4" />
                   Move to Upcoming
                 </button>
                 <button
                   onClick={() => handleMove(task.id, 'someday')}
-                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left text-gray-300 hover:bg-navy-700 hover:text-white"
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)"
                 >
                   <Archive className="w-4 h-4" />
                   Move to Someday
@@ -793,13 +793,13 @@ const Tasks: React.FC = () => {
 
         {/* Assign modal */}
         {assigningTaskId === task.id && (
-          <div className="absolute right-0 top-full mt-1 z-30 bg-navy-800 border border-cyan-500/30 rounded-xl shadow-xl py-2 min-w-[220px]">
-            <div className="px-4 py-2 text-sm font-medium text-gray-300 border-b border-navy-600">
+          <div className="absolute right-0 top-full mt-1 z-30 bg-(--surface-2) border border-(--accent-line) rounded-xl shadow-xl py-2 min-w-[220px]">
+            <div className="px-4 py-2 text-sm font-medium text-(--ink-soft) border-b border-(--hairline-2)">
               Assign to:
             </div>
             <button
               onClick={() => handleAssign(task.id, null)}
-              className="w-full flex items-center gap-3 px-4 py-2.5 text-left text-gray-300 hover:bg-navy-700 hover:text-white"
+              className="w-full flex items-center gap-3 px-4 py-2.5 text-left text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)"
             >
               <X className="w-4 h-4" />
               Unassign
@@ -808,16 +808,16 @@ const Tasks: React.FC = () => {
               <button
                 key={member.id}
                 onClick={() => handleAssign(task.id, member.id)}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-navy-700 ${
+                className={`w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-(--surface-3) ${
                   task.assignee_id === member.id
-                    ? 'text-cyan-400 bg-cyan-500/10'
-                    : 'text-gray-300 hover:text-white'
+                    ? 'text-(--accent) bg-(--accent-soft)'
+                    : 'text-(--ink-soft) hover:text-(--ink)'
                 }`}
               >
                 <User className="w-4 h-4" />
                 {member.full_name}
                 {member.is_current_user && (
-                  <span className="text-xs text-gray-500">(me)</span>
+                  <span className="text-xs text-(--ink-mute)">(me)</span>
                 )}
               </button>
             ))}
@@ -841,22 +841,22 @@ const Tasks: React.FC = () => {
     };
 
     return (
-      <div className={`group relative flex items-start gap-3 p-4 rounded-xl bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border border-cyan-500/20 hover:border-cyan-500/40 transition-all duration-200 ${isActivating ? 'opacity-50' : ''}`}>
-        <div className="flex-shrink-0 mt-0.5 w-6 h-6 rounded-full bg-cyan-500/20 flex items-center justify-center">
-          <Inbox className="w-4 h-4 text-cyan-400" />
+      <div className={`group relative flex items-start gap-3 p-4 rounded-xl bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border border-(--accent-line) hover:border-(--accent-line) transition-all duration-200 ${isActivating ? 'opacity-50' : ''}`}>
+        <div className="flex-shrink-0 mt-0.5 w-6 h-6 rounded-full bg-(--accent-soft) flex items-center justify-center">
+          <Inbox className="w-4 h-4 text-(--accent)" />
         </div>
 
         <div className="flex-1 min-w-0">
-          <p className="text-base text-white">{task.task_text}</p>
+          <p className="text-base text-(--ink)">{task.task_text}</p>
           {task.source_context && (
-            <p className="mt-1 text-sm text-gray-400 italic">
+            <p className="mt-1 text-sm text-(--ink-soft) italic">
               "{task.source_context}"
             </p>
           )}
           {task.source === 'fireflies' && (
             <div className="mt-1 flex items-center gap-1">
-              <Zap className="w-3 h-3 text-cyan-400" />
-              <span className="text-xs text-cyan-400">From Meeting</span>
+              <Zap className="w-3 h-3 text-(--accent)" />
+              <span className="text-xs text-(--accent)">From Meeting</span>
             </div>
           )}
         </div>
@@ -865,7 +865,7 @@ const Tasks: React.FC = () => {
           <button
             onClick={() => handleActivateWithFeedback('today')}
             disabled={isActivating}
-            className="px-3 py-1.5 bg-cyan-500 text-white text-sm rounded-lg hover:bg-cyan-400 transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 bg-(--accent) text-(--ink) text-sm rounded-lg hover:bg-(--accent) transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isActivating ? (
               <>
@@ -882,14 +882,14 @@ const Tasks: React.FC = () => {
           <button
             onClick={() => handleActivateWithFeedback('upcoming')}
             disabled={isActivating}
-            className="px-3 py-1.5 bg-navy-600 text-gray-300 text-sm rounded-lg hover:bg-navy-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 bg-(--surface-3) text-(--ink-soft) text-sm rounded-lg hover:bg-(--surface-3) transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Later
           </button>
           <button
             onClick={() => handleDeleteClick(task.id)}
             disabled={isActivating}
-            className="p-1.5 text-gray-500 hover:text-red-400 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="p-1.5 text-(--ink-mute) hover:text-(--crit) transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <X className="w-4 h-4" />
           </button>
@@ -902,8 +902,8 @@ const Tasks: React.FC = () => {
     return (
       <div className="min-h-screen hexagon-bg flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-500 mx-auto mb-4"></div>
-          <p className="text-gray-400">Loading tasks...</p>
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-(--accent) mx-auto mb-4"></div>
+          <p className="text-(--ink-soft)">Loading tasks...</p>
         </div>
       </div>
     );
@@ -935,7 +935,7 @@ const Tasks: React.FC = () => {
               }
             }}
             disabled={syncing}
-            className="flex items-center gap-2 px-3 py-2 bg-cyan-500/10 text-cyan-400 text-sm rounded-lg hover:bg-cyan-500/20 transition-colors border border-cyan-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 px-3 py-2 bg-(--accent-soft) text-(--accent) text-sm rounded-lg hover:bg-(--accent-soft) transition-colors border border-(--accent-line) disabled:opacity-50 disabled:cursor-not-allowed"
             title="Sync tasks from Fireflies meetings"
           >
             {syncing ? (
@@ -959,7 +959,7 @@ const Tasks: React.FC = () => {
           {/* Sidebar - hidden in focus mode */}
           <div className={`w-64 flex-shrink-0 transition-all duration-300 ${focusMode ? 'hidden' : ''}`}>
             {/* View Toggle */}
-            <div className="mb-6 p-1 bg-navy-800/50 rounded-xl flex">
+            <div className="mb-6 p-1 bg-(--surface-2) rounded-xl flex">
               <button
                 onClick={() => {
                   setActiveView('my-tasks');
@@ -967,8 +967,8 @@ const Tasks: React.FC = () => {
                 }}
                 className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${
                   activeView === 'my-tasks'
-                    ? 'bg-cyan-500 text-white'
-                    : 'text-gray-400 hover:text-white'
+                    ? 'bg-(--accent) text-(--ink)'
+                    : 'text-(--ink-soft) hover:text-(--ink)'
                 }`}
               >
                 <User className="w-4 h-4" />
@@ -978,14 +978,14 @@ const Tasks: React.FC = () => {
                 onClick={() => setActiveView('assigned-to-me')}
                 className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${
                   activeView === 'assigned-to-me'
-                    ? 'bg-purple-500 text-white'
-                    : 'text-gray-400 hover:text-white'
+                    ? 'bg-(--accent-2) text-(--ink)'
+                    : 'text-(--ink-soft) hover:text-(--ink)'
                 }`}
               >
                 <Users className="w-4 h-4" />
                 Assigned
                 {stats && stats.assigned_to_me_count > 0 && (
-                  <span className="ml-1 px-1.5 py-0.5 bg-white/20 rounded text-xs">
+                  <span className="ml-1 px-1.5 py-0.5 bg-(--surface)/20 rounded text-xs">
                     {stats.assigned_to_me_count}
                   </span>
                 )}
@@ -1000,36 +1000,36 @@ const Tasks: React.FC = () => {
                     onClick={() => setActiveBucket('inbox')}
                     className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all ${
                       activeBucket === 'inbox'
-                        ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                        : 'text-gray-400 hover:bg-navy-800 hover:text-white'
+                        ? 'bg-(--accent-soft) text-(--accent) border border-(--accent-line)'
+                        : 'text-(--ink-soft) hover:bg-(--surface-2) hover:text-(--ink)'
                     }`}
                   >
                     <span className="flex items-center gap-3">
                       <Inbox className="w-5 h-5" />
                       Inbox
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-sm bg-cyan-500/30 text-cyan-300">
+                    <span className="px-2 py-0.5 rounded-full text-sm bg-(--accent-soft) text-(--accent)">
                       {getBucketCount('inbox')}
                     </span>
                   </button>
                 )}
 
-                {getBucketCount('inbox') > 0 && <div className="border-t border-navy-700 my-3" />}
+                {getBucketCount('inbox') > 0 && <div className="border-t border-(--hairline-2) my-3" />}
 
                 {/* Today */}
                 <button
                   onClick={() => setActiveBucket('today')}
                   className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all ${
                     activeBucket === 'today'
-                      ? 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30'
-                      : 'text-gray-400 hover:bg-navy-800 hover:text-white'
+                      ? 'bg-(--warn-soft) text-(--warn) border border-(--warn)/30'
+                      : 'text-(--ink-soft) hover:bg-(--surface-2) hover:text-(--ink)'
                   }`}
                 >
                   <span className="flex items-center gap-3">
                     <Sun className="w-5 h-5" />
                     Today
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-sm bg-navy-700 text-gray-400">
+                  <span className="px-2 py-0.5 rounded-full text-sm bg-(--surface-3) text-(--ink-soft)">
                     {getBucketCount('today')}
                   </span>
                 </button>
@@ -1039,15 +1039,15 @@ const Tasks: React.FC = () => {
                   onClick={() => setActiveBucket('upcoming')}
                   className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all ${
                     activeBucket === 'upcoming'
-                      ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
-                      : 'text-gray-400 hover:bg-navy-800 hover:text-white'
+                      ? 'bg-(--accent-soft) text-(--accent) border border-(--accent-line)'
+                      : 'text-(--ink-soft) hover:bg-(--surface-2) hover:text-(--ink)'
                   }`}
                 >
                   <span className="flex items-center gap-3">
                     <Calendar className="w-5 h-5" />
                     Upcoming
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-sm bg-navy-700 text-gray-400">
+                  <span className="px-2 py-0.5 rounded-full text-sm bg-(--surface-3) text-(--ink-soft)">
                     {getBucketCount('upcoming')}
                   </span>
                 </button>
@@ -1057,35 +1057,35 @@ const Tasks: React.FC = () => {
                   onClick={() => setActiveBucket('someday')}
                   className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all ${
                     activeBucket === 'someday'
-                      ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30'
-                      : 'text-gray-400 hover:bg-navy-800 hover:text-white'
+                      ? 'bg-(--accent-2-soft) text-(--accent-2) border border-(--accent-2-line)'
+                      : 'text-(--ink-soft) hover:bg-(--surface-2) hover:text-(--ink)'
                   }`}
                 >
                   <span className="flex items-center gap-3">
                     <Archive className="w-5 h-5" />
                     Someday
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-sm bg-navy-700 text-gray-400">
+                  <span className="px-2 py-0.5 rounded-full text-sm bg-(--surface-3) text-(--ink-soft)">
                     {getBucketCount('someday')}
                   </span>
                 </button>
 
-                <div className="border-t border-navy-700 my-3" />
+                <div className="border-t border-(--hairline-2) my-3" />
 
                 {/* Done */}
                 <button
                   onClick={() => setActiveBucket('done')}
                   className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all ${
                     activeBucket === 'done'
-                      ? 'bg-green-500/20 text-green-400 border border-green-500/30'
-                      : 'text-gray-400 hover:bg-navy-800 hover:text-white'
+                      ? 'bg-(--ok-soft) text-(--ok) border border-(--ok-line)'
+                      : 'text-(--ink-soft) hover:bg-(--surface-2) hover:text-(--ink)'
                   }`}
                 >
                   <span className="flex items-center gap-3">
                     <CheckCircle2 className="w-5 h-5" />
                     Done
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-sm bg-navy-700 text-gray-400">
+                  <span className="px-2 py-0.5 rounded-full text-sm bg-(--surface-3) text-(--ink-soft)">
                     {getBucketCount('done')}
                   </span>
                 </button>
@@ -1096,7 +1096,7 @@ const Tasks: React.FC = () => {
             {stats && (
               <div className="mt-8 space-y-4">
                 {/* Progress Ring */}
-                <div className="p-4 bg-navy-800/50 rounded-xl border border-navy-700">
+                <div className="p-4 bg-(--surface-2) rounded-xl border border-(--hairline-2)">
                   <div className="flex items-center gap-4">
                     <ProgressRing
                       progress={
@@ -1108,37 +1108,37 @@ const Tasks: React.FC = () => {
                       strokeWidth={5}
                     />
                     <div>
-                      <p className="text-sm text-gray-400">Today's Progress</p>
-                      <p className="text-lg font-semibold text-white">
+                      <p className="text-sm text-(--ink-soft)">Today's Progress</p>
+                      <p className="text-lg font-semibold text-(--ink)">
                         {stats.my_completed_today} / {stats.my_today_count + stats.my_completed_today}
                       </p>
-                      <p className="text-xs text-gray-500">tasks completed</p>
+                      <p className="text-xs text-(--ink-mute)">tasks completed</p>
                     </div>
                   </div>
                 </div>
 
                 {/* Stats */}
-                <div className="p-4 bg-navy-800/50 rounded-xl border border-navy-700">
-                  <h3 className="text-sm font-medium text-gray-400 mb-3">Summary</h3>
+                <div className="p-4 bg-(--surface-2) rounded-xl border border-(--hairline-2)">
+                  <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Summary</h3>
                   <div className="space-y-2">
                     <div className="flex justify-between text-sm">
-                      <span className="text-gray-500">Completed today</span>
-                      <span className="text-green-400 font-medium">
+                      <span className="text-(--ink-mute)">Completed today</span>
+                      <span className="text-(--ok) font-medium">
                         {stats.my_completed_today}
                       </span>
                     </div>
                     {stats.my_overdue > 0 && (
                       <div className="flex justify-between text-sm">
-                        <span className="text-gray-500">Overdue</span>
-                        <span className="text-red-400 font-medium">
+                        <span className="text-(--ink-mute)">Overdue</span>
+                        <span className="text-(--crit) font-medium">
                           {stats.my_overdue}
                         </span>
                       </div>
                     )}
                     {stats.assigned_to_me_count > 0 && (
                       <div className="flex justify-between text-sm">
-                        <span className="text-gray-500">Assigned to me</span>
-                        <span className="text-purple-400 font-medium">
+                        <span className="text-(--ink-mute)">Assigned to me</span>
+                        <span className="text-(--accent-2) font-medium">
                           {stats.assigned_to_me_count}
                         </span>
                       </div>
@@ -1149,7 +1149,7 @@ const Tasks: React.FC = () => {
                 {/* Keyboard Shortcuts Hint */}
                 <button
                   onClick={() => setShowKeyboardHelp(true)}
-                  className="w-full p-3 bg-navy-800/30 rounded-xl border border-navy-700 text-gray-500 hover:text-gray-300 hover:border-navy-600 transition-colors flex items-center justify-center gap-2 text-sm"
+                  className="w-full p-3 bg-(--surface-2) rounded-xl border border-(--hairline-2) text-(--ink-mute) hover:text-(--ink-soft) hover:border-(--hairline-2) transition-colors flex items-center justify-center gap-2 text-sm"
                 >
                   <Keyboard className="w-4 h-4" />
                   Press ? for shortcuts
@@ -1168,27 +1168,27 @@ const Tasks: React.FC = () => {
                     <span
                       className={`p-2 rounded-xl ${
                         activeBucket === 'today'
-                          ? 'bg-yellow-500/20 text-yellow-400'
+                          ? 'bg-(--warn-soft) text-(--warn)'
                           : activeBucket === 'upcoming'
-                          ? 'bg-blue-500/20 text-blue-400'
+                          ? 'bg-(--accent-soft) text-(--accent)'
                           : activeBucket === 'someday'
-                          ? 'bg-purple-500/20 text-purple-400'
+                          ? 'bg-(--accent-2-soft) text-(--accent-2)'
                           : activeBucket === 'done'
-                          ? 'bg-green-500/20 text-green-400'
-                          : 'bg-cyan-500/20 text-cyan-400'
+                          ? 'bg-(--ok-soft) text-(--ok)'
+                          : 'bg-(--accent-soft) text-(--accent)'
                       }`}
                     >
                       {getBucketIcon(activeBucket)}
                     </span>
-                    <h2 className="text-2xl font-bold text-white">
+                    <h2 className="text-2xl font-bold text-(--ink)">
                       {getBucketLabel(activeBucket)}
                     </h2>
                     {activeBucket === 'done' && (
                       <>
-                        <span className="text-gray-400">({getActiveTasks().length})</span>
+                        <span className="text-(--ink-soft)">({getActiveTasks().length})</span>
                         <button
                           onClick={() => setIsDoneCollapsed(!isDoneCollapsed)}
-                          className="ml-2 p-1 rounded-lg hover:bg-navy-700 text-gray-400 hover:text-white transition-colors"
+                          className="ml-2 p-1 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors"
                           title={isDoneCollapsed ? 'Expand' : 'Collapse'}
                         >
                           {isDoneCollapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
@@ -1198,10 +1198,10 @@ const Tasks: React.FC = () => {
                   </>
                 ) : (
                   <>
-                    <span className="p-2 rounded-xl bg-purple-500/20 text-purple-400">
+                    <span className="p-2 rounded-xl bg-(--accent-2-soft) text-(--accent-2)">
                       <Users className="w-5 h-5" />
                     </span>
-                    <h2 className="text-2xl font-bold text-white">Assigned to Me</h2>
+                    <h2 className="text-2xl font-bold text-(--ink)">Assigned to Me</h2>
                   </>
                 )}
               </div>
@@ -1212,8 +1212,8 @@ const Tasks: React.FC = () => {
                 onClick={() => setShowCalendar(!showCalendar)}
                 className={`p-2 rounded-xl border transition-colors ${
                   showCalendar
-                    ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-400'
-                    : 'bg-navy-800 border-navy-600 text-gray-400 hover:text-white'
+                    ? 'bg-(--accent-soft) border-(--accent)/50 text-(--accent)'
+                    : 'bg-(--surface-2) border-(--hairline-2) text-(--ink-soft) hover:text-(--ink)'
                 }`}
                 title={showCalendar ? 'Hide Calendar' : 'Show Calendar'}
               >
@@ -1225,8 +1225,8 @@ const Tasks: React.FC = () => {
                 onClick={() => setFocusMode(!focusMode)}
                 className={`p-2 rounded-xl border transition-colors ${
                   focusMode
-                    ? 'bg-purple-500/20 border-purple-500/50 text-purple-400'
-                    : 'bg-navy-800 border-navy-600 text-gray-400 hover:text-white'
+                    ? 'bg-(--accent-2-soft) border-(--accent-2)/50 text-(--accent-2)'
+                    : 'bg-(--surface-2) border-(--hairline-2) text-(--ink-soft) hover:text-(--ink)'
                 }`}
                 title={focusMode ? 'Exit Focus Mode (F)' : 'Focus Mode (F)'}
               >
@@ -1235,18 +1235,18 @@ const Tasks: React.FC = () => {
 
               {/* Search */}
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-(--ink-mute)" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search tasks..."
-                  className="pl-9 pr-4 py-2 w-64 bg-navy-800 border border-navy-600 rounded-xl text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  className="pl-9 pr-4 py-2 w-64 bg-(--surface-2) border border-(--hairline-2) rounded-xl text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:border-(--accent)"
                 />
                 {searchQuery && (
                   <button
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-(--ink-mute) hover:text-(--ink)"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1259,8 +1259,8 @@ const Tasks: React.FC = () => {
                   onClick={() => setShowFilters(!showFilters)}
                   className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-colors ${
                     filterPriority !== 'all'
-                      ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-400'
-                      : 'bg-navy-800 border-navy-600 text-gray-400 hover:text-white'
+                      ? 'bg-(--accent-soft) border-(--accent)/50 text-(--accent)'
+                      : 'bg-(--surface-2) border-(--hairline-2) text-(--ink-soft) hover:text-(--ink)'
                   }`}
                 >
                   <Filter className="w-4 h-4" />
@@ -1271,8 +1271,8 @@ const Tasks: React.FC = () => {
 
                 {/* Filter dropdown */}
                 {showFilters && (
-                  <div className="absolute right-0 top-full mt-2 z-20 bg-navy-800 border border-navy-600 rounded-xl shadow-xl py-2 min-w-[160px]">
-                    <div className="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <div className="absolute right-0 top-full mt-2 z-20 bg-(--surface-2) border border-(--hairline-2) rounded-xl shadow-xl py-2 min-w-[160px]">
+                    <div className="px-4 py-2 text-xs font-medium text-(--ink-mute) uppercase tracking-wider">
                       Priority
                     </div>
                     {(['all', 'high', 'medium', 'low'] as const).map((priority) => (
@@ -1284,8 +1284,8 @@ const Tasks: React.FC = () => {
                         }}
                         className={`w-full flex items-center gap-2 px-4 py-2 text-left text-sm ${
                           filterPriority === priority
-                            ? 'text-cyan-400 bg-cyan-500/10'
-                            : 'text-gray-300 hover:bg-navy-700'
+                            ? 'text-(--accent) bg-(--accent-soft)'
+                            : 'text-(--ink-soft) hover:bg-(--surface-3)'
                         }`}
                       >
                         {priority === 'all' ? (
@@ -1294,10 +1294,10 @@ const Tasks: React.FC = () => {
                           <span
                             className={`px-2 py-0.5 rounded text-xs font-medium ${
                               priority === 'high'
-                                ? 'bg-red-500/20 text-red-400'
+                                ? 'bg-(--crit-soft) text-(--crit)'
                                 : priority === 'medium'
-                                ? 'bg-yellow-500/20 text-yellow-400'
-                                : 'bg-blue-500/20 text-blue-400'
+                                ? 'bg-(--warn-soft) text-(--warn)'
+                                : 'bg-(--accent-soft) text-(--accent)'
                             }`}
                           >
                             {priority}
@@ -1320,8 +1320,8 @@ const Tasks: React.FC = () => {
                 }}
                 className={`p-2 rounded-xl border transition-colors ${
                   isSelectionMode
-                    ? 'bg-orange-500/20 border-orange-500/50 text-orange-400'
-                    : 'bg-navy-800 border-navy-600 text-gray-400 hover:text-white'
+                    ? 'bg-(--warn-soft) border-(--warn)/50 text-(--warn)'
+                    : 'bg-(--surface-2) border-(--hairline-2) text-(--ink-soft) hover:text-(--ink)'
                 }`}
                 title={isSelectionMode ? 'Cancel Selection' : 'Select Multiple'}
               >
@@ -1331,7 +1331,7 @@ const Tasks: React.FC = () => {
               {activeView === 'my-tasks' && activeBucket !== 'done' && activeBucket !== 'inbox' && (
                 <button
                   onClick={() => setIsAddingTask(true)}
-                  className="flex items-center gap-2 px-4 py-2 bg-cyan-500 text-white rounded-xl hover:bg-cyan-400 transition-colors"
+                  className="flex items-center gap-2 px-4 py-2 bg-(--accent) text-(--ink) rounded-xl hover:bg-(--accent) transition-colors"
                 >
                   <Plus className="w-5 h-5" />
                   Add Task
@@ -1342,22 +1342,22 @@ const Tasks: React.FC = () => {
 
             {/* Bulk Action Bar */}
             {isSelectionMode && (
-              <div className="mb-4 flex items-center justify-between p-3 bg-orange-500/10 border border-orange-500/30 rounded-xl">
+              <div className="mb-4 flex items-center justify-between p-3 bg-(--warn-soft) border border-(--warn-line) rounded-xl">
                 <div className="flex items-center gap-4">
-                  <span className="text-orange-400 font-medium">
+                  <span className="text-(--warn) font-medium">
                     {selectedTaskIds.size} selected
                   </span>
                   <button
                     type="button"
                     onClick={selectAllTasks}
-                    className="text-sm text-gray-400 hover:text-white transition-colors"
+                    className="text-sm text-(--ink-soft) hover:text-(--ink) transition-colors"
                   >
                     Select All
                   </button>
                   <button
                     type="button"
                     onClick={clearSelection}
-                    className="text-sm text-gray-400 hover:text-white transition-colors"
+                    className="text-sm text-(--ink-soft) hover:text-(--ink) transition-colors"
                   >
                     Clear
                   </button>
@@ -1367,7 +1367,7 @@ const Tasks: React.FC = () => {
                     type="button"
                     onClick={handleBulkComplete}
                     disabled={selectedTaskIds.size === 0}
-                    className="flex items-center gap-2 px-4 py-2 bg-green-500 text-white rounded-lg hover:bg-green-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    className="flex items-center gap-2 px-4 py-2 bg-(--ok) text-(--ink) rounded-lg hover:bg-(--ok) disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     <Check className="w-4 h-4" />
                     Complete
@@ -1376,7 +1376,7 @@ const Tasks: React.FC = () => {
                     type="button"
                     onClick={handleBulkDelete}
                     disabled={selectedTaskIds.size === 0}
-                    className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    className="flex items-center gap-2 px-4 py-2 bg-(--crit) text-(--ink) rounded-lg hover:bg-(--crit) disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
                     Delete
@@ -1389,17 +1389,17 @@ const Tasks: React.FC = () => {
             {!isAddingTask && activeView === 'my-tasks' && activeBucket !== 'done' && activeBucket !== 'inbox' && (
               <div className="mb-4">
                 <div className="relative">
-                  <Zap className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                  <Zap className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-(--ink-mute)" />
                   <input
                     type="text"
                     value={quickAddText}
                     onChange={(e) => setQuickAddText(e.target.value)}
                     onKeyDown={handleQuickAdd}
                     placeholder="Quick add task... (press Enter)"
-                    className="w-full pl-11 pr-4 py-3 bg-navy-800/30 border border-navy-700 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 focus:bg-navy-800/50 transition-colors"
+                    className="w-full pl-11 pr-4 py-3 bg-(--surface-2) border border-(--hairline-2) rounded-xl text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent) focus:bg-(--surface-2) transition-colors"
                   />
                   {quickAddText && (
-                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-gray-500">
+                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-(--ink-mute)">
                       Press Enter to add
                     </span>
                   )}
@@ -1409,7 +1409,7 @@ const Tasks: React.FC = () => {
 
             {/* Add task form */}
             {isAddingTask && (
-              <form onSubmit={handleCreateTask} className="mb-6 bg-navy-800/50 border border-navy-600 rounded-xl p-4 space-y-4">
+              <form onSubmit={handleCreateTask} className="mb-6 bg-(--surface-2) border border-(--hairline-2) rounded-xl p-4 space-y-4">
                 {/* Task title */}
                 <div className="flex gap-3">
                   <input
@@ -1419,7 +1419,7 @@ const Tasks: React.FC = () => {
                     value={newTaskText}
                     onChange={(e) => setNewTaskText(e.target.value)}
                     placeholder="What needs to be done?"
-                    className="flex-1 bg-navy-900 border border-navy-600 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                    className="flex-1 bg-(--surface) border border-(--hairline-2) rounded-xl px-4 py-3 text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent) focus:ring-1 focus:ring-(--accent)"
                     autoFocus
                   />
                 </div>
@@ -1433,19 +1433,19 @@ const Tasks: React.FC = () => {
                     onChange={(e) => setNewTaskDescription(e.target.value)}
                     placeholder="Add description or notes (optional)"
                     rows={2}
-                    className="w-full bg-navy-900 border border-navy-600 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 resize-none"
+                    className="w-full bg-(--surface) border border-(--hairline-2) rounded-xl px-4 py-3 text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent) focus:ring-1 focus:ring-(--accent) resize-none"
                   />
                 </div>
 
                 {/* Row 1: Assignee & Priority */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label htmlFor="task-assignee" className="block text-sm text-gray-400 mb-1">Assign to</label>
+                    <label htmlFor="task-assignee" className="block text-sm text-(--ink-soft) mb-1">Assign to</label>
                     <Select
                       value={newTaskAssignee?.toString() || '__none__'}
                       onValueChange={(val) => setNewTaskAssignee(val === '__none__' ? null : Number(val))}
                     >
-                      <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
+                      <SelectTrigger className="w-full bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-(--accent)">
                         <SelectValue placeholder="No one (my task)" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1459,12 +1459,12 @@ const Tasks: React.FC = () => {
                     </Select>
                   </div>
                   <div>
-                    <label htmlFor="task-priority" className="block text-sm text-gray-400 mb-1">Priority</label>
+                    <label htmlFor="task-priority" className="block text-sm text-(--ink-soft) mb-1">Priority</label>
                     <Select
                       value={newTaskPriority || '__none__'}
                       onValueChange={(val) => setNewTaskPriority(val === '__none__' ? '' : val as 'low' | 'medium' | 'high')}
                     >
-                      <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
+                      <SelectTrigger className="w-full bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-(--accent)">
                         <SelectValue placeholder="None" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1480,7 +1480,7 @@ const Tasks: React.FC = () => {
                 {/* Row 2: Due Date & Bucket */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label htmlFor="task-due-date" className="block text-sm text-gray-400 mb-1">Due date</label>
+                    <label htmlFor="task-due-date" className="block text-sm text-(--ink-soft) mb-1">Due date</label>
                     <div className="flex gap-2">
                       <input
                         id="task-due-date"
@@ -1488,7 +1488,7 @@ const Tasks: React.FC = () => {
                         type="date"
                         value={newTaskDueDate}
                         onChange={(e) => setNewTaskDueDate(e.target.value)}
-                        className="flex-1 bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500"
+                        className="flex-1 bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
                       />
                     </div>
                     {/* Quick date picks */}
@@ -1501,8 +1501,8 @@ const Tasks: React.FC = () => {
                         }}
                         className={`px-2 py-1 text-xs rounded-md transition-colors ${
                           newTaskDueDate === new Date().toISOString().split('T')[0]
-                            ? 'bg-cyan-500 text-white'
-                            : 'bg-navy-700 text-gray-400 hover:bg-navy-600 hover:text-white'
+                            ? 'bg-(--accent) text-(--ink)'
+                            : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)'
                         }`}
                       >
                         Today
@@ -1520,8 +1520,8 @@ const Tasks: React.FC = () => {
                             tomorrow.setDate(tomorrow.getDate() + 1);
                             return newTaskDueDate === tomorrow.toISOString().split('T')[0];
                           })()
-                            ? 'bg-cyan-500 text-white'
-                            : 'bg-navy-700 text-gray-400 hover:bg-navy-600 hover:text-white'
+                            ? 'bg-(--accent) text-(--ink)'
+                            : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)'
                         }`}
                       >
                         Tomorrow
@@ -1533,7 +1533,7 @@ const Tasks: React.FC = () => {
                           nextWeek.setDate(nextWeek.getDate() + 7);
                           setNewTaskDueDate(nextWeek.toISOString().split('T')[0]);
                         }}
-                        className="px-2 py-1 text-xs bg-navy-700 text-gray-400 rounded-md hover:bg-navy-600 hover:text-white transition-colors"
+                        className="px-2 py-1 text-xs bg-(--surface-3) text-(--ink-soft) rounded-md hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
                       >
                         +1 Week
                       </button>
@@ -1541,7 +1541,7 @@ const Tasks: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setNewTaskDueDate('')}
-                          className="px-2 py-1 text-xs bg-red-500/20 text-red-400 rounded-md hover:bg-red-500/30 transition-colors"
+                          className="px-2 py-1 text-xs bg-(--crit-soft) text-(--crit) rounded-md hover:bg-(--crit)/30 transition-colors"
                         >
                           Clear
                         </button>
@@ -1549,12 +1549,12 @@ const Tasks: React.FC = () => {
                     </div>
                   </div>
                   <div>
-                    <label htmlFor="task-bucket" className="block text-sm text-gray-400 mb-1">Bucket</label>
+                    <label htmlFor="task-bucket" className="block text-sm text-(--ink-soft) mb-1">Bucket</label>
                     <Select
                       value={newTaskBucket}
                       onValueChange={(val) => setNewTaskBucket(val as 'today' | 'upcoming' | 'someday')}
                     >
-                      <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
+                      <SelectTrigger className="w-full bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-(--accent)">
                         <SelectValue placeholder="Today" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1568,7 +1568,7 @@ const Tasks: React.FC = () => {
 
                 {/* Tags */}
                 <div>
-                  <label htmlFor="task-tags" className="block text-sm text-gray-400 mb-1">Tags (comma separated)</label>
+                  <label htmlFor="task-tags" className="block text-sm text-(--ink-soft) mb-1">Tags (comma separated)</label>
                   <input
                     id="task-tags"
                     name="tags"
@@ -1576,23 +1576,23 @@ const Tasks: React.FC = () => {
                     value={newTaskTags}
                     onChange={(e) => setNewTaskTags(e.target.value)}
                     placeholder="e.g., urgent, client-work, follow-up"
-                    className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:border-(--accent)"
                   />
                 </div>
 
                 {/* Action buttons */}
-                <div className="flex justify-end gap-3 pt-2 border-t border-navy-600">
+                <div className="flex justify-end gap-3 pt-2 border-t border-(--hairline-2)">
                   <button
                     type="button"
                     onClick={resetNewTaskForm}
-                    className="px-4 py-2 bg-navy-700 text-gray-300 rounded-lg hover:bg-navy-600 transition-colors"
+                    className="px-4 py-2 bg-(--surface-3) text-(--ink-soft) rounded-lg hover:bg-(--surface-3) transition-colors"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={!newTaskText.trim()}
-                    className="px-6 py-2 bg-cyan-500 text-white rounded-lg hover:bg-cyan-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    className="px-6 py-2 bg-(--accent) text-(--ink) rounded-lg hover:bg-(--accent) disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     Create Task
                   </button>
@@ -1625,9 +1625,9 @@ const Tasks: React.FC = () => {
                 // Assigned to me view
                 overview?.assigned_to_me.length === 0 ? (
                   <div className="text-center py-16">
-                    <Users className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-                    <p className="text-gray-400 text-lg">No tasks assigned to you</p>
-                    <p className="text-gray-500 text-sm mt-1">
+                    <Users className="w-16 h-16 text-(--ink-mute) mx-auto mb-4" />
+                    <p className="text-(--ink-soft) text-lg">No tasks assigned to you</p>
+                    <p className="text-(--ink-mute) text-sm mt-1">
                       When team members assign tasks to you, they'll appear here
                     </p>
                   </div>
@@ -1640,9 +1640,9 @@ const Tasks: React.FC = () => {
                 // Inbox view
                 getActiveTasks().length === 0 ? (
                   <div className="text-center py-16">
-                    <Inbox className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-                    <p className="text-gray-400 text-lg">Inbox is empty</p>
-                    <p className="text-gray-500 text-sm mt-1">
+                    <Inbox className="w-16 h-16 text-(--ink-mute) mx-auto mb-4" />
+                    <p className="text-(--ink-soft) text-lg">Inbox is empty</p>
+                    <p className="text-(--ink-mute) text-sm mt-1">
                       Tasks from AI or integrations will appear here
                     </p>
                   </div>
@@ -1652,14 +1652,14 @@ const Tasks: React.FC = () => {
               ) : activeBucket === 'done' && isDoneCollapsed ? (
                 // Done section collapsed - show summary
                 <div className="text-center py-8">
-                  <p className="text-gray-400">
+                  <p className="text-(--ink-soft)">
                     {getActiveTasks().length} completed task{getActiveTasks().length !== 1 ? 's' : ''} hidden
                   </p>
                 </div>
               ) : getActiveTasks().length === 0 ? (
                 <div className="text-center py-16">
                   {getBucketIcon(activeBucket)}
-                  <p className="text-gray-400 text-lg mt-4">
+                  <p className="text-(--ink-soft) text-lg mt-4">
                     {activeBucket === 'done'
                       ? 'No completed tasks yet'
                       : `No tasks in ${getBucketLabel(activeBucket)}`}
@@ -1667,7 +1667,7 @@ const Tasks: React.FC = () => {
                   {activeBucket !== 'done' && (
                     <button
                       onClick={() => setIsAddingTask(true)}
-                      className="mt-4 text-cyan-400 hover:text-cyan-300 flex items-center gap-2 mx-auto"
+                      className="mt-4 text-(--accent) hover:text-(--accent) flex items-center gap-2 mx-auto"
                     >
                       <Plus className="w-4 h-4" />
                       Add your first task
@@ -1701,22 +1701,22 @@ const Tasks: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           {/* Backdrop */}
           <div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/60"
             onClick={() => setDeleteConfirmTaskId(null)}
           />
           {/* Modal */}
-          <div className="relative bg-navy-800 border border-navy-600 rounded-2xl shadow-2xl p-6 max-w-md w-full mx-4 animate-in fade-in zoom-in duration-200">
+          <div className="relative bg-(--surface-2) border border-(--hairline-2) rounded-2xl shadow-2xl p-6 max-w-md w-full mx-4 animate-in fade-in zoom-in duration-200">
             <div className="flex items-start gap-4">
-              <div className="p-3 rounded-full bg-red-500/20">
-                <Trash2 className="w-6 h-6 text-red-400" />
+              <div className="p-3 rounded-full bg-(--crit-soft)">
+                <Trash2 className="w-6 h-6 text-(--crit)" />
               </div>
               <div className="flex-1">
-                <h3 className="text-lg font-semibold text-white mb-2">Delete Task?</h3>
-                <p className="text-gray-400 text-sm mb-1">
+                <h3 className="text-lg font-semibold text-(--ink) mb-2">Delete Task?</h3>
+                <p className="text-(--ink-soft) text-sm mb-1">
                   Are you sure you want to delete this task?
                 </p>
                 {taskToDelete && (
-                  <p className="text-white font-medium text-sm bg-navy-900/50 rounded-lg px-3 py-2 mt-2">
+                  <p className="text-(--ink) font-medium text-sm bg-(--surface) rounded-lg px-3 py-2 mt-2">
                     "{taskToDelete.task_text}"
                   </p>
                 )}
@@ -1725,13 +1725,13 @@ const Tasks: React.FC = () => {
             <div className="flex justify-end gap-3 mt-6">
               <button
                 onClick={() => setDeleteConfirmTaskId(null)}
-                className="px-4 py-2 bg-navy-700 text-gray-300 rounded-lg hover:bg-navy-600 transition-colors"
+                className="px-4 py-2 bg-(--surface-3) text-(--ink-soft) rounded-lg hover:bg-(--surface-3) transition-colors"
               >
                 Cancel
               </button>
               <button
                 onClick={handleDeleteConfirm}
-                className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-400 transition-colors flex items-center gap-2"
+                className="px-4 py-2 bg-(--crit) text-(--ink) rounded-lg hover:bg-(--crit) transition-colors flex items-center gap-2"
               >
                 <Trash2 className="w-4 h-4" />
                 Delete
@@ -1745,50 +1745,50 @@ const Tasks: React.FC = () => {
       {showKeyboardHelp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/60"
             onClick={() => setShowKeyboardHelp(false)}
           />
-          <div className="relative bg-navy-800 border border-navy-600 rounded-2xl shadow-2xl p-6 max-w-md w-full mx-4">
+          <div className="relative bg-(--surface-2) border border-(--hairline-2) rounded-2xl shadow-2xl p-6 max-w-md w-full mx-4">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                <Keyboard className="w-5 h-5 text-cyan-400" />
+              <h3 className="text-lg font-semibold text-(--ink) flex items-center gap-2">
+                <Keyboard className="w-5 h-5 text-(--accent)" />
                 Keyboard Shortcuts
               </h3>
               <button
                 onClick={() => setShowKeyboardHelp(false)}
-                className="p-1 text-gray-400 hover:text-white"
+                className="p-1 text-(--ink-soft) hover:text-(--ink)"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="space-y-3">
-              <div className="flex items-center justify-between py-2 border-b border-navy-700">
-                <span className="text-gray-300">New task</span>
-                <kbd className="px-2 py-1 bg-navy-700 rounded text-sm text-cyan-400 font-mono">N</kbd>
+              <div className="flex items-center justify-between py-2 border-b border-(--hairline-2)">
+                <span className="text-(--ink-soft)">New task</span>
+                <kbd className="px-2 py-1 bg-(--surface-3) rounded text-sm text-(--accent) font-mono">N</kbd>
               </div>
-              <div className="flex items-center justify-between py-2 border-b border-navy-700">
-                <span className="text-gray-300">Focus mode</span>
-                <kbd className="px-2 py-1 bg-navy-700 rounded text-sm text-cyan-400 font-mono">F</kbd>
+              <div className="flex items-center justify-between py-2 border-b border-(--hairline-2)">
+                <span className="text-(--ink-soft)">Focus mode</span>
+                <kbd className="px-2 py-1 bg-(--surface-3) rounded text-sm text-(--accent) font-mono">F</kbd>
               </div>
-              <div className="flex items-center justify-between py-2 border-b border-navy-700">
-                <span className="text-gray-300">Go to Today</span>
-                <kbd className="px-2 py-1 bg-navy-700 rounded text-sm text-cyan-400 font-mono">1</kbd>
+              <div className="flex items-center justify-between py-2 border-b border-(--hairline-2)">
+                <span className="text-(--ink-soft)">Go to Today</span>
+                <kbd className="px-2 py-1 bg-(--surface-3) rounded text-sm text-(--accent) font-mono">1</kbd>
               </div>
-              <div className="flex items-center justify-between py-2 border-b border-navy-700">
-                <span className="text-gray-300">Go to Upcoming</span>
-                <kbd className="px-2 py-1 bg-navy-700 rounded text-sm text-cyan-400 font-mono">2</kbd>
+              <div className="flex items-center justify-between py-2 border-b border-(--hairline-2)">
+                <span className="text-(--ink-soft)">Go to Upcoming</span>
+                <kbd className="px-2 py-1 bg-(--surface-3) rounded text-sm text-(--accent) font-mono">2</kbd>
               </div>
-              <div className="flex items-center justify-between py-2 border-b border-navy-700">
-                <span className="text-gray-300">Go to Someday</span>
-                <kbd className="px-2 py-1 bg-navy-700 rounded text-sm text-cyan-400 font-mono">3</kbd>
+              <div className="flex items-center justify-between py-2 border-b border-(--hairline-2)">
+                <span className="text-(--ink-soft)">Go to Someday</span>
+                <kbd className="px-2 py-1 bg-(--surface-3) rounded text-sm text-(--accent) font-mono">3</kbd>
               </div>
-              <div className="flex items-center justify-between py-2 border-b border-navy-700">
-                <span className="text-gray-300">Show shortcuts</span>
-                <kbd className="px-2 py-1 bg-navy-700 rounded text-sm text-cyan-400 font-mono">?</kbd>
+              <div className="flex items-center justify-between py-2 border-b border-(--hairline-2)">
+                <span className="text-(--ink-soft)">Show shortcuts</span>
+                <kbd className="px-2 py-1 bg-(--surface-3) rounded text-sm text-(--accent) font-mono">?</kbd>
               </div>
               <div className="flex items-center justify-between py-2">
-                <span className="text-gray-300">Close / Cancel</span>
-                <kbd className="px-2 py-1 bg-navy-700 rounded text-sm text-cyan-400 font-mono">Esc</kbd>
+                <span className="text-(--ink-soft)">Close / Cancel</span>
+                <kbd className="px-2 py-1 bg-(--surface-3) rounded text-sm text-(--accent) font-mono">Esc</kbd>
               </div>
             </div>
           </div>
@@ -1799,25 +1799,25 @@ const Tasks: React.FC = () => {
       {meetingDetailTask && meetingDetailTask.description && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/60"
             onClick={() => setMeetingDetailTask(null)}
           />
-          <div className="relative bg-navy-800 border border-cyan-500/30 rounded-2xl shadow-2xl p-6 max-w-lg w-full mx-4 max-h-[80vh] overflow-y-auto">
+          <div className="relative bg-(--surface-2) border border-(--accent-line) rounded-2xl shadow-2xl p-6 max-w-lg w-full mx-4 max-h-[80vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                <Zap className="w-5 h-5 text-cyan-400" />
+              <h3 className="text-lg font-semibold text-(--ink) flex items-center gap-2">
+                <Zap className="w-5 h-5 text-(--accent)" />
                 Meeting Details
               </h3>
               <button
                 onClick={() => setMeetingDetailTask(null)}
-                className="p-1 text-gray-400 hover:text-white"
+                className="p-1 text-(--ink-soft) hover:text-(--ink)"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="mb-4 p-3 bg-navy-700/50 rounded-lg">
-              <p className="text-white font-medium">{meetingDetailTask.task_text}</p>
+            <div className="mb-4 p-3 bg-(--surface-3) rounded-lg">
+              <p className="text-(--ink) font-medium">{meetingDetailTask.task_text}</p>
             </div>
 
             <div className="space-y-3 text-sm">
@@ -1832,7 +1832,7 @@ const Tasks: React.FC = () => {
                     const links = value.match(/\[([^\]]+)\]\(([^)]+)\)/g) || [];
                     return (
                       <div key={idx} className="flex flex-col gap-2">
-                        <span className="text-gray-400 font-medium">{label}</span>
+                        <span className="text-(--ink-soft) font-medium">{label}</span>
                         <div className="flex flex-wrap gap-2">
                           {links.map((link: string, linkIdx: number) => {
                             const match = link.match(/\[([^\]]+)\]\(([^)]+)\)/);
@@ -1843,7 +1843,7 @@ const Tasks: React.FC = () => {
                                   href={match[2]}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="flex items-center gap-1 px-3 py-1.5 bg-cyan-500/20 text-cyan-400 rounded-lg hover:bg-cyan-500/30 transition-colors"
+                                  className="flex items-center gap-1 px-3 py-1.5 bg-(--accent-soft) text-(--accent) rounded-lg hover:bg-(--accent-soft) transition-colors"
                                 >
                                   <ExternalLink className="w-3.5 h-3.5" />
                                   {match[1]}
@@ -1859,8 +1859,8 @@ const Tasks: React.FC = () => {
 
                   return (
                     <div key={idx} className="flex items-start gap-2">
-                      <span className="text-gray-400 font-medium min-w-[100px]">{label}:</span>
-                      <span className="text-white">{value}</span>
+                      <span className="text-(--ink-soft) font-medium min-w-[100px]">{label}:</span>
+                      <span className="text-(--ink)">{value}</span>
                     </div>
                   );
                 }
@@ -1871,7 +1871,7 @@ const Tasks: React.FC = () => {
             <div className="mt-6 flex justify-end">
               <button
                 onClick={() => setMeetingDetailTask(null)}
-                className="px-4 py-2 bg-navy-600 text-white rounded-lg hover:bg-navy-500 transition-colors"
+                className="px-4 py-2 bg-(--surface-3) text-(--ink) rounded-lg hover:bg-(--surface-3) transition-colors"
               >
                 Close
               </button>
@@ -1885,10 +1885,10 @@ const Tasks: React.FC = () => {
         <div className="fixed bottom-6 right-6 z-50 animate-in slide-in-from-bottom-5 fade-in duration-300">
           <div className={`px-4 py-3 rounded-lg shadow-lg border flex items-center gap-2 ${
             toast.type === 'success'
-              ? 'bg-green-500/90 border-green-400 text-white'
+              ? 'bg-(--ok)/90 border-(--ok) text-(--ink)'
               : toast.type === 'error'
-              ? 'bg-red-500/90 border-red-400 text-white'
-              : 'bg-cyan-500/90 border-cyan-400 text-white'
+              ? 'bg-(--crit)/90 border-(--crit) text-(--ink)'
+              : 'bg-(--accent)/90 border-(--accent) text-(--ink)'
           }`}>
             {toast.type === 'success' && <Check className="w-4 h-4" />}
             {toast.type === 'error' && <AlertCircle className="w-4 h-4" />}

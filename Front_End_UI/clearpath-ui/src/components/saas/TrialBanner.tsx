@@ -1,13 +1,11 @@
 import { useNavigate } from 'react-router-dom'
-import { Clock, AlertTriangle, XCircle } from 'lucide-react'
+import { Clock, AlertTriangle } from 'lucide-react'
 
 interface TrialBannerProps {
   daysRemaining: number | null
-  isExpired: boolean
-  isGrace?: boolean
 }
 
-type TrialBannerTone = 'info' | 'warn' | 'crit'
+type TrialBannerTone = 'info' | 'warn'
 
 interface TrialBannerContent {
   tone: TrialBannerTone
@@ -16,15 +14,17 @@ interface TrialBannerContent {
   ctaLabel: string
 }
 
-/* TrialBanner — page-chrome strip rendered above the Mission Control hero
- * via the topBanners slot. Three tones map to the Clarion status tokens
- * (info → --accent, warn → --warn, crit → --crit), so colors flip cleanly
- * with the dark/light theme. The banner is dismissable only by upgrading
- * or by the trial state changing on the server. */
-export const TrialBanner = ({ daysRemaining, isExpired, isGrace }: TrialBannerProps) => {
+/* TrialBanner — in-trial countdown strip rendered via the topBanners slot.
+ *
+ * Owns only the `subscription_status === 'trialing'` window. Once the trial
+ * ends and the worker flips the org to `grace_period` / `trial_expired`,
+ * `SubscriptionStatusBanner` takes over with the dunning + lockout copy.
+ *
+ * Tones map to Clarion status tokens (info → --accent, warn → --warn). */
+export const TrialBanner = ({ daysRemaining }: TrialBannerProps) => {
   const navigate = useNavigate()
 
-  const content = resolveContent({ daysRemaining, isExpired, isGrace })
+  const content = resolveContent({ daysRemaining })
   if (!content) return null
 
   const Icon = content.icon
@@ -50,30 +50,10 @@ export const TrialBanner = ({ daysRemaining, isExpired, isGrace }: TrialBannerPr
 
 function resolveContent({
   daysRemaining,
-  isExpired,
-  isGrace,
 }: TrialBannerProps): TrialBannerContent | null {
-  if (daysRemaining === null && !isExpired) return null
+  if (daysRemaining === null) return null
 
-  if (isExpired) {
-    return {
-      tone: 'crit',
-      icon: XCircle,
-      message: 'Your free trial has expired. Upgrade to continue using ClarionLabs.AI.',
-      ctaLabel: 'Upgrade now',
-    }
-  }
-
-  if (isGrace) {
-    return {
-      tone: 'warn',
-      icon: AlertTriangle,
-      message: 'Your trial has ended — you have a few days of grace access remaining.',
-      ctaLabel: 'Upgrade now',
-    }
-  }
-
-  if (daysRemaining !== null && daysRemaining <= 3) {
+  if (daysRemaining <= 3) {
     return {
       tone: 'warn',
       icon: AlertTriangle,
