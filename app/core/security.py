@@ -819,45 +819,49 @@ async def verify_ctm_webhook_hmac(
     from app.models.sqlalchemy_models import CTMWebhookConfig
     from app.core.encryption import decrypt_token
 
+    # ── Priority 1: ?secret= query param (checked FIRST, regardless of headers) ──
+    secret_param = request.query_params.get("secret")
+    org_id_param = request.query_params.get("org_id")
+
+    if secret_param and org_id_param:
+        # Check per-org signing secret
+        per_org_config = db.query(CTMWebhookConfig).filter(
+            CTMWebhookConfig.organization_id == org_id_param,
+            CTMWebhookConfig.enabled == True,
+        ).first()
+        if per_org_config:
+            decrypted = decrypt_token(per_org_config.signing_secret_encrypted)
+            if hmac.compare_digest(secret_param, decrypted):
+                per_org_config.last_webhook_at = datetime.utcnow()
+                per_org_config.last_webhook_status = "ok"
+                per_org_config.last_error_message = None
+                per_org_config.webhooks_received_today += 1
+                db.commit()
+                return org_id_param
+
+        # Check global CTM_WEBHOOK_SECRET
+        expected = settings.CTM_WEBHOOK_SECRET
+        if expected and hmac.compare_digest(secret_param, expected):
+            return org_id_param
+
+    # ── Priority 2: HMAC-SHA1 signature verification ─────────────────────
     signature = request.headers.get("X-CTM-Signature")
     ctm_time = request.headers.get("X-CTM-Time")
 
-    # ── Fallback: no HMAC headers → try legacy auth ─────────────────────
     if not signature or not ctm_time:
-        secret_param = request.query_params.get("secret")
-        org_id_param = request.query_params.get("org_id")
+        # No HMAC headers and no valid ?secret= — try remaining fallbacks
         webhook_header = request.headers.get("X-CTM-Webhook-Secret")
         api_key_header_val = request.headers.get("X-API-Key")
 
         if not settings.CTM_WEBHOOK_VALIDATION_ENABLED:
             return org_id_param or "validation-disabled"
 
-        # 1) Check global CTM_WEBHOOK_SECRET (old-style single secret)
         expected = settings.CTM_WEBHOOK_SECRET
-        if expected and (
-            (secret_param and hmac.compare_digest(secret_param, expected)) or
-            (webhook_header and hmac.compare_digest(webhook_header, expected))
-        ):
+        if expected and webhook_header and hmac.compare_digest(webhook_header, expected):
             return org_id_param or "legacy-auth"
 
-        # 2) Check X-API-Key fallback
         if api_key_header_val and hmac.compare_digest(api_key_header_val, settings.API_KEY):
             return org_id_param or "legacy-auth"
-
-        # 3) Check per-org signing secret (so ?secret=<per_org_secret>&org_id=<id> works)
-        if secret_param and org_id_param:
-            per_org_config = db.query(CTMWebhookConfig).filter(
-                CTMWebhookConfig.organization_id == org_id_param,
-                CTMWebhookConfig.enabled == True,
-            ).first()
-            if per_org_config:
-                decrypted = decrypt_token(per_org_config.signing_secret_encrypted)
-                if hmac.compare_digest(secret_param, decrypted):
-                    per_org_config.last_webhook_at = datetime.utcnow()
-                    per_org_config.last_webhook_status = "ok"
-                    per_org_config.webhooks_received_today += 1
-                    db.commit()
-                    return org_id_param
 
         if not expected:
             return org_id_param or "dev-mode-no-secret"
