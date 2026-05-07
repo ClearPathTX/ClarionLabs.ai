@@ -71,7 +71,7 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
     const repAllowedPrefixes = [
       '/saas/crm', '/saas/dashboard',
       '/saas/settings', '/saas/profile',
-      '/ben', '/messages',
+      '/saas/ben', '/saas/messages',
       '/saas/invite',
     ]
     const isAllowed = repAllowedPrefixes.some(
