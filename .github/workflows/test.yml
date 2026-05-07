@@ -8,6 +8,28 @@ on:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # GATE 0: Alembic Migration Chain Sanity — BLOCKING
+  #
+  # Caught the 161 collision in PR #236 and would have caught the 166 collision
+  # that took prod down on 2026-05-07. Pure-stdlib script, fast (~1 sec), so it
+  # runs before the heavier backend/frontend gates.
+  # ---------------------------------------------------------------------------
+  alembic-heads:
+    name: Alembic Chain Sanity
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Check alembic chain has exactly one modern head
+      run: python3 scripts/check_alembic_heads.py --verbose
+
+  # ---------------------------------------------------------------------------
   # GATE 1: Backend Tests + Coverage Enforcement
   # ---------------------------------------------------------------------------
   test-backend:
@@ -112,6 +134,13 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # GATE 2: Frontend Lint + TypeScript + Build
+  #
+  # `npm ci` fails fast on package-lock drift (caught the canvas drift
+  # incident, 2026-05-07). `tsc -b` is run twice — once with --noEmit for
+  # the explicit type-check step, once implicitly via `npm run build`
+  # (which is `tsc -b && vite build`) for project-references mode that
+  # catches errors `tsc --noEmit` alone misses (e.g. SaaSConnections /
+  # CTMIntegration build errors that shipped via direct push to main).
   # ---------------------------------------------------------------------------
   test-frontend:
     name: Frontend Checks
@@ -128,7 +157,7 @@ jobs:
         cache: 'npm'
         cache-dependency-path: Front_End_UI/clearpath-ui/package-lock.json
 
-    - name: Install dependencies
+    - name: Install dependencies (fails on package-lock drift)
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm ci
 
@@ -136,7 +165,7 @@ jobs:
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm run lint
 
-    - name: TypeScript type check
+    - name: TypeScript type check (project-references mode)
       working-directory: ./Front_End_UI/clearpath-ui
       run: npx tsc -b --noEmit
 
@@ -380,6 +409,7 @@ jobs:
     runs-on: ubuntu-latest
     if: always()
     needs:
+      - alembic-heads
       - test-backend
       - test-frontend
       - lint-backend
@@ -393,6 +423,7 @@ jobs:
     - name: Check gate results
       run: |
         echo "== Quality Gate Results =="
+        echo "Alembic Chain:    ${{ needs.alembic-heads.result }}"
         echo "Backend Tests:    ${{ needs.test-backend.result }}"
         echo "Frontend Checks:  ${{ needs.test-frontend.result }}"
         echo "Backend Linting:  ${{ needs.lint-backend.result }}"
@@ -405,9 +436,10 @@ jobs:
 
         # These gates are BLOCKING — any failure stops the merge
         FAILED=0
-        for gate in test-backend test-frontend lint-backend security-scan docker-build dependency-check license-check; do
+        for gate in alembic-heads test-backend test-frontend lint-backend security-scan docker-build dependency-check license-check; do
           result=""
           case $gate in
+            alembic-heads)     result="${{ needs.alembic-heads.result }}" ;;
             test-backend)      result="${{ needs.test-backend.result }}" ;;
             test-frontend)     result="${{ needs.test-frontend.result }}" ;;
             lint-backend)      result="${{ needs.lint-backend.result }}" ;;
