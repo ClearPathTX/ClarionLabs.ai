@@ -762,6 +762,13 @@ export interface RunVobCheckResponse {
   coinsurance_oon_percent?: number
   prior_auth_required?: boolean
   error_message?: string
+  // Payer AAA rejection (set when coverage_status === 'Payer Rejected'). The
+  // user_message is a short agent-facing string derived from the AAA code.
+  payer_error_code?: string | null
+  payer_error_description?: string | null
+  payer_error_resolution?: string | null
+  payer_error_location?: string | null
+  payer_error_user_message?: string | null
 }
 
 export interface LeadUpdateRequest {

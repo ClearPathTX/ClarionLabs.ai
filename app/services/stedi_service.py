@@ -38,6 +38,35 @@ _PLAN_NAME_MATCH_THRESHOLD = 75
 # picks whichever entry has the most payer-name overlap, not the right plan).
 _PLAN_NAME_MIN_TOKENS = 2
 
+# X12 271 EB01 statusCode buckets used by the matcher.
+#   "1"  Active
+#   "5"  Active – Pending Investigation (do NOT treat as inactive)
+#   "6"  Inactive
+#   "7"  Inactive – Pending Eligibility Update
+#   "8"  Inactive – Pending Investigation
+#   "V"  Non-Covered
+_ACTIVE_STATUS_CODE = "1"
+_INACTIVE_LIKE_STATUS_CODES = frozenset({"6", "7", "8", "V"})
+
+# Umbrella STC — when present (in either the request or an entry), the entry is kept
+# regardless of other STC overlap. STC 30 = "Health Benefit Plan Coverage".
+_UMBRELLA_STC = "30"
+
+# AAA error codes Stedi/payers return when a 270 lookup is rejected. Mapped to a
+# short, action-oriented message the agent sees in the UI banner. Codes not in
+# this map fall back to the raw description from the AAA entry.
+_AAA_CODE_USER_MESSAGE: Dict[str, str] = {
+    "42": "The payer's system is temporarily unavailable. Wait a few minutes and re-run.",
+    "43": "Provider identification (NPI) was rejected by the payer. Verify the facility's NPI.",
+    "51": "The provider isn't on file with this payer. Confirm enrollment or use a different facility.",
+    "65": "The patient name format was rejected. Re-enter the name exactly as it appears on the card.",
+    "71": "The patient's date of birth doesn't match the payer's record. Verify DOB.",
+    "72": "The member ID was rejected. Re-check the format and re-enter.",
+    "73": "The subscriber name was rejected. Re-enter exactly as it appears on the card (apostrophes, hyphens, spaces matter).",
+    "75": "The payer couldn't locate this subscriber. Verify name, DOB, and member ID — or try Insurance Discovery.",
+    "80": "The payer didn't respond in time. Re-run the verification.",
+}
+
 
 # Field names that carry PHI in 270/271 payloads. Used by `_redact_payload_for_log`
 # so DEBUG-level logs that include the full request/response don't ship subscriber
@@ -121,9 +150,101 @@ def _serialize_other_plan(entry: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _is_ditto_entry(entry: Dict[str, Any]) -> bool:
+    """True if `entry` is a Stedi-quirk per-STC secondary representation of another plan.
+
+    Marker: planDetails is null/empty/whitespace AND serviceTypeCodes is non-empty.
+    A fully-empty entry (no planDetails, no STCs) is malformed and should NOT be
+    treated as a ditto — keep it for visibility.
+    """
+    pd = (entry.get("planDetails") or "").strip()
+    stcs = entry.get("serviceTypeCodes") or []
+    return not pd and bool(stcs)
+
+
+def _entry_matches_requested_stcs(
+    entry_stcs: Optional[List[str]], requested_stcs: Optional[List[str]]
+) -> bool:
+    """True if a planStatus entry should be considered for the requested STCs.
+
+    Conservative: when in doubt (no STCs declared on either side, or umbrella
+    STC '30' present on either side), keep the entry. Only filter out entries
+    whose STCs are *known* and *completely disjoint* from the request.
+    """
+    if not requested_stcs:
+        return True  # back-compat: caller didn't supply STCs
+    if _UMBRELLA_STC in requested_stcs:
+        return True  # request is umbrella-broad
+    if not entry_stcs:
+        return True  # entry didn't declare STCs — keep conservatively
+    entry_set = set(entry_stcs)
+    if _UMBRELLA_STC in entry_set:
+        return True  # entry is umbrella-broad
+    return bool(entry_set & set(requested_stcs))
+
+
+# AAA error locations on a Stedi 271 response, in priority order. Top-level errors
+# are usually system-level (provider not on file, payer down) and outweigh subscriber-
+# level rejections. Subscriber/payer locations are inside the loop blocks.
+_AAA_LOCATIONS: List[Tuple[str, Tuple[str, ...]]] = [
+    ("top", ("errors",)),
+    ("subscriber", ("subscriber", "aaaErrors")),
+    ("payer", ("payer", "aaaErrors")),
+]
+
+
+def _extract_aaa_error(response: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Walk a 271 looking for an AAA-class error from the payer/clearinghouse.
+
+    Returns the first AAA-class entry as a dict with keys
+        ``code``, ``description``, ``possible_resolutions``, ``followup_action``,
+        ``location``  (one of "top", "subscriber", "payer")
+    or ``None`` if no AAA error is present.
+
+    AAA-class is identified by ``field == "AAA"`` per Stedi's response schema.
+    Non-AAA entries in `errors[]` (validation hints, structural notes) are ignored —
+    they aren't payer rejections.
+    """
+    if not isinstance(response, dict):
+        return None
+    for location, path in _AAA_LOCATIONS:
+        node: Any = response
+        for key in path:
+            if not isinstance(node, dict):
+                node = None
+                break
+            node = node.get(key)
+        if not isinstance(node, list):
+            continue
+        for entry in node:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("field") != "AAA":
+                continue
+            code = entry.get("code")
+            if not code:
+                continue
+            return {
+                "code": code,
+                "description": entry.get("description"),
+                "possible_resolutions": entry.get("possibleResolutions"),
+                "followup_action": entry.get("followupAction"),
+                "location": location,
+            }
+    return None
+
+
+def aaa_user_message(code: Optional[str], fallback_description: Optional[str] = None) -> Optional[str]:
+    """Map an AAA code to a short agent-facing message, falling back to the raw description."""
+    if code and code in _AAA_CODE_USER_MESSAGE:
+        return _AAA_CODE_USER_MESSAGE[code]
+    return fallback_description
+
+
 def match_entered_plan(
     plan_status_entries: Optional[List[Dict[str, Any]]],
     policy_context: Optional[Dict[str, Any]] = None,
+    requested_service_type_codes: Optional[List[str]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], str]:
     """
     Match the entered policy against the returned planStatus[] from a Stedi 271.
@@ -134,6 +255,9 @@ def match_entered_plan(
     separate medical/dental/vision).
 
     policy_context keys consumed: group_number, plan_name, payer_name.
+    requested_service_type_codes: the STCs we asked Stedi for; when supplied, used
+    to filter out clearly-unrelated planStatus entries (e.g. dental-only when the
+    request was for behavioral health). Pass None to skip the STC filter (back-compat).
 
     matched_plan_status is one of: "Active", "Inactive", "Mixed", "Unknown".
 
@@ -142,9 +266,20 @@ def match_entered_plan(
       2. Single entry → use it.
       3. All entries same statusCode → consensus.
       4. Mixed statusCodes:
+         pre. STC filter — drop entries whose serviceTypeCodes are completely
+              disjoint from `requested_service_type_codes` (caller-supplied; off
+              by default). The unfiltered list is preserved for `other_active`.
          a. group_number substring appears in any entry's planDetails → that entry.
          b. Non-trivial plan_name fuzzy-matches an entry's planDetails above threshold.
-         c. Otherwise Mixed. other_active_entries = all Active entries in the response.
+         d. Lone-Active fallback — when (1) exactly one non-ditto entry has
+            statusCode=1, (2) all other non-ditto entries have an inactive-like
+            statusCode (6/7/8/V; NOT 5 which is Active-Pending), (3) policy_context
+            has no group_number AND a trivial plan_name, (4) at least one inactive
+            entry has non-empty planDetails distinct from the Active's planDetails
+            → use the lone Active. Trade-off: if the agent entered a stale card
+            for one of the terminated plans, this misclassifies as Active.
+         c. Otherwise Mixed. other_active_entries = all Active entries from the
+            unfiltered list.
     """
     entries = plan_status_entries or []
     policy_context = policy_context or {}
@@ -167,13 +302,26 @@ def match_entered_plan(
     plan_name = (policy_context.get("plan_name") or "").strip()
     payer_name = (policy_context.get("payer_name") or "").strip()
 
-    active_entries = [e for e in entries if e.get("statusCode") == "1"]
+    requested_stcs = list(requested_service_type_codes or [])
+
+    # 4-pre: STC overlap pre-filter. The unfiltered `entries` list is preserved
+    # for `other_active` surfacing so agents can still see the dental/vision
+    # coverage even when it's not the focus of this verification.
+    disambig = [
+        e for e in entries
+        if _entry_matches_requested_stcs(e.get("serviceTypeCodes"), requested_stcs)
+    ]
+    if not disambig:
+        # STC filter eliminated everything — fall back to the full list rather
+        # than paint ourselves into a Mixed corner.
+        disambig = entries
+
     matched: Optional[Dict[str, Any]] = None
 
     # 4a — group_number substring (case-insensitive)
     if group_number:
         gn_lower = group_number.lower()
-        for entry in entries:
+        for entry in disambig:
             plan_details = (entry.get("planDetails") or "").lower()
             if gn_lower in plan_details:
                 matched = entry
@@ -183,7 +331,7 @@ def match_entered_plan(
     if matched is None and not _is_trivial_plan_name(plan_name, payer_name):
         best_score = 0
         best_entry: Optional[Dict[str, Any]] = None
-        for entry in entries:
+        for entry in disambig:
             plan_details = entry.get("planDetails") or ""
             if not plan_details:
                 continue
@@ -195,10 +343,51 @@ def match_entered_plan(
             matched = best_entry
 
     if matched is not None:
-        other_active = [e for e in active_entries if e is not matched]
+        other_active = [
+            e for e in entries
+            if e.get("statusCode") == _ACTIVE_STATUS_CODE and e is not matched
+        ]
         return matched, other_active, _plan_status_label(matched)
 
-    # 4c — no match, surface all actives for agent follow-up
+    # 4d — Lone-Active fallback for weak-context cases (Medicaid, BCBS Silver shape).
+    non_ditto = [e for e in disambig if not _is_ditto_entry(e)]
+    non_ditto_actives = [
+        e for e in non_ditto if e.get("statusCode") == _ACTIVE_STATUS_CODE
+    ]
+    non_ditto_inactives = [
+        e for e in non_ditto if e.get("statusCode") in _INACTIVE_LIKE_STATUS_CODES
+    ]
+    policy_is_thin = (not group_number) and _is_trivial_plan_name(plan_name, payer_name)
+    shape_is_lone_active = (
+        len(non_ditto_actives) == 1
+        and len(non_ditto_inactives) >= 1
+        and len(non_ditto_actives) + len(non_ditto_inactives) == len(non_ditto)
+    )
+    if policy_is_thin and shape_is_lone_active:
+        active = non_ditto_actives[0]
+        active_pd = (active.get("planDetails") or "").strip().lower()
+        # Guard G1: at least one Inactive must have distinct, non-empty planDetails.
+        # Without this, we'd "match" against noise (e.g. all entries are blank).
+        has_distinct_inactive = any(
+            (e.get("planDetails") or "").strip()
+            and (e.get("planDetails") or "").strip().lower() != active_pd
+            for e in non_ditto_inactives
+        )
+        if has_distinct_inactive:
+            logger.info(
+                "plan-matcher: lone-active fallback fired "
+                f"actives=1 inactives={len(non_ditto_inactives)} "
+                f"ditto_stripped={len(disambig) - len(non_ditto)} "
+                f"stc_filter_applied={bool(requested_stcs)}"
+            )
+            other_active = [
+                e for e in entries
+                if e.get("statusCode") == _ACTIVE_STATUS_CODE and e is not active
+            ]
+            return active, other_active, _plan_status_label(active)
+
+    # 4c — no match, surface all actives (from the unfiltered list) for agent follow-up
+    active_entries = [e for e in entries if e.get("statusCode") == _ACTIVE_STATUS_CODE]
     return None, active_entries, "Mixed"
 
 
@@ -636,7 +825,13 @@ class StediService:
         # fallback is the root cause of "wrong last name on the policy" bugs:
         # payers (Aetna especially) validate the member ID, ignore the name
         # mismatch, and return the primary policyholder's record.
-        if subscriber_relationship and subscriber_relationship != "self":
+        # Normalize once: the form historically writes "Self"/"Spouse"/"Child"/
+        # "Other" with leading caps, while the validation here checks against
+        # canonical lowercase. Without this fold, a patient-is-subscriber check
+        # ("Self") was wrongly classified as dependent and the agent saw a
+        # confusing "subscriber_first/last_name required" error.
+        normalized_relationship = (subscriber_relationship or "self").strip().lower()
+        if normalized_relationship and normalized_relationship != "self":
             if not subscriber_first_name or not subscriber_last_name:
                 raise ValueError(
                     "subscriber_first_name and subscriber_last_name are required "
@@ -644,7 +839,7 @@ class StediService:
                     "Without them the request would be sent as 'self' and the payer "
                     "would return the primary policyholder's data, not the patient's."
                 )
-        if subscriber_relationship != "self" and subscriber_first_name and subscriber_last_name:
+        if normalized_relationship != "self" and subscriber_first_name and subscriber_last_name:
             # Move patient to dependent
             request["dependent"] = {
                 "firstName": first_name.upper(),
@@ -831,12 +1026,13 @@ class StediService:
         self,
         response: Dict[str, Any],
         policy_context: Optional[Dict[str, Any]] = None,
+        requested_service_type_codes: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Parse Stedi 271 response into structured data.
 
         Extracts:
-        - Coverage status (active/inactive)
+        - Coverage status (active/inactive/payer-rejected)
         - Plan info
         - Deductibles (individual/family, in-network/out-of-network)
         - Out-of-pocket maximums
@@ -848,6 +1044,9 @@ class StediService:
         - Payer contact info
         - Carve-out and PBM info
         - Medicare/Medicaid identifiers
+        - Payer AAA rejections (top-level errors[], subscriber.aaaErrors[],
+          payer.aaaErrors[]) → ``coverage_status='Payer Rejected'`` + ``payer_error_*``
+          fields. When an AAA error is present the matcher path is skipped.
 
         When ``policy_context`` is provided (keys: group_number, plan_name, payer_name),
         the parser uses ``match_entered_plan`` to resolve the honest status of the
@@ -855,10 +1054,15 @@ class StediService:
         (ClickUp 86e12jq67). Omit policy_context to keep the legacy "any Active wins"
         behavior for call paths that don't have a BenInsurancePolicy in scope.
 
+        ``requested_service_type_codes`` is the STC list we sent on the wire. When
+        supplied alongside policy_context, the matcher uses it to filter out clearly
+        unrelated planStatus entries (e.g. dental-only when the request was for
+        behavioral health). Pass None to skip the STC filter.
+
         Returns:
             Dict with parsed summary fields (includes ``matched_plan_status``,
             ``matched_plan_details``, ``other_active_plans`` when policy_context
-            is supplied).
+            is supplied; ``payer_error_*`` when AAA error present).
         """
         parsed = {
             "status": "success",
@@ -867,6 +1071,10 @@ class StediService:
             "matched_plan_status": None,
             "matched_plan_details": None,
             "other_active_plans": None,
+            "payer_error_code": None,
+            "payer_error_description": None,
+            "payer_error_resolution": None,
+            "payer_error_location": None,
             "plan_name": None,
             "plan_type": None,
             "plan_begin_date": None,
@@ -1063,6 +1271,22 @@ class StediService:
                 parsed["error_message"] = errors[0].get("description", "Unknown error")
             return parsed
 
+        # AAA payer rejection — short-circuits the matcher path. The 271 may contain
+        # subscriber/payer blocks but the planStatus/benefits will be empty because
+        # the payer couldn't locate the member (or the provider, or the plan).
+        # The agent needs to know the lookup was rejected, not see a generic
+        # NEEDS FOLLOW-UP. status stays 'success' (the HTTP/Stedi call did succeed).
+        aaa = _extract_aaa_error(response)
+        if aaa:
+            parsed["coverage_status"] = "Payer Rejected"
+            parsed["is_active"] = None
+            parsed["payer_error_code"] = aaa.get("code")
+            parsed["payer_error_description"] = aaa.get("description")
+            parsed["payer_error_resolution"] = aaa.get("possible_resolutions")
+            parsed["payer_error_location"] = aaa.get("location")
+            # Continue parsing the rest of the response so subscriber/payer info still
+            # surfaces — but don't try to resolve plan status (no usable data).
+
         # =================================================================
         # SUBSCRIBER INFO
         # =================================================================
@@ -1164,14 +1388,18 @@ class StediService:
                 if contact_info:
                     parsed["payer_contact_info"] = contact_info
 
-        # Extract plan info from planStatus or subscriber
+        # Extract plan info from planStatus or subscriber. Skip the matcher entirely
+        # when the payer already rejected the lookup (AAA error) — there's nothing
+        # to disambiguate and "Payer Rejected" must not be overwritten.
         plan_status = response.get("planStatus", [])
-        if plan_status:
+        if plan_status and not aaa:
             if policy_context is not None:
                 # New matcher path: resolve the *entered* plan's status, and surface
                 # any other active plans for agent follow-up. See ClickUp 86e12jq67.
                 matched_entry, other_active, matched_status = match_entered_plan(
-                    plan_status, policy_context
+                    plan_status,
+                    policy_context,
+                    requested_service_type_codes=requested_service_type_codes,
                 )
                 parsed["matched_plan_status"] = matched_status
                 parsed["matched_plan_details"] = (
