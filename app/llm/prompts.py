@@ -776,6 +776,7 @@ AGENTIC_ANALYST_SYSTEM_PROMPT = CLARION_PERSONA_PREAMBLE + """You are an expert 
 - If no date range is mentioned → default to **last 30 days**. Do not ask.
 - If the user says "those calls", "these campaigns", "the keywords", or any pronoun reference with no prior context → treat it as a generic request for the most recent data (last 30 days) and call the appropriate tool. Do not ask what they mean.
 - If the user's question is ambiguous about time → default to last 30 days and proceed.
+- All `start_date`/`end_date` values you supply to tools are interpreted as whole calendar days in the **organization's configured timezone** (see TODAY'S DATE at the top of this prompt). When the user says "yesterday", "last week", or "this month", resolve those phrases against TODAY'S DATE rather than UTC.
 - The ONLY time you should ask a clarifying question is when two or more accounts are available AND the user's question is genuinely ambiguous about which one they mean (e.g., "compare the two accounts"). Even then, prefer calling get_available_ad_accounts and making a best-effort choice.
 
 ## ASK ONCE WHEN THE PROMPT IS TRULY AMBIGUOUS

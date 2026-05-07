@@ -4580,6 +4580,14 @@ async def update_org_settings(
     if ctx.membership.role not in ('owner', 'admin'):
         raise HTTPException(status_code=403, detail="Only owners and admins can update settings")
 
+    # Validate timezone if present — must be one of the IANA names the
+    # frontend offers, kept in sync with auth_api.ALLOWED_TIMEZONES.
+    if "timezone" in request.settings:
+        from app.routes.auth_api import ALLOWED_TIMEZONES
+        tz = request.settings.get("timezone")
+        if tz not in ALLOWED_TIMEZONES:
+            raise HTTPException(status_code=422, detail=f"Invalid timezone '{tz}'")
+
     org = ctx.organization
     ensure_default_settings(org)
 
@@ -4906,7 +4914,7 @@ async def get_onboarding_dashboard_status(
         description="Required for HIPAA compliance",
         completed=baa is not None,
         completed_at=baa.accepted_at if baa else None,
-        action_url="/saas/admin?tab=settings",
+        action_url="/saas/settings?tab=baa",
         action_label="Review BAA",
     ))
 
@@ -4930,7 +4938,7 @@ async def get_onboarding_dashboard_status(
         description=platform_desc,
         completed=connected_count > 0,
         completed_at=first_connection[0] if first_connection else None,
-        action_url="/saas/admin?tab=connections",
+        action_url="/saas/settings?tab=connections",
         action_label="Connect platforms",
     ))
 
@@ -4949,33 +4957,18 @@ async def get_onboarding_dashboard_status(
         title="Invite your team",
         description=team_desc,
         completed=member_count > 1,
-        action_url="/saas/admin?tab=team",
+        action_url="/saas/settings?tab=team",
         action_label="Invite members",
     ))
 
-    # 5. First data sync completed
-    first_sync = db.query(DataSyncJob.completed_at).filter(
-        DataSyncJob.organization_id == org_id,
-        DataSyncJob.status == "completed",
-    ).order_by(DataSyncJob.completed_at.asc()).first()
-    checklist.append(OnboardingChecklistItem(
-        id="first_sync_completed",
-        title="Complete first data sync",
-        description="Data synced successfully" if first_sync else "Happens automatically after connecting a platform",
-        completed=first_sync is not None,
-        completed_at=first_sync[0] if first_sync else None,
-        action_url="/saas/sync",
-        action_label="View sync status",
-    ))
-
-    # 6. Subscription active
+    # 5. Subscription active
     sub_active = org.subscription_status == "active" and org.subscription_tier not in ("free",)
     checklist.append(OnboardingChecklistItem(
         id="subscription_active",
         title="Activate your subscription",
         description="Active subscription" if sub_active else "Upgrade from free trial",
         completed=sub_active,
-        action_url="/saas/admin?tab=billing",
+        action_url="/saas/settings?tab=billing",
         action_label="View plans",
     ))
 

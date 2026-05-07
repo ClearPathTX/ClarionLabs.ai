@@ -98,7 +98,7 @@ export function McHeroV2({
   }
 
   return (
-    <section className="mc-hero-v2" aria-label="Command Center hero">
+    <section className="mc-hero-v2" aria-label="Command Center hero" data-tour="command-center">
       <McStateOfBusinessRibbon
         chips={sob?.chips ?? []}
         loading={sobLoading}
@@ -106,13 +106,15 @@ export function McHeroV2({
         onNavigate={handleNavigate}
       />
 
-      <McClarionConsole
-        userFirstName={userFirstName}
-        starters={sob?.starters ?? []}
-        loadingStarters={sobLoading}
-        onAsk={handleAsk}
-        onOpenAnalyst={handleOpenAnalyst}
-      />
+      <div data-tour="ai-analyst">
+        <McClarionConsole
+          userFirstName={userFirstName}
+          starters={sob?.starters ?? []}
+          loadingStarters={sobLoading}
+          onAsk={handleAsk}
+          onOpenAnalyst={handleOpenAnalyst}
+        />
+      </div>
 
       <McAdsInsights
         data={insights}

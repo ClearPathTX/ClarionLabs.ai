@@ -306,6 +306,7 @@ async def generate_smart_meta_insights(
                 marketing_db=marketing_db,
                 days=request.days,
                 organization_id=ctx.org_id,
+                org_timezone=(ctx.organization.settings or {}).get("timezone") or "America/New_York",
             )
 
         # Validate and get accessible account IDs
@@ -653,6 +654,7 @@ async def _fetch_call_notes_insights(
     marketing_db: Session,
     days: int = 30,
     organization_id: Optional[str] = None,
+    org_timezone: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Fetch call notes data and generate insights using Claude.
@@ -814,7 +816,8 @@ NEVER:
         response = await claude_service.generate_insight(
             user_message=user_message,
             system_prompt=system_prompt,
-            context_data=context
+            context_data=context,
+            org_timezone=org_timezone,
         )
 
         # Validate response quality using semantic validation
@@ -839,7 +842,8 @@ NEVER:
                 response = await claude_service.generate_insight(
                     user_message=user_message,
                     system_prompt=enhanced_system_prompt,
-                    context_data=context
+                    context_data=context,
+                    org_timezone=org_timezone,
                 )
 
                 # If regeneration still fails, use data-aware fallback
@@ -903,6 +907,7 @@ async def analyze_call_notes(
             marketing_db=marketing_db,
             days=request.days,
             organization_id=ctx.org_id,
+            org_timezone=(ctx.organization.settings or {}).get("timezone") or "America/New_York",
         )
 
         logger.info(f"Call notes analysis generated for user {current_user.id}")

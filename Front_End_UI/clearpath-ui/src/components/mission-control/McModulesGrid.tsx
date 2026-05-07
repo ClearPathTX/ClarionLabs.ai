@@ -149,7 +149,7 @@ export function McModulesGrid({
   }
 
   return (
-    <section id="mc-modules">
+    <section id="mc-modules" data-tour="analytics-modules">
       {/* v2.3 status-dot legend — explains what the colored dots on the
        *  module cards mean. Compact, mono caps, sits at the top of the
        *  modules region. Only meaningful for the 6 modules that get a

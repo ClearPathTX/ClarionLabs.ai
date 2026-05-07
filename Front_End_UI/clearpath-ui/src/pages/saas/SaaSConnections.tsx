@@ -1,15 +1,13 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ConfirmationModal } from '../../components/ui/ConfirmationModal'
 import { saasApi } from '../../services/saasApi'
 import type { ConnectionStatus, ServiceConnectionDetail, DiscoveryPlatformStatus, DiscoveredGoogleAdsAccount, DiscoveredGA4Property } from '../../services/saasApi'
-import { ProductTour, getConnectionsTourSteps } from '../../components/saas/ProductTour'
 import {
   CheckCircle2,
   Trash2,
   RefreshCw,
   BarChart3,
-  ArrowLeft,
   AlertCircle,
   Loader2,
   ChevronDown,
@@ -20,7 +18,6 @@ import {
   Plus,
   X,
 } from 'lucide-react'
-import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { AccountPicker } from '../../components/saas/AccountPicker'
 import { CTMCredentialsModal } from '../../components/saas/CTMCredentialsModal'
 import { MetaConnectModal } from '../../components/saas/MetaConnectModal'
@@ -1284,53 +1281,3 @@ const SalesforceMappingBanner = () => {
   )
 }
 
-/**
- * Full-page connections view (standalone /saas/connections route)
- */
-export const SaaSConnections = () => {
-  const navigate = useNavigate()
-  const [showTour, setShowTour] = useState(false)
-
-  const handleTourCompleted = useCallback((tourId: string) => {
-    saasApi.markTourCompleted(tourId).catch(() => {})
-  }, [])
-
-  return (
-    <div className="min-h-screen bg-(--surface)">
-      {/* Product Tour */}
-      {showTour && (
-        <ProductTour
-          steps={getConnectionsTourSteps()}
-          tourId="connections"
-          onComplete={() => setShowTour(false)}
-          onDismiss={() => setShowTour(false)}
-          onTourCompleted={handleTourCompleted}
-        />
-      )}
-
-      <div className="border-b border-(--hairline) bg-(--surface) backdrop-blur-md sticky top-0 z-10">
-        <div className="max-w-3xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => navigate('/saas/dashboard')}
-                className="p-1.5 rounded-lg hover:bg-(--surface-2) transition-colors"
-              >
-                <ArrowLeft className="w-5 h-5 text-(--ink-mute)" />
-              </button>
-              <div>
-                <h1 className="text-lg font-semibold text-(--ink)">Connections</h1>
-                <p className="text-xs text-(--ink-mute)">Manage your marketing platform connections</p>
-              </div>
-            </div>
-            <SaaSProfileButton onStartTour={() => setShowTour(true)} />
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-3xl mx-auto px-6 py-8">
-        <ConnectionsPanel />
-      </div>
-    </div>
-  )
-}

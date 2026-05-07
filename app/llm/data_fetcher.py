@@ -78,10 +78,21 @@ class EnhancedDataFetcher(
     - ChangeFetcherMixin: change events, conversion actions
     """
 
-    def __init__(self, db: Session, organization_id: Optional[str] = None):
-        """Initialize the data fetcher."""
+    def __init__(
+        self,
+        db: Session,
+        organization_id: Optional[str] = None,
+        org_timezone: Optional[str] = None,
+    ):
+        """Initialize the data fetcher.
+
+        ``org_timezone`` is the IANA name of the organization's configured
+        timezone; mixin methods that filter TIMESTAMP columns use it to
+        convert YYYY-MM-DD date strings into UTC datetime bounds.
+        """
         self.db = db
         self.organization_id = organization_id
+        self.org_timezone = org_timezone
         logger.info("EnhancedDataFetcher initialized")
 
     async def fetch_comprehensive_data(

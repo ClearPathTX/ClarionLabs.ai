@@ -111,6 +111,7 @@ import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
+import { TourProvider } from './contexts/TourContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
@@ -120,6 +121,8 @@ const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
 // SaaS Platform — eager pages are auth + utility (verify email, accept invite,
 // SSO callback) that hit first paint. The dashboards are lazy.
+// Note: /saas/connections, /saas/profile, /saas/team-management, /saas/admin
+// are kept as redirects to /saas/settings tabs in the Routes block below.
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { SSOCallback } from './pages/saas/SSOCallback'
 import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
@@ -223,6 +226,7 @@ function App() {
       <ToastProvider>
         <BrowserRouter>
           <AnalystWidgetProvider>
+          <TourProvider>
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
@@ -424,6 +428,7 @@ function App() {
           <HelpWidgetGlobal />
           <AnalystWidgetGlobal />
           <CookieConsentBanner />
+          </TourProvider>
           </AnalystWidgetProvider>
         </BrowserRouter>
       </ToastProvider>

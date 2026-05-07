@@ -816,7 +816,10 @@ async def get_meta_leads_stats(
 ):
     """Get statistics for Meta leads synced via polling"""
     try:
-        start_date = datetime.utcnow() - timedelta(days=days)
+        from app.services.timezone_service import today_in_org_tz, parse_org_date_range_to_utc
+        end_local = today_in_org_tz(ctx.organization)
+        start_local = end_local - timedelta(days=days)
+        start_date, _ = parse_org_date_range_to_utc(start_local, end_local, ctx.organization)
 
         # Base query for webhook leads (identified by sheet_name starting with meta_)
         base_query = db.query(PowerDialerLead).filter(

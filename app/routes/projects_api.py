@@ -559,6 +559,7 @@ async def refresh_artifact(
             accessible_meta_accounts=accessible_meta,
             user_type=getattr(current_user, "user_type", "saas"),
             is_rep_admin=current_user.role in ("admin", "rep_admin"),
+            org_timezone=(ctx.organization.settings or {}).get("timezone") or "America/New_York",
         )
 
         # Map tool name → handler. We deliberately bypass execute() because we
