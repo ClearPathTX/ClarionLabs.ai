@@ -87,9 +87,9 @@ _CONCEPT_TABLE_MAP = {
     "opp_lead_source": ("organization_salesforce_opportunities",  "lead_source"),
 }
 
-# Concepts subject to the cross-org SF-Lead-Transfer keyword filter (see
-# _get_lead_source_filter_keywords). Only the lead_source family is filtered —
-# statuses/stages are mapped manually and shouldn't be silently dropped.
+# Concepts subject to the cross-org SF-Lead-Transfer allowlist filter. Only
+# the lead_source family is filtered — statuses/stages are mapped manually
+# and shouldn't be silently dropped.
 _LEAD_SOURCE_FILTERED_CONCEPTS = {"lead_source", "opp_lead_source"}
 
 # Tables that carry a source_salesforce_id discriminator distinguishing
@@ -97,33 +97,33 @@ _LEAD_SOURCE_FILTERED_CONCEPTS = {"lead_source", "opp_lead_source"}
 _TRANSFER_AWARE_TABLES = {"organization_salesforce_leads"}
 
 
-def _get_lead_source_filter_keywords(db: Session, org_id: str) -> List[str]:
-    """Return Organization.settings.sf_lead_transfer.lead_source_filter_keywords
-    for this org, or [] if unset. Used to hide cross-org-transferred lead_source
-    values that don't belong to the receiving tenant — e.g. ClearPath SF lead
-    sources copied into Flagler are dropped unless they contain "Flagler"."""
+def _get_transfer_allowed_lead_sources(db: Session, org_id: str) -> List[str]:
+    """Return Organization.settings.sf_lead_transfer.source_lead_sources for
+    this org, or [] if no transfer config. The transfer worker only copies
+    leads whose lead_source is in this list, so any *other* lead_source value
+    seen on a transferred row is drift and shouldn't surface in the tenant's
+    mapping wizard."""
     raw = db.execute(
         text(
-            "SELECT settings -> 'sf_lead_transfer' -> 'lead_source_filter_keywords' "
+            "SELECT settings -> 'sf_lead_transfer' -> 'source_lead_sources' "
             "FROM organizations WHERE id = :org_id"
         ),
         {"org_id": str(org_id)},
     ).scalar()
     if not isinstance(raw, list):
         return []
-    return [str(k).strip() for k in raw if str(k).strip()]
+    return [str(s) for s in raw if s]
 
 
 def _value_passes_transfer_filter(
-    value: str, has_native_row: bool, keywords: List[str]
+    value: str, has_native_row: bool, allowed_sources: List[str]
 ) -> bool:
     """Allow values that exist on at least one native (non-transferred) row,
-    or whose text contains any configured keyword (case-insensitive). Values
-    seen ONLY on transferred rows that match no keyword are filtered out."""
-    if has_native_row or not keywords:
+    or values explicitly configured as transfer sources for this org. Values
+    seen ONLY on transferred rows that aren't in the allowlist are dropped."""
+    if has_native_row or not allowed_sources:
         return True
-    lowered = value.lower()
-    return any(kw.lower() in lowered for kw in keywords)
+    return value in allowed_sources
 
 
 def _resolve_concept_data_source(field: OrganizationSalesforceField) -> Optional[tuple[str, str]]:
@@ -181,14 +181,14 @@ def _picklist_values_for_field(
     if source is not None:
         table, expr = source
         try:
-            keywords: List[str] = []
+            allowed_sources: List[str] = []
             if (
                 field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
                 and table in _TRANSFER_AWARE_TABLES
             ):
-                keywords = _get_lead_source_filter_keywords(db, str(org_id))
+                allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
 
-            if keywords:
+            if allowed_sources:
                 rows = db.execute(
                     text(
                         f"SELECT {expr} AS value, "
@@ -200,7 +200,7 @@ def _picklist_values_for_field(
                     {"org_id": str(org_id)},
                 ).fetchall()
                 for value, has_native in rows:
-                    if value and _value_passes_transfer_filter(value, bool(has_native), keywords):
+                    if value and _value_passes_transfer_filter(value, bool(has_native), allowed_sources):
                         seen.add(value)
             else:
                 rows = db.execute(
@@ -770,17 +770,17 @@ async def get_picklist_values(
     if source is not None:
         table, expr = source
         try:
-            keywords: List[str] = []
+            allowed_sources: List[str] = []
             if (
                 field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
                 and table in _TRANSFER_AWARE_TABLES
             ):
-                keywords = _get_lead_source_filter_keywords(db, str(org_id))
+                allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
 
-            if keywords:
+            if allowed_sources:
                 # Cross-org transfer is configured for this org — partition rows by
                 # native vs transferred so we can drop transferred-only values that
-                # don't match the org's keyword list.
+                # aren't in the configured source_lead_sources allowlist.
                 data_rows = db.execute(
                     text(
                         f"SELECT {expr} AS value, "
@@ -802,10 +802,10 @@ async def get_picklist_values(
             for val, has_native in data_pairs:
                 if not val or val in seen_values:
                     continue
-                if not _value_passes_transfer_filter(val, has_native, keywords):
+                if not _value_passes_transfer_filter(val, has_native, allowed_sources):
                     logger.debug(
                         f"[SF-MAPPING] Hiding transferred-only value '{val}' for "
-                        f"{field.mapped_to_standard} (org={org_id}, keywords={keywords})"
+                        f"{field.mapped_to_standard} (org={org_id}, allowlist={allowed_sources})"
                     )
                     continue
                 seen_values.add(val)

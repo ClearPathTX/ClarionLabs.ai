@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { User, Lock, Save, AlertCircle, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, Users, Globe, Loader2, AlertTriangle, Settings as SettingsIcon } from 'lucide-react'
+import { User, Lock, Save, AlertCircle, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, Users, UserCog, Globe, Loader2, AlertTriangle, Settings as SettingsIcon } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -12,6 +12,7 @@ import { validatePassword } from '../lib/passwordValidation'
 import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
 import { TeamPanel } from './saas/SaaSTeamManagement'
+import { UserGroupsPanel } from './saas/SaaSUserGroups'
 import { SalesforceMappingPanel } from './saas/SalesforceMappingWizard'
 import { API_URL } from '../config'
 import { DataExportButton } from '../components/settings/DataExportButton'
@@ -19,7 +20,7 @@ import { TimezoneSelect } from '../components/settings/TimezoneSelect'
 import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
 import { DEFAULT_TIMEZONE, TIMEZONES } from '../constants/timezones'
 
-type TabType = 'account' | 'facility' | 'mappings' | 'usage' | 'team' | 'lead-transfer' | 'organization'
+type TabType = 'account' | 'facility' | 'mappings' | 'usage' | 'team' | 'user-groups' | 'lead-transfer' | 'organization'
 
 interface OrgSettings {
   timezone: string
@@ -140,10 +141,8 @@ export const Settings = () => {
   const [showAddTransferForm, setShowAddTransferForm] = useState(false)
   const [newTransferOrgId, setNewTransferOrgId] = useState('')
   const [newTransferSources, setNewTransferSources] = useState<string[]>([])
-  const [newTransferKeywords, setNewTransferKeywords] = useState('')
   const [editingTransferOrgId, setEditingTransferOrgId] = useState<string | null>(null)
   const [editingTransferSources, setEditingTransferSources] = useState<string[]>([])
-  const [editingTransferKeywords, setEditingTransferKeywords] = useState('')
   const [triggeringOrgId, setTriggeringOrgId] = useState<string | null>(null)
 
   // Refresh user fields that aren't in the cached login payload
@@ -235,9 +234,6 @@ export const Settings = () => {
     }
   }
 
-  const parseKeywordList = (raw: string): string[] =>
-    raw.split(',').map(s => s.trim()).filter(s => s.length > 0)
-
   const handleCreateTransferConfig = async () => {
     if (!newTransferOrgId || newTransferSources.length === 0) {
       setErrorMessage('Select a target org and at least one lead source')
@@ -248,18 +244,13 @@ export const Settings = () => {
       const response = await fetch(`${API_URL}/admin/sf-lead-transfer/configs`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          target_org_id: newTransferOrgId,
-          source_lead_sources: newTransferSources,
-          lead_source_filter_keywords: parseKeywordList(newTransferKeywords),
-        }),
+        body: JSON.stringify({ target_org_id: newTransferOrgId, source_lead_sources: newTransferSources }),
       })
       if (response.ok) {
         setSuccessMessage('Transfer configuration created')
         setShowAddTransferForm(false)
         setNewTransferOrgId('')
         setNewTransferSources([])
-        setNewTransferKeywords('')
         fetchTransferData()
       } else {
         const err = await response.json()
@@ -270,18 +261,12 @@ export const Settings = () => {
     }
   }
 
-  const handleUpdateTransferConfig = async (
-    orgId: string,
-    sources: string[],
-    enabled?: boolean,
-    keywords?: string[],
-  ) => {
+  const handleUpdateTransferConfig = async (orgId: string, sources: string[], enabled?: boolean) => {
     try {
       const token = authApi.getToken()
       const body: any = {}
       if (sources) body.source_lead_sources = sources
       if (enabled !== undefined) body.enabled = enabled
-      if (keywords !== undefined) body.lead_source_filter_keywords = keywords
       const response = await fetch(`${API_URL}/admin/sf-lead-transfer/configs/${orgId}`, {
         method: 'PUT',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -610,6 +595,7 @@ export const Settings = () => {
     ...(authApi.isAdmin() ? [
       { id: 'mappings' as TabType, label: 'Salesforce Mapping', icon: ArrowRightLeft },
       { id: 'team' as TabType, label: 'Team', icon: Users },
+      { id: 'user-groups' as TabType, label: 'User Groups', icon: UserCog },
       { id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft },
       { id: 'organization' as TabType, label: 'Organization', icon: SettingsIcon },
     ] : []),
@@ -1359,6 +1345,9 @@ export const Settings = () => {
             {/* Team Tab (Admin Only) — shares the same TeamPanel used by /saas/settings */}
             {activeTab === 'team' && <TeamPanel />}
 
+            {/* User Groups Tab (Admin Only) — admin-managed groups, shares panel with /saas/settings */}
+            {activeTab === 'user-groups' && <UserGroupsPanel />}
+
             {/* Lead Transfer Tab (Admin Only) */}
             {activeTab === 'lead-transfer' && (
               <>
@@ -1392,7 +1381,7 @@ export const Settings = () => {
                         {triggeringOrgId === 'all' ? 'Running...' : 'Run All Now'}
                       </button>
                       <button
-                        onClick={() => { setShowAddTransferForm(true); setNewTransferOrgId(''); setNewTransferSources([]); setNewTransferKeywords('') }}
+                        onClick={() => { setShowAddTransferForm(true); setNewTransferOrgId(''); setNewTransferSources([]) }}
                         className="px-4 py-2 rounded-xl text-sm bg-(--ok) text-white hover:brightness-110 transition-all flex items-center gap-2"
                       >
                         <Plus className="w-4 h-4" />
@@ -1428,71 +1417,35 @@ export const Settings = () => {
                                   </span>
                                 </div>
                                 {!isEditing && (
-                                  <>
-                                    <div className="mt-2 flex flex-wrap gap-1.5">
-                                      {config.source_lead_sources?.map((src: string) => (
-                                        <span key={src} className="px-2 py-1 rounded-lg text-xs bg-(--warn-soft) text-(--warn) border border-(--warn-line)">
-                                          {src}
-                                        </span>
-                                      ))}
-                                    </div>
-                                    {config.lead_source_filter_keywords?.length > 0 && (
-                                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                        <span className="text-[10px] uppercase tracking-wide text-(--ink-mute)">Picklist filter</span>
-                                        {config.lead_source_filter_keywords.map((kw: string) => (
-                                          <span key={kw} className="px-2 py-0.5 rounded-lg text-xs bg-(--accent-soft) text-(--accent) border border-(--accent-soft)">
-                                            {kw}
-                                          </span>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </>
+                                  <div className="mt-2 flex flex-wrap gap-1.5">
+                                    {config.source_lead_sources?.map((src: string) => (
+                                      <span key={src} className="px-2 py-1 rounded-lg text-xs bg-(--warn-soft) text-(--warn) border border-(--warn-line)">
+                                        {src}
+                                      </span>
+                                    ))}
+                                  </div>
                                 )}
                                 {isEditing && (
-                                  <div className="mt-3 space-y-3">
-                                    <div className="space-y-2">
-                                      <p className="text-xs text-(--ink-mute)">Select lead sources:</p>
-                                      <div className="flex flex-wrap gap-1.5">
-                                        {availableLeadSources.map(source => (
-                                          <button
-                                            key={source}
-                                            onClick={() => toggleLeadSource(source, editingTransferSources, setEditingTransferSources)}
-                                            className={`px-2 py-1 rounded-lg text-xs border transition-all ${
-                                              editingTransferSources.includes(source)
-                                                ? 'bg-(--warn-soft) text-(--warn) border-(--warn-line)'
-                                                : 'bg-(--surface-3) text-(--ink-mute) border-(--hairline) hover:border-(--hairline-2)/50'
-                                            }`}
-                                          >
-                                            {source}
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-                                    <div className="space-y-1.5">
-                                      <p className="text-xs text-(--ink-mute)">
-                                        Picklist filter keywords (comma-separated):
-                                      </p>
-                                      <input
-                                        type="text"
-                                        value={editingTransferKeywords}
-                                        onChange={(e) => setEditingTransferKeywords(e.target.value)}
-                                        placeholder="e.g. Flagler, Peak Path"
-                                        className="w-full bg-(--surface-3) border border-(--hairline) rounded-lg px-3 py-1.5 text-(--ink) text-xs focus:outline-none focus:border-(--accent)"
-                                      />
-                                      <p className="text-[11px] text-(--ink-mute)">
-                                        Lead Source values seen only on transferred leads will be hidden from the tenant's mapping wizard unless they contain one of these keywords. Leave blank to disable the filter.
-                                      </p>
+                                  <div className="mt-3 space-y-2">
+                                    <p className="text-xs text-(--ink-mute)">Select lead sources:</p>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {availableLeadSources.map(source => (
+                                        <button
+                                          key={source}
+                                          onClick={() => toggleLeadSource(source, editingTransferSources, setEditingTransferSources)}
+                                          className={`px-2 py-1 rounded-lg text-xs border transition-all ${
+                                            editingTransferSources.includes(source)
+                                              ? 'bg-(--warn-soft) text-(--warn) border-(--warn-line)'
+                                              : 'bg-(--surface-3) text-(--ink-mute) border-(--hairline) hover:border-(--hairline-2)/50'
+                                          }`}
+                                        >
+                                          {source}
+                                        </button>
+                                      ))}
                                     </div>
                                     <div className="flex gap-2 mt-2">
                                       <button
-                                        onClick={() => {
-                                          handleUpdateTransferConfig(
-                                            config.org_id,
-                                            editingTransferSources,
-                                            undefined,
-                                            parseKeywordList(editingTransferKeywords),
-                                          )
-                                        }}
+                                        onClick={() => { handleUpdateTransferConfig(config.org_id, editingTransferSources); }}
                                         className="px-3 py-1.5 rounded-lg text-xs bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft)"
                                       >
                                         Save
@@ -1527,13 +1480,9 @@ export const Settings = () => {
                                   <Power className="w-4 h-4" />
                                 </button>
                                 <button
-                                  onClick={() => {
-                                    setEditingTransferOrgId(config.org_id)
-                                    setEditingTransferSources(config.source_lead_sources || [])
-                                    setEditingTransferKeywords((config.lead_source_filter_keywords || []).join(', '))
-                                  }}
+                                  onClick={() => { setEditingTransferOrgId(config.org_id); setEditingTransferSources(config.source_lead_sources || []) }}
                                   className="p-2 rounded-xl text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5 transition-all"
-                                  title="Edit lead sources & filter"
+                                  title="Edit lead sources"
                                 >
                                   <Edit2 className="w-4 h-4" />
                                 </button>
@@ -1614,23 +1563,6 @@ export const Settings = () => {
                         {newTransferSources.length > 0 && (
                           <p className="mt-2 text-xs text-(--ink-mute)">{newTransferSources.length} source{newTransferSources.length !== 1 ? 's' : ''} selected</p>
                         )}
-                      </div>
-
-                      {/* Picklist Filter Keywords */}
-                      <div>
-                        <label className="block text-sm text-(--ink-mute) mb-2">
-                          Picklist Filter Keywords <span className="text-(--ink-mute)">(optional, comma-separated)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={newTransferKeywords}
-                          onChange={(e) => setNewTransferKeywords(e.target.value)}
-                          placeholder="e.g. Flagler, Peak Path"
-                          className="w-full bg-(--surface-3) border border-(--hairline) rounded-xl px-4 py-2.5 text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
-                        />
-                        <p className="mt-1.5 text-xs text-(--ink-mute)">
-                          In the tenant's Salesforce mapping wizard, hide Lead Source values that exist only on transferred leads unless the value contains one of these keywords. Tenant-native Lead Source values are never filtered.
-                        </p>
                       </div>
 
                       {/* Actions */}
