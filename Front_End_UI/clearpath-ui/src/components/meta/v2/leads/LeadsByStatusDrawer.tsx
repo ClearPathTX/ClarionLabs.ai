@@ -71,7 +71,7 @@ export const LeadsByStatusDrawer = () => {
     // generous window and filter client-side. If perf becomes an issue
     // we'll add a `?status=` param to the backend endpoint.
     saasApi
-      .getMetaLeads({ per_page: 200, sort: 'created_at', order: 'desc' })
+      .getMetaLeads({ per_page: 200, sort: 'created_time', order: 'desc' })
       .then(r => {
         if (cancelled) return
         const filtered =
@@ -175,7 +175,7 @@ export const LeadsByStatusDrawer = () => {
                     <span>·</span>
                     <span>{source}</span>
                     <span>·</span>
-                    <span>{timeAgo(l.created_at)}</span>
+                    <span>{timeAgo(l.created_time ?? l.created_at)}</span>
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 4 }}>

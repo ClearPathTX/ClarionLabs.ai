@@ -1,16 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
-import {
-  Columns,
-  List as ListIcon,
-  MoreHorizontal,
-  Phone,
-  MessageCircle,
-  Filter,
-} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Columns, List as ListIcon, Filter, Search, X } from 'lucide-react'
 import { saasApi, type MetaLead } from '../../../../services/saasApi'
+import type { SelectedCampaign } from '../tabs/LeadsTab'
+import { LeadDetailDrawer } from './LeadDetailDrawer'
 
 interface Props {
   refreshNonce?: number
+  selectedCampaign: SelectedCampaign | null
+  onClearCampaign: () => void
 }
 
 type View = 'list' | 'kanban'
@@ -20,13 +17,13 @@ const STAGE_CONFIG: Array<{
   key: StageKey
   label: string
   pillClass: string
-  color: string
+  headClass: string
 }> = [
-  { key: 'new', label: 'New', pillClass: 'ma-stage-new', color: '#00e6e6' },
-  { key: 'contacted', label: 'Contacted', pillClass: 'ma-stage-contacted', color: '#0080ff' },
-  { key: 'qualified', label: 'Qualified', pillClass: 'ma-stage-scheduled', color: '#a855f7' },
-  { key: 'promoted', label: 'Admitted', pillClass: 'ma-stage-admitted', color: '#6B9D3E' },
-  { key: 'archived', label: 'Disqualified', pillClass: 'ma-stage-disqualified', color: '#8b95a5' },
+  { key: 'new', label: 'New', pillClass: 'ma-stage-new', headClass: 'is-new' },
+  { key: 'contacted', label: 'Contacted', pillClass: 'ma-stage-contacted', headClass: 'is-contacted' },
+  { key: 'qualified', label: 'Qualified', pillClass: 'ma-stage-scheduled', headClass: 'is-qualified' },
+  { key: 'promoted', label: 'Admitted', pillClass: 'ma-stage-admitted', headClass: 'is-admitted' },
+  { key: 'archived', label: 'Disqualified', pillClass: 'ma-stage-disqualified', headClass: 'is-disqualified' },
 ]
 
 const stageFor = (status: string): StageKey => {
@@ -62,7 +59,7 @@ const timeAgo = (iso: string | null): string => {
   }
 }
 
-const LeadRow = ({ lead }: { lead: MetaLead }) => {
+const LeadRow = ({ lead, onOpen }: { lead: MetaLead; onOpen: (l: MetaLead) => void }) => {
   const stage = stageFor(lead.status)
   const cfg = STAGE_CONFIG.find(s => s.key === stage)!
   const name = lead.full_name || `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || 'Unnamed lead'
@@ -72,9 +69,14 @@ const LeadRow = ({ lead }: { lead: MetaLead }) => {
     '—'
   const source = lead.campaign_name || lead.ad_name || lead.form_name || 'Direct'
   return (
-    <div className="ma-leadcard">
+    <button
+      type="button"
+      className="ma-leadcard ma-leadcard-btn"
+      onClick={() => onOpen(lead)}
+      aria-label={`Open lead detail for ${name}`}
+    >
       <div className="ma-leadcard-av">{initials(lead)}</div>
-      <div>
+      <div style={{ minWidth: 0 }}>
         <div className="ma-leadcard-name">{name}</div>
         <div className="ma-leadcard-meta">
           <span>{loc}</span>
@@ -85,76 +87,101 @@ const LeadRow = ({ lead }: { lead: MetaLead }) => {
             </>
           )}
           <span>·</span>
-          <span style={{ color: '#e6edf3' }}>{source}</span>
+          <span className="ma-leadcard-source">{source}</span>
         </div>
       </div>
       <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
         <span className={`ma-stage-pill ${cfg.pillClass}`}>{cfg.label}</span>
-        <span
-          className="ma-mono"
-          style={{ fontSize: 11, color: '#8b95a5', minWidth: 60, textAlign: 'right' }}
-        >
-          {timeAgo(lead.created_at)}
-        </span>
+        <span className="ma-mono ma-leadcard-time">{timeAgo(lead.created_time ?? lead.created_at)}</span>
       </div>
-      <div className="ma-row-actions" style={{ opacity: 1 }}>
-        {lead.phone_number && (
-          <a
-            className="ma-iconbtn"
-            href={`tel:${lead.phone_number}`}
-            aria-label="Call"
-          >
-            <Phone size={12} />
-          </a>
-        )}
-        {lead.email && (
-          <a
-            className="ma-iconbtn"
-            href={`mailto:${lead.email}`}
-            aria-label="Email"
-          >
-            <MessageCircle size={12} />
-          </a>
-        )}
-        <button className="ma-iconbtn" type="button" disabled aria-label="More">
-          <MoreHorizontal size={12} />
-        </button>
-      </div>
-    </div>
+    </button>
   )
 }
 
-const KanbanCard = ({ lead }: { lead: MetaLead }) => {
+const KanbanCard = ({ lead, onOpen }: { lead: MetaLead; onOpen: (l: MetaLead) => void }) => {
   const name = lead.full_name || `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || 'Unnamed lead'
   const source = lead.campaign_name || lead.ad_name || 'Direct'
   const loc = lead.city || lead.state || '—'
   return (
-    <div className="ma-kan-card">
+    <button
+      type="button"
+      className="ma-kan-card ma-kan-card-btn"
+      onClick={() => onOpen(lead)}
+      aria-label={`Open lead detail for ${name}`}
+    >
       <div className="ma-kan-name">{name}</div>
-      <div style={{ fontSize: 10.5, color: '#b8c1cc', marginBottom: 6 }}>{source}</div>
+      <div className="ma-kan-source">{source}</div>
       <div className="ma-kan-meta">
         <span>{loc}</span>
-        <span>{timeAgo(lead.created_at)}</span>
+        <span>{timeAgo(lead.created_time ?? lead.created_at)}</span>
       </div>
-    </div>
+    </button>
   )
 }
 
-export const LeadsListKanban = ({ refreshNonce }: Props) => {
+const LIST_PER_PAGE = 25
+const KANBAN_PER_PAGE = 100
+const KANBAN_PER_COLUMN = 25
+
+export const LeadsListKanban = ({ refreshNonce, selectedCampaign, onClearCampaign }: Props) => {
   const [view, setView] = useState<View>('list')
   const [leads, setLeads] = useState<MetaLead[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<'all' | StageKey>('all')
+  const [searchInput, setSearchInput] = useState('')
+  const [search, setSearch] = useState('')
+  const [activeLead, setActiveLead] = useState<MetaLead | null>(null)
+
+  // Debounce search input → search query
+  const searchTimer = useRef<number | null>(null)
+  useEffect(() => {
+    if (searchTimer.current) window.clearTimeout(searchTimer.current)
+    searchTimer.current = window.setTimeout(() => {
+      setSearch(searchInput.trim())
+    }, 300)
+    return () => {
+      if (searchTimer.current) window.clearTimeout(searchTimer.current)
+    }
+  }, [searchInput])
+
+  // Reset page when any filter changes
+  useEffect(() => {
+    setPage(1)
+  }, [statusFilter, search, selectedCampaign?.campaign_id, view])
+
+  const perPage = view === 'kanban' ? KANBAN_PER_PAGE : LIST_PER_PAGE
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
+
+    const apiStatus =
+      statusFilter === 'all'
+        ? undefined
+        : statusFilter === 'promoted'
+          ? 'promoted,admitted'
+          : statusFilter === 'archived'
+            ? 'archived,disqualified'
+            : statusFilter
+
     saasApi
-      .getMetaLeads({ per_page: 50, sort: 'created_at', order: 'desc' })
+      .getMetaLeads({
+        per_page: perPage,
+        page,
+        sort: 'created_time',
+        order: 'desc',
+        status: apiStatus,
+        search: search || undefined,
+        campaign_id: selectedCampaign?.campaign_id,
+      })
       .then(r => {
-        if (!cancelled) setLeads(r.leads)
+        if (cancelled) return
+        setLeads(r.leads)
+        setTotal(r.total)
       })
       .catch(err => {
         if (cancelled) return
@@ -167,12 +194,7 @@ export const LeadsListKanban = ({ refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [refreshNonce])
-
-  const filtered = useMemo(() => {
-    if (statusFilter === 'all') return leads
-    return leads.filter(l => stageFor(l.status) === statusFilter)
-  }, [leads, statusFilter])
+  }, [refreshNonce, page, perPage, statusFilter, search, selectedCampaign?.campaign_id])
 
   const byStage = useMemo(() => {
     const out: Record<StageKey, MetaLead[]> = {
@@ -185,6 +207,10 @@ export const LeadsListKanban = ({ refreshNonce }: Props) => {
     leads.forEach(l => out[stageFor(l.status)].push(l))
     return out
   }, [leads])
+
+  const totalPages = Math.max(1, Math.ceil(total / perPage))
+  const showingFrom = total === 0 ? 0 : (page - 1) * perPage + 1
+  const showingTo = Math.min(page * perPage, total)
 
   return (
     <>
@@ -202,23 +228,35 @@ export const LeadsListKanban = ({ refreshNonce }: Props) => {
             margin: 0,
             fontSize: 22,
             fontWeight: 600,
-            color: '#fff',
+            color: 'var(--ink)',
             letterSpacing: '-0.015em',
           }}
         >
           Lead pipeline
         </h2>
-        <span style={{ color: '#8b95a5', fontSize: 12 }}>
-          {leads.length} lead{leads.length === 1 ? '' : 's'}
+        <span style={{ color: 'var(--ink-mute)', fontSize: 12 }}>
+          {total} lead{total === 1 ? '' : 's'}
         </span>
         <div style={{ flex: 1 }} />
+
+        <div className="ma-search">
+          <Search size={12} />
+          <input
+            type="text"
+            value={searchInput}
+            onChange={e => setSearchInput(e.target.value)}
+            placeholder="Search by name…"
+            aria-label="Search leads by name"
+          />
+        </div>
+
         <div
           style={{
             display: 'flex',
             gap: 4,
             padding: 3,
-            background: 'rgba(21,27,35,0.6)',
-            border: '1px solid rgba(30,58,95,0.4)',
+            background: 'var(--surface)',
+            border: '1px solid var(--hairline)',
             borderRadius: 10,
           }}
         >
@@ -241,9 +279,10 @@ export const LeadsListKanban = ({ refreshNonce }: Props) => {
             Kanban
           </button>
         </div>
+
         {view === 'list' && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <Filter size={11} color="#8b95a5" />
+            <Filter size={11} color="var(--ink-mute)" />
             <select
               className="ma-pill-select"
               value={statusFilter}
@@ -262,53 +301,110 @@ export const LeadsListKanban = ({ refreshNonce }: Props) => {
         )}
       </div>
 
+      {selectedCampaign && (
+        <div className="ma-filter-chip">
+          <span>
+            Filtering by campaign:{' '}
+            <strong>{selectedCampaign.campaign_name}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={onClearCampaign}
+            aria-label="Clear campaign filter"
+          >
+            <X size={11} />
+            Clear
+          </button>
+        </div>
+      )}
+
       {loading && (
-        <div className="ma-panel" style={{ padding: 24, color: '#8b95a5', fontSize: 13 }}>
+        <div className="ma-panel" style={{ padding: 24, color: 'var(--ink-mute)', fontSize: 13 }}>
           Loading leads…
         </div>
       )}
       {error && !loading && (
-        <div className="ma-panel" style={{ padding: 24, color: '#ff8a8a', fontSize: 13 }}>
+        <div className="ma-panel" style={{ padding: 24, color: 'var(--crit)', fontSize: 13 }}>
           {error}
         </div>
       )}
-      {!loading && !error && leads.length === 0 && (
-        <div className="ma-panel" style={{ padding: 24, color: '#8b95a5', fontSize: 13 }}>
-          No Meta leads yet — once a lead form fires a webhook, it'll appear here.
+      {!loading && !error && total === 0 && (
+        <div className="ma-panel" style={{ padding: 24, color: 'var(--ink-mute)', fontSize: 13 }}>
+          {search
+            ? `No leads match "${search}".`
+            : selectedCampaign
+              ? 'No leads attributed to this campaign in the current window.'
+              : statusFilter !== 'all'
+                ? 'No leads match the selected stage.'
+                : "No Meta leads yet — once a lead form fires a webhook, it'll appear here."}
         </div>
       )}
 
-      {!loading && !error && leads.length > 0 && view === 'list' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {filtered.map(l => (
-            <LeadRow key={l.id} lead={l} />
-          ))}
-          {filtered.length === 0 && (
-            <div className="ma-panel" style={{ padding: 16, color: '#8b95a5', fontSize: 13 }}>
-              No leads match the selected stage.
+      {!loading && !error && total > 0 && view === 'list' && (
+        <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {leads.map(l => (
+              <LeadRow key={l.id} lead={l} onOpen={setActiveLead} />
+            ))}
+          </div>
+          {totalPages > 1 && (
+            <div className="ma-pagination">
+              <span className="ma-pagination-summary">
+                {showingFrom}–{showingTo} of {total}
+              </span>
+              <div className="ma-pagination-controls">
+                <button
+                  type="button"
+                  className="ma-page-btn"
+                  disabled={page <= 1}
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                >
+                  ‹ Prev
+                </button>
+                <span className="ma-mono ma-pagination-pages">
+                  {page} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="ma-page-btn"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                >
+                  Next ›
+                </button>
+              </div>
             </div>
           )}
+        </>
+      )}
+
+      {!loading && !error && total > 0 && view === 'kanban' && (
+        <div className="ma-kan">
+          {STAGE_CONFIG.map(s => {
+            const colLeads = byStage[s.key]
+            const truncated = Math.max(0, colLeads.length - KANBAN_PER_COLUMN)
+            return (
+              <div key={s.key} className="ma-kan-col">
+                <div className={`ma-kan-head ${s.headClass}`}>
+                  <span className="ma-kan-head-label">{s.label}</span>
+                  <span className="ma-kan-count">{colLeads.length}</span>
+                </div>
+                {colLeads.slice(0, KANBAN_PER_COLUMN).map(l => (
+                  <KanbanCard key={l.id} lead={l} onOpen={setActiveLead} />
+                ))}
+                {colLeads.length === 0 && (
+                  <div className="ma-kan-empty">None</div>
+                )}
+                {truncated > 0 && (
+                  <div className="ma-kan-more">+{truncated} more</div>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
 
-      {!loading && !error && leads.length > 0 && view === 'kanban' && (
-        <div className="ma-kan">
-          {STAGE_CONFIG.map(s => (
-            <div key={s.key} className="ma-kan-col">
-              <div className="ma-kan-head">
-                <span style={{ color: s.color }}>{s.label}</span>
-                <span className="ma-kan-count">{byStage[s.key].length}</span>
-              </div>
-              {byStage[s.key].slice(0, 25).map(l => (
-                <KanbanCard key={l.id} lead={l} />
-              ))}
-              {byStage[s.key].length === 0 && (
-                <div style={{ fontSize: 11, color: '#5a6a80', padding: 6 }}>None</div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+      <LeadDetailDrawer lead={activeLead} onClose={() => setActiveLead(null)} />
     </>
   )
 }
