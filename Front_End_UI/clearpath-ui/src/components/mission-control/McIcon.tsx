@@ -9,6 +9,7 @@ import {
   Sun, Target, TrendingDown, TrendingUp, Users, Video, X,
   type LucideIcon,
 } from 'lucide-react'
+import { BENMark } from '../brand/BENMark'
 
 /* ============================================================
  * McIcon — string-name → lucide component shim
@@ -80,6 +81,11 @@ export interface McIconProps {
 }
 
 export function McIcon({ name, className, size = 16, style }: McIconProps) {
+  // Custom brand marks that aren't Lucide icons
+  if (name === 'ben-mark') {
+    return <span className={className} style={style}><BENMark size={size} /></span>
+  }
+
   const Cmp = ICON_MAP[name]
   if (!Cmp) {
     return (

@@ -111,8 +111,10 @@ import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
+import { BENWidgetProvider } from './contexts/BENWidgetContext'
 import { TourProvider } from './contexts/TourContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
+import { BENWidgetGlobal } from './components/BENWidgetGlobal'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 import { authApi } from './services/authApi'
@@ -144,6 +146,8 @@ const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboa
 const SaaSUnifiedSettings = lazyNamed(() => import('./pages/saas/SaaSUnifiedSettings'), 'SaaSUnifiedSettings')
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
+const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
+const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
@@ -256,6 +260,7 @@ function App() {
       <ToastProvider>
         <BrowserRouter>
           <AnalystWidgetProvider>
+          <BENWidgetProvider>
           <TourProvider>
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
@@ -446,8 +451,8 @@ function App() {
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<Navigate to="/saas/settings?tab=organization" replace />} />
         <Route path="/saas/audit" element={<SaaSProtectedRoute><SaaSAdminRoute><AuditLog /></SaaSAdminRoute></SaaSProtectedRoute>} />
-        <Route path="/saas/ben" element={<SaaSProtectedRoute><BEN /></SaaSProtectedRoute>} />
-        <Route path="/saas/messages" element={<SaaSProtectedRoute><Messages /></SaaSProtectedRoute>} />
+        <Route path="/saas/ben" element={<SaaSProtectedRoute><SaaSBEN /></SaaSProtectedRoute>} />
+        <Route path="/saas/messages" element={<SaaSProtectedRoute><SaaSMessages /></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
         <Route path="/verify-email" element={<SaaSVerifyEmail />} />
@@ -461,8 +466,10 @@ function App() {
           <PhoneWidgetGlobal />
           <HelpWidgetGlobal />
           <AnalystWidgetGlobal />
+          <BENWidgetGlobal />
           <CookieConsentBanner />
           </TourProvider>
+          </BENWidgetProvider>
           </AnalystWidgetProvider>
         </BrowserRouter>
       </ToastProvider>
