@@ -859,13 +859,13 @@ RELATIONSHIP_PATTERN = "^(" + "|".join(VALID_RELATIONSHIPS) + ")$"
 
 class ContactRoleCreate(BaseModel):
     contact_id: str
-    relationship: str = Field(..., pattern=RELATIONSHIP_PATTERN)
+    relationship_type: str = Field(..., pattern=RELATIONSHIP_PATTERN)
     is_primary: bool = False
     notes: Optional[str] = None
 
 
 class ContactRoleUpdate(BaseModel):
-    relationship: Optional[str] = Field(None, pattern=RELATIONSHIP_PATTERN)
+    relationship_type: Optional[str] = Field(None, pattern=RELATIONSHIP_PATTERN)
     is_primary: Optional[bool] = None
     notes: Optional[str] = None
 
@@ -874,7 +874,7 @@ class ContactRoleResponse(BaseModel):
     id: str
     opportunity_id: str
     contact_id: str
-    relationship: str
+    relationship_type: str
     is_primary: bool
     notes: Optional[str] = None
     contact_name: Optional[str] = None
@@ -896,7 +896,7 @@ def _role_to_dict(role: OpportunityContactRole) -> dict:
         "id": role.id,
         "opportunity_id": role.opportunity_id,
         "contact_id": role.contact_id,
-        "relationship": role.relationship,
+        "relationship_type": role.relationship_type,
         "is_primary": role.is_primary,
         "notes": role.notes,
         "contact_name": " ".join(parts) if parts else None,
@@ -999,7 +999,7 @@ async def add_contact_role(
         organization_id=org_id,
         opportunity_id=resolved_id,
         contact_id=body.contact_id,
-        relationship=body.relationship,
+        relationship_type=body.relationship_type,
         is_primary=body.is_primary,
         notes=body.notes,
         created_by_user_id=user_id,
@@ -1011,9 +1011,9 @@ async def add_contact_role(
     log_audit(
         db, org_id, user_id, ACTION_CREATE, "opportunity_contact_role",
         resource_id=role.id, ip_address=get_client_ip(request),
-        changes={"opportunity_id": resolved_id, "contact_id": body.contact_id, "relationship": body.relationship},
+        changes={"opportunity_id": resolved_id, "contact_id": body.contact_id, "relationship_type": body.relationship_type},
     )
-    logger.info("Linked contact {} to opportunity {} as {}", body.contact_id, resolved_id, body.relationship)
+    logger.info("Linked contact {} to opportunity {} as {}", body.contact_id, resolved_id, body.relationship_type)
     return _role_to_dict(role)
 
 

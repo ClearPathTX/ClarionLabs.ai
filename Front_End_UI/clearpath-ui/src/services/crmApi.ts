@@ -117,7 +117,7 @@ export interface ContactRoleItem {
   id: string
   opportunity_id: string
   contact_id: string
-  relationship: string
+  relationship_type: string
   is_primary: boolean
   notes: string | null
   contact_name: string | null
@@ -1631,7 +1631,7 @@ class CRMApiService {
     return data.contact_roles || []
   }
 
-  async addContactRole(oppId: string, body: { contact_id: string; relationship: string; is_primary?: boolean; notes?: string }): Promise<ContactRoleItem> {
+  async addContactRole(oppId: string, body: { contact_id: string; relationship_type: string; is_primary?: boolean; notes?: string }): Promise<ContactRoleItem> {
     const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles`, {
       method: 'POST',
       headers: this.getHeaders(),
@@ -1644,7 +1644,7 @@ class CRMApiService {
     return response.json()
   }
 
-  async updateContactRole(oppId: string, roleId: string, body: { relationship?: string; is_primary?: boolean; notes?: string }): Promise<ContactRoleItem> {
+  async updateContactRole(oppId: string, roleId: string, body: { relationship_type?: string; is_primary?: boolean; notes?: string }): Promise<ContactRoleItem> {
     const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles/${roleId}`, {
       method: 'PATCH',
       headers: this.getHeaders(),
