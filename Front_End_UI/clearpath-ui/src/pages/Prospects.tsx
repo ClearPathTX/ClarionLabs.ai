@@ -60,14 +60,14 @@ const daysSince = (dateStr: string | null | undefined): number | null => {
 const LeadSourceIcon = ({ source }: { source: string | null }) => {
   const cls = 'w-3 h-3'
   const s = (source || '').toLowerCase()
-  if (s.startsWith('google ads')) return <Globe className={`${cls} text-blue-400`} />
-  if (s === 'meta ads') return <Megaphone className={`${cls} text-indigo-400`} />
-  if (s === 'ctm inbound call') return <Phone className={`${cls} text-emerald-400`} />
-  if (s === 'referral') return <Users className={`${cls} text-amber-400`} />
-  if (s === 'inbound call') return <Phone className={`${cls} text-emerald-400`} />
-  if (s === 'website' || s === 'web form') return <Zap className={`${cls} text-cyan-400`} />
-  if (s === 'sms' || s === 'text') return <MessageSquare className={`${cls} text-violet-400`} />
-  return <Plus className={`${cls} text-gray-500`} />
+  if (s.startsWith('google ads')) return <Globe className={`${cls} text-(--accent)`} />
+  if (s === 'meta ads') return <Megaphone className={`${cls} text-(--accent-2)`} />
+  if (s === 'ctm inbound call') return <Phone className={`${cls} text-(--ok)`} />
+  if (s === 'referral') return <Users className={`${cls} text-(--warn)`} />
+  if (s === 'inbound call') return <Phone className={`${cls} text-(--ok)`} />
+  if (s === 'website' || s === 'web form') return <Zap className={`${cls} text-(--accent)`} />
+  if (s === 'sms' || s === 'text') return <MessageSquare className={`${cls} text-(--accent-2)`} />
+  return <Plus className={`${cls} text-(--ink-mute)`} />
 }
 
 /** Tiny owner avatar (initials circle) */
@@ -87,7 +87,7 @@ const MiniAvatar = ({ name }: { name: string }) => {
 
   return (
     <div
-      className="w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold text-white shrink-0"
+      className="w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold text-(--ink) shrink-0"
       style={{ backgroundColor: `hsl(${hue}, 55%, 45%)` }}
       title={name}
     >
@@ -121,15 +121,15 @@ const AssignOwnerDropdown = ({
       onClick={onClose}
     >
       <div
-        className="absolute z-[91] w-56 rounded-lg border border-navy-700/50 bg-navy-800 shadow-xl shadow-black/40 py-1 max-h-60 overflow-y-auto"
+        className="absolute z-[91] w-56 rounded-lg border border-(--hairline-2) bg-(--surface-2) shadow-xl shadow-black/40 py-1 max-h-60 overflow-y-auto"
         style={{ top: position.y, left: position.x }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-500 font-medium border-b border-navy-700/30">
+        <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium border-b border-(--hairline)">
           Assign Owner
         </div>
         {teamMembers.length === 0 && (
-          <div className="px-3 py-2 text-xs text-gray-500">No team members found</div>
+          <div className="px-3 py-2 text-xs text-(--ink-mute)">No team members found</div>
         )}
         {teamMembers.map((m) => {
           const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
@@ -137,7 +137,7 @@ const AssignOwnerDropdown = ({
             <button
               key={m.user_id}
               onClick={() => onSelect(m.user_id)}
-              className="w-full px-3 py-1.5 text-left text-xs text-gray-300 hover:bg-navy-700/50 hover:text-white flex items-center gap-2 transition-colors"
+              className="w-full px-3 py-1.5 text-left text-xs text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) flex items-center gap-2 transition-colors"
             >
               <MiniAvatar name={name} />
               <span className="truncate">{name}</span>
@@ -274,20 +274,20 @@ export const Prospects = () => {
     <CRMLayout>
       <div className="p-6">
         {/* List-view header card */}
-        <div className="rounded-t-lg border border-b-0 border-navy-700/40 bg-navy-800/50">
-          <div className="px-5 py-3.5 flex items-center justify-between border-b border-navy-700/30">
+        <div className="rounded-t-lg border border-b-0 border-(--hairline) bg-(--surface-2)">
+          <div className="px-5 py-3.5 flex items-center justify-between border-b border-(--hairline)">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-violet-500/10 flex items-center justify-center">
-                <UserSearch className="w-4.5 h-4.5 text-violet-400" />
+              <div className="w-9 h-9 rounded-lg bg-(--accent-2-soft) flex items-center justify-center">
+                <UserSearch className="w-4.5 h-4.5 text-(--accent-2)" />
               </div>
               <div>
                 <p className="text-xs text-violet-300 font-medium uppercase tracking-wider">Prospects</p>
-                <button className="flex items-center gap-1.5 text-white font-medium text-sm hover:text-cyan-400 transition-colors">
+                <button className="flex items-center gap-1.5 text-(--ink) font-medium text-sm hover:text-(--accent) transition-colors">
                   {viewName}
                   <ChevronDown className="w-4 h-4" />
                 </button>
               </div>
-              <button className="ml-2 text-gray-400 hover:text-cyan-400 transition-colors" title="Pin list">
+              <button className="ml-2 text-(--ink-soft) hover:text-(--accent) transition-colors" title="Pin list">
                 <Tag className="w-4 h-4" />
               </button>
             </div>
@@ -295,13 +295,13 @@ export const Prospects = () => {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowCreate(true)}
-                className="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/25 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-1.5 rounded-full bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent)/25 text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" /> New
               </button>
               <button
                 disabled={selected.size === 0}
-                className="px-3.5 py-1.5 rounded-full bg-navy-700/40 border border-navy-700/40 text-gray-300 hover:bg-navy-700/60 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="px-3.5 py-1.5 rounded-full bg-(--surface-3) border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Bulk actions coming soon"
               >
                 <Tag className="w-4 h-4" /> Actions
@@ -310,8 +310,8 @@ export const Prospects = () => {
           </div>
 
           {/* Quick filter pills */}
-          <div className="px-5 py-2 flex items-center gap-2 border-b border-navy-700/30 overflow-x-auto">
-            <span className="text-[10px] uppercase tracking-wider text-gray-500 font-medium mr-1">Quick Filters</span>
+          <div className="px-5 py-2 flex items-center gap-2 border-b border-(--hairline) overflow-x-auto">
+            <span className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium mr-1">Quick Filters</span>
             {([
               { key: 'all' as QuickFilter, label: 'All', icon: List, count: filterCounts.all },
               { key: 'mine' as QuickFilter, label: 'My Prospects', icon: Users, count: filterCounts.mine },
@@ -324,14 +324,14 @@ export const Prospects = () => {
                 onClick={() => setQuickFilter(key)}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium border transition-colors whitespace-nowrap ${
                   quickFilter === key
-                    ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
-                    : 'bg-navy-900/30 border-navy-700/30 text-gray-400 hover:text-white hover:border-navy-600/50'
+                    ? 'bg-(--accent-soft) border-(--accent-line) text-(--accent)'
+                    : 'bg-(--surface) border-(--hairline) text-(--ink-soft) hover:text-(--ink) hover:border-(--hairline-2)/50'
                 }`}
               >
                 <Icon className="w-3 h-3" />
                 {label}
                 {count > 0 && (
-                  <span className={`text-[10px] ${quickFilter === key ? 'text-cyan-400' : 'text-gray-500'}`}>
+                  <span className={`text-[10px] ${quickFilter === key ? 'text-(--accent)' : 'text-(--ink-mute)'}`}>
                     {count}
                   </span>
                 )}
@@ -340,29 +340,29 @@ export const Prospects = () => {
           </div>
 
           {/* Toolbar: total count + search + controls */}
-          <div className="px-5 py-2.5 flex items-center justify-between text-xs text-gray-400 border-b border-navy-700/30">
+          <div className="px-5 py-2.5 flex items-center justify-between text-xs text-(--ink-soft) border-b border-(--hairline)">
             <span>
               {total}+ items {'\u00b7'} Updated a few seconds ago
               {selected.size > 0 && (
-                <span className="ml-3 text-cyan-400 font-medium">
+                <span className="ml-3 text-(--accent) font-medium">
                   {selected.size} selected
                 </span>
               )}
             </span>
             <div className="flex items-center gap-2">
               <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" />
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-(--ink-mute)" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search this list..."
-                  className="pl-8 pr-3 py-1.5 w-64 rounded-full bg-navy-900/40 border border-navy-700/40 text-white text-xs placeholder-gray-500 focus:outline-none focus:border-cyan-500/30 focus:ring-1 focus:ring-cyan-500/30 transition-all"
+                  className="pl-8 pr-3 py-1.5 w-64 rounded-full bg-(--surface) border border-(--hairline) text-(--ink) text-xs placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all"
                 />
               </div>
-              <button className="p-1.5 rounded-lg hover:bg-navy-700/50 text-gray-400 hover:text-white transition-colors" title="Filter">
+              <button className="p-1.5 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Filter">
                 <Filter className="w-4 h-4" />
               </button>
-              <button onClick={() => fetchData()} className="p-1.5 rounded-lg hover:bg-navy-700/50 text-gray-400 hover:text-white transition-colors" title="Refresh">
+              <button onClick={() => fetchData()} className="p-1.5 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Refresh">
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
@@ -370,11 +370,11 @@ export const Prospects = () => {
         </div>
 
         {/* List View */}
-        <div className="rounded-b-lg border border-t-0 border-navy-700/40 bg-navy-900/30 overflow-hidden">
+        <div className="rounded-b-lg border border-t-0 border-(--hairline) bg-(--surface) overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="bg-navy-800/40 border-b border-navy-700/30 text-[10px] uppercase tracking-wider text-gray-500">
+                <tr className="bg-(--surface-2) border-b border-(--hairline) text-[10px] uppercase tracking-wider text-(--ink-mute)">
                   <th className="px-3 py-2.5 w-10 text-center">
                     <input
                       type="checkbox"
@@ -396,14 +396,14 @@ export const Prospects = () => {
               <tbody>
                 {loading && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-12 text-center text-cyan-400 animate-pulse">
+                    <td colSpan={9} className="px-4 py-12 text-center text-(--accent) animate-pulse">
                       Loading prospects...
                     </td>
                   </tr>
                 )}
                 {!loading && filtered.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan={9} className="px-4 py-12 text-center text-(--ink-mute)">
                       No prospects match your search.
                     </td>
                   </tr>
@@ -419,13 +419,13 @@ export const Prospects = () => {
                     return (
                       <tr
                         key={opp.id}
-                        className={`border-b border-navy-700/30 transition-colors ${
+                        className={`border-b border-(--hairline) transition-colors ${
                           isSelected
-                            ? 'bg-cyan-500/10'
+                            ? 'bg-(--accent-soft)'
                             : i % 2 === 0
                             ? 'bg-transparent'
-                            : 'bg-navy-800/15'
-                        } hover:bg-navy-700/30`}
+                            : 'bg-(--surface-2)/15'
+                        } hover:bg-(--surface-3)`}
                         onMouseEnter={() => setHoveredRow(opp.id)}
                         onMouseLeave={() => setHoveredRow(null)}
                       >
@@ -437,21 +437,21 @@ export const Prospects = () => {
                             className="accent-cyan-500"
                           />
                         </td>
-                        <td className="px-3 py-2.5 text-gray-500 text-xs">{i + 1}</td>
+                        <td className="px-3 py-2.5 text-(--ink-mute) text-xs">{i + 1}</td>
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2">
-                            <div className={`w-2 h-2 rounded-full shrink-0 ${opp.is_won ? 'bg-emerald-400' : opp.is_closed ? 'bg-gray-500' : 'bg-cyan-400'}`} />
+                            <div className={`w-2 h-2 rounded-full shrink-0 ${opp.is_won ? 'bg-(--ok)' : opp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
                             <button
                               onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
-                              className="text-cyan-400 hover:text-cyan-300 hover:underline font-medium text-left truncate"
+                              className="text-(--accent) hover:text-(--accent) hover:underline font-medium text-left truncate"
                             >
                               {prospectName(opp)}
                             </button>
-                            {opp.is_won && <UserSearch className="w-3 h-3 text-emerald-400 shrink-0" />}
+                            {opp.is_won && <UserSearch className="w-3 h-3 text-(--ok) shrink-0" />}
                           </div>
                           {/* Hover detail preview strip */}
                           {isHovered && (
-                            <div className="flex items-center gap-3 mt-1 text-[10px] text-gray-500 animate-in fade-in">
+                            <div className="flex items-center gap-3 mt-1 text-[10px] text-(--ink-mute) animate-in fade-in">
                               {opp.contact_phone && (
                                 <span className="flex items-center gap-1">
                                   <Phone className="w-2.5 h-2.5" />
@@ -462,7 +462,7 @@ export const Prospects = () => {
                                 <span className="italic truncate max-w-[120px]">{opp.description}</span>
                               )}
                               {lastActDays !== null && (
-                                <span className={`flex items-center gap-0.5 ${lastActDays > 7 ? 'text-amber-400' : ''}`}>
+                                <span className={`flex items-center gap-0.5 ${lastActDays > 7 ? 'text-(--warn)' : ''}`}>
                                   <Activity className="w-2.5 h-2.5" />
                                   {lastActDays === 0 ? 'Today' : `${lastActDays}d ago`}
                                 </span>
@@ -470,30 +470,30 @@ export const Prospects = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-gray-300 truncate max-w-[160px]">
+                        <td className="px-4 py-2.5 text-(--ink-soft) truncate max-w-[160px]">
                           {opp.facility_name || '\u2014'}
                         </td>
-                        <td className="px-4 py-2.5 text-emerald-400 font-medium text-xs">
+                        <td className="px-4 py-2.5 text-(--ok) font-medium text-xs">
                           {amount || '\u2014'}
                         </td>
-                        <td className="px-4 py-2.5 text-gray-300">{closeDate(opp)}</td>
+                        <td className="px-4 py-2.5 text-(--ink-soft)">{closeDate(opp)}</td>
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-1.5">
                             {ownerName !== '\u2014' && <MiniAvatar name={ownerName} />}
-                            <span className="text-cyan-400 text-xs">{ownerName}</span>
+                            <span className="text-(--accent) text-xs">{ownerName}</span>
                           </div>
                         </td>
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-1.5">
                             <LeadSourceIcon source={opp.lead_source} />
-                            <span className="text-[10px] text-gray-400 truncate max-w-[100px]">{opp.lead_source || '\u2014'}</span>
-                            {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">Won</span>}
+                            <span className="text-[10px] text-(--ink-soft) truncate max-w-[100px]">{opp.lead_source || '\u2014'}</span>
+                            {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--ok-soft) text-(--ok)">Won</span>}
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <button
                             onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
-                            className="text-gray-400 hover:text-white"
+                            className="text-(--ink-soft) hover:text-(--ink)"
                           >
                             <ChevronDown className="w-4 h-4" />
                           </button>

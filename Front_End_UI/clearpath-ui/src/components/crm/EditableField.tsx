@@ -113,7 +113,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
   }
 
   const renderInput = () => {
-    const baseInputClass = "w-full px-3 py-2 bg-navy-900/60 border border-cyan-500/40 text-white rounded-lg focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 focus:outline-none text-sm transition-all"
+    const baseInputClass = "w-full px-3 py-2 bg-(--surface) border border-(--accent-line) text-(--ink) rounded-lg focus:ring-2 focus:ring-(--accent)/20 focus:border-(--accent) focus:outline-none text-sm transition-all"
 
     if (type === 'select') {
       return (
@@ -160,9 +160,9 @@ export const EditableField: React.FC<EditableFieldProps> = ({
               onChange={(e) => setEditValue(e.target.checked ? 'true' : 'false')}
               className="sr-only peer"
             />
-            <div className="w-11 h-6 bg-navy-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-cyan-500/30 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-500"></div>
+            <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent-soft) rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-(--surface) after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
           </label>
-          <span className="text-sm text-gray-300 font-medium">
+          <span className="text-sm text-(--ink-soft) font-medium">
             {editValue === 'true' ? 'Yes' : 'No'}
           </span>
         </div>
@@ -187,7 +187,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
 
   return (
     <div className={`group ${className}`}>
-      <label className="block text-xs text-gray-400 uppercase tracking-wider mb-2 font-semibold">
+      <label className="block text-xs text-(--ink-soft) uppercase tracking-wider mb-2 font-semibold">
         {label}
       </label>
 
@@ -200,7 +200,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
             <button
               onClick={handleSave}
               disabled={isSaving}
-              className="p-2 bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg transition-all disabled:opacity-50"
+              className="p-2 bg-(--ok) hover:brightness-110 text-(--ink) rounded-lg transition-all disabled:opacity-50"
               title="Save"
             >
               <Check className="w-4 h-4" />
@@ -208,7 +208,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
             <button
               onClick={handleCancel}
               disabled={isSaving}
-              className="p-2 bg-navy-700/60 hover:bg-navy-600 text-gray-300 rounded-lg transition-all border border-navy-600/40 disabled:opacity-50"
+              className="p-2 bg-(--surface-3) hover:bg-(--surface-3) text-(--ink-soft) rounded-lg transition-all border border-(--hairline-2)/40 disabled:opacity-50"
               title="Cancel"
             >
               <X className="w-4 h-4" />
@@ -221,18 +221,18 @@ export const EditableField: React.FC<EditableFieldProps> = ({
           className={`
             flex items-center justify-between px-3 py-2 rounded-lg transition-all
             ${disabled
-              ? 'bg-navy-900/30 text-gray-500 cursor-not-allowed border border-navy-700/20'
-              : 'bg-navy-800/40 hover:bg-navy-700/40 cursor-pointer border border-transparent hover:border-cyan-500/25'
+              ? 'bg-(--surface) text-(--ink-mute) cursor-not-allowed border border-(--hairline-2)/20'
+              : 'bg-(--surface-2) hover:bg-(--surface-3) cursor-pointer border border-transparent hover:border-(--accent)/25'
             }
           `}
         >
-          <span className={`text-sm font-medium ${value ? 'text-white' : 'text-gray-500'}`}>
+          <span className={`text-sm font-medium ${value ? 'text-(--ink)' : 'text-(--ink-mute)'}`}>
             {type === 'url' && value ? (
               <a
                 href={String(value)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-cyan-400 hover:text-cyan-300 underline decoration-cyan-500/30 hover:decoration-cyan-400"
+                className="text-(--accent) hover:text-(--accent) underline decoration-cyan-500/30 hover:decoration-cyan-400"
                 onClick={(e) => e.stopPropagation()}
               >
                 {formatValueForDisplay(value, type)}
@@ -242,7 +242,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
             )}
           </span>
           {!disabled && (
-            <Pencil className="w-4 h-4 text-gray-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+            <Pencil className="w-4 h-4 text-(--ink-mute) opacity-0 group-hover:opacity-100 transition-opacity" />
           )}
         </div>
       )}

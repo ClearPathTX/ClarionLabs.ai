@@ -54,10 +54,10 @@ export interface Breadcrumb {
 /* ── loading state ───────────────────────────────────────────────── */
 
 export const CRMLoadingState = ({ message = 'Loading...' }: { message?: string }) => (
-  <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
+  <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
     <div className="text-center">
-      <RefreshCw className="w-8 h-8 text-cyan-400 mx-auto mb-3 animate-spin" />
-      <p className="text-cyan-400 text-sm">{message}</p>
+      <RefreshCw className="w-8 h-8 text-(--accent) mx-auto mb-3 animate-spin" />
+      <p className="text-(--accent) text-sm">{message}</p>
     </div>
   </div>
 )
@@ -119,7 +119,7 @@ export const CRMLayout = ({
 
   return (
     <CRMProvider>
-    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 text-white">
+    <div className="min-h-screen bg-(--canvas) text-(--ink)">
       {/* ── Header ──────────────────────────────────────────────── */}
       {!hideNav && (
         <>
@@ -131,7 +131,7 @@ export const CRMLayout = ({
 
           {/* Row 2: Nav tabs (list/dashboard pages only) */}
           {!isDetailPage && (
-            <div className="sticky top-14 z-40 bg-navy-900/95 backdrop-blur-xl border-b border-navy-700/50 px-6 overflow-x-auto scrollbar-hide">
+            <div className="sticky top-14 z-40 bg-(--surface) border-b border-(--hairline) px-6 overflow-x-auto scrollbar-hide">
               <nav className="flex items-center gap-0.5 pb-0 -mb-px">
                 {NAV_ITEMS.map((item) => {
                   const active = isActive(item.path)
@@ -142,14 +142,14 @@ export const CRMLayout = ({
                       onClick={() => navigate(crmBase + item.path)}
                       className={`relative px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 ${
                         active
-                          ? 'text-cyan-400'
-                          : 'text-gray-400 hover:text-white'
+                          ? 'text-(--accent)'
+                          : 'text-(--ink-soft) hover:text-(--ink)'
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5" />
                       {item.label}
                       {active && (
-                        <span className="absolute bottom-0 left-2 right-2 h-0.5 bg-cyan-400 rounded-full" />
+                        <span className="absolute bottom-0 left-2 right-2 h-0.5 bg-(--accent) rounded-full" />
                       )}
                     </button>
                   )
@@ -164,13 +164,13 @@ export const CRMLayout = ({
       {title && !isDetailPage && (
         <div className="px-6 pt-6 pb-2">
           <div className="flex items-center gap-3">
-            <div className="w-1 h-6 rounded-sm bg-cyan-500" />
+            <div className="w-1 h-6 rounded-sm bg-(--accent)" />
             <div>
-              <h2 className="text-xl font-bold text-white tracking-tight">
+              <h2 className="text-xl font-bold text-(--ink) tracking-tight">
                 {title}
               </h2>
               {subtitle && (
-                <p className="text-xs text-cyan-500/70 font-medium mt-0.5">{subtitle}</p>
+                <p className="text-xs text-(--accent)/70 font-medium mt-0.5">{subtitle}</p>
               )}
             </div>
           </div>

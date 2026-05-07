@@ -1,15 +1,26 @@
 import React from 'react'
 
+/* ============================================================
+ * GlassCard — tokenized against Clarion design system.
+ * The "Glass" name is historical; cards are now solid surfaces
+ * with a left accent bar. Light/dark resolves via the global
+ * cascade (see clarion-tokens.css).
+ * ============================================================ */
+
 type Accent = 'cyan' | 'emerald' | 'rose' | 'amber' | 'indigo' | 'purple' | 'blue'
 
-const ACCENT_MAP: Record<Accent, { border: string; glow: string; icon: string; bar: string }> = {
-  cyan: { border: 'border-navy-700/40', glow: 'shadow-cyan-500/10', icon: 'text-cyan-400', bar: 'bg-cyan-500' },
-  emerald: { border: 'border-navy-700/40', glow: 'shadow-emerald-500/10', icon: 'text-emerald-400', bar: 'bg-emerald-500' },
-  rose: { border: 'border-navy-700/40', glow: 'shadow-rose-500/10', icon: 'text-rose-400', bar: 'bg-rose-500' },
-  amber: { border: 'border-navy-700/40', glow: 'shadow-amber-500/10', icon: 'text-amber-400', bar: 'bg-amber-500' },
-  indigo: { border: 'border-navy-700/40', glow: 'shadow-indigo-500/10', icon: 'text-indigo-400', bar: 'bg-indigo-500' },
-  purple: { border: 'border-navy-700/40', glow: 'shadow-purple-500/10', icon: 'text-purple-400', bar: 'bg-purple-500' },
-  blue: { border: 'border-navy-700/40', glow: 'shadow-blue-500/10', icon: 'text-blue-400', bar: 'bg-blue-500' },
+// Each accent maps to a token role. Decorative-but-categorical
+// colors (indigo, purple, blue) reuse semantic tokens rather than
+// inventing new ones — keeps the palette aligned with the rest of
+// the app while preserving column-to-column distinction.
+const ACCENT_MAP: Record<Accent, { icon: string; bar: string }> = {
+  cyan:    { icon: 'text-(--accent)',   bar: 'bg-(--accent)' },
+  emerald: { icon: 'text-(--ok)',       bar: 'bg-(--ok)' },
+  rose:    { icon: 'text-(--accent-2)', bar: 'bg-(--accent-2)' },
+  amber:   { icon: 'text-(--warn)',     bar: 'bg-(--warn)' },
+  indigo:  { icon: 'text-(--accent-2)', bar: 'bg-(--accent-2)' },
+  purple:  { icon: 'text-(--accent-2)', bar: 'bg-(--accent-2)' },
+  blue:    { icon: 'text-(--accent)',   bar: 'bg-(--accent)' },
 }
 
 interface GlassCardProps {
@@ -45,22 +56,22 @@ export const GlassCard = ({
 
   return (
     <div
-      className={`relative rounded-xl border ${a.border} bg-navy-800/50 shadow-lg ${a.glow} overflow-hidden flex flex-col backdrop-blur-sm ${className}`}
+      className={`relative rounded-xl border border-(--hairline) bg-(--surface) shadow-(--shadow-sm) overflow-hidden flex flex-col ${className}`}
     >
       {/* Left accent bar */}
       <div className={`absolute left-0 top-0 bottom-0 w-1 ${a.bar} rounded-l-xl`} />
 
       {!compact && (title || Icon) && (
-        <div className="pl-5 pr-5 pt-5 pb-4 border-b border-navy-700/30">
+        <div className="pl-5 pr-5 pt-5 pb-4 border-b border-(--hairline)">
           <div className="flex items-start gap-3">
             {Icon && (
-              <div className="shrink-0 w-9 h-9 rounded-lg bg-navy-700/40 flex items-center justify-center">
+              <div className="shrink-0 w-9 h-9 rounded-lg bg-(--surface-3) flex items-center justify-center">
                 <Icon className={`w-4.5 h-4.5 ${a.icon}`} />
               </div>
             )}
             <div className="min-w-0">
-              {title && <h3 className="text-sm font-semibold text-white">{title}</h3>}
-              {subtitle && <p className="text-[11px] text-gray-400 mt-0.5 leading-snug">{subtitle}</p>}
+              {title && <h3 className="text-sm font-semibold text-(--ink)">{title}</h3>}
+              {subtitle && <p className="text-[11px] text-(--ink-soft) mt-0.5 leading-snug">{subtitle}</p>}
             </div>
           </div>
         </div>
@@ -81,7 +92,7 @@ export const GlassCardFooterLink = ({
 }) => (
   <button
     onClick={onClick}
-    className="w-full py-2.5 text-xs text-gray-400 hover:text-white hover:bg-navy-700/30 transition-colors border-t border-navy-700/30 flex items-center justify-center gap-1.5 group"
+    className="w-full py-2.5 text-xs text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-2) transition-colors border-t border-(--hairline) flex items-center justify-center gap-1.5 group"
   >
     {label}
     <svg
@@ -112,21 +123,21 @@ export const StatCard = ({
 }) => {
   const a = ACCENT_MAP[accent]
   return (
-    <div className={`relative rounded-lg border ${a.border} bg-navy-800/40 p-4 overflow-hidden`}>
+    <div className="relative rounded-lg border border-(--hairline) bg-(--surface) p-4 overflow-hidden">
       <div className={`absolute left-0 top-0 bottom-0 w-0.5 ${a.bar}`} />
       <div className="flex items-center gap-2 mb-2">
         <Icon className={`w-3.5 h-3.5 ${a.icon}`} />
         <span className={`text-[10px] font-medium ${a.icon} opacity-80 uppercase tracking-wider`}>{label}</span>
       </div>
-      <p className="text-2xl font-bold text-white">{value}</p>
-      {subtext && <p className="text-[10px] text-gray-500 mt-1">{subtext}</p>}
+      <p className="text-2xl font-bold text-(--ink)">{value}</p>
+      {subtext && <p className="text-[10px] text-(--ink-mute) mt-1">{subtext}</p>}
     </div>
   )
 }
 
 /** Standard field label used in detail pages */
 export const FieldLabel = ({ children }: { children: React.ReactNode }) => (
-  <span className="text-xs text-gray-400 uppercase tracking-wider">{children}</span>
+  <span className="text-xs text-(--ink-mute) uppercase tracking-wider">{children}</span>
 )
 
 export default GlassCard

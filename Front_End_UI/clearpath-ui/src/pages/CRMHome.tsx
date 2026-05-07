@@ -8,15 +8,13 @@ import {
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline, TrendBadge } from '../components/crm'
 import { crmApi, contactApi } from '../services/crmApi'
+import { useChartColors } from '../lib/chartColors'
 import type { CRMAnalytics, CRMTask, ContactStats, TaskStats } from '../services/crmApi'
 
 type DonutSlice = { label: string; value: number; color: string }
 
-const COLOR_EMERALD = '#10b981'
-const COLOR_CYAN = '#06b6d4'
-const COLOR_ROSE = '#f43f5e'
-const COLOR_AMBER = '#f59e0b'
-const COLOR_PURPLE = '#8b5cf6'
+// Empty/placeholder slice color — theme-agnostic neutral grey, since
+// the slice only renders when there's no real data to plot.
 const COLOR_EMPTY = 'rgba(148, 163, 184, 0.18)'
 
 const FooterLink = GlassCardFooterLink
@@ -59,8 +57,8 @@ const DonutWithLegend = ({
           </PieChart>
         </ResponsiveContainer>
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          <span className="text-2xl font-bold text-white leading-none">{centerValue}</span>
-          <span className="text-[11px] text-gray-400 mt-1 tracking-wide">{centerLabel}</span>
+          <span className="text-2xl font-bold text-(--ink) leading-none">{centerValue}</span>
+          <span className="text-[11px] text-(--ink-soft) mt-1 tracking-wide">{centerLabel}</span>
         </div>
       </div>
       <ul className="flex flex-col gap-2 text-xs">
@@ -70,7 +68,7 @@ const DonutWithLegend = ({
               className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: item.color }}
             />
-            <span className="text-gray-300 whitespace-nowrap">{item.label}</span>
+            <span className="text-(--ink-soft) whitespace-nowrap">{item.label}</span>
           </li>
         ))}
       </ul>
@@ -100,7 +98,7 @@ const KPITile = ({
 }) => (
   <button
     onClick={onClick}
-    className="relative rounded-xl border border-navy-700/40 bg-navy-800/50 p-4 overflow-hidden text-left hover:bg-navy-700/40 hover:border-navy-600/50 transition-all group"
+    className="relative rounded-xl border border-(--hairline) bg-(--surface-2) p-4 overflow-hidden text-left hover:bg-(--surface-3) hover:border-(--hairline-2)/50 transition-all group"
   >
     <div className="absolute left-0 top-0 bottom-0 w-1 rounded-l-xl" style={{ backgroundColor: color }} />
     <div className="flex items-center justify-between mb-2">
@@ -112,8 +110,8 @@ const KPITile = ({
     </div>
     <div className="flex items-end justify-between">
       <div>
-        <p className="text-2xl font-bold text-white">{value}</p>
-        {subtitle && <p className="text-[10px] text-gray-500 mt-0.5">{subtitle}</p>}
+        <p className="text-2xl font-bold text-(--ink)">{value}</p>
+        {subtitle && <p className="text-[10px] text-(--ink-mute) mt-0.5">{subtitle}</p>}
       </div>
       {sparkData && sparkData.length >= 2 && (
         <Sparkline data={sparkData} width={80} height={28} color={color} className="opacity-60 group-hover:opacity-100 transition-opacity" />
@@ -133,6 +131,16 @@ export const CRMHome = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
   const firstName = (localStorage.getItem('user_name') || 'team').split(' ')[0]
+  const palette = useChartColors()
+
+  // Theme-aware color tokens used in donut slices, sparklines, and legend
+  // dots. Resolves to concrete hex values per active theme; charts re-run
+  // when the user toggles light/dark.
+  const COLOR_CYAN    = palette.accent
+  const COLOR_EMERALD = palette.ok
+  const COLOR_ROSE    = palette.accent2
+  const COLOR_AMBER   = palette.warn
+  const COLOR_PURPLE  = palette.accent2
 
   const [analytics, setAnalytics] = useState<CRMAnalytics | null>(null)
   const [quarterAnalytics, setQuarterAnalytics] = useState<CRMAnalytics | null>(null)
@@ -222,19 +230,19 @@ export const CRMHome = () => {
     <div className="flex items-center gap-2">
       <button
         onClick={() => navigate(`${crmBase}/opportunities`)}
-        className="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/25 text-xs font-medium flex items-center gap-1.5 transition-colors"
+        className="px-3.5 py-1.5 rounded-full bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent)/25 text-xs font-medium flex items-center gap-1.5 transition-colors"
       >
         <Plus className="w-3.5 h-3.5" /> New Opportunity
       </button>
       <button
         onClick={() => navigate(`${crmBase}/my-opportunities`)}
-        className="px-3.5 py-1.5 rounded-full bg-navy-800/40 border border-navy-700/40 text-gray-300 hover:text-white hover:bg-navy-700/50 text-xs flex items-center gap-1.5 transition-colors"
+        className="px-3.5 py-1.5 rounded-full bg-(--surface-2) border border-(--hairline) text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) text-xs flex items-center gap-1.5 transition-colors"
       >
         <Phone className="w-3.5 h-3.5" /> My Opportunities
       </button>
       <button
         onClick={() => navigate(`${crmBase}/dashboard`)}
-        className="px-3.5 py-1.5 rounded-full bg-navy-800/40 border border-navy-700/40 text-gray-300 hover:text-white hover:bg-navy-700/50 text-xs flex items-center gap-1.5 transition-colors"
+        className="px-3.5 py-1.5 rounded-full bg-(--surface-2) border border-(--hairline) text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) text-xs flex items-center gap-1.5 transition-colors"
       >
         <ListChecks className="w-3.5 h-3.5" /> Dashboard
       </button>
@@ -252,22 +260,22 @@ export const CRMHome = () => {
       {/* Overdue alerts banner */}
       {(overdueTasks.length > 0 || overdueLeads > 0) && (
         <div className="px-6 pb-4">
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-2.5 flex items-center gap-3">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <div className="rounded-lg border border-(--warn-line) bg-(--warn-soft) px-4 py-2.5 flex items-center gap-3">
+            <AlertTriangle className="w-4 h-4 text-(--warn) shrink-0" />
             <div className="flex items-center gap-4 text-sm flex-wrap">
               {overdueTasks.length > 0 && (
-                <span className="text-cyan-300">
+                <span className="text-(--accent)">
                   <strong>{overdueTasks.length}</strong> overdue task{overdueTasks.length !== 1 ? 's' : ''}
                 </span>
               )}
               {overdueLeads > 0 && (
-                <span className="text-cyan-300">
+                <span className="text-(--accent)">
                   <strong>{overdueLeads}</strong> overdue opportunit{overdueLeads !== 1 ? 'ies' : 'y'}
                 </span>
               )}
               <button
                 onClick={() => navigate(`${crmBase}/my-opportunities`)}
-                className="text-cyan-400 hover:text-cyan-300 text-xs underline"
+                className="text-(--accent) hover:text-(--accent) text-xs underline"
               >
                 View all
               </button>
@@ -405,29 +413,29 @@ export const CRMHome = () => {
           {contactStats && contactStats.total > 0 ? (
             <div className="w-full space-y-2.5">
               {[
-                { label: 'Overdue', value: contactStats.overdue, color: 'text-rose-400', bg: 'bg-rose-500/15 border-rose-500/30' },
-                { label: 'Due Today', value: contactStats.due_today, color: 'text-cyan-400', bg: 'bg-cyan-500/20 border-cyan-500/40' },
-                { label: 'Upcoming', value: contactStats.upcoming, color: 'text-emerald-400', bg: 'bg-emerald-500/15 border-emerald-500/30' },
-                { label: 'Idle (30+ days)', value: contactStats.idle, color: 'text-gray-400', bg: 'bg-gray-500/15 border-gray-500/30' },
-                { label: 'No Activity', value: contactStats.no_activity, color: 'text-rose-300', bg: 'bg-rose-500/10 border-rose-500/20' },
+                { label: 'Overdue', value: contactStats.overdue, color: 'text-(--accent-2)', bg: 'bg-(--accent-2-soft) border-(--accent-2-line)' },
+                { label: 'Due Today', value: contactStats.due_today, color: 'text-(--accent)', bg: 'bg-(--accent-soft) border-(--accent-line)' },
+                { label: 'Upcoming', value: contactStats.upcoming, color: 'text-(--ok)', bg: 'bg-(--ok-soft) border-(--ok-line)' },
+                { label: 'Idle (30+ days)', value: contactStats.idle, color: 'text-(--ink-soft)', bg: 'bg-gray-500/15 border-(--hairline-2)/30' },
+                { label: 'No Activity', value: contactStats.no_activity, color: 'text-(--accent-2)', bg: 'bg-(--accent-2-soft) border-(--accent-2-line)' },
               ].filter(r => r.value > 0).map(row => (
                 <div key={row.label} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className={`w-2 h-2 rounded-full ${row.color.replace('text-', 'bg-')}`} />
-                    <span className="text-xs text-gray-300">{row.label}</span>
+                    <span className="text-xs text-(--ink-soft)">{row.label}</span>
                   </div>
                   <span className={`text-sm font-bold ${row.color}`}>{row.value}</span>
                 </div>
               ))}
-              <div className="pt-2 border-t border-navy-700/50 flex items-center justify-between">
-                <span className="text-xs text-gray-400">Total Prospects</span>
-                <span className="text-sm font-bold text-white">{contactStats.total}</span>
+              <div className="pt-2 border-t border-(--hairline-2) flex items-center justify-between">
+                <span className="text-xs text-(--ink-soft)">Total Prospects</span>
+                <span className="text-sm font-bold text-(--ink)">{contactStats.total}</span>
               </div>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2 py-2">
-              <Heart className="w-8 h-8 text-rose-400/30" />
-              <p className="text-xs text-gray-500">No contacts yet.</p>
+              <Heart className="w-8 h-8 text-(--accent-2)/30" />
+              <p className="text-xs text-(--ink-mute)">No contacts yet.</p>
             </div>
           )}
         </GlassCard>
@@ -443,13 +451,13 @@ export const CRMHome = () => {
           {pipeline.total > 0 ? (
             <div className="w-full space-y-2.5">
               {/* Pipeline health bar */}
-              <div className="w-full h-2 rounded-full bg-navy-700/40 overflow-hidden flex">
+              <div className="w-full h-2 rounded-full bg-(--surface-3) overflow-hidden flex">
                 {[
-                  { value: myLeadsBuckets.overdue || 0, color: '#f43f5e' },
-                  { value: myLeadsBuckets.due_today || 0, color: '#06b6d4' },
-                  { value: pipeline.upcoming, color: '#10b981' },
-                  { value: myLeadsBuckets.idle || 0, color: '#6b7280' },
-                  { value: pipeline.noActivity, color: '#374151' },
+                  { value: myLeadsBuckets.overdue || 0, color: COLOR_ROSE },
+                  { value: myLeadsBuckets.due_today || 0, color: COLOR_CYAN },
+                  { value: pipeline.upcoming, color: COLOR_EMERALD },
+                  { value: myLeadsBuckets.idle || 0, color: palette.inkSoft },
+                  { value: pipeline.noActivity, color: palette.inkMute },
                 ].filter(s => s.value > 0).map((s, i) => (
                   <div
                     key={i}
@@ -459,30 +467,30 @@ export const CRMHome = () => {
                 ))}
               </div>
               {[
-                { label: 'Overdue', value: myLeadsBuckets.overdue || 0, color: 'text-rose-400' },
-                { label: 'Due Today', value: myLeadsBuckets.due_today || 0, color: 'text-cyan-400' },
-                { label: 'Upcoming', value: pipeline.upcoming, color: 'text-emerald-400' },
-                { label: 'Idle (14+ days)', value: myLeadsBuckets.idle || 0, color: 'text-gray-400' },
-                { label: 'No Upcoming', value: myLeadsBuckets.no_upcoming || 0, color: 'text-cyan-300' },
-                { label: 'No Activity', value: pipeline.noActivity, color: 'text-rose-300' },
+                { label: 'Overdue', value: myLeadsBuckets.overdue || 0, color: 'text-(--accent-2)' },
+                { label: 'Due Today', value: myLeadsBuckets.due_today || 0, color: 'text-(--accent)' },
+                { label: 'Upcoming', value: pipeline.upcoming, color: 'text-(--ok)' },
+                { label: 'Idle (14+ days)', value: myLeadsBuckets.idle || 0, color: 'text-(--ink-soft)' },
+                { label: 'No Upcoming', value: myLeadsBuckets.no_upcoming || 0, color: 'text-(--accent)' },
+                { label: 'No Activity', value: pipeline.noActivity, color: 'text-(--accent-2)' },
               ].filter(r => r.value > 0).map(row => (
                 <div key={row.label} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className={`w-2 h-2 rounded-full ${row.color.replace('text-', 'bg-')}`} />
-                    <span className="text-xs text-gray-300">{row.label}</span>
+                    <span className="text-xs text-(--ink-soft)">{row.label}</span>
                   </div>
                   <span className={`text-sm font-bold ${row.color}`}>{row.value}</span>
                 </div>
               ))}
-              <div className="pt-2 border-t border-navy-700/50 flex items-center justify-between">
-                <span className="text-xs text-gray-400">Total My Opportunities</span>
-                <span className="text-sm font-bold text-white">{pipeline.total}</span>
+              <div className="pt-2 border-t border-(--hairline-2) flex items-center justify-between">
+                <span className="text-xs text-(--ink-soft)">Total My Opportunities</span>
+                <span className="text-sm font-bold text-(--ink)">{pipeline.total}</span>
               </div>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2 py-2">
-              <TrendingUp className="w-8 h-8 text-cyan-400/30" />
-              <p className="text-xs text-gray-500">No opportunities assigned yet.</p>
+              <TrendingUp className="w-8 h-8 text-(--accent)/30" />
+              <p className="text-xs text-(--ink-mute)">No opportunities assigned yet.</p>
             </div>
           )}
         </GlassCard>
@@ -499,23 +507,23 @@ export const CRMHome = () => {
             <div className="w-full space-y-2.5">
               {/* Progress ring */}
               {taskStats.completed_this_week != null && taskStats.total_open != null && (
-                <div className="flex items-center gap-3 pb-2 border-b border-navy-700/50">
+                <div className="flex items-center gap-3 pb-2 border-b border-(--hairline-2)">
                   <div className="relative w-12 h-12 shrink-0">
                     <svg viewBox="0 0 36 36" className="w-12 h-12 -rotate-90">
                       <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(100,116,139,0.2)" strokeWidth="3" />
                       <circle
-                        cx="18" cy="18" r="15" fill="none" stroke="#06b6d4" strokeWidth="3"
+                        cx="18" cy="18" r="15" fill="none" stroke={COLOR_CYAN} strokeWidth="3"
                         strokeDasharray={`${Math.min(100, (taskStats.completed_this_week / Math.max(1, taskStats.completed_this_week + taskStats.total_open)) * 94)} 94`}
                         strokeLinecap="round"
                       />
                     </svg>
                     <div className="absolute inset-0 flex items-center justify-center">
-                      <span className="text-[10px] font-bold text-white">{taskStats.completed_this_week}</span>
+                      <span className="text-[10px] font-bold text-(--ink)">{taskStats.completed_this_week}</span>
                     </div>
                   </div>
                   <div>
-                    <p className="text-xs text-white font-medium">Done This Week</p>
-                    <p className="text-[10px] text-gray-500">{taskStats.total_open} still open</p>
+                    <p className="text-xs text-(--ink) font-medium">Done This Week</p>
+                    <p className="text-[10px] text-(--ink-mute)">{taskStats.total_open} still open</p>
                   </div>
                 </div>
               )}
@@ -528,20 +536,20 @@ export const CRMHome = () => {
                 <div key={row.label} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <row.icon className={`w-3.5 h-3.5 text-${row.color}-400`} />
-                    <span className="text-xs text-gray-300">{row.label}</span>
+                    <span className="text-xs text-(--ink-soft)">{row.label}</span>
                   </div>
-                  <span className={`text-sm font-bold ${row.value > 0 ? `text-${row.color}-400` : 'text-gray-500'}`}>{row.value}</span>
+                  <span className={`text-sm font-bold ${row.value > 0 ?`}text-${row.color}-400` : 'text-(--ink-mute)'}`}>{row.value}</span>
                 </div>
               ))}
 
               {taskStats.by_priority && Object.keys(taskStats.by_priority).length > 0 && (
-                <div className="pt-2 border-t border-navy-700/50">
-                  <p className="text-[10px] uppercase tracking-wider text-gray-500 mb-1.5">By Priority</p>
+                <div className="pt-2 border-t border-(--hairline-2)">
+                  <p className="text-[10px] uppercase tracking-wider text-(--ink-mute) mb-1.5">By Priority</p>
                   <div className="flex items-center gap-3">
                     {(['high', 'medium', 'low'] as const).map(p => {
                       const count = taskStats.by_priority[p] || 0
                       if (count === 0) return null
-                      const colors = { high: 'bg-rose-500/20 text-rose-300', medium: 'bg-cyan-500/20 text-cyan-300', low: 'bg-gray-500/20 text-gray-400' }
+                      const colors = { high: 'bg-(--accent-2-soft) text-(--accent-2)', medium: 'bg-(--accent-soft) text-(--accent)', low: 'bg-gray-500/20 text-(--ink-soft)' }
                       return (
                         <span key={p} className={`text-[10px] px-2 py-0.5 rounded-full font-medium uppercase ${colors[p]}`}>
                           {count} {p}
@@ -553,7 +561,7 @@ export const CRMHome = () => {
               )}
             </div>
           ) : (
-            <p className="text-xs text-gray-500 text-center">No task data available.</p>
+            <p className="text-xs text-(--ink-mute) text-center">No task data available.</p>
           )}
         </GlassCard>
 
@@ -568,7 +576,7 @@ export const CRMHome = () => {
           <div className="w-full space-y-3">
             {overdueTasks.length > 0 && (
               <div>
-                <p className="text-[10px] uppercase tracking-wider text-rose-400 mb-1.5 flex items-center gap-1">
+                <p className="text-[10px] uppercase tracking-wider text-(--accent-2) mb-1.5 flex items-center gap-1">
                   <AlertTriangle className="w-3 h-3" /> Overdue ({overdueTasks.length})
                 </p>
                 <ul className="space-y-1.5">
@@ -576,20 +584,20 @@ export const CRMHome = () => {
                     <li
                       key={t.id}
                       onClick={() => t.lead_id ? navigate(`${crmBase}/opportunities/${t.lead_id}`) : undefined}
-                      className={`px-2.5 py-2 rounded-md bg-rose-500/5 border border-rose-500/20 text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-rose-500/10' : ''}`}
+                      className={`px-2.5 py-2 rounded-md bg-(--accent-2-soft) border border-(--accent-2-line) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--accent-2-soft)' : ''}`}
                     >
-                      <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-rose-400" />
+                      <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent-2)" />
                       <div className="flex-1 min-w-0">
-                        <p className="text-white truncate">{t.task_text}</p>
+                        <p className="text-(--ink) truncate">{t.task_text}</p>
                         <div className="flex items-center gap-2 mt-0.5">
-                          {t.lead_name && <span className="text-[10px] text-cyan-400 truncate">{t.lead_name}</span>}
-                          <span className="text-[10px] text-rose-400">Due {new Date(t.due_date!).toLocaleDateString()}</span>
+                          {t.lead_name && <span className="text-[10px] text-(--accent) truncate">{t.lead_name}</span>}
+                          <span className="text-[10px] text-(--accent-2)">Due {new Date(t.due_date!).toLocaleDateString()}</span>
                         </div>
                       </div>
                     </li>
                   ))}
                   {overdueTasks.length > 3 && (
-                    <li className="text-center text-[10px] text-rose-400/60 py-0.5">+{overdueTasks.length - 3} more overdue</li>
+                    <li className="text-center text-[10px] text-(--accent-2)/60 py-0.5">+{overdueTasks.length - 3} more overdue</li>
                   )}
                 </ul>
               </div>
@@ -598,23 +606,23 @@ export const CRMHome = () => {
             {todaysTasks.length > 0 && (
               <div>
                 {overdueTasks.length > 0 && (
-                  <p className="text-[10px] uppercase tracking-wider text-cyan-400 mb-1.5">Due Today ({todaysTasks.length})</p>
+                  <p className="text-[10px] uppercase tracking-wider text-(--accent) mb-1.5">Due Today ({todaysTasks.length})</p>
                 )}
                 <ul className="space-y-1.5 max-h-[140px] overflow-y-auto">
                   {todaysTasks.slice(0, 5).map(t => (
                     <li
                       key={t.id}
                       onClick={() => t.lead_id ? navigate(`${crmBase}/opportunities/${t.lead_id}`) : undefined}
-                      className={`px-2.5 py-2 rounded-md bg-navy-900/40 border border-navy-700/40 text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-navy-700/30' : ''}`}
+                      className={`px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--surface-3)' : ''}`}
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-cyan-400" />
+                      <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent)" />
                       <div className="flex-1 min-w-0">
-                        <p className="text-white truncate">{t.task_text}</p>
+                        <p className="text-(--ink) truncate">{t.task_text}</p>
                         <div className="flex items-center gap-2 mt-0.5">
-                          {t.lead_name && <span className="text-[10px] text-cyan-400 truncate">{t.lead_name}</span>}
+                          {t.lead_name && <span className="text-[10px] text-(--accent) truncate">{t.lead_name}</span>}
                           {t.priority && (
                             <span className={`text-[9px] px-1.5 py-0.5 rounded-full uppercase font-medium ${
-                              t.priority === 'high' ? 'bg-rose-500/20 text-rose-300' : t.priority === 'medium' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-gray-500/20 text-gray-400'
+                              t.priority === 'high' ? 'bg-(--accent-2-soft) text-(--accent-2)' : t.priority === 'medium' ? 'bg-(--accent-soft) text-(--accent)' : 'bg-gray-500/20 text-(--ink-soft)'
                             }`}>{t.priority}</span>
                           )}
                         </div>
@@ -622,31 +630,31 @@ export const CRMHome = () => {
                     </li>
                   ))}
                   {todaysTasks.length > 5 && (
-                    <li className="text-center text-[11px] text-gray-500 py-0.5">+{todaysTasks.length - 5} more</li>
+                    <li className="text-center text-[11px] text-(--ink-mute) py-0.5">+{todaysTasks.length - 5} more</li>
                   )}
                 </ul>
               </div>
             )}
 
             {(myLeadsBuckets.due_today || 0) > 0 && (
-              <div className="pt-2 border-t border-navy-700/50">
+              <div className="pt-2 border-t border-(--hairline-2)">
                 <button
                   onClick={() => navigate(`${crmBase}/my-opportunities`)}
-                  className="flex items-center justify-between w-full text-xs hover:bg-navy-800/30 rounded-lg px-2 py-1.5 transition-colors"
+                  className="flex items-center justify-between w-full text-xs hover:bg-(--surface-2) rounded-lg px-2 py-1.5 transition-colors"
                 >
                   <div className="flex items-center gap-2">
-                    <Phone className="w-3.5 h-3.5 text-cyan-400" />
-                    <span className="text-gray-300">Opportunity follow-ups due today</span>
+                    <Phone className="w-3.5 h-3.5 text-(--accent)" />
+                    <span className="text-(--ink-soft)">Opportunity follow-ups due today</span>
                   </div>
-                  <span className="text-sm font-bold text-cyan-400">{myLeadsBuckets.due_today}</span>
+                  <span className="text-sm font-bold text-(--accent)">{myLeadsBuckets.due_today}</span>
                 </button>
               </div>
             )}
 
             {todaysTasks.length === 0 && overdueTasks.length === 0 && !(myLeadsBuckets.due_today || 0) && (
               <div className="flex flex-col items-center text-center gap-2 py-2">
-                <CheckCircle2 className="w-8 h-8 text-emerald-400/40" />
-                <p className="text-xs text-gray-400">You're clear for the rest of the day.</p>
+                <CheckCircle2 className="w-8 h-8 text-(--ok)/40" />
+                <p className="text-xs text-(--ink-soft)">You're clear for the rest of the day.</p>
               </div>
             )}
           </div>

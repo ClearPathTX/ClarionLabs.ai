@@ -6,8 +6,7 @@ import {
 } from 'recharts'
 import { CRMLayout } from '../components/crm'
 import { crmApi } from '../services/crmApi'
-
-const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#64748b', '#22d3ee']
+import { useChartColors, useCategoricalChartPalette } from '../lib/chartColors'
 
 type ReportType = 'leads_by_status' | 'leads_by_source' | 'conversion_funnel' | 'geographic' | 'team_performance' | 'activity_summary'
 
@@ -21,6 +20,19 @@ const REPORTS: { key: ReportType; label: string; description: string }[] = [
 ]
 
 export const CRMReportBuilder = () => {
+  const palette = useChartColors()
+  const COLORS = useCategoricalChartPalette()
+  // Recharts tooltip + axis style — theme-aware so charts render against
+  // the right surface in light vs dark mode.
+  const TOOLTIP_STYLE = {
+    backgroundColor: palette.surface,
+    border: `1px solid ${palette.hairline}`,
+    borderRadius: '8px',
+    color: palette.ink,
+  }
+  const AXIS_STROKE = palette.inkSoft
+  const GRID_STROKE = palette.hairline
+
   const [reportType, setReportType] = useState<ReportType>('leads_by_status')
   const [chartType, setChartType] = useState<'bar' | 'pie' | 'line'>('bar')
   const [dateRange, setDateRange] = useState(30)
@@ -97,7 +109,7 @@ export const CRMReportBuilder = () => {
   }
 
   const renderChart = () => {
-    if (!data || data.length === 0) return <p className="text-sm text-gray-500 text-center py-12">No data. Run the report to see results.</p>
+    if (!data || data.length === 0) return <p className="text-sm text-(--ink-mute) text-center py-12">No data. Run the report to see results.</p>
 
     if (chartType === 'pie') {
       return (
@@ -106,7 +118,7 @@ export const CRMReportBuilder = () => {
             <Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={130} label={(e) => `${e.name}: ${e.value}`} labelLine={false}>
               {data.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
             </Pie>
-            <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px' }} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
           </PieChart>
         </ResponsiveContainer>
       )
@@ -117,10 +129,10 @@ export const CRMReportBuilder = () => {
       return (
         <ResponsiveContainer width="100%" height={350}>
           <LineChart data={data}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-            <XAxis dataKey="name" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-            <YAxis stroke="#94a3b8" tick={{ fontSize: 11 }} />
-            <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px' }} />
+            <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} />
+            <XAxis dataKey="name" stroke={AXIS_STROKE} tick={{ fontSize: 11 }} />
+            <YAxis stroke={AXIS_STROKE} tick={{ fontSize: 11 }} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
             <Legend />
             {keys.map((k, i) => <Line key={k} type="monotone" dataKey={k} stroke={COLORS[i % COLORS.length]} strokeWidth={2} dot={{ r: 3 }} />)}
           </LineChart>
@@ -133,10 +145,10 @@ export const CRMReportBuilder = () => {
     return (
       <ResponsiveContainer width="100%" height={350}>
         <BarChart data={data}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-          <XAxis dataKey="name" stroke="#94a3b8" tick={{ fontSize: 10 }} angle={-30} textAnchor="end" height={60} />
-          <YAxis stroke="#94a3b8" tick={{ fontSize: 11 }} />
-          <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px' }} />
+          <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} />
+          <XAxis dataKey="name" stroke={AXIS_STROKE} tick={{ fontSize: 10 }} angle={-30} textAnchor="end" height={60} />
+          <YAxis stroke={AXIS_STROKE} tick={{ fontSize: 11 }} />
+          <Tooltip contentStyle={TOOLTIP_STYLE} />
           <Legend />
           {keys.map((k, i) => <Bar key={k} dataKey={k} fill={COLORS[i % COLORS.length]} radius={[4, 4, 0, 0]} />)}
         </BarChart>
@@ -148,22 +160,22 @@ export const CRMReportBuilder = () => {
     <CRMLayout title="Report Builder" subtitle="Build custom reports from CRM data">
       <div className="p-6 max-w-6xl mx-auto space-y-6">
         {/* Config bar */}
-        <div className="rounded-lg border border-navy-700/40 bg-navy-800/40 p-4">
+        <div className="rounded-lg border border-(--hairline) bg-(--surface-2) p-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             {/* Report type */}
             <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-400">Report</label>
+              <label className="text-[10px] uppercase tracking-wider text-(--ink-soft)">Report</label>
               <select value={reportType} onChange={(e) => setReportType(e.target.value as ReportType)}
-                className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-cyan-500/50">
+                className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-(--ink) text-sm focus:outline-none focus:border-(--accent)/50">
                 {REPORTS.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
               </select>
             </div>
 
             {/* Date range */}
             <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-400">Date Range</label>
+              <label className="text-[10px] uppercase tracking-wider text-(--ink-soft)">Date Range</label>
               <select value={dateRange} onChange={(e) => setDateRange(Number(e.target.value))}
-                className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-cyan-500/50">
+                className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-(--ink) text-sm focus:outline-none focus:border-(--accent)/50">
                 <option value={7}>Last 7 days</option>
                 <option value={30}>Last 30 days</option>
                 <option value={90}>Last 90 days</option>
@@ -173,9 +185,9 @@ export const CRMReportBuilder = () => {
 
             {/* Chart type */}
             <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-400">Chart Type</label>
+              <label className="text-[10px] uppercase tracking-wider text-(--ink-soft)">Chart Type</label>
               <select value={chartType} onChange={(e) => setChartType(e.target.value as any)}
-                className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-cyan-500/50">
+                className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-(--ink) text-sm focus:outline-none focus:border-(--accent)/50">
                 <option value="bar">Bar Chart</option>
                 <option value="pie">Pie Chart</option>
                 <option value="line">Line Chart</option>
@@ -185,24 +197,24 @@ export const CRMReportBuilder = () => {
             {/* Run button */}
             <div className="flex items-end gap-2">
               <button onClick={runReport} disabled={loading}
-                className="flex-1 px-4 py-2 rounded-lg bg-cyan-500 text-white text-sm font-medium hover:bg-cyan-600 disabled:opacity-40 flex items-center justify-center gap-1.5">
+                className="flex-1 px-4 py-2 rounded-lg bg-(--accent) text-(--ink) text-sm font-medium hover:bg-(--accent) disabled:opacity-40 flex items-center justify-center gap-1.5">
                 <Play className="w-3.5 h-3.5" /> {loading ? 'Running…' : 'Run Report'}
               </button>
               {data && data.length > 0 && (
-                <button onClick={exportCsv} className="px-3 py-2 rounded-lg bg-navy-700/50 border border-navy-700/50 text-gray-300 hover:text-white text-sm flex items-center gap-1.5">
+                <button onClick={exportCsv} className="px-3 py-2 rounded-lg bg-(--surface-3) border border-(--hairline-2) text-(--ink-soft) hover:text-(--ink) text-sm flex items-center gap-1.5">
                   <Download className="w-3.5 h-3.5" /> CSV
                 </button>
               )}
             </div>
           </div>
-          <p className="text-[10px] text-gray-500 mt-2">{REPORTS.find((r) => r.key === reportType)?.description}</p>
+          <p className="text-[10px] text-(--ink-mute) mt-2">{REPORTS.find((r) => r.key === reportType)?.description}</p>
         </div>
 
         {/* Chart */}
-        <div className="rounded-lg border border-navy-700/40 bg-navy-800/40 p-4">
+        <div className="rounded-lg border border-(--hairline) bg-(--surface-2) p-4">
           {loading ? (
             <div className="flex items-center justify-center py-16">
-              <div className="text-cyan-400 animate-pulse text-sm">Running report…</div>
+              <div className="text-(--accent) animate-pulse text-sm">Running report…</div>
             </div>
           ) : (
             renderChart()
@@ -211,25 +223,25 @@ export const CRMReportBuilder = () => {
 
         {/* Data table */}
         {data && data.length > 0 && (
-          <div className="rounded-lg border border-navy-700/40 bg-navy-800/40 overflow-hidden">
-            <div className="px-4 py-3 border-b border-navy-700/30 flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-cyan-400" />
-              <span className="text-sm font-semibold text-white">Data ({data.length} rows)</span>
+          <div className="rounded-lg border border-(--hairline) bg-(--surface-2) overflow-hidden">
+            <div className="px-4 py-3 border-b border-(--hairline) flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-(--accent)" />
+              <span className="text-sm font-semibold text-(--ink)">Data ({data.length} rows)</span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="border-b border-navy-700/30">
+                  <tr className="border-b border-(--hairline)">
                     {Object.keys(data[0]).map((k) => (
-                      <th key={k} className="px-4 py-2 text-left text-gray-400 uppercase tracking-wider font-medium">{k}</th>
+                      <th key={k} className="px-4 py-2 text-left text-(--ink-soft) uppercase tracking-wider font-medium">{k}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {data.map((row, i) => (
-                    <tr key={i} className="border-b border-navy-700/20 hover:bg-navy-700/20">
+                    <tr key={i} className="border-b border-(--hairline-2)/20 hover:bg-(--surface-3)/20">
                       {Object.values(row).map((v, j) => (
-                        <td key={j} className="px-4 py-2 text-white">{String(v ?? '—')}</td>
+                        <td key={j} className="px-4 py-2 text-(--ink)">{String(v ?? '—')}</td>
                       ))}
                     </tr>
                   ))}

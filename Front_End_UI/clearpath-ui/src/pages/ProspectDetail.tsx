@@ -49,7 +49,7 @@ function renderMentions(content: string) {
   const parts = content.split(/(@[A-Za-z0-9][A-Za-z0-9_.]*)/g)
   return parts.map((part, i) =>
     part.startsWith('@') ? (
-      <span key={i} className="inline-flex items-center px-1 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[11px] font-medium border border-cyan-500/20">
+      <span key={i} className="inline-flex items-center px-1 py-0.5 rounded bg-(--accent-soft) text-(--accent) text-[11px] font-medium border border-(--accent-line)">
         {part}
       </span>
     ) : (
@@ -99,7 +99,7 @@ const NoteModal = ({
     <button
       type="button"
       onMouseDown={(e) => { e.preventDefault(); exec(command) }}
-      className="p-1.5 rounded hover:bg-navy-600/60 text-gray-400 hover:text-white transition-colors"
+      className="p-1.5 rounded hover:bg-(--surface-3)/60 text-(--ink-soft) hover:text-(--ink) transition-colors"
       title={btnTitle}
     >
       <Icon className="w-4 h-4" />
@@ -120,23 +120,23 @@ const NoteModal = ({
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center">
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
 
       {/* Modal */}
-      <div className={`relative bg-navy-900 border border-navy-700/60 rounded-xl shadow-2xl flex flex-col transition-all duration-200 ${
+      <div className={`relative bg-(--surface) border border-(--hairline-2) rounded-xl shadow-2xl flex flex-col transition-all duration-200 ${
         expanded ? 'w-[90vw] h-[85vh]' : 'w-[600px] max-h-[80vh]'
       }`}>
         {/* Header bar */}
-        <div className="flex items-center justify-between px-4 py-3 border-b-2 border-cyan-500">
+        <div className="flex items-center justify-between px-4 py-3 border-b-2 border-(--accent)">
           <div className="flex items-center gap-2">
-            <FileText className="w-4 h-4 text-cyan-400" />
-            <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide">New Note</span>
+            <FileText className="w-4 h-4 text-(--accent)" />
+            <span className="text-xs font-semibold text-(--ink-soft) uppercase tracking-wide">New Note</span>
           </div>
           <div className="flex items-center gap-1">
-            <button onClick={() => setExpanded(!expanded)} className="p-1.5 rounded hover:bg-navy-700/60 text-gray-400 hover:text-white transition-colors" title={expanded ? 'Minimize' : 'Expand'}>
+            <button onClick={() => setExpanded(!expanded)} className="p-1.5 rounded hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title={expanded ? 'Minimize' : 'Expand'}>
               {expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
-            <button onClick={onClose} className="p-1.5 rounded hover:bg-navy-700/60 text-gray-400 hover:text-white transition-colors" title="Close">
+            <button onClick={onClose} className="p-1.5 rounded hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Close">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -145,15 +145,15 @@ const NoteModal = ({
         {/* Title row */}
         <div className="px-5 pt-4 pb-3 flex items-center gap-4">
           <div className="flex-1">
-            <label className="text-[10px] text-gray-500 uppercase tracking-wider font-semibold mb-1 block">Title</label>
+            <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1 block">Title</label>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onFocus={(e) => { if (e.target.value === 'Untitled Note') e.target.select() }}
-              className="w-full px-3 py-2 rounded-lg bg-navy-800/60 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/30 transition-all"
+              className="w-full px-3 py-2 rounded-lg bg-(--surface-2) border border-(--accent-line) text-(--ink) text-sm focus:outline-none focus:border-(--accent) focus:ring-1 focus:ring-cyan-400/30 transition-all"
             />
           </div>
-          <div className="flex items-center gap-1.5 text-gray-400 text-xs pt-4">
+          <div className="flex items-center gap-1.5 text-(--ink-soft) text-xs pt-4">
             <Lock className="w-3.5 h-3.5" />
             <span>Visibility Set by Record</span>
           </div>
@@ -161,20 +161,20 @@ const NoteModal = ({
 
         {/* Compose section */}
         <div className="px-5 flex-1 flex flex-col min-h-0">
-          <label className="text-[10px] text-gray-500 uppercase tracking-wider font-semibold mb-1.5 block">Compose text</label>
-          <div className="flex-1 flex flex-col rounded-lg border border-navy-600/60 bg-navy-800/40 overflow-hidden">
+          <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1.5 block">Compose text</label>
+          <div className="flex-1 flex flex-col rounded-lg border border-(--hairline-2)/60 bg-(--surface-2) overflow-hidden">
             {/* Toolbar */}
-            <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-navy-700/40 bg-navy-800/60">
+            <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-(--hairline) bg-(--surface-2)">
               <ToolbarBtn icon={Bold} command="bold" title="Bold" />
               <ToolbarBtn icon={Italic} command="italic" title="Italic" />
               <ToolbarBtn icon={Underline} command="underline" title="Underline" />
               <ToolbarBtn icon={Strikethrough} command="strikeThrough" title="Strikethrough" />
-              <div className="w-px h-5 bg-navy-600/60 mx-1" />
+              <div className="w-px h-5 bg-(--surface-3)/60 mx-1" />
               <ToolbarBtn icon={List} command="insertUnorderedList" title="Bullet List" />
               <ToolbarBtn icon={ListOrdered} command="insertOrderedList" title="Numbered List" />
               <ToolbarBtn icon={IndentIncrease} command="indent" title="Indent" />
               <ToolbarBtn icon={IndentDecrease} command="outdent" title="Outdent" />
-              <div className="w-px h-5 bg-navy-600/60 mx-1" />
+              <div className="w-px h-5 bg-(--surface-3)/60 mx-1" />
               <button
                 type="button"
                 onMouseDown={(e) => {
@@ -182,7 +182,7 @@ const NoteModal = ({
                   const url = prompt('Image URL:')
                   if (url) exec('insertImage', url)
                 }}
-                className="p-1.5 rounded hover:bg-navy-600/60 text-gray-400 hover:text-white transition-colors"
+                className="p-1.5 rounded hover:bg-(--surface-3)/60 text-(--ink-soft) hover:text-(--ink) transition-colors"
                 title="Insert Image"
               >
                 <Image className="w-4 h-4" />
@@ -194,7 +194,7 @@ const NoteModal = ({
               ref={editorRef}
               contentEditable
               suppressContentEditableWarning
-              className={`px-4 py-3 text-sm text-white outline-none overflow-y-auto ${expanded ? 'flex-1' : 'min-h-[200px] max-h-[300px]'}`}
+              className={`px-4 py-3 text-sm text-(--ink) outline-none overflow-y-auto ${expanded ? 'flex-1' : 'min-h-[200px] max-h-[300px]'}`}
               style={{ lineHeight: 1.7 }}
               data-placeholder="Enter a note..."
               onFocus={(e) => {
@@ -210,25 +210,25 @@ const NoteModal = ({
 
         {/* Related-to row */}
         <div className="px-5 py-3 flex items-center gap-2">
-          <span className="text-xs text-gray-500">Related to</span>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30">
-            <UserSearch className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="text-xs font-medium text-cyan-300">{relatedName}</span>
+          <span className="text-xs text-(--ink-mute)">Related to</span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-(--accent-soft) border border-(--accent-line)">
+            <UserSearch className="w-3.5 h-3.5 text-(--accent)" />
+            <span className="text-xs font-medium text-(--accent)">{relatedName}</span>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-navy-700/40 flex items-center justify-between">
+        <div className="px-5 py-3 border-t border-(--hairline) flex items-center justify-between">
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-lg text-xs font-medium text-gray-400 hover:text-rose-400 transition-colors"
+            className="px-4 py-2 rounded-lg text-xs font-medium text-(--ink-soft) hover:text-(--accent-2) transition-colors"
           >
             Discard
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="px-5 py-2 rounded-lg bg-cyan-500 text-white text-xs font-semibold hover:bg-cyan-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-lg shadow-cyan-500/20"
+            className="px-5 py-2 rounded-lg bg-(--accent) text-(--ink) text-xs font-semibold hover:bg-(--accent) disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-lg shadow-(--shadow-md)"
           >
             {saving ? 'Saving\u2026' : 'Done'}
           </button>
@@ -240,7 +240,7 @@ const NoteModal = ({
         [contenteditable][data-placeholder].is-empty:before,
         [contenteditable][data-placeholder]:empty:before {
           content: attr(data-placeholder);
-          color: #6b7280;
+          color: var(--ink-mute);
           pointer-events: none;
           position: absolute;
         }
@@ -330,24 +330,24 @@ const PitchNoteModal = ({
     onSave(form)
   }
 
-  const labelCls = 'block text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1.5'
-  const inputCls = 'w-full px-3 py-2 rounded-lg bg-navy-800/60 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-cyan-500/40 focus:ring-1 focus:ring-cyan-500/30 transition-all placeholder-gray-600'
+  const labelCls = 'block text-[11px] font-semibold text-(--ink-soft) uppercase tracking-wider mb-1.5'
+  const inputCls = 'w-full px-3 py-2 rounded-lg bg-(--surface-2) border border-(--hairline-2) text-(--ink) text-sm focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all placeholder-gray-600'
   const selectCls = `${inputCls} appearance-none cursor-pointer`
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
 
-      <div className="relative bg-navy-900 border border-navy-700/60 rounded-xl shadow-2xl w-[720px] max-h-[90vh] flex flex-col">
+      <div className="relative bg-(--surface) border border-(--hairline-2) rounded-xl shadow-2xl w-[720px] max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-navy-700/40 text-center">
-          <h2 className="text-lg font-bold text-white">New Pitch Note</h2>
+        <div className="px-6 py-4 border-b border-(--hairline) text-center">
+          <h2 className="text-lg font-bold text-(--ink)">New Pitch Note</h2>
         </div>
 
         {/* Required indicator */}
         <div className="px-6 pt-3 text-right">
-          <span className="text-[11px] text-gray-500">
-            <span className="text-rose-400">*</span> = Required Information
+          <span className="text-[11px] text-(--ink-mute)">
+            <span className="text-(--accent-2)">*</span> = Required Information
           </span>
         </div>
 
@@ -358,16 +358,16 @@ const PitchNoteModal = ({
             {/* Pitcher Name (required) */}
             <div>
               <label className={labelCls}>
-                <span className="text-rose-400 mr-0.5">*</span>Pitcher Name
+                <span className="text-(--accent-2) mr-0.5">*</span>Pitcher Name
               </label>
               <input
                 value={form.pitcher_name}
                 onChange={(e) => set('pitcher_name', e.target.value)}
-                className={`${inputCls} ${touched && !form.pitcher_name.trim() ? 'border-rose-500/60 ring-1 ring-rose-500/30' : ''}`}
+                className={`${inputCls} ${touched && !form.pitcher_name.trim() ? 'border-(--accent-2)/60 ring-1 ring-rose-500/30' : ''}`}
                 placeholder=""
               />
               {touched && !form.pitcher_name.trim() && (
-                <p className="text-[10px] text-rose-400 mt-1">Pitcher Name is required</p>
+                <p className="text-[10px] text-(--accent-2) mt-1">Pitcher Name is required</p>
               )}
             </div>
 
@@ -379,9 +379,9 @@ const PitchNoteModal = ({
                   type="checkbox"
                   checked={form.ec_involved}
                   onChange={(e) => set('ec_involved', e.target.checked)}
-                  className="w-4 h-4 rounded border-navy-600 bg-navy-800/60 text-cyan-500 focus:ring-cyan-500/30 cursor-pointer"
+                  className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface-2) text-(--accent) focus:ring-(--accent-soft) cursor-pointer"
                 />
-                <span className="text-sm text-gray-300">{form.ec_involved ? 'Yes' : ''}</span>
+                <span className="text-sm text-(--ink-soft)">{form.ec_involved ? 'Yes' : ''}</span>
               </label>
             </div>
           </div>
@@ -482,9 +482,9 @@ const PitchNoteModal = ({
                   type="checkbox"
                   checked={form.oon_explained}
                   onChange={(e) => set('oon_explained', e.target.checked)}
-                  className="w-4 h-4 rounded border-navy-600 bg-navy-800/60 text-cyan-500 focus:ring-cyan-500/30 cursor-pointer"
+                  className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface-2) text-(--accent) focus:ring-(--accent-soft) cursor-pointer"
                 />
-                <span className="text-sm text-gray-300">{form.oon_explained ? 'Yes' : ''}</span>
+                <span className="text-sm text-(--ink-soft)">{form.oon_explained ? 'Yes' : ''}</span>
               </label>
             </div>
           </div>
@@ -502,17 +502,17 @@ const PitchNoteModal = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-navy-700/40 bg-navy-800/30 flex items-center justify-end gap-3 rounded-b-xl">
+        <div className="px-6 py-4 border-t border-(--hairline) bg-(--surface-2) flex items-center justify-end gap-3 rounded-b-xl">
           <button
             onClick={onClose}
-            className="px-5 py-2.5 rounded-lg border border-navy-600/60 text-gray-300 text-sm font-medium hover:bg-navy-700/60 hover:text-white transition-colors"
+            className="px-5 py-2.5 rounded-lg border border-(--hairline-2)/60 text-(--ink-soft) text-sm font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
           >
             Cancel
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="px-6 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-lg shadow-blue-600/20"
+            className="px-6 py-2.5 rounded-lg bg-(--accent) text-(--ink) text-sm font-semibold hover:bg-(--accent) disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-lg shadow-blue-600/20"
           >
             {saving ? 'Saving\u2026' : 'Save'}
           </button>
@@ -529,7 +529,7 @@ const MiniAvatar = ({ name }: { name: string }) => {
   const hue = Math.abs(hash) % 360
   return (
     <div
-      className="w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-bold text-white shrink-0"
+      className="w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-bold text-(--ink) shrink-0"
       style={{ backgroundColor: `hsl(${hue}, 55%, 45%)` }}
       title={name}
     >
@@ -548,12 +548,12 @@ const formatAmount = (amount: number | null | undefined) => {
 // ---------------------------------------------------------------------------
 
 const SECTION_ACCENTS: Record<string, { border: string; icon: string; bg: string }> = {
-  cyan:    { border: 'border-l-cyan-500',    icon: 'text-cyan-400',    bg: 'bg-cyan-500/5' },
-  emerald: { border: 'border-l-emerald-500', icon: 'text-emerald-400', bg: 'bg-emerald-500/5' },
-  amber:   { border: 'border-l-amber-500',   icon: 'text-amber-400',   bg: 'bg-amber-500/5' },
-  rose:    { border: 'border-l-rose-500',    icon: 'text-rose-400',    bg: 'bg-rose-500/5' },
-  purple:  { border: 'border-l-purple-500',  icon: 'text-purple-400',  bg: 'bg-purple-500/5' },
-  slate:   { border: 'border-l-slate-500',   icon: 'text-slate-400',   bg: 'bg-slate-500/5' },
+  cyan:    { border: 'border-l-cyan-500',    icon: 'text-(--accent)',    bg: 'bg-(--accent-soft)' },
+  emerald: { border: 'border-l-emerald-500', icon: 'text-(--ok)', bg: 'bg-(--ok-soft)' },
+  amber:   { border: 'border-l-amber-500',   icon: 'text-(--warn)',   bg: 'bg-(--warn-soft)' },
+  rose:    { border: 'border-l-rose-500',    icon: 'text-(--accent-2)',    bg: 'bg-(--accent-2-soft)' },
+  purple:  { border: 'border-l-purple-500',  icon: 'text-(--accent-2)',  bg: 'bg-(--accent-2-soft)' },
+  slate:   { border: 'border-l-slate-500',   icon: 'text-(--ink-soft)',   bg: 'bg-(--surface-2)0/5' },
 }
 
 const SectionHeader = ({
@@ -565,11 +565,11 @@ const SectionHeader = ({
   return (
     <button
       onClick={onToggle}
-      className={`w-full flex items-center gap-2 px-4 py-2.5 border-b border-navy-700/30 hover:bg-navy-700/40 transition-colors ${collapsed ? 'bg-navy-800/30' : a.bg}`}
+      className={`w-full flex items-center gap-2 px-4 py-2.5 border-b border-(--hairline) hover:bg-(--surface-3) transition-colors ${collapsed ? 'bg-(--surface-2)' : a.bg}`}
     >
-      {collapsed ? <ChevronRight className="w-3.5 h-3.5 text-gray-500" /> : <ChevronDown className={`w-3.5 h-3.5 ${a.icon}`} />}
+      {collapsed ? <ChevronRight className="w-3.5 h-3.5 text-(--ink-mute)" /> : <ChevronDown className={`w-3.5 h-3.5 ${a.icon}`} />}
       <Icon className={`w-3.5 h-3.5 ${a.icon}`} />
-      <span className="text-xs font-semibold text-white uppercase tracking-wide">{title}</span>
+      <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">{title}</span>
     </button>
   )
 }
@@ -582,7 +582,7 @@ const Section = ({
   const [open, setOpen] = useState(defaultOpen)
   const a = SECTION_ACCENTS[accent] || SECTION_ACCENTS.cyan
   return (
-    <div className={`rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden mb-4 border-l-[3px] ${a.border}`}>
+    <div className={`rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] ${a.border}`}>
       <SectionHeader icon={icon} title={title} collapsed={!open} onToggle={() => setOpen(!open)} accent={accent} />
       {open && <div className="grid grid-cols-1 md:grid-cols-2">{children}</div>}
     </div>
@@ -642,58 +642,58 @@ const Field = ({
   const renderDisplay = () => {
     if (fieldType === 'boolean') {
       const str = String(value).toLowerCase()
-      if (str === 'true' || str === 'yes') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Yes</span>
-      if (str === 'false' || str === 'no') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/15 text-slate-400 border border-slate-500/30">No</span>
-      return <span className="text-gray-600">&mdash;</span>
+      if (str === 'true' || str === 'yes') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-(--ok-soft) text-(--ok) border border-(--ok-line)">Yes</span>
+      if (str === 'false' || str === 'no') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-(--surface-2)0/15 text-(--ink-soft) border border-(--hairline-2)">No</span>
+      return <span className="text-(--ink-mute)">&mdash;</span>
     }
-    if (value == null || value === '') return <span className="text-gray-600">&mdash;</span>
-    return <span className="text-sm text-white">{value}</span>
+    if (value == null || value === '') return <span className="text-(--ink-mute)">&mdash;</span>
+    return <span className="text-sm text-(--ink)">{value}</span>
   }
 
   return (
-    <div className={`group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-navy-700/30 hover:bg-navy-800/30 transition-colors ${span2 || fieldType === 'textarea' ? 'md:col-span-2' : ''}`}>
+    <div className={`group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-(--hairline) hover:bg-(--surface-2) transition-colors ${span2 || fieldType === 'textarea' ? 'md:col-span-2' : ''}`}>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] uppercase tracking-wider text-gray-500 mb-0.5">{label}</p>
+        <p className="text-[11px] uppercase tracking-wider text-(--ink-mute) mb-0.5">{label}</p>
         {editing ? (
           <div className="flex items-center gap-2 mt-1">
             {fieldType === 'textarea' ? (
               <textarea autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} rows={3}
-                className="flex-1 px-2 py-1.5 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none resize-none" />
+                className="flex-1 px-2 py-1.5 rounded-md bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none resize-none" />
             ) : fieldType === 'boolean' ? (
               <select autoFocus value={draft} onChange={(e) => setDraft(e.target.value)}
-                className="flex-1 px-2 py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none">
+                className="flex-1 px-2 py-1 rounded-md bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none">
                 <option value="">&mdash;</option>
                 <option value="true">Yes</option>
                 <option value="false">No</option>
               </select>
             ) : fieldType === 'select' && options ? (
               <select autoFocus value={draft} onChange={(e) => setDraft(e.target.value)}
-                className="flex-1 px-2 py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none">
+                className="flex-1 px-2 py-1 rounded-md bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none">
                 <option value="">&mdash;</option>
                 {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             ) : (
               <div className="flex-1 relative">
-                {prefix && <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">{prefix}</span>}
+                {prefix && <span className="absolute left-2 top-1/2 -translate-y-1/2 text-(--ink-mute) text-sm pointer-events-none">{prefix}</span>}
                 <input autoFocus
                   type={fieldType === 'number' ? 'number' : fieldType === 'date' ? 'date' : 'text'}
                   value={draft} onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel() }}
-                  className={`w-full py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none ${prefix ? 'pl-5 pr-2' : 'px-2'}`} />
-                {suffix && <span className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">{suffix}</span>}
+                  className={`w-full py-1 rounded-md bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none ${prefix ? 'pl-5 pr-2' : 'px-2'}`} />
+                {suffix && <span className="absolute right-2 top-1/2 -translate-y-1/2 text-(--ink-mute) text-sm pointer-events-none">{suffix}</span>}
               </div>
             )}
-            <button onClick={save} disabled={saving} className="px-2.5 py-1 rounded-md bg-cyan-500 text-white text-xs font-medium hover:bg-cyan-600 disabled:opacity-40">
+            <button onClick={save} disabled={saving} className="px-2.5 py-1 rounded-md bg-(--accent) text-(--ink) text-xs font-medium hover:bg-(--accent) disabled:opacity-40">
               {saving ? '\u2026' : 'Save'}
             </button>
-            <button onClick={cancel} className="px-2 py-1 rounded-md text-xs text-gray-400 hover:text-white hover:bg-navy-700/50">Cancel</button>
+            <button onClick={cancel} className="px-2 py-1 rounded-md text-xs text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3)">Cancel</button>
           </div>
         ) : (
           <div className="truncate">{renderDisplay()}</div>
         )}
       </div>
       {canEdit && !editing && (
-        <button onClick={start} className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-cyan-400 shrink-0 mt-4">
+        <button onClick={start} className="opacity-0 group-hover:opacity-100 transition-opacity text-(--ink-soft) hover:text-(--accent) shrink-0 mt-4">
           <Edit className="w-3.5 h-3.5" />
         </button>
       )}
@@ -759,28 +759,28 @@ const CustomFieldsEditor = ({
     <div>
       {entries.length === 0 && !adding && (
         <div className="px-4 py-6 text-center">
-          <p className="text-sm text-gray-400 mb-3">No custom fields yet</p>
-          <button onClick={() => setAdding(true)} className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 text-sm font-medium transition-colors">
+          <p className="text-sm text-(--ink-soft) mb-3">No custom fields yet</p>
+          <button onClick={() => setAdding(true)} className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft) text-sm font-medium transition-colors">
             <Plus className="w-4 h-4" /> Add Field
           </button>
         </div>
       )}
       {entries.map(([key, val]) => (
-        <div key={key} className="group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-navy-700/30 hover:bg-navy-800/30 transition-colors">
+        <div key={key} className="group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-(--hairline) hover:bg-(--surface-2) transition-colors">
           <div className="min-w-0 flex-1">
             {editingKey === key && editMode === 'name' ? (
               <div className="flex items-center gap-2 mb-1">
                 <input autoFocus value={editDraft} onChange={(e) => setEditDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleRenameSave(key); if (e.key === 'Escape') setEditingKey(null) }}
-                  className="flex-1 px-2 py-0.5 rounded bg-navy-900/70 border border-cyan-500/50 text-cyan-200 text-xs font-medium focus:outline-none" />
-                <button onClick={() => handleRenameSave(key)} disabled={saving} className="px-2 py-0.5 rounded bg-cyan-500 text-white text-[10px] font-medium hover:bg-cyan-600 disabled:opacity-40">
+                  className="flex-1 px-2 py-0.5 rounded bg-(--surface) border border-(--accent)/50 text-(--accent) text-xs font-medium focus:outline-none" />
+                <button onClick={() => handleRenameSave(key)} disabled={saving} className="px-2 py-0.5 rounded bg-(--accent) text-(--ink) text-[10px] font-medium hover:bg-(--accent) disabled:opacity-40">
                   {saving ? '\u2026' : 'Rename'}
                 </button>
-                <button onClick={() => setEditingKey(null)} className="text-[10px] text-gray-400 hover:text-white">Cancel</button>
+                <button onClick={() => setEditingKey(null)} className="text-[10px] text-(--ink-soft) hover:text-(--ink)">Cancel</button>
               </div>
             ) : (
               <p onClick={() => { setEditingKey(key); setEditMode('name'); setEditDraft(key) }}
-                className="text-[11px] uppercase tracking-wider text-gray-500 mb-0.5 cursor-pointer hover:text-cyan-400 transition-colors" title="Click to rename">
+                className="text-[11px] uppercase tracking-wider text-(--ink-mute) mb-0.5 cursor-pointer hover:text-(--accent) transition-colors" title="Click to rename">
                 {key}
               </p>
             )}
@@ -788,46 +788,46 @@ const CustomFieldsEditor = ({
               <div className="flex items-center gap-2 mt-1">
                 <input autoFocus value={editDraft} onChange={(e) => setEditDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleEditValueSave(key); if (e.key === 'Escape') setEditingKey(null) }}
-                  className="flex-1 px-2 py-1 rounded bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none" />
-                <button onClick={() => handleEditValueSave(key)} disabled={saving} className="px-2 py-1 rounded bg-cyan-500 text-white text-xs font-medium hover:bg-cyan-600 disabled:opacity-40">
+                  className="flex-1 px-2 py-1 rounded bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none" />
+                <button onClick={() => handleEditValueSave(key)} disabled={saving} className="px-2 py-1 rounded bg-(--accent) text-(--ink) text-xs font-medium hover:bg-(--accent) disabled:opacity-40">
                   {saving ? '\u2026' : 'Save'}
                 </button>
-                <button onClick={() => setEditingKey(null)} className="px-2 py-1 rounded text-xs text-gray-400 hover:text-white">Cancel</button>
+                <button onClick={() => setEditingKey(null)} className="px-2 py-1 rounded text-xs text-(--ink-soft) hover:text-(--ink)">Cancel</button>
               </div>
             ) : (editingKey !== key || editMode !== 'name') && (
               <p onClick={() => { setEditingKey(key); setEditMode('value'); setEditDraft(val != null ? String(val) : '') }}
-                className="text-sm text-white truncate cursor-pointer hover:text-cyan-300 transition-colors" title="Click to edit">
-                {val != null && val !== '' ? String(val) : <span className="text-gray-600 italic">Click to set value</span>}
+                className="text-sm text-(--ink) truncate cursor-pointer hover:text-(--accent) transition-colors" title="Click to edit">
+                {val != null && val !== '' ? String(val) : <span className="text-(--ink-mute) italic">Click to set value</span>}
               </p>
             )}
           </div>
           {editingKey !== key && (
             <button onClick={() => handleDelete(key)} disabled={saving}
-              className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-rose-400 disabled:opacity-40 shrink-0 mt-4" title="Delete field">
+              className="opacity-0 group-hover:opacity-100 transition-opacity text-(--ink-soft) hover:text-(--accent-2) disabled:opacity-40 shrink-0 mt-4" title="Delete field">
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
       ))}
       {adding ? (
-        <div className="px-4 py-3 border-b border-navy-700/30 bg-navy-800/30">
+        <div className="px-4 py-3 border-b border-(--hairline) bg-(--surface-2)">
           <div className="grid grid-cols-2 gap-2 mb-2">
             <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-500">Field Name</label>
+              <label className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Field Name</label>
               <input autoFocus value={newKey} onChange={(e) => setNewKey(e.target.value)} placeholder="e.g. Contract Type"
-                className="mt-0.5 w-full px-2 py-1 rounded bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none" />
+                className="mt-0.5 w-full px-2 py-1 rounded bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none" />
             </div>
             <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-500">Value</label>
+              <label className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Value</label>
               <input value={newVal} onChange={(e) => setNewVal(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleAdd(); if (e.key === 'Escape') { setAdding(false); setNewKey(''); setNewVal('') } }}
-                placeholder="Value" className="mt-0.5 w-full px-2 py-1 rounded bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none" />
+                placeholder="Value" className="mt-0.5 w-full px-2 py-1 rounded bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none" />
             </div>
           </div>
           <div className="flex justify-end gap-2">
-            <button onClick={() => { setAdding(false); setNewKey(''); setNewVal('') }} className="px-3 py-1 rounded text-xs text-gray-400 hover:text-white">Cancel</button>
+            <button onClick={() => { setAdding(false); setNewKey(''); setNewVal('') }} className="px-3 py-1 rounded text-xs text-(--ink-soft) hover:text-(--ink)">Cancel</button>
             <button onClick={handleAdd} disabled={saving || !newKey.trim()}
-              className="px-3 py-1 rounded bg-cyan-500 text-white text-xs font-medium hover:bg-cyan-600 disabled:opacity-40 flex items-center gap-1">
+              className="px-3 py-1 rounded bg-(--accent) text-(--ink) text-xs font-medium hover:bg-(--accent) disabled:opacity-40 flex items-center gap-1">
               {saving ? '\u2026' : <><Plus className="w-3 h-3" /> Add</>}
             </button>
           </div>
@@ -835,7 +835,7 @@ const CustomFieldsEditor = ({
       ) : entries.length > 0 && (
         <div className="px-4 py-2.5">
           <button onClick={() => setAdding(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-gray-600 text-xs text-gray-400 hover:text-cyan-300 hover:border-cyan-500/40 transition-colors">
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-(--hairline-2) text-xs text-(--ink-soft) hover:text-(--accent) hover:border-(--accent-line) transition-colors">
             <Plus className="w-3.5 h-3.5" /> Add Another Field
           </button>
         </div>
@@ -852,7 +852,7 @@ const CustomFieldsSection = ({
 }) => {
   const [open, setOpen] = useState(true)
   return (
-    <div className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden mb-4">
+    <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4">
       <SectionHeader icon={Settings} title="Custom Fields" collapsed={!open} onToggle={() => setOpen(!open)} />
       {open && <CustomFieldsEditor fields={fields} onSave={onSave} />}
     </div>
@@ -900,21 +900,21 @@ const NewTaskModal = ({
     }
   }
 
-  const inputCls = 'w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-1 focus:ring-cyan-500/30 transition-all'
-  const labelCls = 'text-[11px] uppercase tracking-wider text-gray-400 mb-1 block'
+  const inputCls = 'w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all'
+  const labelCls = 'text-[11px] uppercase tracking-wider text-(--ink-soft) mb-1 block'
 
   return (
-    <div onClick={() => !saving && onClose()} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl rounded-2xl border border-navy-700/50 bg-navy-800 shadow-2xl overflow-hidden">
+    <div onClick={() => !saving && onClose()} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-navy-700/50 flex items-center justify-between">
-          <h3 className="text-base font-bold text-white">New Task</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-white"><X className="w-5 h-5" /></button>
+        <div className="px-6 py-4 border-b border-(--hairline-2) flex items-center justify-between">
+          <h3 className="text-base font-bold text-(--ink)">New Task</h3>
+          <button onClick={onClose} className="text-(--ink-soft) hover:text-(--ink)"><X className="w-5 h-5" /></button>
         </div>
 
         {/* Required info hint */}
         <div className="px-6 pt-3 text-right">
-          <span className="text-[10px] text-gray-500"><span className="text-rose-400">*</span> = Required Information</span>
+          <span className="text-[10px] text-(--ink-mute)"><span className="text-(--accent-2)">*</span> = Required Information</span>
         </div>
 
         {/* Form body */}
@@ -922,14 +922,14 @@ const NewTaskModal = ({
           {/* Row 1: Subject + Assigned To */}
           <div className="grid grid-cols-2 gap-5">
             <div>
-              <label className={labelCls}><span className="text-rose-400">* </span>Subject</label>
+              <label className={labelCls}><span className="text-(--accent-2)">* </span>Subject</label>
               <input autoFocus value={subject} onChange={(e) => setSubject(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && submit()}
                 placeholder="e.g. Follow up on VOB"
                 className={inputCls} />
             </div>
             <div>
-              <label className={labelCls}><span className="text-rose-400">* </span>Assigned To</label>
+              <label className={labelCls}><span className="text-(--accent-2)">* </span>Assigned To</label>
               <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value ? Number(e.target.value) : '')}
                 className={inputCls}>
                 <option value="">&mdash; Select &mdash;</option>
@@ -947,20 +947,20 @@ const NewTaskModal = ({
               <label className={labelCls}>Due Date/Time</label>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-[10px] text-gray-500 mb-0.5 block">Date</label>
+                  <label className="text-[10px] text-(--ink-mute) mb-0.5 block">Date</label>
                   <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={inputCls} />
                 </div>
                 <div>
-                  <label className="text-[10px] text-gray-500 mb-0.5 block">Time</label>
+                  <label className="text-[10px] text-(--ink-mute) mb-0.5 block">Time</label>
                   <input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} className={inputCls} />
                 </div>
               </div>
             </div>
             <div>
               <label className={labelCls}>Related To</label>
-              <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-navy-900/40 border border-navy-700/50">
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2)">
                 <UserSearch className="w-4 h-4 text-teal-400 shrink-0" />
-                <span className="text-sm text-white truncate">{relatedName || '\u2014'}</span>
+                <span className="text-sm text-(--ink) truncate">{relatedName || '\u2014'}</span>
               </div>
             </div>
           </div>
@@ -971,24 +971,24 @@ const NewTaskModal = ({
               <label className={labelCls}>Reminder Set</label>
               <label className="flex items-center gap-2 mt-1 cursor-pointer">
                 <input type="checkbox" checked={reminderSet} onChange={(e) => setReminderSet(e.target.checked)}
-                  className="w-4 h-4 rounded border-navy-600 bg-navy-900 text-cyan-500 focus:ring-cyan-500/30" />
-                <span className="text-xs text-gray-300">Send reminder</span>
+                  className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface) text-(--accent) focus:ring-(--accent-soft)" />
+                <span className="text-xs text-(--ink-soft)">Send reminder</span>
               </label>
               {reminderSet && (
                 <div className="grid grid-cols-2 gap-2 mt-2">
                   <div>
-                    <label className="text-[10px] text-gray-500 mb-0.5 block">Date</label>
+                    <label className="text-[10px] text-(--ink-mute) mb-0.5 block">Date</label>
                     <input type="date" value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} className={inputCls} />
                   </div>
                   <div>
-                    <label className="text-[10px] text-gray-500 mb-0.5 block">Time</label>
+                    <label className="text-[10px] text-(--ink-mute) mb-0.5 block">Time</label>
                     <input type="time" value={reminderTime} onChange={(e) => setReminderTime(e.target.value)} className={inputCls} />
                   </div>
                 </div>
               )}
             </div>
             <div>
-              <label className={labelCls}><span className="text-rose-400">* </span>Priority</label>
+              <label className={labelCls}><span className="text-(--accent-2)">* </span>Priority</label>
               <select value={priority} onChange={(e) => setPriority(e.target.value as any)} className={inputCls}>
                 <option value="low">Low</option>
                 <option value="medium">Normal</option>
@@ -1004,7 +1004,7 @@ const NewTaskModal = ({
               <input placeholder="Search Contacts..." className={inputCls} />
             </div>
             <div>
-              <label className={labelCls}><span className="text-rose-400">* </span>Status</label>
+              <label className={labelCls}><span className="text-(--accent-2)">* </span>Status</label>
               <select value={status} onChange={(e) => setStatus(e.target.value as any)} className={inputCls}>
                 <option value="active">Open</option>
                 <option value="inbox">Deferred</option>
@@ -1012,17 +1012,17 @@ const NewTaskModal = ({
             </div>
           </div>
 
-          {error && <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">{error}</div>}
+          {error && <div className="px-3 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-(--accent-2) text-xs">{error}</div>}
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-navy-700/50 bg-navy-800/80 flex items-center justify-end gap-3">
+        <div className="px-6 py-4 border-t border-(--hairline-2) bg-(--surface-2)/80 flex items-center justify-end gap-3">
           <button onClick={onClose} disabled={saving}
-            className="px-5 py-2 rounded-lg border border-navy-600/60 text-gray-300 text-sm font-medium hover:bg-navy-700/50 hover:text-white transition-colors disabled:opacity-40">
+            className="px-5 py-2 rounded-lg border border-(--hairline-2)/60 text-(--ink-soft) text-sm font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors disabled:opacity-40">
             Cancel
           </button>
           <button onClick={submit} disabled={saving}
-            className="px-5 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors disabled:opacity-40">
+            className="px-5 py-2 rounded-lg bg-(--accent) text-(--ink) text-sm font-semibold hover:bg-(--accent) transition-colors disabled:opacity-40">
             {saving ? 'Saving\u2026' : 'Save'}
           </button>
         </div>
@@ -1360,18 +1360,18 @@ export const ProspectDetail = () => {
   }
 
   const RISK_COLORS: Record<string, string> = {
-    none: 'bg-gray-500/20 text-gray-300',
-    low: 'bg-emerald-500/20 text-emerald-300',
-    moderate: 'bg-amber-500/20 text-amber-300',
-    high: 'bg-rose-500/20 text-rose-300',
+    none: 'bg-gray-500/20 text-(--ink-soft)',
+    low: 'bg-(--ok-soft) text-(--ok)',
+    moderate: 'bg-(--warn-soft) text-(--warn)',
+    high: 'bg-(--accent-2-soft) text-(--accent-2)',
   }
 
   const STATUS_COLORS: Record<string, string> = {
-    draft: 'bg-gray-500/20 text-gray-300',
-    submitted: 'bg-blue-500/20 text-blue-300',
-    in_review: 'bg-amber-500/20 text-amber-300',
-    cleared: 'bg-emerald-500/20 text-emerald-300',
-    rejected: 'bg-rose-500/20 text-rose-300',
+    draft: 'bg-gray-500/20 text-(--ink-soft)',
+    submitted: 'bg-(--accent-soft) text-(--accent)',
+    in_review: 'bg-(--warn-soft) text-(--warn)',
+    cleared: 'bg-(--ok-soft) text-(--ok)',
+    rejected: 'bg-(--accent-2-soft) text-(--accent-2)',
   }
 
   const leadSourceOptions = [
@@ -1412,9 +1412,9 @@ export const ProspectDetail = () => {
         { label: 'Not Found' },
       ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
-          <p className="text-white">Prospect not found.</p>
+          <p className="text-(--ink)">Prospect not found.</p>
           <button onClick={() => navigate(`${crmBase}/prospects`)}
-            className="px-4 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20">
+            className="px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft)">
             Back to Prospects
           </button>
         </div>
@@ -1441,25 +1441,25 @@ export const ProspectDetail = () => {
             {/* Name + Meta + Actions */}
             <div className="flex items-start justify-between gap-8 mb-6">
               <div className="min-w-0">
-                <h1 className="text-2xl font-bold text-white tracking-tight mb-2.5">{prospectName}</h1>
+                <h1 className="text-2xl font-bold text-(--ink) tracking-tight mb-2.5">{prospectName}</h1>
                 <div className="flex items-center gap-3 flex-wrap">
                   <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-500/10 text-teal-400 border border-teal-500/20">
                     Prospect
                   </span>
                   {opp.lead_source && (
-                    <span className="text-sm text-gray-500">{opp.lead_source}</span>
+                    <span className="text-sm text-(--ink-mute)">{opp.lead_source}</span>
                   )}
-                  <span className="text-gray-700">&middot;</span>
+                  <span className="text-(--ink-mute)">&middot;</span>
                   <div className="flex items-center gap-1.5">
                     {ownerName !== '\u2014' && <MiniAvatar name={ownerName} />}
-                    <span className="text-sm text-gray-400">{ownerName !== '\u2014' ? ownerName : 'Unassigned'}</span>
+                    <span className="text-sm text-(--ink-soft)">{ownerName !== '\u2014' ? ownerName : 'Unassigned'}</span>
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                 <button
                   onClick={handleConvertToOpportunity}
-                  className="px-3 py-1.5 rounded-md bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 transition-colors flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-md bg-(--ok) text-(--ink) text-[11px] font-semibold hover:bg-(--ok) transition-colors flex items-center gap-1"
                 >
                   <ArrowRightCircle className="w-3.5 h-3.5" />
                   Convert to Opportunity
@@ -1469,8 +1469,8 @@ export const ProspectDetail = () => {
                   disabled={followLoading || !opp.lead_id}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-40 ${
                     followStatus.is_following
-                      ? 'bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25'
-                      : 'bg-navy-700/40 text-gray-400 hover:bg-navy-700/60 hover:text-white'
+                      ? 'bg-(--accent-soft) text-(--accent) hover:bg-(--accent)/25'
+                      : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)'
                   }`}
                 >
                   {followStatus.is_following ? <Heart className="w-3.5 h-3.5 fill-cyan-400" /> : <Plus className="w-3.5 h-3.5" />}
@@ -1478,31 +1478,31 @@ export const ProspectDetail = () => {
                   {followStatus.follower_count > 0 && <span className="text-[10px] opacity-70">({followStatus.follower_count})</span>}
                 </button>
                 <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
-                  className="px-3 py-1.5 rounded-md bg-navy-700/40 text-gray-400 text-xs font-medium hover:bg-navy-700/60 hover:text-white transition-all">
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   New VOB
                 </button>
                 <button onClick={() => { window.dispatchEvent(new CustomEvent('open-prescreen-form')) }}
-                  className="px-3 py-1.5 rounded-md bg-navy-700/40 text-gray-400 text-xs font-medium hover:bg-navy-700/60 hover:text-white transition-all">
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Prescreen
                 </button>
                 <button onClick={() => setShowNewTask(true)}
-                  className="px-3 py-1.5 rounded-md bg-navy-700/40 text-gray-400 text-xs font-medium hover:bg-navy-700/60 hover:text-white transition-all">
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Task
                 </button>
                 <button onClick={() => setShowNoteModal(true)}
-                  className="px-3 py-1.5 rounded-md bg-navy-700/40 text-gray-400 text-xs font-medium hover:bg-navy-700/60 hover:text-white transition-all">
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Note
                 </button>
                 <button onClick={() => setShowPitchNoteModal(true)}
-                  className="px-3 py-1.5 rounded-md bg-navy-700/40 text-gray-400 text-xs font-medium hover:bg-navy-700/60 hover:text-white transition-all">
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Pitch Note
                 </button>
                 <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
-                  className="px-3 py-1.5 rounded-md bg-navy-700/40 text-gray-400 text-xs font-medium hover:bg-navy-700/60 hover:text-white transition-all">
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Create VOB
                 </button>
                 <button onClick={() => setShowDeleteConfirm(true)}
-                  className="px-3 py-1.5 rounded-md text-gray-500 text-xs font-medium hover:bg-rose-500/10 hover:text-rose-400 transition-all">
+                  className="px-3 py-1.5 rounded-md text-(--ink-mute) text-xs font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) transition-all">
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1516,18 +1516,18 @@ export const ProspectDetail = () => {
         {/* Pre-Screen is rendered inside LeadDetailSalesforce tabs */}
         {false /* dead code -- pre-screen moved to embedded tabs */ && (
           <div className="hidden">
-            <div className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden border-l-[3px] border-l-violet-500">
-              <div className="flex items-center justify-between px-4 py-2.5 border-b border-navy-700/30 bg-violet-500/5">
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden border-l-[3px] border-l-violet-500">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-(--hairline) bg-violet-500/5">
                 <div className="flex items-center gap-2">
-                  <ClipboardList className="w-3.5 h-3.5 text-violet-400" />
-                  <span className="text-xs font-semibold text-white uppercase tracking-wide">Pre-Screens</span>
+                  <ClipboardList className="w-3.5 h-3.5 text-(--accent-2)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Pre-Screens</span>
                   {preScreens.length > 0 && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-medium">{preScreens.length}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-2-soft) text-violet-300 font-medium">{preScreens.length}</span>
                   )}
                 </div>
                 <button
                   onClick={() => { resetPreScreenForm(); setEditingPreScreen(null); setShowNewPreScreen(true); setTimeout(() => document.getElementById('prescreen-panel-lead')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100) }}
-                  className="text-violet-400 hover:text-violet-300 transition-colors" title="New Pre-Screen"
+                  className="text-(--accent-2) hover:text-violet-300 transition-colors" title="New Pre-Screen"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -1536,8 +1536,8 @@ export const ProspectDetail = () => {
                 {(showNewPreScreen || editingPreScreen) && (() => {
                   const f = preScreenForm
                   const set = (key: string, val: any) => setPreScreenForm({ ...f, [key]: val })
-                  const ic = 'mt-1 w-full px-2 py-1.5 rounded-lg bg-navy-900/60 border border-navy-700/40 text-white text-xs focus:outline-none focus:border-violet-500/40'
-                  const lc = 'text-[10px] uppercase tracking-wider text-gray-500'
+                  const ic = 'mt-1 w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-violet-500/40'
+                  const lc = 'text-[10px] uppercase tracking-wider text-(--ink-mute)'
                   const Inp = ({ label: l, k, type = 'text' }: { label: string; k: string; type?: string }) => (
                     <div><label className={lc}>{l}</label><input type={type} value={f[k] ?? ''} onChange={e => set(k, type === 'number' ? (e.target.value ? Number(e.target.value) : '') : e.target.value)} className={ic} /></div>
                   )
@@ -1545,77 +1545,77 @@ export const ProspectDetail = () => {
                     <div><label className={lc}>{l}</label><textarea rows={2} value={f[k] ?? ''} onChange={e => set(k, e.target.value)} className={ic + ' resize-none'} /></div>
                   )
                   const Chk = ({ label: l, k }: { label: string; k: string }) => (
-                    <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer"><input type="checkbox" checked={!!f[k]} onChange={e => set(k, e.target.checked)} className="rounded border-navy-600 bg-navy-800 text-violet-500" />{l}</label>
+                    <label className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!f[k]} onChange={e => set(k, e.target.checked)} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{l}</label>
                   )
                   const CGrid = ({ jk, items }: { jk: string; items: { key: string; label: string }[] }) => {
                     const obj = (f[jk] || {}) as Record<string, boolean>
-                    return (<div className="grid grid-cols-2 md:grid-cols-3 gap-2">{items.map(it => (<label key={it.key} className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer"><input type="checkbox" checked={!!obj[it.key]} onChange={e => set(jk, { ...obj, [it.key]: e.target.checked })} className="rounded border-navy-600 bg-navy-800 text-violet-500" />{it.label}</label>))}</div>)
+                    return (<div className="grid grid-cols-2 md:grid-cols-3 gap-2">{items.map(it => (<label key={it.key} className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!obj[it.key]} onChange={e => set(jk, { ...obj, [it.key]: e.target.checked })} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{it.label}</label>))}</div>)
                   }
                   const PSec = ({ title: t, children: ch, open: o = false }: { title: string; children: React.ReactNode; open?: boolean }) => {
                     const [isO, setO] = useState(o)
-                    return (<div className="border border-navy-700/30 rounded-lg overflow-hidden"><button type="button" onClick={() => setO(!isO)} className="w-full flex items-center justify-between px-3 py-2 bg-navy-800/40 text-xs font-semibold text-gray-300 hover:text-white transition-colors">{t}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${isO ? 'rotate-180' : ''}`} /></button>{isO && <div className="p-3 space-y-3">{ch}</div>}</div>)
+                    return (<div className="border border-(--hairline) rounded-lg overflow-hidden"><button type="button" onClick={() => setO(!isO)} className="w-full flex items-center justify-between px-3 py-2 bg-(--surface-2) text-xs font-semibold text-(--ink-soft) hover:text-(--ink) transition-colors">{t}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${isO ? 'rotate-180' : ''}`} /></button>{isO && <div className="p-3 space-y-3">{ch}</div>}</div>)
                   }
                   return (
-                  <div className="rounded-lg bg-navy-800/60 border border-navy-700/40 p-4 space-y-3">
-                    <p className="text-xs font-semibold text-white">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
+                  <div className="rounded-lg bg-(--surface-2) border border-(--hairline) p-4 space-y-3">
+                    <p className="text-xs font-semibold text-(--ink)">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
                     <PSec title="1. Identity / Header" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Pre Screen Name" k="pre_screen_name" /><Inp label="First Name Last Initial" k="first_name_last_initial" /><Inp label="Age" k="age" type="number" /><Inp label="BMI" k="bmi" type="number" /><Inp label="Insurance Provider" k="ps_insurance_provider" /><Inp label="Created Date" k="created_date_custom" type="date" /></div></PSec>
                     <PSec title="2. Consequences"><Txt label="Consequences / Contributing Factors" k="consequences_contributing_factors" /></PSec>
                     <PSec title="3. Alcohol Use"><Chk label="Alcohol Use" k="alcohol_use" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Last Use" k="alcohol_last_use" /><Inp label="Amount" k="alcohol_amount" /><Inp label="Frequency" k="alcohol_frequency" /><Inp label="Length of Use" k="alcohol_length_of_use" /></div></PSec>
-                    <PSec title="4. Substances">{[1, 2, 3].map(n => (<div key={n} className="space-y-2"><p className="text-[10px] font-semibold text-gray-400 uppercase">Substance {n}</p><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Substance" k={`substance_${n}_name`} /><Inp label="DOLU" k={`substance_${n}_dolu`} /><Inp label="Amount" k={`substance_${n}_amount`} /><Inp label="Frequency" k={`substance_${n}_frequency`} /><Inp label="Length of Use" k={`substance_${n}_length_of_use`} /></div></div>))}<Txt label="Other Substances" k="other_substances" /></PSec>
-                    <PSec title="5. Overdose / Withdrawal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Ever Overdosed?" k="ever_overdosed" /><Txt label="Seizures/Blackouts/DTs?" k="seizures_blackouts_dts" /><Txt label="Current/Past Withdrawal?" k="current_past_withdrawal" /><Txt label="Other Addictions?" k="other_addictions" /></div><p className="text-[10px] font-semibold text-gray-400 uppercase mt-2">Withdrawal Symptoms</p><CGrid jk="withdrawal_symptoms_checklist" items={[{key:'agitation',label:'Agitation'},{key:'hypersensitivity',label:'Hypersensitivity'},{key:'anxiety',label:'Anxiety'},{key:'insomnia',label:'Insomnia'},{key:'chills',label:'Chills'},{key:'nausea',label:'Nausea'},{key:'depression',label:'Depression'},{key:'shakes_tremors',label:'Shakes/Tremors'},{key:'diarrhea',label:'Diarrhea'},{key:'sweats',label:'Sweats'},{key:'high_blood_pressure',label:'High BP'},{key:'vomiting',label:'Vomiting'}]} /></PSec>
+                    <PSec title="4. Substances">{[1, 2, 3].map(n => (<div key={n} className="space-y-2"><p className="text-[10px] font-semibold text-(--ink-soft) uppercase">Substance {n}</p><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Substance" k={`substance_${n}_name`} /><Inp label="DOLU" k={`substance_${n}_dolu`} /><Inp label="Amount" k={`substance_${n}_amount`} /><Inp label="Frequency" k={`substance_${n}_frequency`} /><Inp label="Length of Use" k={`substance_${n}_length_of_use`} /></div></div>))}<Txt label="Other Substances" k="other_substances" /></PSec>
+                    <PSec title="5. Overdose / Withdrawal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Ever Overdosed?" k="ever_overdosed" /><Txt label="Seizures/Blackouts/DTs?" k="seizures_blackouts_dts" /><Txt label="Current/Past Withdrawal?" k="current_past_withdrawal" /><Txt label="Other Addictions?" k="other_addictions" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Withdrawal Symptoms</p><CGrid jk="withdrawal_symptoms_checklist" items={[{key:'agitation',label:'Agitation'},{key:'hypersensitivity',label:'Hypersensitivity'},{key:'anxiety',label:'Anxiety'},{key:'insomnia',label:'Insomnia'},{key:'chills',label:'Chills'},{key:'nausea',label:'Nausea'},{key:'depression',label:'Depression'},{key:'shakes_tremors',label:'Shakes/Tremors'},{key:'diarrhea',label:'Diarrhea'},{key:'sweats',label:'Sweats'},{key:'high_blood_pressure',label:'High BP'},{key:'vomiting',label:'Vomiting'}]} /></PSec>
                     <PSec title="6. Treatment History"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Been to Treatment?" k="been_to_treatment" /><Inp label="How Many Times?" k="treatment_times" type="number" /><Txt label="Last 3 Centers" k="last_3_treatment_centers" /><Txt label="LOC & Length of Stay" k="loc_length_of_stay" /><Txt label="12-Step?" k="twelve_step_involvement" /><Inp label="Longest Sobriety" k="longest_sobriety" /></div></PSec>
                     <PSec title="7. Mental Health"><Txt label="MH History (notes)" k="mental_health_history" /><CGrid jk="mh_conditions_checklist" items={[{key:'anxiety',label:'Anxiety'},{key:'schizophrenia',label:'Schizophrenia'},{key:'depression',label:'Depression'},{key:'schizoaffective',label:'Schizoaffective'},{key:'bipolar',label:'Bi-polar'},{key:'ocd',label:'OCD'},{key:'ptsd',label:'PTSD'},{key:'add',label:'ADD'},{key:'adhd',label:'ADHD'},{key:'learning_disability',label:'Learning Disability'}]} /></PSec>
                     <PSec title="8. Risk Assessment" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Suicide Risk Assessment" k="suicide_risk_assessment" /><div><label className={lc}>Suicide Risk Level</label><select value={f.suicide_risk_level ?? ''} onChange={e => set('suicide_risk_level', e.target.value)} className={ic}><option value="">&mdash; Select &mdash;</option><option value="none">None</option><option value="low">Low</option><option value="moderate">Moderate</option><option value="high">High</option></select></div><Txt label="Helplessness?" k="helplessness_hopelessness" /><Txt label="Abuse History?" k="abuse_history" /><Txt label="Paranoia/Hallucinations?" k="paranoia_hallucinations" /><Txt label="Traumatic Events?" k="traumatic_events" /><Txt label="Self-Harm?" k="self_harm_history" /><Txt label="Eating Disorder?" k="eating_disorder" /><Txt label="Sex Offender?" k="sex_offender_registry" /><Txt label="Fire History?" k="fire_history" /></div></PSec>
                     <PSec title="9. ADLs / Social"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="ADL Impact?" k="adl_impact" /><Txt label="Marital Problems?" k="marital_problems" /><Txt label="Employed?" k="currently_employed" /><Txt label="Occupation Jeopardy?" k="occupation_jeopardy" /><Txt label="FMLA?" k="short_term_disability_fmla" /><Txt label="Living Situation?" k="living_situation" /><Txt label="Children?" k="children" /><Txt label="Family Support?" k="family_support" /><Txt label="Family Addiction/MH?" k="family_addiction_mh_history" /></div></PSec>
                     <PSec title="10. Legal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Legal History" k="legal_history" /><Txt label="Pending Court Cases?" k="pending_court_cases" /></div></PSec>
                     <PSec title="11. Pregnancy / Hospitalization"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Pregnant?" k="is_pregnant" /><Txt label="Recent Hospitalizations?" k="recent_hospitalizations" /><Txt label="Nicotine Use?" k="nicotine_use" /><Txt label="When/Why Hospitalized?" k="when_why_hospitalized" /></div></PSec>
-                    <PSec title="12. Physical / Medical"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Height" k="pt_height" /><Inp label="Weight" k="pt_weight" /></div><p className="text-[10px] font-semibold text-gray-400 uppercase mt-2">Conditions</p><CGrid jk="physical_conditions_checklist" items={[{key:'high_blood_pressure',label:'High BP'},{key:'heart_chest_pain',label:'Heart/Chest Pain'},{key:'asthma_copd',label:'Asthma/COPD'},{key:'heart_disease',label:'Heart Disease'},{key:'seizures',label:'Seizures'},{key:'hiv_aids',label:'HIV/AIDS'},{key:'liver_disease',label:'Liver Disease'},{key:'tuberculosis',label:'Tuberculosis'},{key:'chronic_pain',label:'Chronic Pain'},{key:'ulcers_gi',label:'Ulcers/GI'},{key:'hepatitis_c',label:'Hepatitis C'},{key:'bloody_cough',label:'Bloody Cough'},{key:'obesity',label:'Obesity'}]} /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Txt label="Other Details" k="physical_other_details" /><Txt label="Rx Medications" k="prescription_medications_detail" /><Txt label="Allergies" k="known_allergies" /><Txt label="Prescribed Med History" k="prescribed_medication_history" /><Txt label="Dietary Restrictions?" k="dietary_restrictions" /><Txt label="Willing to Change Meds?" k="willing_to_change_medications" /></div></PSec>
+                    <PSec title="12. Physical / Medical"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Height" k="pt_height" /><Inp label="Weight" k="pt_weight" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Conditions</p><CGrid jk="physical_conditions_checklist" items={[{key:'high_blood_pressure',label:'High BP'},{key:'heart_chest_pain',label:'Heart/Chest Pain'},{key:'asthma_copd',label:'Asthma/COPD'},{key:'heart_disease',label:'Heart Disease'},{key:'seizures',label:'Seizures'},{key:'hiv_aids',label:'HIV/AIDS'},{key:'liver_disease',label:'Liver Disease'},{key:'tuberculosis',label:'Tuberculosis'},{key:'chronic_pain',label:'Chronic Pain'},{key:'ulcers_gi',label:'Ulcers/GI'},{key:'hepatitis_c',label:'Hepatitis C'},{key:'bloody_cough',label:'Bloody Cough'},{key:'obesity',label:'Obesity'}]} /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Txt label="Other Details" k="physical_other_details" /><Txt label="Rx Medications" k="prescription_medications_detail" /><Txt label="Allergies" k="known_allergies" /><Txt label="Prescribed Med History" k="prescribed_medication_history" /><Txt label="Dietary Restrictions?" k="dietary_restrictions" /><Txt label="Willing to Change Meds?" k="willing_to_change_medications" /></div></PSec>
                     <PSec title="13. Completion / Approval"><Chk label="Pre Screen Complete" k="pre_screen_complete" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Program" k="ps_program" /><Inp label="Approval Status" k="ps_approval_status" /><Txt label="Clinical Info Needed" k="clinical_info_needed" /><Inp label="PA Reviewed By" k="pa_reviewed_by_name" /><Txt label="Medical Info Needed" k="medical_info_needed" /></div></PSec>
                     <div className="flex gap-2 pt-1">
-                      <button onClick={editingPreScreen ? handleUpdatePreScreen : handleCreatePreScreen} className="px-3 py-1.5 rounded-lg bg-violet-500/20 border border-violet-500/30 text-violet-300 text-xs font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
-                      <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPreScreenForm() }} className="px-3 py-1.5 rounded-lg bg-navy-800/60 border border-navy-700/40 text-gray-400 text-xs hover:text-white transition-colors">Cancel</button>
+                      <button onClick={editingPreScreen ? handleUpdatePreScreen : handleCreatePreScreen} className="px-3 py-1.5 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-xs font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
+                      <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPreScreenForm() }} className="px-3 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-soft) text-xs hover:text-(--ink) transition-colors">Cancel</button>
                     </div>
                   </div>)
                 })()}
 
                 {sendToClinicalId && (
-                  <div className="rounded-lg bg-navy-800/60 border border-amber-500/30 p-4 space-y-3">
-                    <p className="text-xs font-semibold text-amber-300">Assign to Clinical Reviewer</p>
+                  <div className="rounded-lg bg-(--surface-2) border border-(--warn-line) p-4 space-y-3">
+                    <p className="text-xs font-semibold text-(--warn)">Assign to Clinical Reviewer</p>
                     <select value={selectedClinicalUserId || ''} onChange={e => setSelectedClinicalUserId(e.target.value ? Number(e.target.value) : null)}
-                      className="w-full px-2 py-1.5 rounded-lg bg-navy-900/60 border border-navy-700/40 text-white text-xs focus:outline-none focus:border-amber-500/40">
+                      className="w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-(--warn-line)">
                       <option value="">&mdash; Select team member &mdash;</option>
                       {teamMembers.map(m => { const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email; return <option key={m.user_id} value={String(m.user_id)}>{name}</option> })}
                     </select>
                     <div className="flex gap-2">
-                      <button onClick={handleSendToClinical} disabled={!selectedClinicalUserId} className="px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-medium hover:bg-amber-500/30 transition-colors disabled:opacity-40">Send to Clinical</button>
-                      <button onClick={() => { setSendToClinicalId(null); setSelectedClinicalUserId(null) }} className="px-3 py-1.5 rounded-lg bg-navy-800/60 border border-navy-700/40 text-gray-400 text-xs hover:text-white transition-colors">Cancel</button>
+                      <button onClick={handleSendToClinical} disabled={!selectedClinicalUserId} className="px-3 py-1.5 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-xs font-medium hover:bg-(--warn)/30 transition-colors disabled:opacity-40">Send to Clinical</button>
+                      <button onClick={() => { setSendToClinicalId(null); setSelectedClinicalUserId(null) }} className="px-3 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-soft) text-xs hover:text-(--ink) transition-colors">Cancel</button>
                     </div>
                   </div>
                 )}
 
                 {preScreens.length === 0 && !showNewPreScreen && (
-                  <p className="text-xs text-gray-500 py-2 text-center">No pre-screens yet</p>
+                  <p className="text-xs text-(--ink-mute) py-2 text-center">No pre-screens yet</p>
                 )}
                 {preScreens.map(ps => (
-                  <div key={ps.id} className="rounded-lg bg-navy-800/40 border border-navy-700/40 p-3 space-y-2">
+                  <div key={ps.id} className="rounded-lg bg-(--surface-2) border border-(--hairline) p-3 space-y-2">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${STATUS_COLORS[ps.status] || STATUS_COLORS.draft}`}>{ps.status.replace('_', ' ')}</span>
                         {ps.suicide_risk_level && ps.suicide_risk_level !== 'none' && (<span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${RISK_COLORS[ps.suicide_risk_level] || RISK_COLORS.none}`}>Risk: {ps.suicide_risk_level}</span>)}
-                        <span className="text-[10px] text-gray-500">{new Date(ps.created_at).toLocaleDateString()}</span>
-                        {ps.pre_screen_name && <span className="text-xs text-white font-medium">{ps.pre_screen_name}</span>}
+                        <span className="text-[10px] text-(--ink-mute)">{new Date(ps.created_at).toLocaleDateString()}</span>
+                        {ps.pre_screen_name && <span className="text-xs text-(--ink) font-medium">{ps.pre_screen_name}</span>}
                       </div>
                       <div className="flex items-center gap-1">
                         {ps.status !== 'cleared' && ps.status !== 'rejected' && (<>
-                          <button onClick={() => openEditPreScreen(ps)} className="p-1 text-gray-500 hover:text-cyan-300 transition-colors" title="Edit"><Edit className="w-3.5 h-3.5" /></button>
-                          <button onClick={() => setSendToClinicalId(ps.id)} className="p-1 text-gray-500 hover:text-amber-300 transition-colors" title="Send to Clinical"><UserPlus className="w-3.5 h-3.5" /></button>
+                          <button onClick={() => openEditPreScreen(ps)} className="p-1 text-(--ink-mute) hover:text-(--accent) transition-colors" title="Edit"><Edit className="w-3.5 h-3.5" /></button>
+                          <button onClick={() => setSendToClinicalId(ps.id)} className="p-1 text-(--ink-mute) hover:text-(--warn) transition-colors" title="Send to Clinical"><UserPlus className="w-3.5 h-3.5" /></button>
                         </>)}
                         {(ps.status === 'in_review' || ps.status === 'submitted') && (
-                          <button onClick={() => handleClearPreScreen(ps.id)} className="p-1 text-gray-500 hover:text-emerald-300 transition-colors" title="Mark Cleared"><CheckCircle2 className="w-3.5 h-3.5" /></button>
+                          <button onClick={() => handleClearPreScreen(ps.id)} className="p-1 text-(--ink-mute) hover:text-(--ok) transition-colors" title="Mark Cleared"><CheckCircle2 className="w-3.5 h-3.5" /></button>
                         )}
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-3 text-[10px] text-gray-500">
+                    <div className="flex flex-wrap gap-3 text-[10px] text-(--ink-mute)">
                       {ps.submitted_by_name && <span>By {ps.submitted_by_name}</span>}
                       {ps.assigned_clinical_name && <span>Assigned to {ps.assigned_clinical_name}</span>}
                       {ps.cleared_by_name && <span>Cleared by {ps.cleared_by_name}</span>}
@@ -1641,24 +1641,24 @@ export const ProspectDetail = () => {
 
         {/* Delete confirmation modal */}
         {showDeleteConfirm && (
-          <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-navy-700/50 bg-navy-800 shadow-2xl overflow-hidden">
-              <div className="px-6 py-4 border-b border-navy-700/50">
-                <h3 className="text-base font-bold text-white">Delete Prospect</h3>
+          <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
+              <div className="px-6 py-4 border-b border-(--hairline-2)">
+                <h3 className="text-base font-bold text-(--ink)">Delete Prospect</h3>
               </div>
               <div className="px-6 py-5">
-                <p className="text-sm text-gray-300">
-                  Are you sure you want to delete <span className="font-semibold text-white">{prospectName}</span>?
+                <p className="text-sm text-(--ink-soft)">
+                  Are you sure you want to delete <span className="font-semibold text-(--ink)">{prospectName}</span>?
                 </p>
-                <p className="text-xs text-gray-500 mt-2">This action can be restored later.</p>
+                <p className="text-xs text-(--ink-mute) mt-2">This action can be restored later.</p>
               </div>
-              <div className="px-6 py-4 border-t border-navy-700/50 bg-navy-800/80 flex items-center justify-end gap-3">
+              <div className="px-6 py-4 border-t border-(--hairline-2) bg-(--surface-2)/80 flex items-center justify-end gap-3">
                 <button onClick={() => setShowDeleteConfirm(false)} disabled={deleting}
-                  className="px-5 py-2 rounded-lg border border-navy-600/60 text-gray-300 text-sm font-medium hover:bg-navy-700/50 hover:text-white transition-colors disabled:opacity-40">
+                  className="px-5 py-2 rounded-lg border border-(--hairline-2)/60 text-(--ink-soft) text-sm font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors disabled:opacity-40">
                   Cancel
                 </button>
                 <button onClick={handleDelete} disabled={deleting}
-                  className="px-5 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 transition-colors disabled:opacity-40">
+                  className="px-5 py-2 rounded-lg bg-(--accent-2) text-(--ink) text-sm font-semibold hover:bg-(--accent-2) transition-colors disabled:opacity-40">
                   {deleting ? 'Deleting\u2026' : 'Delete'}
                 </button>
               </div>
@@ -1694,61 +1694,61 @@ export const ProspectDetail = () => {
         {/* ================================================================
             SALESFORCE-STYLE HEADER CARD
         ================================================================ */}
-        <div className="rounded-xl border border-navy-700/40 bg-gradient-to-r from-navy-800/80 via-navy-800/60 to-navy-700/50 overflow-hidden mb-6 shadow-lg">
+        <div className="rounded-xl border border-(--hairline) bg-(--surface-2) overflow-hidden mb-6 shadow-lg">
           {/* Row 1: Icon + Name + Action Buttons */}
-          <div className="px-5 py-4 border-b border-navy-700/30">
+          <div className="px-5 py-4 border-b border-(--hairline)">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-12 h-12 rounded-lg bg-teal-500/15 border border-teal-500/25 flex items-center justify-center shrink-0">
                   <UserSearch className="w-6 h-6 text-teal-400" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-medium mb-0.5">Prospect</p>
-                  <h1 className="text-white font-bold text-lg leading-tight truncate max-w-[500px]">{prospectName}</h1>
+                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Prospect</p>
+                  <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{prospectName}</h1>
                 </div>
               </div>
               {/* Action buttons */}
               <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
                 <button
                   onClick={handleConvertToOpportunity}
-                  className="px-3 py-1.5 rounded-md bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 transition-colors flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-md bg-(--ok) text-(--ink) text-[11px] font-semibold hover:bg-(--ok) transition-colors flex items-center gap-1"
                 >
                   <ArrowRightCircle className="w-3.5 h-3.5" />
                   Convert to Opportunity
                 </button>
-                <button className="px-3 py-1.5 rounded-md border border-navy-600/60 text-gray-300 text-[11px] font-medium hover:bg-navy-700/60 hover:text-white transition-colors flex items-center gap-1">
+                <button className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors flex items-center gap-1">
                   <Plus className="w-3 h-3" /> Follow
                 </button>
-                <button className="px-3 py-1.5 rounded-md border border-navy-600/60 text-gray-300 text-[11px] font-medium hover:bg-navy-700/60 hover:text-white transition-colors">
+                <button className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors">
                   New VOB
                 </button>
                 <button
                   onClick={() => { if (opp.lead_id) { resetPreScreenForm(); setEditingPreScreen(null); setShowNewPreScreen(true); setTimeout(() => document.getElementById('prescreen-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100) } }}
-                  className="px-3 py-1.5 rounded-md border border-navy-600/60 text-gray-300 text-[11px] font-medium hover:bg-navy-700/60 hover:text-white transition-colors"
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
                 >
                   New Prescreen
                 </button>
                 <button
                   onClick={() => setShowNewTask(true)}
-                  className="px-3 py-1.5 rounded-md border border-navy-600/60 text-gray-300 text-[11px] font-medium hover:bg-navy-700/60 hover:text-white transition-colors"
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
                 >
                   New Task
                 </button>
                 <button
                   onClick={() => setShowNoteModal(true)}
-                  className="px-3 py-1.5 rounded-md border border-navy-600/60 text-gray-300 text-[11px] font-medium hover:bg-navy-700/60 hover:text-white transition-colors"
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
                 >
                   New Note
                 </button>
                 <button
                   onClick={() => setShowDeleteConfirm(true)}
-                  className="px-3 py-1.5 rounded-md border border-navy-600/60 text-gray-300 text-[11px] font-medium hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/40 transition-colors disabled:opacity-40"
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) hover:border-(--accent-2-line) transition-colors disabled:opacity-40"
                 >
                   Delete
                 </button>
                 <button
                   onClick={() => setShowPitchNoteModal(true)}
-                  className="px-3 py-1.5 rounded-md border border-navy-600/60 text-gray-300 text-[11px] font-medium hover:bg-navy-700/60 hover:text-white transition-colors"
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
                 >
                   New Pitch Note
                 </button>
@@ -1759,21 +1759,21 @@ export const ProspectDetail = () => {
           {/* Row 2: Key fields */}
           <div className="px-5 py-3 flex items-center gap-10 flex-wrap">
             <div>
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-0.5">Account Name</p>
-              <p className="text-sm text-cyan-300 font-medium cursor-pointer hover:underline">
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Account Name</p>
+              <p className="text-sm text-(--accent) font-medium cursor-pointer hover:underline">
                 {opp.contact_name || prospectName}
               </p>
             </div>
             <div>
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-0.5">Prospect Owner</p>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Prospect Owner</p>
               <div className="flex items-center gap-1.5">
                 {ownerName !== '\u2014' && <MiniAvatar name={ownerName} />}
-                <p className="text-sm text-white font-medium">{ownerName}</p>
+                <p className="text-sm text-(--ink) font-medium">{ownerName}</p>
               </div>
             </div>
             <div>
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-0.5">Lead Source</p>
-              <p className="text-sm text-white">{opp.lead_source || '\u2014'}</p>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Lead Source</p>
+              <p className="text-sm text-(--ink)">{opp.lead_source || '\u2014'}</p>
             </div>
           </div>
         </div>
@@ -1852,9 +1852,9 @@ export const ProspectDetail = () => {
                   <Field label="Status Flag" value={
                     leadData.lead_status_flag && leadData.lead_status_flag !== 'none' ? (
                       <span className={`inline-block w-3 h-3 rounded-full ${
-                        leadData.lead_status_flag === 'red' ? 'bg-red-500' :
-                        leadData.lead_status_flag === 'yellow' ? 'bg-yellow-500' :
-                        leadData.lead_status_flag === 'green' ? 'bg-green-500' : ''
+                        leadData.lead_status_flag === 'red' ? 'bg-(--crit)' :
+                        leadData.lead_status_flag === 'yellow' ? 'bg-(--warn-soft)0' :
+                        leadData.lead_status_flag === 'green' ? 'bg-(--ok)' : ''
                       }`} />
                     ) : 'None'
                   } editable={false} />
@@ -1914,18 +1914,18 @@ export const ProspectDetail = () => {
 
             {/* Pre-Screen Records -- renders for ANY prospect with a lead_id */}
             {opp.lead_id && (
-                <div id="prescreen-panel" className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden mb-4 border-l-[3px] border-l-violet-500">
-                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-navy-700/30 bg-violet-500/5">
+                <div id="prescreen-panel" className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-violet-500">
+                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-(--hairline) bg-violet-500/5">
                     <div className="flex items-center gap-2">
-                      <ClipboardList className="w-3.5 h-3.5 text-violet-400" />
-                      <span className="text-xs font-semibold text-white uppercase tracking-wide">Pre-Screens</span>
+                      <ClipboardList className="w-3.5 h-3.5 text-(--accent-2)" />
+                      <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Pre-Screens</span>
                       {preScreens.length > 0 && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-medium">{preScreens.length}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-2-soft) text-violet-300 font-medium">{preScreens.length}</span>
                       )}
                     </div>
                     <button
                       onClick={() => { resetPreScreenForm(); setEditingPreScreen(null); setShowNewPreScreen(true); setTimeout(() => document.getElementById('prescreen-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100) }}
-                      className="text-violet-400 hover:text-violet-300 transition-colors" title="New Pre-Screen"
+                      className="text-(--accent-2) hover:text-violet-300 transition-colors" title="New Pre-Screen"
                     >
                       <Plus className="w-4 h-4" />
                     </button>
@@ -1936,8 +1936,8 @@ export const ProspectDetail = () => {
                     {(showNewPreScreen || editingPreScreen) && (() => {
                       const f = preScreenForm
                       const set = (key: string, val: any) => setPreScreenForm({ ...f, [key]: val })
-                      const ic = 'mt-1 w-full px-2 py-1.5 rounded-lg bg-navy-900/60 border border-navy-700/40 text-white text-xs focus:outline-none focus:border-violet-500/40'
-                      const lc = 'text-[10px] uppercase tracking-wider text-gray-500'
+                      const ic = 'mt-1 w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-violet-500/40'
+                      const lc = 'text-[10px] uppercase tracking-wider text-(--ink-mute)'
                       const Inp = ({ label: l, k, type = 'text' }: { label: string; k: string; type?: string }) => (
                         <div><label className={lc}>{l}</label><input type={type} value={f[k] ?? ''} onChange={e => set(k, type === 'number' ? (e.target.value ? Number(e.target.value) : '') : e.target.value)} className={ic} /></div>
                       )
@@ -1945,35 +1945,35 @@ export const ProspectDetail = () => {
                         <div><label className={lc}>{l}</label><textarea rows={2} value={f[k] ?? ''} onChange={e => set(k, e.target.value)} className={ic + ' resize-none'} /></div>
                       )
                       const Chk = ({ label: l, k }: { label: string; k: string }) => (
-                        <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer"><input type="checkbox" checked={!!f[k]} onChange={e => set(k, e.target.checked)} className="rounded border-navy-600 bg-navy-800 text-violet-500" />{l}</label>
+                        <label className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!f[k]} onChange={e => set(k, e.target.checked)} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{l}</label>
                       )
                       const CGrid = ({ jk, items }: { jk: string; items: { key: string; label: string }[] }) => {
                         const obj = (f[jk] || {}) as Record<string, boolean>
-                        return (<div className="grid grid-cols-2 md:grid-cols-3 gap-2">{items.map(it => (<label key={it.key} className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer"><input type="checkbox" checked={!!obj[it.key]} onChange={e => set(jk, { ...obj, [it.key]: e.target.checked })} className="rounded border-navy-600 bg-navy-800 text-violet-500" />{it.label}</label>))}</div>)
+                        return (<div className="grid grid-cols-2 md:grid-cols-3 gap-2">{items.map(it => (<label key={it.key} className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!obj[it.key]} onChange={e => set(jk, { ...obj, [it.key]: e.target.checked })} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{it.label}</label>))}</div>)
                       }
                       const PSec = ({ title: t, children: ch, open: o = false }: { title: string; children: React.ReactNode; open?: boolean }) => {
                         const [isO, setO] = useState(o)
-                        return (<div className="border border-navy-700/30 rounded-lg overflow-hidden"><button type="button" onClick={() => setO(!isO)} className="w-full flex items-center justify-between px-3 py-2 bg-navy-800/40 text-xs font-semibold text-gray-300 hover:text-white transition-colors">{t}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${isO ? 'rotate-180' : ''}`} /></button>{isO && <div className="p-3 space-y-3">{ch}</div>}</div>)
+                        return (<div className="border border-(--hairline) rounded-lg overflow-hidden"><button type="button" onClick={() => setO(!isO)} className="w-full flex items-center justify-between px-3 py-2 bg-(--surface-2) text-xs font-semibold text-(--ink-soft) hover:text-(--ink) transition-colors">{t}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${isO ? 'rotate-180' : ''}`} /></button>{isO && <div className="p-3 space-y-3">{ch}</div>}</div>)
                       }
                       return (
-                      <div className="rounded-lg bg-navy-800/60 border border-navy-700/40 p-4 space-y-3">
-                        <p className="text-xs font-semibold text-white">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
+                      <div className="rounded-lg bg-(--surface-2) border border-(--hairline) p-4 space-y-3">
+                        <p className="text-xs font-semibold text-(--ink)">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
                         <PSec title="1. Identity / Header" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Pre Screen Name" k="pre_screen_name" /><Inp label="First Name Last Initial" k="first_name_last_initial" /><Inp label="Age" k="age" type="number" /><Inp label="BMI" k="bmi" type="number" /><Inp label="Insurance Provider" k="ps_insurance_provider" /><Inp label="Created Date" k="created_date_custom" type="date" /></div></PSec>
                         <PSec title="2. Consequences"><Txt label="Consequences / Contributing Factors" k="consequences_contributing_factors" /></PSec>
                         <PSec title="3. Alcohol Use"><Chk label="Alcohol Use" k="alcohol_use" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Last Use" k="alcohol_last_use" /><Inp label="Amount" k="alcohol_amount" /><Inp label="Frequency" k="alcohol_frequency" /><Inp label="Length of Use" k="alcohol_length_of_use" /></div></PSec>
-                        <PSec title="4. Substances">{[1, 2, 3].map(n => (<div key={n} className="space-y-2"><p className="text-[10px] font-semibold text-gray-400 uppercase">Substance {n}</p><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Substance" k={`substance_${n}_name`} /><Inp label="DOLU" k={`substance_${n}_dolu`} /><Inp label="Amount" k={`substance_${n}_amount`} /><Inp label="Frequency" k={`substance_${n}_frequency`} /><Inp label="Length of Use" k={`substance_${n}_length_of_use`} /></div></div>))}<Txt label="Other Substances" k="other_substances" /></PSec>
-                        <PSec title="5. Overdose / Withdrawal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Ever Overdosed?" k="ever_overdosed" /><Txt label="Seizures/Blackouts/DTs?" k="seizures_blackouts_dts" /><Txt label="Current/Past Withdrawal?" k="current_past_withdrawal" /><Txt label="Other Addictions?" k="other_addictions" /></div><p className="text-[10px] font-semibold text-gray-400 uppercase mt-2">Withdrawal Symptoms</p><CGrid jk="withdrawal_symptoms_checklist" items={[{key:'agitation',label:'Agitation'},{key:'hypersensitivity',label:'Hypersensitivity'},{key:'anxiety',label:'Anxiety'},{key:'insomnia',label:'Insomnia'},{key:'chills',label:'Chills'},{key:'nausea',label:'Nausea'},{key:'depression',label:'Depression'},{key:'shakes_tremors',label:'Shakes/Tremors'},{key:'diarrhea',label:'Diarrhea'},{key:'sweats',label:'Sweats'},{key:'high_blood_pressure',label:'High BP'},{key:'vomiting',label:'Vomiting'}]} /></PSec>
+                        <PSec title="4. Substances">{[1, 2, 3].map(n => (<div key={n} className="space-y-2"><p className="text-[10px] font-semibold text-(--ink-soft) uppercase">Substance {n}</p><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Substance" k={`substance_${n}_name`} /><Inp label="DOLU" k={`substance_${n}_dolu`} /><Inp label="Amount" k={`substance_${n}_amount`} /><Inp label="Frequency" k={`substance_${n}_frequency`} /><Inp label="Length of Use" k={`substance_${n}_length_of_use`} /></div></div>))}<Txt label="Other Substances" k="other_substances" /></PSec>
+                        <PSec title="5. Overdose / Withdrawal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Ever Overdosed?" k="ever_overdosed" /><Txt label="Seizures/Blackouts/DTs?" k="seizures_blackouts_dts" /><Txt label="Current/Past Withdrawal?" k="current_past_withdrawal" /><Txt label="Other Addictions?" k="other_addictions" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Withdrawal Symptoms</p><CGrid jk="withdrawal_symptoms_checklist" items={[{key:'agitation',label:'Agitation'},{key:'hypersensitivity',label:'Hypersensitivity'},{key:'anxiety',label:'Anxiety'},{key:'insomnia',label:'Insomnia'},{key:'chills',label:'Chills'},{key:'nausea',label:'Nausea'},{key:'depression',label:'Depression'},{key:'shakes_tremors',label:'Shakes/Tremors'},{key:'diarrhea',label:'Diarrhea'},{key:'sweats',label:'Sweats'},{key:'high_blood_pressure',label:'High BP'},{key:'vomiting',label:'Vomiting'}]} /></PSec>
                         <PSec title="6. Treatment History"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Been to Treatment?" k="been_to_treatment" /><Inp label="How Many Times?" k="treatment_times" type="number" /><Txt label="Last 3 Centers" k="last_3_treatment_centers" /><Txt label="LOC & Length of Stay" k="loc_length_of_stay" /><Txt label="12-Step?" k="twelve_step_involvement" /><Inp label="Longest Sobriety" k="longest_sobriety" /></div></PSec>
                         <PSec title="7. Mental Health"><Txt label="MH History (notes)" k="mental_health_history" /><CGrid jk="mh_conditions_checklist" items={[{key:'anxiety',label:'Anxiety'},{key:'schizophrenia',label:'Schizophrenia'},{key:'depression',label:'Depression'},{key:'schizoaffective',label:'Schizoaffective'},{key:'bipolar',label:'Bi-polar'},{key:'ocd',label:'OCD'},{key:'ptsd',label:'PTSD'},{key:'add',label:'ADD'},{key:'adhd',label:'ADHD'},{key:'learning_disability',label:'Learning Disability'}]} /></PSec>
                         <PSec title="8. Risk Assessment" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Suicide Risk Assessment" k="suicide_risk_assessment" /><div><label className={lc}>Suicide Risk Level</label><select value={f.suicide_risk_level ?? ''} onChange={e => set('suicide_risk_level', e.target.value)} className={ic}><option value="">&mdash; Select &mdash;</option><option value="none">None</option><option value="low">Low</option><option value="moderate">Moderate</option><option value="high">High</option></select></div><Txt label="Helplessness?" k="helplessness_hopelessness" /><Txt label="Abuse History?" k="abuse_history" /><Txt label="Paranoia/Hallucinations?" k="paranoia_hallucinations" /><Txt label="Traumatic Events?" k="traumatic_events" /><Txt label="Self-Harm?" k="self_harm_history" /><Txt label="Eating Disorder?" k="eating_disorder" /><Txt label="Sex Offender?" k="sex_offender_registry" /><Txt label="Fire History?" k="fire_history" /></div></PSec>
                         <PSec title="9. ADLs / Social"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="ADL Impact?" k="adl_impact" /><Txt label="Marital Problems?" k="marital_problems" /><Txt label="Employed?" k="currently_employed" /><Txt label="Occupation Jeopardy?" k="occupation_jeopardy" /><Txt label="FMLA?" k="short_term_disability_fmla" /><Txt label="Living Situation?" k="living_situation" /><Txt label="Children?" k="children" /><Txt label="Family Support?" k="family_support" /><Txt label="Family Addiction/MH?" k="family_addiction_mh_history" /></div></PSec>
                         <PSec title="10. Legal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Legal History" k="legal_history" /><Txt label="Pending Court Cases?" k="pending_court_cases" /></div></PSec>
                         <PSec title="11. Pregnancy / Hospitalization"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Pregnant?" k="is_pregnant" /><Txt label="Recent Hospitalizations?" k="recent_hospitalizations" /><Txt label="Nicotine Use?" k="nicotine_use" /><Txt label="When/Why Hospitalized?" k="when_why_hospitalized" /></div></PSec>
-                        <PSec title="12. Physical / Medical"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Height" k="pt_height" /><Inp label="Weight" k="pt_weight" /></div><p className="text-[10px] font-semibold text-gray-400 uppercase mt-2">Conditions</p><CGrid jk="physical_conditions_checklist" items={[{key:'high_blood_pressure',label:'High BP'},{key:'heart_chest_pain',label:'Heart/Chest Pain'},{key:'asthma_copd',label:'Asthma/COPD'},{key:'heart_disease',label:'Heart Disease'},{key:'seizures',label:'Seizures'},{key:'hiv_aids',label:'HIV/AIDS'},{key:'liver_disease',label:'Liver Disease'},{key:'tuberculosis',label:'Tuberculosis'},{key:'chronic_pain',label:'Chronic Pain'},{key:'ulcers_gi',label:'Ulcers/GI'},{key:'hepatitis_c',label:'Hepatitis C'},{key:'bloody_cough',label:'Bloody Cough'},{key:'obesity',label:'Obesity'}]} /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Txt label="Other Details" k="physical_other_details" /><Txt label="Rx Medications" k="prescription_medications_detail" /><Txt label="Allergies" k="known_allergies" /><Txt label="Prescribed Med History" k="prescribed_medication_history" /><Txt label="Dietary Restrictions?" k="dietary_restrictions" /><Txt label="Willing to Change Meds?" k="willing_to_change_medications" /></div></PSec>
+                        <PSec title="12. Physical / Medical"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Height" k="pt_height" /><Inp label="Weight" k="pt_weight" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Conditions</p><CGrid jk="physical_conditions_checklist" items={[{key:'high_blood_pressure',label:'High BP'},{key:'heart_chest_pain',label:'Heart/Chest Pain'},{key:'asthma_copd',label:'Asthma/COPD'},{key:'heart_disease',label:'Heart Disease'},{key:'seizures',label:'Seizures'},{key:'hiv_aids',label:'HIV/AIDS'},{key:'liver_disease',label:'Liver Disease'},{key:'tuberculosis',label:'Tuberculosis'},{key:'chronic_pain',label:'Chronic Pain'},{key:'ulcers_gi',label:'Ulcers/GI'},{key:'hepatitis_c',label:'Hepatitis C'},{key:'bloody_cough',label:'Bloody Cough'},{key:'obesity',label:'Obesity'}]} /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Txt label="Other Details" k="physical_other_details" /><Txt label="Rx Medications" k="prescription_medications_detail" /><Txt label="Allergies" k="known_allergies" /><Txt label="Prescribed Med History" k="prescribed_medication_history" /><Txt label="Dietary Restrictions?" k="dietary_restrictions" /><Txt label="Willing to Change Meds?" k="willing_to_change_medications" /></div></PSec>
                         <PSec title="13. Completion / Approval"><Chk label="Pre Screen Complete" k="pre_screen_complete" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Program" k="ps_program" /><Inp label="Approval Status" k="ps_approval_status" /><Txt label="Clinical Info Needed" k="clinical_info_needed" /><Inp label="PA Reviewed By" k="pa_reviewed_by_name" /><Txt label="Medical Info Needed" k="medical_info_needed" /></div></PSec>
                         <div className="flex gap-2 pt-1">
-                          <button onClick={editingPreScreen ? handleUpdatePreScreen : handleCreatePreScreen} className="px-3 py-1.5 rounded-lg bg-violet-500/20 border border-violet-500/30 text-violet-300 text-xs font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
-                          <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPreScreenForm() }} className="px-3 py-1.5 rounded-lg bg-navy-800/60 border border-navy-700/40 text-gray-400 text-xs hover:text-white transition-colors">Cancel</button>
+                          <button onClick={editingPreScreen ? handleUpdatePreScreen : handleCreatePreScreen} className="px-3 py-1.5 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-xs font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
+                          <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPreScreenForm() }} className="px-3 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-soft) text-xs hover:text-(--ink) transition-colors">Cancel</button>
                         </div>
                       </div>)
                     })()
@@ -1981,11 +1981,11 @@ export const ProspectDetail = () => {
 
                     {/* Send to Clinical modal */}
                     {sendToClinicalId && (
-                      <div className="rounded-lg bg-navy-800/60 border border-amber-500/30 p-4 space-y-3">
-                        <p className="text-xs font-semibold text-amber-300">Assign to Clinical Reviewer</p>
+                      <div className="rounded-lg bg-(--surface-2) border border-(--warn-line) p-4 space-y-3">
+                        <p className="text-xs font-semibold text-(--warn)">Assign to Clinical Reviewer</p>
                         <select value={selectedClinicalUserId || ''}
                           onChange={e => setSelectedClinicalUserId(e.target.value ? Number(e.target.value) : null)}
-                          className="w-full px-2 py-1.5 rounded-lg bg-navy-900/60 border border-navy-700/40 text-white text-xs focus:outline-none focus:border-amber-500/40">
+                          className="w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-(--warn-line)">
                           <option value="">&mdash; Select team member &mdash;</option>
                           {teamMembers.map(m => {
                             const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
@@ -1994,12 +1994,12 @@ export const ProspectDetail = () => {
                         </select>
                         <div className="flex gap-2">
                           <button onClick={handleSendToClinical} disabled={!selectedClinicalUserId}
-                            className="px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-medium hover:bg-amber-500/30 transition-colors disabled:opacity-40"
+                            className="px-3 py-1.5 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-xs font-medium hover:bg-(--warn)/30 transition-colors disabled:opacity-40"
                           >
                             Send to Clinical
                           </button>
                           <button onClick={() => { setSendToClinicalId(null); setSelectedClinicalUserId(null) }}
-                            className="px-3 py-1.5 rounded-lg bg-navy-800/60 border border-navy-700/40 text-gray-400 text-xs hover:text-white transition-colors"
+                            className="px-3 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-soft) text-xs hover:text-(--ink) transition-colors"
                           >
                             Cancel
                           </button>
@@ -2009,10 +2009,10 @@ export const ProspectDetail = () => {
 
                     {/* Pre-screen record list */}
                     {preScreens.length === 0 && !showNewPreScreen && (
-                      <p className="text-xs text-gray-500 py-2 text-center">No pre-screens yet</p>
+                      <p className="text-xs text-(--ink-mute) py-2 text-center">No pre-screens yet</p>
                     )}
                     {preScreens.map(ps => (
-                      <div key={ps.id} className="rounded-lg bg-navy-800/40 border border-navy-700/40 p-3 space-y-2">
+                      <div key={ps.id} className="rounded-lg bg-(--surface-2) border border-(--hairline) p-3 space-y-2">
                         {/* Header row */}
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
@@ -2024,23 +2024,23 @@ export const ProspectDetail = () => {
                                 Risk: {ps.suicide_risk_level}
                               </span>
                             )}
-                            <span className="text-[10px] text-gray-500">
+                            <span className="text-[10px] text-(--ink-mute)">
                               {new Date(ps.created_at).toLocaleDateString()}
                             </span>
                           </div>
                           <div className="flex items-center gap-1">
                             {ps.status !== 'cleared' && ps.status !== 'rejected' && (
                               <>
-                                <button onClick={() => openEditPreScreen(ps)} className="p-1 text-gray-500 hover:text-cyan-300 transition-colors" title="Edit">
+                                <button onClick={() => openEditPreScreen(ps)} className="p-1 text-(--ink-mute) hover:text-(--accent) transition-colors" title="Edit">
                                   <Edit className="w-3.5 h-3.5" />
                                 </button>
-                                <button onClick={() => setSendToClinicalId(ps.id)} className="p-1 text-gray-500 hover:text-amber-300 transition-colors" title="Send to Clinical">
+                                <button onClick={() => setSendToClinicalId(ps.id)} className="p-1 text-(--ink-mute) hover:text-(--warn) transition-colors" title="Send to Clinical">
                                   <UserPlus className="w-3.5 h-3.5" />
                                 </button>
                               </>
                             )}
                             {(ps.status === 'in_review' || ps.status === 'submitted') && (
-                              <button onClick={() => handleClearPreScreen(ps.id)} className="p-1 text-gray-500 hover:text-emerald-300 transition-colors" title="Mark Cleared">
+                              <button onClick={() => handleClearPreScreen(ps.id)} className="p-1 text-(--ink-mute) hover:text-(--ok) transition-colors" title="Mark Cleared">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                               </button>
                             )}
@@ -2050,27 +2050,27 @@ export const ProspectDetail = () => {
                         {/* Detail fields */}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
                           {ps.substance_history && (
-                            <div><span className="text-gray-500">Substance History:</span> <span className="text-gray-300">{ps.substance_history}</span></div>
+                            <div><span className="text-(--ink-mute)">Substance History:</span> <span className="text-(--ink-soft)">{ps.substance_history}</span></div>
                           )}
                           {ps.mental_health_history && (
-                            <div><span className="text-gray-500">MH History:</span> <span className="text-gray-300">{ps.mental_health_history}</span></div>
+                            <div><span className="text-(--ink-mute)">MH History:</span> <span className="text-(--ink-soft)">{ps.mental_health_history}</span></div>
                           )}
                           {ps.current_medications && (
-                            <div><span className="text-gray-500">Medications:</span> <span className="text-gray-300">{ps.current_medications}</span></div>
+                            <div><span className="text-(--ink-mute)">Medications:</span> <span className="text-(--ink-soft)">{ps.current_medications}</span></div>
                           )}
                           {ps.medical_conditions && (
-                            <div><span className="text-gray-500">Conditions:</span> <span className="text-gray-300">{ps.medical_conditions}</span></div>
+                            <div><span className="text-(--ink-mute)">Conditions:</span> <span className="text-(--ink-soft)">{ps.medical_conditions}</span></div>
                           )}
                           {ps.prior_treatment && (
-                            <div><span className="text-gray-500">Prior Treatment:</span> <span className="text-gray-300">{ps.prior_treatment}</span></div>
+                            <div><span className="text-(--ink-mute)">Prior Treatment:</span> <span className="text-(--ink-soft)">{ps.prior_treatment}</span></div>
                           )}
                           {ps.clinical_notes && (
-                            <div className="md:col-span-2"><span className="text-gray-500">Clinical Notes:</span> <span className="text-gray-300">{ps.clinical_notes}</span></div>
+                            <div className="md:col-span-2"><span className="text-(--ink-mute)">Clinical Notes:</span> <span className="text-(--ink-soft)">{ps.clinical_notes}</span></div>
                           )}
                         </div>
 
                         {/* Footer: who submitted / assigned / cleared */}
-                        <div className="flex flex-wrap gap-3 text-[10px] text-gray-500 pt-1 border-t border-navy-700/30">
+                        <div className="flex flex-wrap gap-3 text-[10px] text-(--ink-mute) pt-1 border-t border-(--hairline)">
                           {ps.submitted_by_name && <span>Submitted by {ps.submitted_by_name}</span>}
                           {ps.assigned_clinical_name && <span>Assigned to {ps.assigned_clinical_name}</span>}
                           {ps.cleared_by_name && <span>Cleared by {ps.cleared_by_name} on {ps.cleared_at ? new Date(ps.cleared_at).toLocaleDateString() : ''}</span>}
@@ -2094,35 +2094,35 @@ export const ProspectDetail = () => {
 
             {/* Tasks (only if linked to a lead) */}
             {opp.lead_id && (
-              <div className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden mb-4 border-l-[3px] border-l-cyan-500">
-                <div className="flex items-center justify-between px-4 py-2.5 border-b border-navy-700/30 bg-cyan-500/5">
+              <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-cyan-500">
+                <div className="flex items-center justify-between px-4 py-2.5 border-b border-(--hairline) bg-(--accent-soft)">
                   <div className="flex items-center gap-2">
-                    <ListChecks className="w-3.5 h-3.5 text-cyan-400" />
-                    <span className="text-xs font-semibold text-white uppercase tracking-wide">Tasks</span>
+                    <ListChecks className="w-3.5 h-3.5 text-(--accent)" />
+                    <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Tasks</span>
                     {pendingTasks.length > 0 && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-medium">{pendingTasks.length} pending</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) font-medium">{pendingTasks.length} pending</span>
                     )}
                   </div>
-                  <button onClick={() => setShowNewTask(true)} className="text-cyan-400 hover:text-cyan-300 transition-colors" title="New Task">
+                  <button onClick={() => setShowNewTask(true)} className="text-(--accent) hover:text-(--accent) transition-colors" title="New Task">
                     <Plus className="w-4 h-4" />
                   </button>
                 </div>
                 <div className="p-3 space-y-1.5">
                   {tasks.length === 0 && (
-                    <p className="text-xs text-gray-500 py-2 text-center">No tasks yet</p>
+                    <p className="text-xs text-(--ink-mute) py-2 text-center">No tasks yet</p>
                   )}
                   {pendingTasks.map((task) => (
-                    <div key={task.id} className="flex items-center gap-2 px-3 py-2 rounded-md bg-navy-800/40 border border-navy-700/40 group">
-                      <button onClick={() => handleToggleTask(task)} className="text-gray-500 hover:text-emerald-400 shrink-0 transition-colors">
+                    <div key={task.id} className="flex items-center gap-2 px-3 py-2 rounded-md bg-(--surface-2) border border-(--hairline) group">
+                      <button onClick={() => handleToggleTask(task)} className="text-(--ink-mute) hover:text-(--ok) shrink-0 transition-colors">
                         <CheckCircle2 className="w-4 h-4" />
                       </button>
-                      <span className="text-xs text-white flex-1 truncate">{task.task_text}</span>
-                      {task.priority === 'high' && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300">High</span>}
-                      {task.due_date && <span className="text-[10px] text-gray-500">{new Date(task.due_date).toLocaleDateString()}</span>}
+                      <span className="text-xs text-(--ink) flex-1 truncate">{task.task_text}</span>
+                      {task.priority === 'high' && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--accent-2-soft) text-(--accent-2)">High</span>}
+                      {task.due_date && <span className="text-[10px] text-(--ink-mute)">{new Date(task.due_date).toLocaleDateString()}</span>}
                     </div>
                   ))}
                   {doneTasks.length > 0 && (
-                    <p className="text-[10px] text-gray-600 px-3 pt-1">{doneTasks.length} completed</p>
+                    <p className="text-[10px] text-(--ink-mute) px-3 pt-1">{doneTasks.length} completed</p>
                   )}
                 </div>
               </div>
@@ -2130,18 +2130,18 @@ export const ProspectDetail = () => {
 
             {/* Notes feed (only if linked to a lead) */}
             {opp.lead_id && (
-              <div className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden mb-4 border-l-[3px] border-l-amber-500">
-                <div className="px-4 py-2.5 border-b border-navy-700/30 bg-amber-500/5 flex items-center gap-2">
-                  <FileText className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="text-xs font-semibold text-white uppercase tracking-wide">Activity &amp; Notes</span>
-                  <span className="text-[10px] text-gray-500">({notes.length})</span>
+              <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-amber-500">
+                <div className="px-4 py-2.5 border-b border-(--hairline) bg-(--warn-soft) flex items-center gap-2">
+                  <FileText className="w-3.5 h-3.5 text-(--warn)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Activity &amp; Notes</span>
+                  <span className="text-[10px] text-(--ink-mute)">({notes.length})</span>
                 </div>
 
                 {/* Compose trigger */}
-                <div className="px-4 py-3 border-b border-navy-700/30">
+                <div className="px-4 py-3 border-b border-(--hairline)">
                   <button
                     onClick={() => setShowNoteModal(true)}
-                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg bg-navy-800/60 border border-navy-700/40 text-gray-500 text-sm hover:border-cyan-500/40 hover:text-gray-300 transition-all cursor-text"
+                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-mute) text-sm hover:border-(--accent-line) hover:text-(--ink-soft) transition-all cursor-text"
                   >
                     <FileText className="w-4 h-4 shrink-0" />
                     <span>Add a note...</span>
@@ -2151,23 +2151,23 @@ export const ProspectDetail = () => {
                 {/* Note list */}
                 <div className="p-3 space-y-2 max-h-[400px] overflow-y-auto">
                   {notes.length === 0 && (
-                    <p className="text-xs text-gray-500 py-4 text-center">No notes yet</p>
+                    <p className="text-xs text-(--ink-mute) py-4 text-center">No notes yet</p>
                   )}
                   {notes.map((note) => (
-                    <div key={note.id} className="group px-3 py-2 rounded-md bg-navy-800/40 border border-navy-700/40 text-xs">
+                    <div key={note.id} className="group px-3 py-2 rounded-md bg-(--surface-2) border border-(--hairline) text-xs">
                       <div className="flex items-center justify-between mb-1">
-                        <span className="text-[10px] font-medium text-gray-400">{note.user_name || 'System'}</span>
+                        <span className="text-[10px] font-medium text-(--ink-soft)">{note.user_name || 'System'}</span>
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-gray-600">{new Date(note.created_at).toLocaleString()}</span>
+                          <span className="text-[10px] text-(--ink-mute)">{new Date(note.created_at).toLocaleString()}</span>
                           <button
                             onClick={() => handleDeleteNote(note.id)}
-                            className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-500 hover:text-rose-400"
+                            className="opacity-0 group-hover:opacity-100 transition-opacity text-(--ink-mute) hover:text-(--accent-2)"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
                       </div>
-                      <p className="text-white whitespace-pre-wrap leading-relaxed">{renderMentions(note.content)}</p>
+                      <p className="text-(--ink) whitespace-pre-wrap leading-relaxed">{renderMentions(note.content)}</p>
                     </div>
                   ))}
                 </div>
@@ -2179,30 +2179,30 @@ export const ProspectDetail = () => {
           <div className="space-y-4">
 
             {/* Owner card */}
-            <div className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-navy-700/30 flex items-center justify-between">
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-(--hairline) flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <UserPlus className="w-3.5 h-3.5 text-cyan-400" />
-                  <span className="text-xs font-semibold text-white uppercase tracking-wide">Owner</span>
+                  <UserPlus className="w-3.5 h-3.5 text-(--accent)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Owner</span>
                 </div>
               </div>
               <div className="p-4">
                 {ownerName !== '\u2014' ? (
                   <div className="flex items-center gap-2">
                     <MiniAvatar name={ownerName} />
-                    <span className="text-sm text-white">{ownerName}</span>
+                    <span className="text-sm text-(--ink)">{ownerName}</span>
                   </div>
                 ) : (
                   <div>
-                    <p className="text-xs text-gray-500 mb-2">Unassigned</p>
+                    <p className="text-xs text-(--ink-mute) mb-2">Unassigned</p>
                   </div>
                 )}
                 <div className="mt-3">
-                  <label className="text-[10px] uppercase tracking-wider text-gray-500">Reassign</label>
+                  <label className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Reassign</label>
                   <select
                     value={opp.owner_user_id ? String(opp.owner_user_id) : ''}
                     onChange={(e) => handleFieldSave('owner_user_id', e.target.value ? Number(e.target.value) : null)}
-                    className="mt-1 w-full px-2 py-1.5 rounded-lg bg-navy-800/60 border border-navy-700/40 text-white text-xs focus:outline-none focus:border-cyan-500/40"
+                    className="mt-1 w-full px-2 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-(--accent-line)"
                   >
                     <option value="">&mdash; Unassigned &mdash;</option>
                     {teamMembers.map((m) => {
@@ -2215,36 +2215,36 @@ export const ProspectDetail = () => {
             </div>
 
             {/* Record info */}
-            <div className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-navy-700/30 flex items-center gap-2">
-                <Activity className="w-3.5 h-3.5 text-gray-400" />
-                <span className="text-xs font-semibold text-white uppercase tracking-wide">Record Info</span>
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-(--hairline) flex items-center gap-2">
+                <Activity className="w-3.5 h-3.5 text-(--ink-soft)" />
+                <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Record Info</span>
               </div>
-              <div className="divide-y divide-navy-700/30">
+              <div className="divide-y divide-(--hairline)">
                 <div className="px-4 py-2">
-                  <p className="text-[10px] uppercase tracking-wider text-gray-500">Source</p>
-                  <p className="text-xs text-white mt-0.5">{opp.source_crm || 'Manual'}</p>
+                  <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Source</p>
+                  <p className="text-xs text-(--ink) mt-0.5">{opp.source_crm || 'Manual'}</p>
                 </div>
                 {opp.salesforce_id && (
                   <div className="px-4 py-2">
-                    <p className="text-[10px] uppercase tracking-wider text-gray-500">Salesforce ID</p>
-                    <p className="text-xs text-cyan-400 font-mono mt-0.5">{opp.salesforce_id}</p>
+                    <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Salesforce ID</p>
+                    <p className="text-xs text-(--accent) font-mono mt-0.5">{opp.salesforce_id}</p>
                   </div>
                 )}
                 <div className="px-4 py-2">
-                  <p className="text-[10px] uppercase tracking-wider text-gray-500">Created</p>
-                  <p className="text-xs text-gray-300 mt-0.5">{opp.created_at ? new Date(opp.created_at).toLocaleDateString() : '\u2014'}</p>
+                  <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Created</p>
+                  <p className="text-xs text-(--ink-soft) mt-0.5">{opp.created_at ? new Date(opp.created_at).toLocaleDateString() : '\u2014'}</p>
                 </div>
                 <div className="px-4 py-2">
-                  <p className="text-[10px] uppercase tracking-wider text-gray-500">Last Updated</p>
-                  <p className="text-xs text-gray-300 mt-0.5">{opp.updated_at ? new Date(opp.updated_at).toLocaleDateString() : '\u2014'}</p>
+                  <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Last Updated</p>
+                  <p className="text-xs text-(--ink-soft) mt-0.5">{opp.updated_at ? new Date(opp.updated_at).toLocaleDateString() : '\u2014'}</p>
                 </div>
                 {opp.lead_id && (
                   <div className="px-4 py-2">
-                    <p className="text-[10px] uppercase tracking-wider text-gray-500">Linked Lead</p>
+                    <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Linked Lead</p>
                     <button
                       onClick={() => navigate(`${crmBase}/prospects/${opp.lead_id}`)}
-                      className="text-xs text-cyan-400 hover:text-cyan-300 mt-0.5 flex items-center gap-1"
+                      className="text-xs text-(--accent) hover:text-(--accent) mt-0.5 flex items-center gap-1"
                     >
                       Lead #{opp.lead_id}
                     </button>
@@ -2255,33 +2255,33 @@ export const ProspectDetail = () => {
 
             {/* Quick stats */}
             {(opp.amount || opp.probability != null || opp.expected_revenue) && (
-              <div className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-navy-700/30 flex items-center gap-2">
-                  <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-xs font-semibold text-white uppercase tracking-wide">Pipeline Value</span>
+              <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-(--hairline) flex items-center gap-2">
+                  <DollarSign className="w-3.5 h-3.5 text-(--ok)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Pipeline Value</span>
                 </div>
-                <div className="divide-y divide-navy-700/30">
+                <div className="divide-y divide-(--hairline)">
                   {opp.amount && (
                     <div className="px-4 py-2">
-                      <p className="text-[10px] uppercase tracking-wider text-gray-500">Amount</p>
-                      <p className="text-sm text-emerald-400 font-semibold mt-0.5">{amount}</p>
+                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Amount</p>
+                      <p className="text-sm text-(--ok) font-semibold mt-0.5">{amount}</p>
                     </div>
                   )}
                   {opp.probability != null && (
                     <div className="px-4 py-2">
-                      <p className="text-[10px] uppercase tracking-wider text-gray-500">Probability</p>
+                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Probability</p>
                       <div className="flex items-center gap-2 mt-1">
-                        <div className="flex-1 h-1.5 rounded-full bg-navy-700/60">
-                          <div className="h-1.5 rounded-full bg-cyan-500" style={{ width: `${opp.probability}%` }} />
+                        <div className="flex-1 h-1.5 rounded-full bg-(--surface-3)">
+                          <div className="h-1.5 rounded-full bg-(--accent)" style={{ width: `${opp.probability}%` }} />
                         </div>
-                        <span className="text-xs text-cyan-400 font-medium">{opp.probability}%</span>
+                        <span className="text-xs text-(--accent) font-medium">{opp.probability}%</span>
                       </div>
                     </div>
                   )}
                   {opp.expected_revenue && (
                     <div className="px-4 py-2">
-                      <p className="text-[10px] uppercase tracking-wider text-gray-500">Expected Revenue</p>
-                      <p className="text-sm text-gray-300 font-medium mt-0.5">{formatAmount(opp.expected_revenue)}</p>
+                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Expected Revenue</p>
+                      <p className="text-sm text-(--ink-soft) font-medium mt-0.5">{formatAmount(opp.expected_revenue)}</p>
                     </div>
                   )}
                 </div>
@@ -2307,24 +2307,24 @@ export const ProspectDetail = () => {
 
       {/* Delete confirmation modal */}
       {showDeleteConfirm && (
-          <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-navy-700/50 bg-navy-800 shadow-2xl overflow-hidden">
-              <div className="px-6 py-4 border-b border-navy-700/50">
-                <h3 className="text-base font-bold text-white">Delete Prospect</h3>
+          <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
+              <div className="px-6 py-4 border-b border-(--hairline-2)">
+                <h3 className="text-base font-bold text-(--ink)">Delete Prospect</h3>
               </div>
               <div className="px-6 py-5">
-                <p className="text-sm text-gray-300">
-                  Are you sure you want to delete <span className="font-semibold text-white">{prospectName}</span>?
+                <p className="text-sm text-(--ink-soft)">
+                  Are you sure you want to delete <span className="font-semibold text-(--ink)">{prospectName}</span>?
                 </p>
-                <p className="text-xs text-gray-500 mt-2">This action can be restored later.</p>
+                <p className="text-xs text-(--ink-mute) mt-2">This action can be restored later.</p>
               </div>
-              <div className="px-6 py-4 border-t border-navy-700/50 bg-navy-800/80 flex items-center justify-end gap-3">
+              <div className="px-6 py-4 border-t border-(--hairline-2) bg-(--surface-2)/80 flex items-center justify-end gap-3">
                 <button onClick={() => setShowDeleteConfirm(false)} disabled={deleting}
-                  className="px-5 py-2 rounded-lg border border-navy-600/60 text-gray-300 text-sm font-medium hover:bg-navy-700/50 hover:text-white transition-colors disabled:opacity-40">
+                  className="px-5 py-2 rounded-lg border border-(--hairline-2)/60 text-(--ink-soft) text-sm font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors disabled:opacity-40">
                   Cancel
                 </button>
                 <button onClick={handleDelete} disabled={deleting}
-                  className="px-5 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 transition-colors disabled:opacity-40">
+                  className="px-5 py-2 rounded-lg bg-(--accent-2) text-(--ink) text-sm font-semibold hover:bg-(--accent-2) transition-colors disabled:opacity-40">
                 {deleting ? 'Deleting\u2026' : 'Delete'}
                 </button>
               </div>

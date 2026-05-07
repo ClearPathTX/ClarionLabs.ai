@@ -119,28 +119,28 @@ export const CRMCalendar = () => {
     <CRMLayout title="Calendar" subtitle="Tasks and follow-ups">
       <div className="p-6 grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6">
         {/* Calendar grid */}
-        <div className="rounded-lg border border-navy-700/40 bg-navy-800/40 overflow-hidden">
+        <div className="rounded-lg border border-(--hairline) bg-(--surface-2) overflow-hidden">
           {/* Month nav */}
-          <div className="px-5 py-3 border-b border-navy-700/30 flex items-center justify-between">
+          <div className="px-5 py-3 border-b border-(--hairline) flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <CalendarIcon className="w-4 h-4 text-cyan-400" />
-              <h2 className="text-sm font-bold text-white">{MONTHS[month]} {year}</h2>
+              <CalendarIcon className="w-4 h-4 text-(--accent)" />
+              <h2 className="text-sm font-bold text-(--ink)">{MONTHS[month]} {year}</h2>
             </div>
             <div className="flex items-center gap-1.5">
-              <button onClick={goToday} className="px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 text-[10px] font-medium">Today</button>
-              <button onClick={prevMonth} className="p-1.5 rounded-md hover:bg-navy-700/40 text-gray-400 hover:text-white"><ChevronLeft className="w-3.5 h-3.5" /></button>
-              <button onClick={nextMonth} className="p-1.5 rounded-md hover:bg-navy-700/40 text-gray-400 hover:text-white"><ChevronRight className="w-3.5 h-3.5" /></button>
+              <button onClick={goToday} className="px-3 py-1 rounded-full bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft) text-[10px] font-medium">Today</button>
+              <button onClick={prevMonth} className="p-1.5 rounded-md hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink)"><ChevronLeft className="w-3.5 h-3.5" /></button>
+              <button onClick={nextMonth} className="p-1.5 rounded-md hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink)"><ChevronRight className="w-3.5 h-3.5" /></button>
             </div>
           </div>
 
           {loading ? (
-            <div className="p-12 text-center text-cyan-400 animate-pulse">Loading calendar...</div>
+            <div className="p-12 text-center text-(--accent) animate-pulse">Loading calendar...</div>
           ) : (
             <div className="p-4">
               {/* Day headers */}
               <div className="grid grid-cols-7 gap-1 mb-2">
                 {DAYS.map((d) => (
-                  <div key={d} className="text-center text-[10px] uppercase tracking-wider text-gray-500 py-1">{d}</div>
+                  <div key={d} className="text-center text-[10px] uppercase tracking-wider text-(--ink-mute) py-1">{d}</div>
                 ))}
               </div>
               {/* Weeks */}
@@ -162,23 +162,23 @@ export const CRMCalendar = () => {
                         onClick={() => setSelectedDate(key)}
                         className={`h-20 rounded-md border text-left p-1.5 transition-all ${
                           isSelected
-                            ? 'border-cyan-500/30 bg-cyan-500/8'
+                            ? 'border-(--accent-line) bg-(--accent)/8'
                             : isToday
-                            ? 'border-cyan-500/20 bg-navy-800/30'
-                            : 'border-navy-700/20 bg-navy-900/15 hover:bg-navy-800/20'
+                            ? 'border-(--accent-line) bg-(--surface-2)'
+                            : 'border-(--hairline-2)/20 bg-(--surface)/15 hover:bg-(--surface-2)/20'
                         }`}
                       >
-                        <span className={`text-xs font-medium ${isToday ? 'text-cyan-400' : 'text-gray-300'}`}>{day}</span>
+                        <span className={`text-xs font-medium ${isToday ? 'text-(--accent)' : 'text-(--ink-soft)'}`}>{day}</span>
                         {totalItems > 0 && (
                           <div className="mt-1 space-y-0.5">
                             {dayTasks.length > 0 && (
-                              <div className={`flex items-center gap-1 text-[9px] ${hasOverdue ? 'text-rose-400' : 'text-cyan-400'}`}>
+                              <div className={`flex items-center gap-1 text-[9px] ${hasOverdue ? 'text-(--accent-2)' : 'text-(--accent)'}`}>
                                 <ListChecks className="w-2.5 h-2.5" />
                                 <span>{dayTasks.length} task{dayTasks.length !== 1 ? 's' : ''}</span>
                               </div>
                             )}
                             {dayFollowUps.length > 0 && (
-                              <div className="flex items-center gap-1 text-[9px] text-cyan-400">
+                              <div className="flex items-center gap-1 text-[9px] text-(--accent)">
                                 <Phone className="w-2.5 h-2.5" />
                                 <span>{dayFollowUps.length} follow-up{dayFollowUps.length !== 1 ? 's' : ''}</span>
                               </div>
@@ -196,12 +196,12 @@ export const CRMCalendar = () => {
 
         {/* Day detail sidebar */}
         <div className="space-y-4">
-          <div className="rounded-lg border border-navy-700/40 bg-navy-800/40 overflow-hidden">
-            <div className="px-4 py-3 border-b border-navy-700/50">
-              <h3 className="text-sm font-semibold text-white">
+          <div className="rounded-lg border border-(--hairline) bg-(--surface-2) overflow-hidden">
+            <div className="px-4 py-3 border-b border-(--hairline-2)">
+              <h3 className="text-sm font-semibold text-(--ink)">
                 {new Date(selectedDate + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
               </h3>
-              <p className="text-[10px] text-gray-400 mt-0.5">
+              <p className="text-[10px] text-(--ink-soft) mt-0.5">
                 {selectedTasks.length} task{selectedTasks.length !== 1 ? 's' : ''} · {selectedFollowUps.length} follow-up{selectedFollowUps.length !== 1 ? 's' : ''}
               </p>
             </div>
@@ -210,7 +210,7 @@ export const CRMCalendar = () => {
               {/* Tasks */}
               {selectedTasks.length > 0 && (
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-cyan-400 mb-2 flex items-center gap-1">
+                  <p className="text-[10px] uppercase tracking-wider text-(--accent) mb-2 flex items-center gap-1">
                     <ListChecks className="w-3 h-3" /> Tasks
                   </p>
                   <ul className="space-y-2">
@@ -222,30 +222,30 @@ export const CRMCalendar = () => {
                           onClick={() => t.lead_id ? navigate(`${crmBase}/opportunities/${t.lead_id}`) : undefined}
                           className={`px-3 py-2.5 rounded-lg border text-xs ${
                             t.status === 'done'
-                              ? 'border-emerald-500/20 bg-emerald-500/5'
+                              ? 'border-(--ok-line) bg-(--ok-soft)'
                               : overdue
-                              ? 'border-rose-500/20 bg-rose-500/5 cursor-pointer hover:bg-rose-500/10'
-                              : 'border-navy-700/50 bg-navy-900/40 cursor-pointer hover:bg-navy-700/30'
+                              ? 'border-(--accent-2-line) bg-(--accent-2-soft) cursor-pointer hover:bg-(--accent-2-soft)'
+                              : 'border-(--hairline-2) bg-(--surface) cursor-pointer hover:bg-(--surface-3)'
                           }`}
                         >
                           <div className="flex items-start gap-2">
                             {t.status === 'done' ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 text-emerald-400 shrink-0" />
+                              <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 text-(--ok) shrink-0" />
                             ) : overdue ? (
-                              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-rose-400 shrink-0" />
+                              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-(--accent-2) shrink-0" />
                             ) : (
-                              <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 text-gray-500 shrink-0" />
+                              <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 text-(--ink-mute) shrink-0" />
                             )}
                             <div className="flex-1 min-w-0">
-                              <p className={`text-white truncate ${t.status === 'done' ? 'line-through text-gray-500' : ''}`}>{t.task_text}</p>
+                              <p className={`text-(--ink) truncate ${t.status === 'done' ? 'line-through text-(--ink-mute)' : ''}`}>{t.task_text}</p>
                               <div className="flex items-center gap-2 mt-0.5">
-                                {t.lead_name && <span className="text-[10px] text-cyan-400">{t.lead_name}</span>}
+                                {t.lead_name && <span className="text-[10px] text-(--accent)">{t.lead_name}</span>}
                                 {t.priority && (
                                   <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium uppercase ${
-                                    t.priority === 'high' ? 'bg-rose-500/20 text-rose-300' : t.priority === 'medium' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-gray-500/20 text-gray-400'
+                                    t.priority === 'high' ? 'bg-(--accent-2-soft) text-(--accent-2)' : t.priority === 'medium' ? 'bg-(--accent-soft) text-(--accent)' : 'bg-gray-500/20 text-(--ink-soft)'
                                   }`}>{t.priority}</span>
                                 )}
-                                {overdue && <span className="text-[9px] text-rose-400">overdue</span>}
+                                {overdue && <span className="text-[9px] text-(--accent-2)">overdue</span>}
                               </div>
                             </div>
                           </div>
@@ -259,7 +259,7 @@ export const CRMCalendar = () => {
               {/* Follow-ups */}
               {selectedFollowUps.length > 0 && (
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-cyan-400 mb-2 flex items-center gap-1">
+                  <p className="text-[10px] uppercase tracking-wider text-(--accent) mb-2 flex items-center gap-1">
                     <Phone className="w-3 h-3" /> Lead Follow-Ups
                   </p>
                   <ul className="space-y-2">
@@ -267,12 +267,12 @@ export const CRMCalendar = () => {
                       <li
                         key={l.id}
                         onClick={() => navigate(`${crmBase}/opportunities/${l.id}`)}
-                        className="px-3 py-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/5 text-xs cursor-pointer hover:bg-cyan-500/10"
+                        className="px-3 py-2.5 rounded-lg border border-(--accent-line) bg-(--accent-soft) text-xs cursor-pointer hover:bg-(--accent-soft)"
                       >
-                        <p className="text-white font-medium truncate">{l.contact_name || `Lead ${l.lead_id}`}</p>
+                        <p className="text-(--ink) font-medium truncate">{l.contact_name || `Lead ${l.lead_id}`}</p>
                         <div className="flex items-center gap-2 mt-0.5">
-                          {l.facility_name && <span className="text-[10px] text-gray-400">{l.facility_name}</span>}
-                          {l.contact_phone && <span className="text-[10px] text-gray-500">{l.contact_phone}</span>}
+                          {l.facility_name && <span className="text-[10px] text-(--ink-soft)">{l.facility_name}</span>}
+                          {l.contact_phone && <span className="text-[10px] text-(--ink-mute)">{l.contact_phone}</span>}
                         </div>
                       </li>
                     ))}
@@ -282,8 +282,8 @@ export const CRMCalendar = () => {
 
               {selectedTasks.length === 0 && selectedFollowUps.length === 0 && (
                 <div className="text-center py-8">
-                  <CheckCircle2 className="w-8 h-8 text-emerald-400/30 mx-auto mb-2" />
-                  <p className="text-xs text-gray-500">Nothing scheduled for this day.</p>
+                  <CheckCircle2 className="w-8 h-8 text-(--ok)/30 mx-auto mb-2" />
+                  <p className="text-xs text-(--ink-mute)">Nothing scheduled for this day.</p>
                 </div>
               )}
             </div>
