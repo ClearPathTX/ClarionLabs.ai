@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
-import { Eye } from 'lucide-react'
+import { Eye, Users } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import { DemoModeBanner } from './DemoModeBanner'
 
@@ -63,6 +63,24 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
 
   const user = saasApi.getUser()
   const isViewer = user?.role === 'viewer'
+  const isRep = user?.role === 'rep'
+
+  // Rep role: restrict navigation to CRM, B.E.N., and Messages only
+  if (isRep) {
+    const path = location.pathname
+    const repAllowedPrefixes = [
+      '/saas/crm', '/saas/dashboard',
+      '/saas/settings', '/saas/profile',
+      '/ben', '/messages',
+      '/saas/invite',
+    ]
+    const isAllowed = repAllowedPrefixes.some(
+      (prefix) => path === prefix || path.startsWith(prefix + '/')
+    )
+    if (!isAllowed) {
+      return <Navigate to="/saas/crm" replace />
+    }
+  }
 
   return (
     <>
@@ -71,6 +89,12 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
         <div className="sticky top-0 z-40 flex items-center justify-center gap-2 bg-amber-500/10 border-b border-amber-500/30 px-4 py-1.5 text-amber-400 text-xs font-medium">
           <Eye className="w-3.5 h-3.5" />
           View-only mode — contact your admin for write access
+        </div>
+      )}
+      {isRep && (
+        <div className="sticky top-0 z-40 flex items-center justify-center gap-2 bg-blue-500/10 border-b border-blue-500/30 px-4 py-1.5 text-blue-400 text-xs font-medium">
+          <Users className="w-3.5 h-3.5" />
+          Rep access — CRM, B.E.N., and Messages
         </div>
       )}
       {children}

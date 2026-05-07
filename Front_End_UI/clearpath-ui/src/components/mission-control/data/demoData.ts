@@ -465,6 +465,7 @@ export const defaultModuleDecorations: Record<string, ModuleDecoration> = {
   'saas-ben': BEN_DECORATION,
   'saas-synth': SYNTH_DECORATION,
   'saas-sync': SYNC_DECORATION,
+  'saas-messages': MESSAGES_DECO,
   'saas-analyst': ANALYST_DECORATION,
 
   // Generic catch-all keys (used by demo data outside the live config)

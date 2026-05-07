@@ -33,6 +33,8 @@ export interface Module {
   requiresAdmin?: boolean
   repAccessible?: boolean
   repAdminAccessible?: boolean
+  /** When true, SaaS users with the "rep" role can see this module. */
+  saasRepAccessible?: boolean
 }
 
 export interface ModuleCategory {
@@ -356,6 +358,7 @@ export const saasModuleCategories: Record<string, ModuleCategory> = {
         icon: Users,
         path: '/saas/crm',
         gradient: 'from-amber-500 to-orange-600',
+        saasRepAccessible: true,
       },
       {
         id: 'saas-meta',
@@ -399,10 +402,49 @@ export const saasModuleCategories: Record<string, ModuleCategory> = {
       },
     ],
   },
+  productivity: {
+    label: 'Productivity',
+    color: 'amber',
+    modules: [
+      {
+        id: 'saas-ben',
+        title: 'B.E.N.',
+        description: 'Benefits Eligibility Navigator',
+        icon: Shield,
+        path: '/ben',
+        gradient: 'from-green-500 to-emerald-600',
+        saasRepAccessible: true,
+      },
+      {
+        id: 'saas-messages',
+        title: 'Messages',
+        description: 'Team chat & DMs',
+        icon: MessagesSquare,
+        path: '/messages',
+        gradient: 'from-violet-500 to-purple-600',
+        saasRepAccessible: true,
+      },
+    ],
+  },
 }
 
 export function getSaasVisibleCategories(): Record<string, ModuleCategory> {
-  return saasModuleCategories
+  const saasUser = JSON.parse(localStorage.getItem('saas_user') || '{}')
+  const isRep = saasUser?.role === 'rep'
+
+  if (!isRep) return saasModuleCategories
+
+  // Reps only see modules flagged as saasRepAccessible
+  return Object.entries(saasModuleCategories).reduce<Record<string, ModuleCategory>>(
+    (acc, [key, category]) => {
+      const filtered = category.modules.filter((m) => m.saasRepAccessible === true)
+      if (filtered.length > 0) {
+        acc[key] = { ...category, modules: filtered }
+      }
+      return acc
+    },
+    {}
+  )
 }
 
 export function getAllSaasModules(): Module[] {
