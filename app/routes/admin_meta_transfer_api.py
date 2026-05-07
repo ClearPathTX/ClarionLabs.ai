@@ -48,11 +48,13 @@ async def require_platform_admin(ctx: TenantContext = Depends(require_admin_role
 class TransferConfigCreate(BaseModel):
     target_org_id: str
     source_lead_sources: List[str]
+    lead_source_filter_keywords: Optional[List[str]] = None
 
 
 class TransferConfigUpdate(BaseModel):
     source_lead_sources: Optional[List[str]] = None
     enabled: Optional[bool] = None
+    lead_source_filter_keywords: Optional[List[str]] = None
 
 
 class TriggerRequest(BaseModel):
@@ -86,6 +88,7 @@ async def list_transfer_configs(
                 "org_name": org.name,
                 "enabled": transfer_config.get("enabled", False),
                 "source_lead_sources": transfer_config.get("source_lead_sources", []),
+                "lead_source_filter_keywords": transfer_config.get("lead_source_filter_keywords", []),
                 "last_run": stats,
                 "watermark": watermark,
             })
@@ -120,6 +123,7 @@ async def create_transfer_config(
         settings["sf_lead_transfer"] = {
             "enabled": True,
             "source_lead_sources": body.source_lead_sources,
+            "lead_source_filter_keywords": body.lead_source_filter_keywords or [],
         }
         org.settings = settings
         flag_modified(org, "settings")
@@ -159,6 +163,8 @@ async def update_transfer_config(
             transfer_config["source_lead_sources"] = body.source_lead_sources
         if body.enabled is not None:
             transfer_config["enabled"] = body.enabled
+        if body.lead_source_filter_keywords is not None:
+            transfer_config["lead_source_filter_keywords"] = body.lead_source_filter_keywords
 
         settings["sf_lead_transfer"] = transfer_config
         org.settings = settings
@@ -270,6 +276,7 @@ async def get_transfer_status(
                 "org_name": org.name,
                 "enabled": transfer_config.get("enabled", False),
                 "source_lead_sources": transfer_config.get("source_lead_sources", []),
+                "lead_source_filter_keywords": transfer_config.get("lead_source_filter_keywords", []),
                 "last_run": stats,
                 "watermark": watermark,
                 "pending_count": pending_count,
