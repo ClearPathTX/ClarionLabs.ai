@@ -1,8 +1,12 @@
 /**
  * Sparkline — tiny inline chart for KPI cards and dashboard widgets.
  * Pure SVG, no Recharts dependency. Lightweight and fast.
+ *
+ * Color defaults flip with the active theme via `useChartColors()`.
+ * Pass an explicit `color` (hex string) to override.
  */
 import React from 'react'
+import { useChartColors } from '../../lib/chartColors'
 
 interface SparklineProps {
   data: number[]
@@ -18,11 +22,14 @@ export const Sparkline: React.FC<SparklineProps> = ({
   data,
   width = 120,
   height = 32,
-  color = '#06b6d4',
+  color,
   fillOpacity = 0.15,
   strokeWidth = 1.5,
   className = '',
 }) => {
+  const palette = useChartColors()
+  const c = color ?? palette.accent
+
   if (!data.length || data.length < 2) return null
 
   const min = Math.min(...data)
@@ -43,6 +50,10 @@ export const Sparkline: React.FC<SparklineProps> = ({
   // Fill area path (close to bottom)
   const fillPath = `${linePath} L ${points[points.length - 1].x} ${height - padding} L ${points[0].x} ${height - padding} Z`
 
+  // Gradient ID must be unique-but-deterministic per color so multiple
+  // sparklines on the same page don't collide. Strip non-hex chars.
+  const gradId = `spark-fill-${c.replace(/[^a-zA-Z0-9]/g, '')}`
+
   return (
     <svg
       width={width}
@@ -51,21 +62,20 @@ export const Sparkline: React.FC<SparklineProps> = ({
       className={className}
       aria-hidden="true"
     >
-      {/* Fill gradient */}
       <defs>
-        <linearGradient id={`spark-fill-${color.replace('#', '')}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity={fillOpacity} />
-          <stop offset="100%" stopColor={color} stopOpacity={0} />
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={c} stopOpacity={fillOpacity} />
+          <stop offset="100%" stopColor={c} stopOpacity={0} />
         </linearGradient>
       </defs>
       <path
         d={fillPath}
-        fill={`url(#spark-fill-${color.replace('#', '')})`}
+        fill={`url(#${gradId})`}
       />
       <path
         d={linePath}
         fill="none"
-        stroke={color}
+        stroke={c}
         strokeWidth={strokeWidth}
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -75,7 +85,7 @@ export const Sparkline: React.FC<SparklineProps> = ({
         cx={points[points.length - 1].x}
         cy={points[points.length - 1].y}
         r={2}
-        fill={color}
+        fill={c}
       />
     </svg>
   )
@@ -91,7 +101,10 @@ export const MiniBar: React.FC<{
   color?: string
   gap?: number
   className?: string
-}> = ({ data, width = 80, height = 24, color = '#06b6d4', gap = 1, className = '' }) => {
+}> = ({ data, width = 80, height = 24, color, gap = 1, className = '' }) => {
+  const palette = useChartColors()
+  const c = color ?? palette.accent
+
   if (!data.length) return null
   const max = Math.max(...data) || 1
   const barW = (width - (data.length - 1) * gap) / data.length
@@ -108,7 +121,7 @@ export const MiniBar: React.FC<{
             width={barW}
             height={barH}
             rx={1}
-            fill={color}
+            fill={c}
             opacity={0.3 + (0.7 * val) / max}
           />
         )
@@ -127,11 +140,11 @@ export const TrendBadge: React.FC<{
 }> = ({ value, suffix = '%', positiveIsGood = true }) => {
   const isPositive = value > 0
   const isGood = positiveIsGood ? isPositive : !isPositive
-  const color = value === 0 ? 'text-gray-400' : isGood ? 'text-emerald-400' : 'text-rose-400'
-  const arrow = value > 0 ? '\u2191' : value < 0 ? '\u2193' : ''
+  const colorCls = value === 0 ? 'text-(--ink-soft)' : isGood ? 'text-(--ok)' : 'text-(--crit)'
+  const arrow = value > 0 ? '↑' : value < 0 ? '↓' : ''
 
   return (
-    <span className={`inline-flex items-center gap-0.5 text-[10px] font-semibold ${color}`}>
+    <span className={`inline-flex items-center gap-0.5 text-[10px] font-semibold ${colorCls}`}>
       {arrow} {Math.abs(value).toFixed(1)}{suffix}
     </span>
   )

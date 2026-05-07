@@ -1,14 +1,18 @@
 import { Play } from 'lucide-react'
 import { useId, useState } from 'react'
 
+/* Placeholder gradient palettes — these are intentionally token-driven so
+ * the fallback art flips alongside the theme. Each entry is a triple of
+ * CSS custom-property references (resolved at render time inside the
+ * <stop> elements), kept varied so adjacent thumbs don't all read alike. */
 const PALETTES: [string, string, string][] = [
-  ['#1e3a5f', '#0080ff', '#00e6e6'],
-  ['#2d1b4e', '#a855f7', '#ec4899'],
-  ['#1e4e3a', '#6B9D3E', '#00e6e6'],
-  ['#4e2d1b', '#f5c85d', '#ec4899'],
-  ['#1e2a4e', '#0080ff', '#a855f7'],
-  ['#4e1b2d', '#ff6b6b', '#f5c85d'],
-  ['#1b3e4e', '#00e6e6', '#6B9D3E'],
+  ['var(--surface-3)', 'var(--accent)', 'var(--accent-2)'],
+  ['var(--surface-2)', 'var(--accent-2)', 'var(--accent)'],
+  ['var(--surface-3)', 'var(--ok)', 'var(--accent)'],
+  ['var(--surface-2)', 'var(--warn)', 'var(--accent-2)'],
+  ['var(--surface-3)', 'var(--accent)', 'var(--accent-2)'],
+  ['var(--surface-2)', 'var(--crit)', 'var(--warn)'],
+  ['var(--surface-3)', 'var(--accent-2)', 'var(--ok)'],
 ]
 
 interface MACreativeProps {

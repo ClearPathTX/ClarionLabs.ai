@@ -69,6 +69,7 @@ celery_app = Celery(
         'app.workers.crm_notification_tasks',
         'app.workers.rep_analytics_tasks',
         'app.workers.crm_import_tasks',
+        'app.workers.crm_prospect_sync_tasks',
         # Command Center hero — Clarion-driven dashboard surface (epic 12).
         # session_delta_tasks removed in v2.1 (the "since you were last here"
         # strip was dropped from the hero layout).
@@ -514,6 +515,12 @@ celery_app.conf.beat_schedule = {
     'check-crm-stale-leads': {
         'task': 'check_crm_stale_leads',
         'schedule': crontab(hour=7, minute=0),  # Daily at 7 AM UTC
+        'options': {'expires': 3600},
+    },
+    # Sync Google Ads calls → CRM prospects for all active orgs (daily at 4 AM UTC)
+    'crm-prospect-sync-all-orgs': {
+        'task': 'crm_prospect_sync_all_orgs',
+        'schedule': crontab(hour=4, minute=0),
         'options': {'expires': 3600},
     },
     # =========================================================================

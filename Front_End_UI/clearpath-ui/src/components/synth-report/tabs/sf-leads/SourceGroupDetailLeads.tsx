@@ -8,11 +8,13 @@ import {
   synthReportApi,
   type SourceGroupDetailResponse,
   type SourceGroupLeadValue,
+  type StageDefinition,
 } from '../../../../services/synthReportApi'
 import { formatCurrency, formatNumber } from '../../../../lib/utils'
 import {
   BackRow,
   FUNNEL_STAGES,
+  STAGE_COLORS,
   STAGE_LABELS,
   STALENESS_COLORS,
   StalenessBar,
@@ -25,6 +27,8 @@ export interface SourceGroupDetailLeadsProps {
   onBack: () => void
 }
 
+// Built-in sort columns plus any dynamic funnel-stage key (string keyed off
+// stageColumns at runtime).
 type SortField =
   | 'source_value'
   | 'total'
@@ -34,11 +38,7 @@ type SortField =
   | 'conv_rate'
   | 'spend'
   | 'cpl'
-  | 'new'
-  | 'pending_vob'
-  | 'viable_vob'
-  | 'pitched'
-  | 'admitted'
+  | (string & {})
 
 export function SourceGroupDetailLeads({
   groupName,
@@ -80,6 +80,23 @@ export function SourceGroupDetailLeads({
   const hasSpend =
     Boolean(data.has_campaign_mappings) ||
     source_values.some((sv) => sv.spend != null && sv.spend > 0)
+
+  // ----- Dynamic stage columns -----
+  // Honours per-org pipeline layout from /sf-leads/source-group-detail.
+  // Legacy responses without stage_definitions fall back to the predefined
+  // 5-stage list so older tenants keep rendering.
+  const stageColumns: StageDefinition[] =
+    data.stage_definitions && data.stage_definitions.funnel.length > 0
+      ? [...data.stage_definitions.funnel].sort((a, b) => a.display_order - b.display_order)
+      : FUNNEL_STAGES.map((k, i) => ({
+          key: k,
+          label: STAGE_LABELS[k],
+          color: STAGE_COLORS[k] ?? '#6b7280',
+          display_order: i,
+          parent_stage_key: i > 0 ? FUNNEL_STAGES[i - 1] : null,
+          is_predefined: true,
+          is_funnel_stage: true,
+        }))
 
   const sorted = [...source_values].sort((a, b) => {
     let av = 0
@@ -232,11 +249,11 @@ export function SourceGroupDetailLeads({
                   sortDir={sortDir}
                   onSort={toggleSort}
                 />
-                {FUNNEL_STAGES.map((s) => (
+                {stageColumns.map((stage) => (
                   <SortTh
-                    key={s}
-                    field={s}
-                    label={STAGE_LABELS[s]}
+                    key={stage.key}
+                    field={stage.key}
+                    label={stage.label}
                     sortField={sortField}
                     sortDir={sortDir}
                     onSort={toggleSort}
@@ -300,6 +317,7 @@ export function SourceGroupDetailLeads({
                       key={sv.source_value}
                       sv={sv}
                       hasSpend={hasSpend}
+                      stageColumns={stageColumns}
                       expanded={isExpanded}
                       onToggle={() =>
                         setExpandedRow((cur) => (cur === sv.source_value ? null : sv.source_value))
@@ -333,11 +351,12 @@ export function SourceGroupDetailLeads({
 interface SourceValueRowProps {
   sv: SourceGroupLeadValue
   hasSpend: boolean
+  stageColumns: StageDefinition[]
   expanded: boolean
   onToggle: () => void
 }
 
-function SourceValueRow({ sv, hasSpend, expanded, onToggle }: SourceValueRowProps): JSX.Element {
+function SourceValueRow({ sv, hasSpend, stageColumns, expanded, onToggle }: SourceValueRowProps): JSX.Element {
   const f = sv.funnel as Record<string, number>
   const vobs = f.pending_vob || 0
   const viable = f.viable_vob || 0
@@ -370,9 +389,9 @@ function SourceValueRow({ sv, hasSpend, expanded, onToggle }: SourceValueRowProp
           {sv.source_value}
         </td>
         <td className="syn-table-num">{formatNumber(sv.total)}</td>
-        {FUNNEL_STAGES.map((s) => (
-          <td key={s} className="syn-table-num">
-            {f[s] || 0}
+        {stageColumns.map((stage) => (
+          <td key={stage.key} className="syn-table-num">
+            {f[stage.key] || 0}
           </td>
         ))}
         <td className="syn-table-num-mute">
@@ -418,7 +437,7 @@ function SourceValueRow({ sv, hasSpend, expanded, onToggle }: SourceValueRowProp
       {expanded && (
         <tr>
           <td colSpan={hasSpend ? 22 : 15} style={{ background: 'var(--canvas-2)', padding: 14 }}>
-            <SourceValueDetail sv={sv} />
+            <SourceValueDetail sv={sv} stageColumns={stageColumns} />
           </td>
         </tr>
       )}
@@ -430,7 +449,13 @@ function SourceValueRow({ sv, hasSpend, expanded, onToggle }: SourceValueRowProp
 // Expanded source-value detail body
 // ---------------------------------------------------------------------------
 
-function SourceValueDetail({ sv }: { sv: SourceGroupLeadValue }): JSX.Element {
+function SourceValueDetail({
+  sv,
+  stageColumns,
+}: {
+  sv: SourceGroupLeadValue
+  stageColumns: StageDefinition[]
+}): JSX.Element {
   const eyebrow: React.CSSProperties = {
     fontFamily: "'JetBrains Mono', monospace",
     fontSize: 9,
@@ -516,7 +541,7 @@ function SourceValueDetail({ sv }: { sv: SourceGroupLeadValue }): JSX.Element {
                     color: 'var(--ink-mute)',
                   }}
                 >
-                  {STAGE_LABELS[fs]}
+                  {stageColumns.find((s) => s.key === fs)?.label ?? STAGE_LABELS[fs]}
                 </div>
                 <div className={`syn-tone-${tone}`} style={{ fontSize: 13, fontWeight: 700 }}>
                   {days != null ? `${days}d` : '—'}

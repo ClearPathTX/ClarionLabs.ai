@@ -17,6 +17,7 @@ interface CreateLeadModalProps {
   onClose: () => void
   onSuccess: (lead: LeadDetail) => void
   campaigns?: Campaign[]
+  defaultStatus?: string
 }
 
 const US_STATES = [
@@ -96,30 +97,30 @@ const ALUMNI_STAGES = [
   { value: 'inactive', label: 'Inactive' },
 ]
 
-const FACILITIES = [
-  { value: '', label: '--None--' },
-  { value: 'forward_recovery', label: 'Forward Recovery' },
-  { value: 'spark_recovery', label: 'Spark to Recovery' },
-  { value: 'flagler_health', label: 'Flagler Health' },
-  { value: 'maple_moon', label: 'Maple Moon Recovery' },
-  { value: 'stone_river', label: 'Stone River' },
-  { value: 'crossroads', label: 'Crossroads' },
-  { value: 'cliffside', label: 'Cliffside' },
-  { value: 'new_beginnings', label: 'New Beginnings' },
-  { value: 'quest', label: 'Quest Behavioral Health' },
-  { value: 'la_wellness', label: 'LA Wellness Haven' },
-  { value: 'golden_road', label: 'Golden Road Recovery' },
-]
-
 const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
   campaigns = [],
+  defaultStatus,
 }) => {
+  // Dynamic facility list (scoped to user's assigned facilities)
+  const [facilityOptions, setFacilityOptions] = useState<{ value: string; label: string }[]>([{ value: '', label: '--None--' }])
+
+  useEffect(() => {
+    if (isOpen) {
+      crmApi.getMyFacilities().then(names => {
+        setFacilityOptions([
+          { value: '', label: '--None--' },
+          ...names.map(n => ({ value: n, label: n })),
+        ])
+      }).catch(() => {})
+    }
+  }, [isOpen])
+
   // Lead Information
   const [leadSource, setLeadSource] = useState('manual')
-  const [status, setStatus] = useState('open')
+  const [status, setStatus] = useState(defaultStatus || 'open')
   const [leadStatusFlag, setLeadStatusFlag] = useState<'none' | 'red' | 'yellow' | 'green'>('none')
   const [disposition, setDisposition] = useState('')
   const [facility, setFacility] = useState('')
@@ -169,7 +170,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setLeadSource('manual')
-      setStatus('open')
+      setStatus(defaultStatus || 'open')
       setLeadStatusFlag('none')
       setDisposition('')
       setFacility('')
@@ -212,7 +213,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
     setLoading(true)
     try {
       const selectedCampaign = campaigns.find(c => c.id === Number(campaignId))
-      const selectedFacility = FACILITIES.find(f => f.value === facility)
+      const selectedFacility = facilityOptions.find(f => f.value === facility)
 
       const leadData: LeadCreateRequest = {
         lead_source: leadSource,
@@ -258,24 +259,24 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-navy-900/95 backdrop-blur-xl rounded-lg border border-cyan-500/30 shadow-2xl shadow-cyan-500/20 w-full max-w-4xl max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div className="bg-(--surface) rounded-lg border border-(--accent-line) shadow-2xl shadow-(--shadow-md) w-full max-w-4xl max-h-[90vh] overflow-y-auto">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-navy-700/50 sticky top-0 bg-navy-900/95 backdrop-blur-xl z-10">
+        <div className="flex items-center justify-between p-6 border-b border-(--hairline-2) sticky top-0 bg-(--surface) z-10">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-cyan-500/20 rounded-lg">
-              <UserPlus className="h-5 w-5 text-cyan-400" />
+            <div className="p-2 bg-(--accent-soft) rounded-lg">
+              <UserPlus className="h-5 w-5 text-(--accent)" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-white">New Opportunity: Patient Inquiry</h2>
-              <p className="text-xs text-red-400">* = Required Information</p>
+              <h2 className="text-xl font-bold text-(--ink)">New Opportunity: Patient Inquiry</h2>
+              <p className="text-xs text-(--crit)">* = Required Information</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 hover:bg-navy-700/50 rounded-lg transition-colors"
+            className="p-2 hover:bg-(--surface-3) rounded-lg transition-colors"
           >
-            <X className="h-5 w-5 text-gray-400" />
+            <X className="h-5 w-5 text-(--ink-soft)" />
           </button>
         </div>
 
@@ -283,22 +284,22 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
         <form onSubmit={handleSubmit} className="p-6 space-y-6">
           {/* Error display */}
           {error && (
-            <div className="p-4 bg-red-500/20 border border-red-500/50 rounded-lg">
-              <p className="text-red-400 text-sm">{error}</p>
+            <div className="p-4 bg-(--crit-soft) border border-(--crit)/50 rounded-lg">
+              <p className="text-(--crit) text-sm">{error}</p>
             </div>
           )}
 
           {/* Lead Information Section */}
-          <div className="bg-navy-800/30 rounded-lg p-4 border border-navy-700/50">
-            <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-              <FileText className="h-4 w-4 text-cyan-400" />
+          <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline-2)">
+            <h3 className="text-lg font-semibold text-(--ink) mb-4 flex items-center gap-2">
+              <FileText className="h-4 w-4 text-(--accent)" />
               Lead Information
             </h3>
 
             {/* Lead Owner (read-only current user) */}
             <div className="mb-4 grid grid-cols-[140px_1fr] items-center gap-2 text-sm">
-              <span className="text-gray-400">Lead Owner</span>
-              <span className="inline-flex items-center gap-2 text-cyan-300">
+              <span className="text-(--ink-soft)">Lead Owner</span>
+              <span className="inline-flex items-center gap-2 text-(--accent)">
                 <Users className="h-4 w-4" />
                 {leadOwnerName}
               </span>
@@ -306,7 +307,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
             {/* Qualifying Factors — dual listbox (Available ↔ Chosen) */}
             <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                 Qualifying Factors
               </label>
               <DualListbox
@@ -314,14 +315,14 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 value={qualifyingFactors}
                 onChange={setQualifyingFactors}
               />
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="mt-1 text-xs text-(--ink-mute)">
                 Select all that apply (double-click to move).
               </p>
             </div>
 
             {/* How did you hear about us? */}
             <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                 How did you hear about us?
               </label>
               <input
@@ -329,7 +330,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 value={howDidYouHear}
                 onChange={(e) => setHowDidYouHear(e.target.value)}
                 placeholder="Free-text answer"
-                className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
               />
             </div>
 
@@ -338,11 +339,11 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               <div className="space-y-4">
                 {/* Lead Source */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Lead Source
                   </label>
                   <Select value={leadSource} onValueChange={(val) => setLeadSource(val)}>
-                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                    <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
                       <SelectValue placeholder="Select source" />
                     </SelectTrigger>
                     <SelectContent>
@@ -357,57 +358,57 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
                 {/* Call Note */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Call Note
                   </label>
                   <textarea
                     value={callNote}
                     onChange={(e) => setCallNote(e.target.value)}
                     rows={2}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
+                    className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50 resize-none"
                     placeholder="Notes from calls..."
                   />
                 </div>
 
                 {/* Chat ID */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Chat ID
                   </label>
                   <input
                     type="text"
                     value={chatId}
                     onChange={(e) => setChatId(e.target.value)}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                    className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                     placeholder="Chat/Conversation ID"
                   />
                 </div>
 
                 {/* Lead Status Flag */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Lead Status (Flag)
                   </label>
                   <div className="flex items-center gap-3 mt-1">
                     <button
                       type="button"
                       onClick={() => setLeadStatusFlag('red')}
-                      className={`w-6 h-6 rounded-full bg-red-500 border-2 ${leadStatusFlag === 'red' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
+                      className={`w-6 h-6 rounded-full bg-(--crit) border-2 ${leadStatusFlag === 'red' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
                     />
                     <button
                       type="button"
                       onClick={() => setLeadStatusFlag('yellow')}
-                      className={`w-6 h-6 rounded-full bg-yellow-500 border-2 ${leadStatusFlag === 'yellow' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
+                      className={`w-6 h-6 rounded-full bg-(--warn-soft)0 border-2 ${leadStatusFlag === 'yellow' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
                     />
                     <button
                       type="button"
                       onClick={() => setLeadStatusFlag('green')}
-                      className={`w-6 h-6 rounded-full bg-green-500 border-2 ${leadStatusFlag === 'green' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
+                      className={`w-6 h-6 rounded-full bg-(--ok) border-2 ${leadStatusFlag === 'green' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
                     />
                     <button
                       type="button"
                       onClick={() => setLeadStatusFlag('none')}
-                      className={`px-2 py-1 text-xs rounded ${leadStatusFlag === 'none' ? 'bg-gray-600 text-white' : 'bg-gray-700/50 text-gray-400'}`}
+                      className={`px-2 py-1 text-xs rounded ${leadStatusFlag === 'none' ? 'bg-gray-600 text-(--ink)' : 'bg-gray-700/50 text-(--ink-soft)'}`}
                     >
                       None
                     </button>
@@ -421,9 +422,9 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     id="emailOptIn"
                     checked={emailOptIn}
                     onChange={(e) => setEmailOptIn(e.target.checked)}
-                    className="h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+                    className="h-4 w-4 rounded border-(--hairline-2) text-(--accent) focus:ring-(--accent)"
                   />
-                  <label htmlFor="emailOptIn" className="text-sm text-gray-300">
+                  <label htmlFor="emailOptIn" className="text-sm text-(--ink-soft)">
                     Opt-in to email communications
                   </label>
                 </div>
@@ -431,13 +432,14 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
               {/* Right Column */}
               <div className="space-y-4">
-                {/* Lead Status */}
+                {/* Lead Status — hidden when creating a prospect (status is locked) */}
+                {!defaultStatus && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
-                    <span className="text-red-400">*</span> Lead Status
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
+                    <span className="text-(--crit)">*</span> Lead Status
                   </label>
                   <Select value={status} onValueChange={(val) => setStatus(val)}>
-                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                    <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
                       <SelectValue placeholder="Select status" />
                     </SelectTrigger>
                     <SelectContent>
@@ -449,14 +451,15 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     </SelectContent>
                   </Select>
                 </div>
+                )}
 
                 {/* Disposition */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Disposition
                   </label>
                   <Select value={disposition} onValueChange={(val) => setDisposition(val)}>
-                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                    <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
                       <SelectValue placeholder="Select disposition" />
                     </SelectTrigger>
                     <SelectContent>
@@ -471,16 +474,16 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
                 {/* Facility */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     <Building2 className="h-4 w-4 inline mr-1" />
                     Facility
                   </label>
                   <Select value={facility} onValueChange={(val) => setFacility(val)}>
-                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                    <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
                       <SelectValue placeholder="Select facility" />
                     </SelectTrigger>
                     <SelectContent>
-                      {FACILITIES.map((f) => (
+                      {facilityOptions.map((f) => (
                         <SelectItem key={f.value} value={f.value}>
                           {f.label}
                         </SelectItem>
@@ -491,11 +494,11 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
                 {/* Referred By */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Referred By
                   </label>
                   <Select value={referredBy} onValueChange={(val) => setReferredBy(val)}>
-                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                    <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
                       <SelectValue placeholder="Select referral source" />
                     </SelectTrigger>
                     <SelectContent>
@@ -510,25 +513,25 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
                 {/* Hotlist Note */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Hotlist Note
                   </label>
                   <textarea
                     value={hotlistNote}
                     onChange={(e) => setHotlistNote(e.target.value)}
                     rows={2}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
+                    className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50 resize-none"
                     placeholder="Priority lead notes..."
                   />
                 </div>
 
                 {/* Alumni F/U Stage */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Alumni F/U Stage
                   </label>
                   <Select value={alumniStage} onValueChange={(val) => setAlumniStage(val)}>
-                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                    <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
                       <SelectValue placeholder="Select stage" />
                     </SelectTrigger>
                     <SelectContent>
@@ -545,15 +548,15 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
           </div>
 
           {/* Patient/Contact Information Section */}
-          <div className="bg-navy-800/30 rounded-lg p-4 border border-navy-700/50">
-            <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-              <Users className="h-4 w-4 text-cyan-400" />
+          <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline-2)">
+            <h3 className="text-lg font-semibold text-(--ink) mb-4 flex items-center gap-2">
+              <Users className="h-4 w-4 text-(--accent)" />
               Patient Information
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">
+                <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                   Full Name
                 </label>
                 <input
@@ -561,12 +564,12 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
                   placeholder="John Smith"
-                  className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">
+                <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                   <Phone className="h-4 w-4 inline mr-1" />
                   Phone Number
                 </label>
@@ -575,12 +578,12 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   value={contactPhone}
                   onChange={(e) => setContactPhone(e.target.value)}
                   placeholder="(555) 123-4567"
-                  className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                 />
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-gray-300 mb-1">
+                <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                   <Mail className="h-4 w-4 inline mr-1" />
                   Email Address
                 </label>
@@ -589,7 +592,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   value={contactEmail}
                   onChange={(e) => setContactEmail(e.target.value)}
                   placeholder="john@example.com"
-                  className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                 />
               </div>
             </div>
@@ -597,7 +600,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
             {/* Address Section */}
             <div className="mt-4 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">
+                <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                   <MapPin className="h-4 w-4 inline mr-1" />
                   Street Address
                 </label>
@@ -606,13 +609,13 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   value={contactAddress}
                   onChange={(e) => setContactAddress(e.target.value)}
                   placeholder="123 Main St"
-                  className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                 />
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="col-span-2">
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     City
                   </label>
                   <input
@@ -620,16 +623,16 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     value={contactCity}
                     onChange={(e) => setContactCity(e.target.value)}
                     placeholder="City"
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                    className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     State
                   </label>
                   <Select value={contactState || '__none__'} onValueChange={(val) => setContactState(val === '__none__' ? '' : val)}>
-                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                    <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
                       <SelectValue placeholder="--" />
                     </SelectTrigger>
                     <SelectContent>
@@ -644,7 +647,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     ZIP Code
                   </label>
                   <input
@@ -653,7 +656,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     onChange={(e) => setContactZip(e.target.value)}
                     placeholder="12345"
                     maxLength={10}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                    className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                   />
                 </div>
               </div>
@@ -661,7 +664,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
             {/* Notes */}
             <div className="mt-4">
-              <label className="block text-sm font-medium text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                 Additional Notes
               </label>
               <textarea
@@ -669,18 +672,18 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Add any additional notes about this lead..."
                 rows={3}
-                className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
+                className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50 resize-none"
               />
             </div>
           </div>
 
           {/* Actions */}
-          <div className="flex justify-end gap-3 pt-4 border-t border-navy-700/50 sticky bottom-0 bg-navy-900/95 pb-2">
+          <div className="flex justify-end gap-3 pt-4 border-t border-(--hairline-2) sticky bottom-0 bg-(--surface) pb-2">
             <button
               type="button"
               onClick={onClose}
               disabled={loading}
-              className="px-5 py-2.5 text-gray-300 hover:text-white hover:bg-navy-700/50 rounded-lg transition-colors"
+              className="px-5 py-2.5 text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) rounded-lg transition-colors"
             >
               Cancel
             </button>
@@ -695,14 +698,14 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 })
               }}
               disabled={loading}
-              className="px-5 py-2.5 bg-navy-700 hover:bg-navy-600 text-white font-medium rounded-lg transition-all"
+              className="px-5 py-2.5 bg-(--surface-3) hover:bg-(--surface-3) text-(--ink) font-medium rounded-lg transition-all"
             >
               Save & New
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-white font-medium rounded-lg transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="px-5 py-2.5 bg-(--accent) hover:from-cyan-400 hover:to-blue-400 text-(--ink) font-medium rounded-lg transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? (
                 <>

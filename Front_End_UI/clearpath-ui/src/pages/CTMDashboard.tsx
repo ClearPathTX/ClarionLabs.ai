@@ -53,6 +53,8 @@ import type {
   CallLogEntry,
   LikelihoodBucket,
 } from '../services/ctmDashboardApi'
+import '../styles/clarion-tokens.css'
+import '../styles/ctm-v2.css'
 
 // ============================================================================
 // Constants
@@ -69,24 +71,54 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]['id']
 
+/* Status colors map to semantic Clarion tokens so they flip with theme.
+ * Recharts accepts CSS var() strings directly as fill/stroke values. */
 const STATUS_COLORS: Record<string, string> = {
-  answered: '#10b981',
-  completed: '#34d399',
-  delivered: '#06b6d4',
-  received: '#3b82f6',
-  sent: '#60a5fa',
-  'no answer': '#ef4444',
-  hangup: '#f97316',
-  busy: '#f59e0b',
-  canceled: '#a78bfa',
-  failed: '#dc2626',
-  delivery_failed: '#b91c1c',
-  undelivered: '#6b7280',
-  'in progress': '#fbbf24',
-  unknown: '#475569',
+  answered:        'var(--ok)',
+  completed:       'var(--ok)',
+  delivered:       'var(--mod-ctm)',
+  received:        'var(--accent)',
+  sent:            'var(--accent)',
+  'no answer':     'var(--crit)',
+  hangup:          'var(--warn)',
+  busy:            'var(--warn)',
+  canceled:        'var(--ink-mute)',
+  failed:          'var(--crit)',
+  delivery_failed: 'var(--crit)',
+  undelivered:     'var(--ink-mute)',
+  'in progress':   'var(--warn)',
+  unknown:         'var(--ink-mute)',
 }
 
-const CHART_COLORS = ['#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#f97316', '#14b8a6']
+/* For status-pill backgrounds where we need a translucent fill, we
+ * pair the same status with a "soft" token. Falls back to surface-2. */
+const STATUS_SOFT: Record<string, { soft: string; line: string }> = {
+  answered:        { soft: 'var(--ok-soft)',     line: 'var(--ok-line)' },
+  completed:       { soft: 'var(--ok-soft)',     line: 'var(--ok-line)' },
+  delivered:       { soft: 'var(--accent-soft)', line: 'var(--accent-line)' },
+  received:        { soft: 'var(--accent-soft)', line: 'var(--accent-line)' },
+  sent:            { soft: 'var(--accent-soft)', line: 'var(--accent-line)' },
+  'no answer':     { soft: 'var(--crit-soft)',   line: 'var(--crit-line)' },
+  hangup:          { soft: 'var(--warn-soft)',   line: 'var(--warn-line)' },
+  busy:            { soft: 'var(--warn-soft)',   line: 'var(--warn-line)' },
+  canceled:        { soft: 'var(--surface-2)',   line: 'var(--hairline-2)' },
+  failed:          { soft: 'var(--crit-soft)',   line: 'var(--crit-line)' },
+  delivery_failed: { soft: 'var(--crit-soft)',   line: 'var(--crit-line)' },
+  undelivered:     { soft: 'var(--surface-2)',   line: 'var(--hairline-2)' },
+  'in progress':   { soft: 'var(--warn-soft)',   line: 'var(--warn-line)' },
+  unknown:         { soft: 'var(--surface-2)',   line: 'var(--hairline-2)' },
+}
+
+const CHART_COLORS = [
+  'var(--ctm-chart-1)',
+  'var(--ctm-chart-2)',
+  'var(--ctm-chart-3)',
+  'var(--ctm-chart-4)',
+  'var(--ctm-chart-5)',
+  'var(--ctm-chart-6)',
+  'var(--ctm-chart-7)',
+  'var(--ctm-chart-8)',
+]
 
 // ============================================================================
 // Helpers
@@ -124,6 +156,12 @@ function fmtShortDate(iso: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
+function scoreClass(score: number): string {
+  if (score >= 70) return 'ctm-score-high'
+  if (score >= 40) return 'ctm-score-mid'
+  return 'ctm-score-low'
+}
+
 // ============================================================================
 // Sub-components
 // ============================================================================
@@ -133,43 +171,53 @@ function KPICard({
   value,
   sub,
   icon: Icon,
-  color,
+  accent = 'var(--mod-ctm)',
   trend,
 }: {
   label: string
   value: string | number
   sub?: string
   icon: React.ElementType
-  color: string
+  accent?: string
   trend?: 'up' | 'down' | null
 }) {
+  const trendClass = trend === 'up' ? 'ctm-up' : trend === 'down' ? 'ctm-down' : 'ctm-muted'
   return (
-    <div className={`relative overflow-hidden rounded-2xl border bg-navy-800/60 backdrop-blur-sm p-5 ${color}`}>
-      <div className="flex items-start justify-between">
+    <div
+      className="ctm-kpi"
+      style={{ ['--kpi-accent' as never]: accent } as React.CSSProperties}
+    >
+      <div className="ctm-kpi-head">
         <div>
-          <p className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-1">{label}</p>
-          <p className="text-3xl font-bold text-white">{value}</p>
-          {sub && <p className="text-xs text-slate-400 mt-1">{sub}</p>}
+          <p className="ctm-kpi-label">{label}</p>
+          <p className="ctm-kpi-value">{value}</p>
+          {sub && <p className="ctm-kpi-sub">{sub}</p>}
         </div>
-        <div className={`p-3 rounded-xl bg-gradient-to-br ${color.replace('border-', 'from-').split('/')[0]}/20 to-transparent`}>
-          <Icon className="w-5 h-5 text-white/80" />
+        <div
+          className="ctm-kpi-icon"
+          style={{
+            background: 'color-mix(in srgb, ' + accent + ' 14%, transparent)',
+            borderColor: 'color-mix(in srgb, ' + accent + ' 32%, transparent)',
+            color: accent,
+          }}
+        >
+          <Icon />
         </div>
       </div>
       {trend && (
-        <div className={`absolute top-4 right-4 text-xs font-medium ${trend === 'up' ? 'text-emerald-400' : 'text-red-400'}`}>
-          {trend === 'up' ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
+        <div className={`ctm-kpi-trend ${trendClass}`}>
+          {trend === 'up' ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
         </div>
       )}
-      <div className={`absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r ${color.replace('border-', 'from-').split('/')[0]} to-transparent`} />
     </div>
   )
 }
 
 function SectionHeader({ title, sub }: { title: string; sub?: string }) {
   return (
-    <div className="mb-4">
-      <h3 className="text-base font-semibold text-white">{title}</h3>
-      {sub && <p className="text-xs text-slate-400 mt-0.5">{sub}</p>}
+    <div className="ctm-section-head">
+      <h3>{title}</h3>
+      {sub && <p>{sub}</p>}
     </div>
   )
 }
@@ -177,13 +225,13 @@ function SectionHeader({ title, sub }: { title: string; sub?: string }) {
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null
   return (
-    <div className="bg-navy-800 border border-cyan-500/30 rounded-xl p-3 shadow-xl text-xs">
-      <p className="text-slate-300 font-medium mb-2">{label}</p>
+    <div className="ctm-tooltip">
+      <div className="ctm-tooltip-label">{label}</div>
       {payload.map((p: any, i: number) => (
-        <div key={i} className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full" style={{ background: p.color }} />
-          <span className="text-slate-400">{p.name}:</span>
-          <span className="text-white font-semibold">{p.value?.toLocaleString()}</span>
+        <div key={i} className="ctm-tooltip-row">
+          <span className="ctm-tooltip-dot" style={{ background: p.color }} />
+          <span className="ctm-tooltip-name">{p.name}</span>
+          <span className="ctm-tooltip-value">{p.value?.toLocaleString()}</span>
         </div>
       ))}
     </div>
@@ -365,108 +413,102 @@ export const CTMDashboard = () => {
     const useBarChart = volumeTrend.length <= 7
 
     return (
-    <div className="space-y-6">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {/* Volume Trend */}
-      <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+      <div className="ctm-panel">
         <SectionHeader title="Call Volume Over Time" sub="Daily answered vs missed calls" />
         <ResponsiveContainer width="100%" height={220}>
           {useBarChart ? (
             <BarChart data={volumeTrend} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
-              <XAxis dataKey="date" tickFormatter={fmtShortDate} tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<CustomTooltip />} />
-              <Bar dataKey="total" name="Total" fill="#06b6d4" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="answered" name="Answered" fill="#10b981" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="missed" name="Missed" fill="#ef4444" radius={[4, 4, 0, 0]} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline)" />
+              <XAxis dataKey="date" tickFormatter={fmtShortDate} tick={{ fill: 'var(--ink-mute)', fontSize: 10 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: 'var(--ink-mute)', fontSize: 10 }} axisLine={false} tickLine={false} />
+              <Tooltip content={<CustomTooltip />} cursor={{ fill: 'var(--surface-2)', opacity: 0.5 }} />
+              <Bar dataKey="total" name="Total" fill="var(--mod-ctm)" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="answered" name="Answered" fill="var(--ok)" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="missed" name="Missed" fill="var(--crit)" radius={[4, 4, 0, 0]} />
             </BarChart>
           ) : (
             <AreaChart data={volumeTrend} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="totalGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--mod-ctm)" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="var(--mod-ctm)" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="answeredGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--ok)" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="var(--ok)" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="missedGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#ef4444" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--crit)" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="var(--crit)" stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline)" />
               <XAxis
                 dataKey="date"
                 tickFormatter={fmtShortDate}
-                tick={{ fill: '#64748b', fontSize: 10 }}
+                tick={{ fill: 'var(--ink-mute)', fontSize: 10 }}
                 axisLine={false}
                 tickLine={false}
                 interval="preserveStartEnd"
               />
-              <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: 'var(--ink-mute)', fontSize: 10 }} axisLine={false} tickLine={false} />
               <Tooltip content={<CustomTooltip />} />
-              <Area type="monotone" dataKey="total" name="Total" stroke="#06b6d4" strokeWidth={2} fill="url(#totalGrad)" />
-              <Area type="monotone" dataKey="answered" name="Answered" stroke="#10b981" strokeWidth={2} fill="url(#answeredGrad)" />
-              <Area type="monotone" dataKey="missed" name="Missed" stroke="#ef4444" strokeWidth={2} fill="url(#missedGrad)" />
+              <Area type="monotone" dataKey="total" name="Total" stroke="var(--mod-ctm)" strokeWidth={2} fill="url(#totalGrad)" />
+              <Area type="monotone" dataKey="answered" name="Answered" stroke="var(--ok)" strokeWidth={2} fill="url(#answeredGrad)" />
+              <Area type="monotone" dataKey="missed" name="Missed" stroke="var(--crit)" strokeWidth={2} fill="url(#missedGrad)" />
             </AreaChart>
           )}
         </ResponsiveContainer>
       </div>
 
       {/* Call Status */}
-      <div className="grid grid-cols-1 gap-6">
-        <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
-          <SectionHeader title="Call Status" />
-          <div className="flex items-center gap-4">
-            <ResponsiveContainer width={160} height={160}>
-              <PieChart>
-                <Pie
-                  data={callStatus as any[]}
-                  dataKey="count"
-                  nameKey="status"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={45}
-                  outerRadius={70}
-                  strokeWidth={2}
-                  stroke="transparent"
-                >
-                  {callStatus.map((s) => (
-                    <Cell key={s.status} fill={STATUS_COLORS[s.status] ?? '#6b7280'} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={{ background: '#0c1726', border: '1px solid #164e63', borderRadius: 12, fontSize: 12 }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-            <div className="flex-1 space-y-2">
-              {callStatus.slice(0, 6).map((s) => (
-                <div key={s.status} className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full" style={{ background: STATUS_COLORS[s.status] ?? '#6b7280' }} />
-                    <span className="text-slate-300 capitalize">{s.status}</span>
-                  </div>
-                  <span className="font-semibold text-white">{(s.count ?? 0).toLocaleString()}</span>
-                </div>
-              ))}
-            </div>
+      <div className="ctm-panel">
+        <SectionHeader title="Call Status" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          <ResponsiveContainer width={160} height={160}>
+            <PieChart>
+              <Pie
+                data={callStatus as any[]}
+                dataKey="count"
+                nameKey="status"
+                cx="50%"
+                cy="50%"
+                innerRadius={45}
+                outerRadius={70}
+                strokeWidth={2}
+                stroke="transparent"
+              >
+                {callStatus.map((s) => (
+                  <Cell key={s.status} fill={STATUS_COLORS[s.status] ?? 'var(--ink-mute)'} />
+                ))}
+              </Pie>
+              <Tooltip content={<CustomTooltip />} />
+            </PieChart>
+          </ResponsiveContainer>
+          <div className="ctm-legend">
+            {callStatus.slice(0, 6).map((s) => (
+              <div key={s.status} className="ctm-legend-row">
+                <span className="ctm-legend-dot" style={{ background: STATUS_COLORS[s.status] ?? 'var(--ink-mute)' }} />
+                <span className="ctm-legend-name">{s.status}</span>
+                <span className="ctm-legend-value">{(s.count ?? 0).toLocaleString()}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>
 
       {/* Likelihood Distribution — only shown when data exists */}
       {likelihood.some((l) => l.count > 0) && (
-        <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+        <div className="ctm-panel">
           <SectionHeader title="Likelihood Score Distribution" sub="CTM call quality scores (0-100)" />
           <ResponsiveContainer width="100%" height={160}>
             <BarChart data={likelihood} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
-              <XAxis dataKey="range" tick={{ fill: '#64748b', fontSize: 9 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<CustomTooltip />} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline)" />
+              <XAxis dataKey="range" tick={{ fill: 'var(--ink-mute)', fontSize: 9 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: 'var(--ink-mute)', fontSize: 10 }} axisLine={false} tickLine={false} />
+              <Tooltip content={<CustomTooltip />} cursor={{ fill: 'var(--surface-2)', opacity: 0.5 }} />
               <Bar dataKey="count" name="Calls" radius={[4, 4, 0, 0]}>
                 {likelihood.map((_, i) => (
                   <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
@@ -477,45 +519,45 @@ export const CTMDashboard = () => {
         </div>
       )}
     </div>
-  )
+    )
   }
 
   const renderSources = () => (
-    <div className="space-y-6">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {/* Tracking Sources */}
-      <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+      <div className="ctm-panel">
         <SectionHeader title="Tracking Sources" sub="Call volume by source" />
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+        <div style={{ overflowX: 'auto' }}>
+          <table className="ctm-table">
             <thead>
-              <tr className="border-b border-white/5">
-                <th className="text-left py-2 pr-4 text-slate-400 font-medium">Source</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Calls</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Unique Callers</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Avg Duration</th>
-                <th className="text-right py-2 pl-4 text-slate-400 font-medium">Volume</th>
+              <tr>
+                <th>Source</th>
+                <th className="r">Calls</th>
+                <th className="r">Unique Callers</th>
+                <th className="r">Avg Duration</th>
+                <th className="r">Volume</th>
               </tr>
             </thead>
             <tbody>
               {trackingSources.map((s, i) => {
                 const maxCalls = trackingSources[0]?.total_calls ?? 1
                 return (
-                  <tr key={s.tracking_source} className="border-b border-white/5 hover:bg-white/2 transition-colors">
-                    <td className="py-3 pr-4">
-                      <div className="flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-full bg-navy-700 border border-white/10 flex items-center justify-center text-[10px] text-slate-400 font-mono">
-                          {i + 1}
+                  <tr key={s.tracking_source}>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span className="ctm-rank">{i + 1}</span>
+                        <span style={{ fontWeight: 500, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {s.tracking_source}
                         </span>
-                        <span className="text-white font-medium truncate max-w-[200px]">{s.tracking_source}</span>
                       </div>
                     </td>
-                    <td className="text-right py-3 px-4 text-cyan-400 font-semibold">{s.total_calls.toLocaleString()}</td>
-                    <td className="text-right py-3 px-4 text-slate-300">{s.unique_callers.toLocaleString()}</td>
-                    <td className="text-right py-3 px-4 text-slate-300">{fmtDuration(s.avg_duration)}</td>
-                    <td className="py-3 pl-4">
-                      <div className="w-24 bg-navy-700 rounded-full h-1.5 ml-auto">
+                    <td className="r ctm-table-num">{s.total_calls.toLocaleString()}</td>
+                    <td className="r ctm-table-soft">{s.unique_callers.toLocaleString()}</td>
+                    <td className="r ctm-table-soft">{fmtDuration(s.avg_duration)}</td>
+                    <td className="r">
+                      <div className="ctm-bar-track" style={{ width: 96, marginLeft: 'auto' }}>
                         <div
-                          className="bg-gradient-to-r from-cyan-500 to-blue-500 h-1.5 rounded-full"
+                          className="ctm-bar-fill"
                           style={{ width: `${(s.total_calls / maxCalls) * 100}%` }}
                         />
                       </div>
@@ -526,66 +568,66 @@ export const CTMDashboard = () => {
             </tbody>
           </table>
           {trackingSources.length === 0 && (
-            <p className="text-slate-500 text-sm text-center py-8">No tracking source data in this period.</p>
+            <p className="ctm-empty">No tracking source data in this period.</p>
           )}
         </div>
       </div>
 
       {/* Tracking Numbers */}
-      <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+      <div className="ctm-panel">
         <SectionHeader title="Tracking Numbers" sub="Performance by individual tracking number" />
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+        <div style={{ overflowX: 'auto' }}>
+          <table className="ctm-table">
             <thead>
-              <tr className="border-b border-white/5">
-                <th className="text-left py-2 pr-4 text-slate-400 font-medium">Number</th>
-                <th className="text-left py-2 px-4 text-slate-400 font-medium">Source</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Calls</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Unique Callers</th>
-                <th className="text-right py-2 pl-4 text-slate-400 font-medium">Avg Duration</th>
+              <tr>
+                <th>Number</th>
+                <th>Source</th>
+                <th className="r">Calls</th>
+                <th className="r">Unique Callers</th>
+                <th className="r">Avg Duration</th>
               </tr>
             </thead>
             <tbody>
               {trackingNumbers.map((n) => (
-                <tr key={n.tracking_number} className="border-b border-white/5 hover:bg-white/2 transition-colors">
-                  <td className="py-3 pr-4 font-mono text-cyan-400">{n.tracking_number}</td>
-                  <td className="py-3 px-4 text-slate-400">{n.tracking_source || '—'}</td>
-                  <td className="text-right py-3 px-4 text-white font-semibold">{n.total_calls.toLocaleString()}</td>
-                  <td className="text-right py-3 px-4 text-slate-300">{n.unique_callers.toLocaleString()}</td>
-                  <td className="text-right py-3 pl-4 text-slate-300">{fmtDuration(n.avg_duration)}</td>
+                <tr key={n.tracking_number}>
+                  <td className="ctm-mono" style={{ color: 'var(--mod-ctm)' }}>{n.tracking_number}</td>
+                  <td className="ctm-table-mute">{n.tracking_source || '—'}</td>
+                  <td className="r ctm-table-num-strong">{n.total_calls.toLocaleString()}</td>
+                  <td className="r ctm-table-soft">{n.unique_callers.toLocaleString()}</td>
+                  <td className="r ctm-table-soft">{fmtDuration(n.avg_duration)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           {trackingNumbers.length === 0 && (
-            <p className="text-slate-500 text-sm text-center py-8">No tracking numbers in this period.</p>
+            <p className="ctm-empty">No tracking numbers in this period.</p>
           )}
         </div>
       </div>
 
       {/* UTM Attribution */}
       {utmRows.length > 0 && (
-        <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+        <div className="ctm-panel">
           <SectionHeader title="UTM Attribution" sub="Traffic source / medium / campaign breakdown" />
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+          <div style={{ overflowX: 'auto' }}>
+            <table className="ctm-table">
               <thead>
-                <tr className="border-b border-white/5">
-                  <th className="text-left py-2 pr-4 text-slate-400 font-medium">Source</th>
-                  <th className="text-left py-2 px-4 text-slate-400 font-medium">Medium</th>
-                  <th className="text-left py-2 px-4 text-slate-400 font-medium">Campaign</th>
-                  <th className="text-right py-2 px-4 text-slate-400 font-medium">Calls</th>
-                  <th className="text-right py-2 pl-4 text-slate-400 font-medium">Avg Duration</th>
+                <tr>
+                  <th>Source</th>
+                  <th>Medium</th>
+                  <th>Campaign</th>
+                  <th className="r">Calls</th>
+                  <th className="r">Avg Duration</th>
                 </tr>
               </thead>
               <tbody>
                 {utmRows.map((r, i) => (
-                  <tr key={i} className="border-b border-white/5 hover:bg-white/2 transition-colors">
-                    <td className="py-3 pr-4 text-cyan-400">{r.source || '—'}</td>
-                    <td className="py-3 px-4 text-slate-300">{r.medium || '—'}</td>
-                    <td className="py-3 px-4 text-slate-400 max-w-[200px] truncate">{r.campaign || '—'}</td>
-                    <td className="text-right py-3 px-4 text-white font-semibold">{r.call_count.toLocaleString()}</td>
-                    <td className="text-right py-3 pl-4 text-slate-300">{fmtDuration(r.avg_duration)}</td>
+                  <tr key={i}>
+                    <td style={{ color: 'var(--mod-ctm)' }}>{r.source || '—'}</td>
+                    <td className="ctm-table-soft">{r.medium || '—'}</td>
+                    <td className="ctm-table-mute" style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.campaign || '—'}</td>
+                    <td className="r ctm-table-num-strong">{r.call_count.toLocaleString()}</td>
+                    <td className="r ctm-table-soft">{fmtDuration(r.avg_duration)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -597,25 +639,25 @@ export const CTMDashboard = () => {
   )
 
   const renderKeywords = () => (
-    <div className="space-y-6">
-      <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div className="ctm-panel">
         <SectionHeader title="Top Keywords by Call Volume" sub={`${keywords.length} keywords in this period`} />
         {keywords.length > 0 ? (
-          <div className="space-y-2">
+          <div>
             {keywords.map((k, i) => (
-              <div key={k.keyword} className="flex items-center gap-3 py-2 border-b border-white/5 last:border-0">
-                <span className="w-6 text-center text-[10px] text-slate-500 font-mono">{i + 1}</span>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-sm text-white font-medium truncate pr-4">{k.keyword}</span>
-                    <div className="flex items-center gap-4 shrink-0">
-                      <span className="text-xs text-slate-400">{fmtDuration(k.avg_duration)}</span>
-                      <span className="text-sm font-bold text-cyan-400 w-12 text-right">{k.call_count.toLocaleString()}</span>
+              <div key={k.keyword} className="ctm-keyword-row">
+                <span className="ctm-keyword-rank">{i + 1}</span>
+                <div className="ctm-keyword-body">
+                  <div className="ctm-keyword-head">
+                    <span className="ctm-keyword-name">{k.keyword}</span>
+                    <div className="ctm-keyword-meta">
+                      <span className="ctm-keyword-dur">{fmtDuration(k.avg_duration)}</span>
+                      <span className="ctm-keyword-count">{k.call_count.toLocaleString()}</span>
                     </div>
                   </div>
-                  <div className="w-full bg-navy-700 rounded-full h-1">
+                  <div className="ctm-bar-track ctm-bar-track-thin">
                     <div
-                      className="bg-gradient-to-r from-cyan-500 to-blue-500 h-1 rounded-full transition-all duration-500"
+                      className="ctm-bar-fill"
                       style={{ width: `${(k.call_count / maxKeywordCount) * 100}%` }}
                     />
                   </div>
@@ -624,28 +666,28 @@ export const CTMDashboard = () => {
             ))}
           </div>
         ) : (
-          <p className="text-slate-500 text-sm text-center py-12">No keyword data in this period.</p>
+          <p className="ctm-empty">No keyword data in this period.</p>
         )}
       </div>
 
       {/* Keyword Bar Chart */}
       {keywords.length > 0 && (
-        <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+        <div className="ctm-panel">
           <SectionHeader title="Top 10 Keywords — Visual" />
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={keywords.slice(0, 10)} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" horizontal={false} />
-              <XAxis type="number" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline)" horizontal={false} />
+              <XAxis type="number" tick={{ fill: 'var(--ink-mute)', fontSize: 10 }} axisLine={false} tickLine={false} />
               <YAxis
                 type="category"
                 dataKey="keyword"
                 width={160}
-                tick={{ fill: '#94a3b8', fontSize: 10 }}
+                tick={{ fill: 'var(--ink-soft)', fontSize: 10 }}
                 axisLine={false}
                 tickLine={false}
                 tickFormatter={(v) => (v.length > 22 ? v.slice(0, 22) + '…' : v)}
               />
-              <Tooltip content={<CustomTooltip />} />
+              <Tooltip content={<CustomTooltip />} cursor={{ fill: 'var(--surface-2)', opacity: 0.5 }} />
               <Bar dataKey="call_count" name="Calls" radius={[0, 4, 4, 0]}>
                 {keywords.slice(0, 10).map((_, i) => (
                   <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
@@ -659,26 +701,27 @@ export const CTMDashboard = () => {
   )
 
   const renderAgents = () => (
-    <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+    <div className="ctm-panel">
       <SectionHeader title="Agent Performance" sub="Calls handled, duration, and quality scores by agent" />
       {agents.length > 0 ? (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+        <div style={{ overflowX: 'auto' }}>
+          <table className="ctm-table">
             <thead>
-              <tr className="border-b border-white/5">
-                <th className="text-left py-2 pr-4 text-slate-400 font-medium">Agent</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Total Calls</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Total Time</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Wait Time</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Avg Duration</th>
-                <th className="text-right py-2 px-4 text-slate-400 font-medium">Avg Talk Time</th>
-                <th className="text-right py-2 pl-4 text-slate-400 font-medium">Avg Likelihood</th>
+              <tr>
+                <th>Agent</th>
+                <th className="r">Total Calls</th>
+                <th className="r">Total Time</th>
+                <th className="r">Wait Time</th>
+                <th className="r">Avg Duration</th>
+                <th className="r">Avg Talk Time</th>
+                <th className="r">Avg Likelihood</th>
               </tr>
             </thead>
             <tbody>
               {agents.map((a, i) => (
                 <tr
                   key={a.agent_name}
+                  className="ctm-row-clickable"
                   onClick={() => {
                     const isSaas = window.location.pathname.startsWith('/saas/')
                     const base = isSaas ? '/saas/ctm-dashboard' : '/ctm-dashboard'
@@ -692,29 +735,24 @@ export const CTMDashboard = () => {
                     if (selectedClient) params.set('client', selectedClient)
                     navigate(`${base}/agent/${encodeURIComponent(a.agent_name)}?${params.toString()}`)
                   }}
-                  className="border-b border-white/5 hover:bg-white/[0.04] transition-colors cursor-pointer group"
                 >
-                  <td className="py-3 pr-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-7 h-7 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-[10px] font-bold text-white">
-                        {a.agent_name.charAt(0).toUpperCase()}
-                      </div>
-                      <span className="text-white font-medium group-hover:text-cyan-400 transition-colors">{a.agent_name}</span>
-                      {i === 0 && <Star className="w-3 h-3 text-amber-400" />}
+                  <td>
+                    <div className="ctm-agent-cell">
+                      <div className="ctm-avatar">{a.agent_name.charAt(0).toUpperCase()}</div>
+                      <span className="ctm-agent-name">{a.agent_name}</span>
+                      {i === 0 && <Star className="ctm-star" />}
                     </div>
                   </td>
-                  <td className="text-right py-3 px-4 text-cyan-400 font-bold">{a.total_calls.toLocaleString()}</td>
-                  <td className="text-right py-3 px-4 text-white font-semibold">{fmtHours(a.total_time)}</td>
-                  <td className="text-right py-3 px-4 text-amber-400">{fmtHours(a.total_wait_time)}</td>
-                  <td className="text-right py-3 px-4 text-slate-300">{fmtDuration(a.avg_duration)}</td>
-                  <td className="text-right py-3 px-4 text-slate-300">{fmtDuration(a.avg_talk_time)}</td>
-                  <td className="text-right py-3 pl-4">
+                  <td className="r ctm-table-num">{a.total_calls.toLocaleString()}</td>
+                  <td className="r ctm-table-num-strong">{fmtHours(a.total_time)}</td>
+                  <td className="r ctm-warn">{fmtHours(a.total_wait_time)}</td>
+                  <td className="r ctm-table-soft">{fmtDuration(a.avg_duration)}</td>
+                  <td className="r ctm-table-soft">{fmtDuration(a.avg_talk_time)}</td>
+                  <td className="r">
                     {a.avg_likelihood > 0 ? (
-                      <span className={`font-semibold ${a.avg_likelihood >= 70 ? 'text-emerald-400' : a.avg_likelihood >= 40 ? 'text-amber-400' : 'text-red-400'}`}>
-                        {a.avg_likelihood.toFixed(0)}
-                      </span>
+                      <span className={scoreClass(a.avg_likelihood)}>{a.avg_likelihood.toFixed(0)}</span>
                     ) : (
-                      <span className="text-slate-600">--</span>
+                      <span className="ctm-score-none">--</span>
                     )}
                   </td>
                 </tr>
@@ -723,26 +761,26 @@ export const CTMDashboard = () => {
           </table>
         </div>
       ) : (
-        <p className="text-slate-500 text-sm text-center py-12">No agent data in this period.</p>
+        <p className="ctm-empty">No agent data in this period.</p>
       )}
 
       {/* Agent Bar Chart */}
       {agents.length > 0 && (
-        <div className="mt-6">
+        <div style={{ marginTop: 24 }}>
           <SectionHeader title="Calls by Agent" />
           <ResponsiveContainer width="100%" height={Math.max(agents.length * 36, 120)}>
             <BarChart data={agents} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" horizontal={false} />
-              <XAxis type="number" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline)" horizontal={false} />
+              <XAxis type="number" tick={{ fill: 'var(--ink-mute)', fontSize: 10 }} axisLine={false} tickLine={false} />
               <YAxis
                 type="category"
                 dataKey="agent_name"
                 width={130}
-                tick={{ fill: '#94a3b8', fontSize: 10 }}
+                tick={{ fill: 'var(--ink-soft)', fontSize: 10 }}
                 axisLine={false}
                 tickLine={false}
               />
-              <Tooltip content={<CustomTooltip />} />
+              <Tooltip content={<CustomTooltip />} cursor={{ fill: 'var(--surface-2)', opacity: 0.5 }} />
               <Bar dataKey="total_calls" name="Calls" radius={[0, 4, 4, 0]}>
                 {agents.map((_, i) => (
                   <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
@@ -756,35 +794,33 @@ export const CTMDashboard = () => {
   )
 
   const renderGeo = () => (
-    <div className="space-y-6">
-      <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div className="ctm-panel">
         <SectionHeader title="Geographic Distribution" sub="Call volume by state" />
         {geo.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-2">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 24 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {geo.slice(0, 15).map((g) => (
-                <div key={g.state} className="flex items-center gap-3">
-                  <span className="w-8 text-xs font-bold text-slate-400 font-mono shrink-0">{g.state}</span>
-                  <div className="flex-1 bg-navy-700 rounded-full h-2">
+                <div key={g.state} className="ctm-geo-row">
+                  <span className="ctm-geo-state">{g.state}</span>
+                  <div className="ctm-bar-track" style={{ flex: 1 }}>
                     <div
-                      className="bg-gradient-to-r from-cyan-500 to-blue-500 h-2 rounded-full"
+                      className="ctm-bar-fill"
                       style={{ width: `${Math.max(g.percentage, 2)}%` }}
                     />
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs text-slate-400">{g.percentage}%</span>
-                    <span className="text-xs font-semibold text-white w-10 text-right">{g.call_count.toLocaleString()}</span>
-                  </div>
+                  <span className="ctm-geo-pct">{g.percentage}%</span>
+                  <span className="ctm-geo-count">{g.call_count.toLocaleString()}</span>
                 </div>
               ))}
             </div>
 
             <ResponsiveContainer width="100%" height={300}>
               <BarChart data={geo.slice(0, 15)} margin={{ top: 0, right: 4, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
-                <XAxis dataKey="state" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-                <Tooltip content={<CustomTooltip />} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline)" />
+                <XAxis dataKey="state" tick={{ fill: 'var(--ink-mute)', fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fill: 'var(--ink-mute)', fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip content={<CustomTooltip />} cursor={{ fill: 'var(--surface-2)', opacity: 0.5 }} />
                 <Bar dataKey="call_count" name="Calls" radius={[4, 4, 0, 0]}>
                   {geo.slice(0, 15).map((_, i) => (
                     <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
@@ -794,24 +830,25 @@ export const CTMDashboard = () => {
             </ResponsiveContainer>
           </div>
         ) : (
-          <p className="text-slate-500 text-sm text-center py-12">No geographic data in this period.</p>
+          <p className="ctm-empty">No geographic data in this period.</p>
         )}
       </div>
     </div>
   )
 
   const renderCallLog = () => (
-    <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
-      <div className="flex items-center justify-between mb-4">
+    <div className="ctm-panel">
+      <div className="ctm-panel-head-row" style={{ marginBottom: 16 }}>
         <SectionHeader
           title="Call Log"
           sub={`${callTotal.toLocaleString()} total calls`}
         />
-        <div className="flex items-center gap-2">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <select
             value={statusFilter}
             onChange={(e) => { setStatusFilter(e.target.value); setCallPage(1) }}
-            className="text-xs bg-navy-700 border border-white/10 rounded-lg px-2 py-1.5 text-slate-300 focus:outline-none focus:border-cyan-500/50"
+            className="ctm-select"
+            style={{ maxWidth: 160 }}
           >
             <option value="">All Statuses</option>
             <option value="answered">Answered</option>
@@ -821,108 +858,121 @@ export const CTMDashboard = () => {
             <option value="canceled">Canceled</option>
           </select>
           <button
+            type="button"
             onClick={() => loadCallLog(callPage)}
-            className="text-xs bg-navy-700 border border-white/10 rounded-lg px-2 py-1.5 text-slate-300 hover:border-cyan-500/40 transition-colors"
+            className="ctm-icon-btn"
+            title="Refresh"
           >
-            <RefreshCw className="w-3 h-3" />
+            <RefreshCw size={14} />
           </button>
         </div>
       </div>
 
       {callLogLoading ? (
-        <div className="py-12 text-center text-slate-500 text-sm">Loading calls…</div>
+        <div className="ctm-empty">Loading calls…</div>
       ) : (
         <>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+          <div style={{ overflowX: 'auto' }}>
+            <table className="ctm-table">
               <thead>
-                <tr className="border-b border-white/5">
-                  {['Date & Time', 'Status', 'Duration', 'Agent', 'Keyword', 'Source', 'State', 'First?', 'Score', ''].map((h) => (
-                    <th key={h} className={`py-2 ${h === '' ? 'w-8' : 'text-left pr-3'} text-slate-400 font-medium`}>{h}</th>
-                  ))}
+                <tr>
+                  <th>Date &amp; Time</th>
+                  <th>Status</th>
+                  <th>Duration</th>
+                  <th>Agent</th>
+                  <th>Keyword</th>
+                  <th>Source</th>
+                  <th>State</th>
+                  <th>First?</th>
+                  <th>Score</th>
+                  <th style={{ width: 32 }}></th>
                 </tr>
               </thead>
               <tbody>
-                {callLog.map((c) => (
-                  <tr key={c.call_id} className="border-b border-white/5 hover:bg-white/2 transition-colors">
-                    <td className="py-2.5 pr-3 text-slate-300 whitespace-nowrap">{fmtDate(c.call_datetime)}</td>
-                    <td className="py-2.5 pr-3">
-                      <span
-                        className="px-2 py-0.5 rounded-full text-[10px] font-medium capitalize"
-                        style={{
-                          background: `${STATUS_COLORS[c.call_status ?? 'unknown']}22`,
-                          color: STATUS_COLORS[c.call_status ?? 'unknown'],
-                          border: `1px solid ${STATUS_COLORS[c.call_status ?? 'unknown']}44`,
-                        }}
-                      >
-                        {c.call_status || '—'}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3 text-slate-300">{fmtDuration(c.call_duration_seconds)}</td>
-                    <td className="py-2.5 pr-3 text-slate-300 max-w-[100px] truncate">{c.agent_name || '—'}</td>
-                    <td className="py-2.5 pr-3 text-slate-400 max-w-[120px] truncate">{c.keyword || '—'}</td>
-                    <td className="py-2.5 pr-3 text-slate-400 max-w-[100px] truncate">{c.tracking_source || c.utm_source || '—'}</td>
-                    <td className="py-2.5 pr-3 text-slate-400">{c.state || '—'}</td>
-                    <td className="py-2.5 pr-3">
-                      {c.is_first_call === true ? (
-                        <span className="text-emerald-400 font-bold">✓</span>
-                      ) : c.is_first_call === false ? (
-                        <span className="text-slate-600">—</span>
-                      ) : (
-                        <span className="text-slate-600">?</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      {c.likelihood != null ? (
-                        <span className={`font-semibold ${c.likelihood >= 70 ? 'text-emerald-400' : c.likelihood >= 40 ? 'text-amber-400' : 'text-red-400'}`}>
-                          {c.likelihood}
-                        </span>
-                      ) : (
-                        <span className="text-slate-600">—</span>
-                      )}
-                    </td>
-                    <td className="py-2.5">
-                      {c.recording_url && (
-                        <a
-                          href={c.recording_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-cyan-500 hover:text-cyan-400 transition-colors"
-                          title="Play recording"
+                {callLog.map((c) => {
+                  const status = c.call_status ?? 'unknown'
+                  const soft = STATUS_SOFT[status] ?? STATUS_SOFT.unknown
+                  return (
+                    <tr key={c.call_id}>
+                      <td className="ctm-table-soft" style={{ whiteSpace: 'nowrap' }}>{fmtDate(c.call_datetime)}</td>
+                      <td>
+                        <span
+                          className="ctm-status-pill"
+                          style={{
+                            background: soft.soft,
+                            borderColor: soft.line,
+                            color: STATUS_COLORS[status] ?? 'var(--ink-mute)',
+                          }}
                         >
-                          <Play className="w-3 h-3" />
-                        </a>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                          {c.call_status || '—'}
+                        </span>
+                      </td>
+                      <td className="ctm-table-soft">{fmtDuration(c.call_duration_seconds)}</td>
+                      <td className="ctm-table-soft" style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.agent_name || '—'}</td>
+                      <td className="ctm-table-mute" style={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.keyword || '—'}</td>
+                      <td className="ctm-table-mute" style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.tracking_source || c.utm_source || '—'}</td>
+                      <td className="ctm-table-mute">{c.state || '—'}</td>
+                      <td>
+                        {c.is_first_call === true ? (
+                          <span className="ctm-first-yes">✓</span>
+                        ) : c.is_first_call === false ? (
+                          <span className="ctm-first-no">—</span>
+                        ) : (
+                          <span className="ctm-first-unk">?</span>
+                        )}
+                      </td>
+                      <td>
+                        {c.likelihood != null ? (
+                          <span className={scoreClass(c.likelihood)}>{c.likelihood}</span>
+                        ) : (
+                          <span className="ctm-score-none">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {c.recording_url && (
+                          <a
+                            href={c.recording_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ctm-rec-link"
+                            title="Play recording"
+                          >
+                            <Play size={12} />
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
             {callLog.length === 0 && (
-              <p className="text-slate-500 text-sm text-center py-8">No calls found for this filter.</p>
+              <p className="ctm-empty">No calls found for this filter.</p>
             )}
           </div>
 
           {/* Pagination */}
           {callTotalPages > 1 && (
-            <div className="flex items-center justify-between mt-4 pt-4 border-t border-white/5">
-              <span className="text-xs text-slate-400">
+            <div className="ctm-pagination">
+              <span className="ctm-pagination-info">
                 Page {callPage} of {callTotalPages} · {callTotal.toLocaleString()} calls
               </span>
-              <div className="flex items-center gap-2">
+              <div className="ctm-pagination-controls">
                 <button
+                  type="button"
                   onClick={() => { const p = callPage - 1; setCallPage(p); loadCallLog(p) }}
                   disabled={callPage <= 1}
-                  className="p-1.5 rounded-lg bg-navy-700 border border-white/10 text-slate-400 hover:text-white hover:border-cyan-500/40 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                  className="ctm-icon-btn"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ChevronLeft size={14} />
                 </button>
                 <button
+                  type="button"
                   onClick={() => { const p = callPage + 1; setCallPage(p); loadCallLog(p) }}
                   disabled={callPage >= callTotalPages}
-                  className="p-1.5 rounded-lg bg-navy-700 border border-white/10 text-slate-400 hover:text-white hover:border-cyan-500/40 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                  className="ctm-icon-btn"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight size={14} />
                 </button>
               </div>
             </div>
@@ -937,7 +987,7 @@ export const CTMDashboard = () => {
   // ============================================================================
 
   return (
-    <div className="min-h-screen bg-navy-900 text-white">
+    <div className="ctm-v2">
       <GlobalNav
         actions={
           <>
@@ -946,7 +996,7 @@ export const CTMDashboard = () => {
               <select
                 value={selectedClient}
                 onChange={(e) => setSelectedClient(e.target.value)}
-                className="text-xs bg-navy-800 border border-white/10 rounded-xl px-3 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50 max-w-[180px]"
+                className="ctm-select"
               >
                 <option value="">All Clients</option>
                 {clients.map((c) => (
@@ -959,7 +1009,7 @@ export const CTMDashboard = () => {
             <select
               value={isCustom ? 'custom' : String(days)}
               onChange={(e) => handleDateChange(e.target.value)}
-              className="text-xs bg-navy-800 border border-white/10 rounded-xl px-3 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50 transition-colors"
+              className="ctm-select"
             >
               <option value="7">Last 7 days</option>
               <option value="14">Last 14 days</option>
@@ -970,28 +1020,29 @@ export const CTMDashboard = () => {
             </select>
 
             {isCustom && (
-              <div className="flex items-center gap-1">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <input
                   type="date"
                   value={customStart}
                   min="2020-01-01"
                   max="2030-12-31"
                   onChange={(e) => handleCustomStartChange(e.target.value)}
-                  className="text-xs bg-navy-800 border border-white/10 rounded-xl px-2 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50"
+                  className="ctm-date-input"
                 />
-                <span className="text-slate-600 text-xs">→</span>
+                <span className="ctm-date-arrow">→</span>
                 <input
                   type="date"
                   value={customEnd}
                   min="2020-01-01"
                   max="2030-12-31"
                   onChange={(e) => handleCustomEndChange(e.target.value)}
-                  className="text-xs bg-navy-800 border border-white/10 rounded-xl px-2 py-2 text-slate-300 focus:outline-none focus:border-cyan-500/50"
+                  className="ctm-date-input"
                 />
                 <button
+                  type="button"
                   onClick={applyCustomRange}
                   disabled={!customStart || !customEnd}
-                  className="text-xs bg-cyan-500/10 border border-cyan-500/30 rounded-xl px-3 py-2 text-cyan-400 hover:bg-cyan-500/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="ctm-btn-apply"
                 >
                   Apply
                 </button>
@@ -999,56 +1050,32 @@ export const CTMDashboard = () => {
             )}
 
             <button
+              type="button"
               onClick={() => loadAll(true)}
               disabled={refreshing}
-              className="p-2 rounded-xl bg-navy-800 border border-white/10 text-slate-400 hover:text-cyan-400 hover:border-cyan-500/40 transition-all disabled:opacity-40"
+              className="ctm-icon-btn"
               title="Refresh"
             >
-              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <RefreshCw size={14} className={refreshing ? 'animate-spin' : undefined} />
             </button>
           </>
         }
       />
 
       {/* Sub-header — Tabs */}
-      <div className="sticky top-0 z-30 bg-navy-900/80 backdrop-blur-xl border-b border-white/5">
-        <div className="max-w-screen-2xl mx-auto px-6 py-3">
-          {/* Desktop tabs */}
-          <div className="hidden md:flex items-center gap-1 bg-navy-800/60 border border-white/5 rounded-2xl p-1 w-fit">
+      <div className="ctm-subnav">
+        <div className="ctm-subnav-inner">
+          <div className="ctm-tabs">
             {TABS.map((tab) => {
               const Icon = tab.icon
               return (
                 <button
                   key={tab.id}
+                  type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all duration-200 ${
-                    activeTab === tab.id
-                      ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-400 border border-cyan-500/30 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`ctm-tab ${activeTab === tab.id ? 'ctm-tab-active' : ''}`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  {tab.label}
-                </button>
-              )
-            })}
-          </div>
-
-          {/* Mobile tabs */}
-          <div className="flex md:hidden items-center gap-1 overflow-x-auto pb-1">
-            {TABS.map((tab) => {
-              const Icon = tab.icon
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all ${
-                    activeTab === tab.id
-                      ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                      : 'text-slate-400 hover:text-slate-200 bg-navy-800/40'
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
+                  <Icon />
                   {tab.label}
                 </button>
               )
@@ -1058,90 +1085,90 @@ export const CTMDashboard = () => {
       </div>
 
       {/* Body */}
-      <div className="max-w-screen-2xl mx-auto px-6 py-6">
+      <div className="ctm-page">
         {/* Error */}
         {error && (
-          <div className="mb-6 bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3 text-sm text-red-400">
-            {error}
-          </div>
+          <div className="ctm-error">{error}</div>
         )}
 
         {/* Loading skeleton */}
         {loading ? (
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+            <div className="ctm-kpi-grid">
               {Array.from({ length: 10 }).map((_, i) => (
-                <div key={i} className="h-28 rounded-2xl bg-navy-800/60 animate-pulse" />
+                <div key={i} className="ctm-skeleton" style={{ height: 112 }} />
               ))}
             </div>
-            <div className="h-64 rounded-2xl bg-navy-800/60 animate-pulse" />
+            <div className="ctm-skeleton" style={{ height: 256 }} />
           </div>
         ) : (
           <>
             {/* KPI Cards — always visible */}
             {kpis && (
-              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4 mb-6">
+              <div className="ctm-kpi-grid">
                 <KPICard
                   label="Inbound Calls"
                   value={kpis.total_calls.toLocaleString()}
                   sub="Voice calls only"
                   icon={Phone}
-                  color="border-cyan-500/20"
+                  accent="var(--mod-ctm)"
                 />
                 <KPICard
                   label="Answered"
                   value={kpis.answered_calls.toLocaleString()}
                   sub={`${kpis.answer_rate}% answer rate`}
                   icon={PhoneCall}
-                  color="border-emerald-500/20"
+                  accent="var(--ok)"
                 />
                 <KPICard
                   label="Missed"
                   value={kpis.missed_calls.toLocaleString()}
                   sub={`${kpis.miss_rate}% miss rate`}
                   icon={PhoneOff}
-                  color="border-red-500/20"
+                  accent="var(--crit)"
                 />
                 <KPICard
                   label="Qualified (2m+)"
                   value={kpis.qualified_calls.toLocaleString()}
                   sub="Answered & ≥2 min"
                   icon={Target}
-                  color="border-violet-500/20"
+                  accent="var(--accent-2)"
                 />
                 <KPICard
                   label="Unique Callers"
                   value={kpis.unique_callers.toLocaleString()}
                   sub="Distinct phone numbers"
                   icon={Users}
-                  color="border-pink-500/20"
+                  accent="var(--accent-2)"
                 />
                 <KPICard
                   label="Avg Call Duration"
                   value={fmtDuration(kpis.avg_duration_seconds)}
                   sub="Answered inbound"
                   icon={Clock}
-                  color="border-amber-500/20"
+                  accent="var(--warn)"
                 />
                 <KPICard
                   label="Avg Talk Time"
                   value={fmtDuration(kpis.avg_talk_time_seconds)}
                   sub="Answered inbound"
                   icon={PhoneIncoming}
-                  color="border-teal-500/20"
+                  accent="var(--mod-ctm)"
                 />
                 <KPICard
                   label="Avg Ring Time"
                   value={fmtDuration(kpis.avg_ring_time_seconds)}
                   sub="All inbound calls"
                   icon={Zap}
-                  color="border-orange-500/20"
+                  accent="var(--warn)"
                 />
-                <div className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border border-cyan-500/20 rounded-2xl p-4 flex items-center gap-4">
-                  <BarChart3 className="w-8 h-8 text-cyan-400 shrink-0" />
+                <div className="ctm-kpi-daterange">
+                  <div className="ctm-kpi-daterange-icon">
+                    <BarChart3 />
+                  </div>
                   <div>
-                    <p className="text-xs text-slate-400">Date Range</p>
-                    <p className="text-sm font-semibold text-white">
+                    <p className="ctm-kpi-daterange-label">Date Range</p>
+                    <p className="ctm-kpi-daterange-value">
                       {new Date(kpis.date_range.start + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                       {' — '}
                       {new Date(kpis.date_range.end + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}

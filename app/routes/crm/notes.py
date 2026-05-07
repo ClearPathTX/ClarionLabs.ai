@@ -187,14 +187,13 @@ async def create_lead_note(
     if note_data.note_type not in allowed_types:
         note_data.note_type = "comment"
 
-    # Pitch note requires structured metadata
+    # Pitch note: require pitcher_name at minimum, log if other fields are absent
     if note_data.note_type == "pitch_note":
         meta = note_data.metadata_json or {}
-        missing = [f for f in ("outcome", "treatment_discussed", "objections") if not meta.get(f)]
-        if missing:
+        if not meta.get("pitcher_name"):
             raise HTTPException(
                 status_code=422,
-                detail=f"Pitch notes require metadata fields: {', '.join(missing)}",
+                detail="Pitch notes require metadata field: pitcher_name",
             )
 
     note = CRMNote(

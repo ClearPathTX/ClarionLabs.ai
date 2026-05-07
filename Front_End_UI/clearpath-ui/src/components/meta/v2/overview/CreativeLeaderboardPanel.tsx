@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
-import { MACreative } from '../primitives'
+import { useSearchParams } from 'react-router-dom'
+import { MACreative, useDrillState } from '../primitives'
 import {
   metaAdsApi,
   type MetaAd,
@@ -18,9 +19,22 @@ const fmtCurrency = (n: number): string =>
     : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
 
 export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Props) => {
+  const drill = useDrillState()
+  const [, setSearchParams] = useSearchParams()
   const [ads, setAds] = useState<MetaAd[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  const goToAdsTab = (adId?: string): void => {
+    if (adId) {
+      drill.focusOn('ad', adId, { switchTab: 'ads' })
+    } else {
+      const next = new URLSearchParams(window.location.search)
+      next.set('tab', 'ads')
+      next.delete('focus_ad')
+      setSearchParams(next, { replace: false })
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -51,7 +65,11 @@ export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Prop
           <h3>Top creative</h3>
           <p>By cost per lead · {days} days</p>
         </div>
-        <button className="ma-linkbtn" type="button">
+        <button
+          className="ma-linkbtn"
+          type="button"
+          onClick={() => goToAdsTab()}
+        >
           View all
           <ArrowRight size={11} />
         </button>
@@ -76,7 +94,13 @@ export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Prop
             const isTopThree = rank <= 3
             const rankClass = isTopThree ? `ma-rank-${rank}` : ''
             return (
-              <div key={c.ad_id} className="ma-ad-card">
+              <div
+                key={c.ad_id}
+                className="ma-ad-card"
+                onClick={() => goToAdsTab(c.ad_id)}
+                style={{ cursor: 'pointer' }}
+                title="Click to drill into this ad on the Ads tab"
+              >
                 <div className={`ma-rank ${rankClass}`}>{rank}</div>
                 <MACreative
                   imageUrl={c.thumbnail_url || null}
@@ -86,7 +110,30 @@ export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Prop
                 <div className="ma-ad-card-body">
                   <div className="ma-ad-card-title">{c.ad_name}</div>
                   <div className="ma-ad-card-meta">
-                    <span>{c.campaign_name}</span>
+                    {c.campaign_name && c.campaign_id ? (
+                      <a
+                        href="#"
+                        onClick={e => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          drill.focusOn(
+                            'campaign',
+                            c.campaign_id ?? null,
+                            { switchTab: 'campaigns' },
+                          )
+                        }}
+                        style={{
+                          color: 'var(--ink-soft)',
+                          textDecoration: 'none',
+                          borderBottom: '1px dashed var(--hairline-2)',
+                        }}
+                        title="View this campaign on the Campaigns tab"
+                      >
+                        {c.campaign_name}
+                      </a>
+                    ) : (
+                      <span>{c.campaign_name}</span>
+                    )}
                     {c.media_type && (
                       <>
                         <span>·</span>

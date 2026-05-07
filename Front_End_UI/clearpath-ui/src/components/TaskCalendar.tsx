@@ -164,24 +164,24 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
   const calendarDays = generateCalendarDays();
 
   return (
-    <div className="bg-navy-800/95 backdrop-blur-xl border border-navy-600 rounded-2xl shadow-2xl overflow-hidden">
+    <div className="bg-(--surface-2)/95 border border-(--hairline-2) rounded-2xl shadow-2xl overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-navy-600">
+      <div className="flex items-center justify-between p-4 border-b border-(--hairline-2)">
         <div className="flex items-center gap-3">
-          <CalendarIcon className="w-5 h-5 text-cyan-400" />
-          <h2 className="text-lg font-semibold text-white">Task Calendar</h2>
+          <CalendarIcon className="w-5 h-5 text-(--accent)" />
+          <h2 className="text-lg font-semibold text-(--ink)">Task Calendar</h2>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={goToToday}
-            className="px-3 py-1.5 text-sm bg-cyan-500/20 text-cyan-400 rounded-lg hover:bg-cyan-500/30 transition-colors"
+            className="px-3 py-1.5 text-sm bg-(--accent-soft) text-(--accent) rounded-lg hover:bg-(--accent-soft) transition-colors"
           >
             Today
           </button>
           {onClose && (
             <button
               onClick={onClose}
-              className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+              className="p-2 text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) rounded-lg transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -196,16 +196,16 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
           <div className="flex items-center justify-between mb-4">
             <button
               onClick={goToPrevMonth}
-              className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+              className="p-2 text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) rounded-lg transition-colors"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
-            <h3 className="text-xl font-bold text-white">
+            <h3 className="text-xl font-bold text-(--ink)">
               {MONTH_NAMES[currentMonth - 1]} {currentYear}
             </h3>
             <button
               onClick={goToNextMonth}
-              className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+              className="p-2 text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) rounded-lg transition-colors"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -216,7 +216,7 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
             {DAY_NAMES.map((day) => (
               <div
                 key={day}
-                className="text-center text-sm font-medium text-gray-500 py-2"
+                className="text-center text-sm font-medium text-(--ink-mute) py-2"
               >
                 {day}
               </div>
@@ -226,7 +226,7 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
           {/* Calendar Days */}
           {loading ? (
             <div className="flex items-center justify-center h-64">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500"></div>
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-(--accent)"></div>
             </div>
           ) : (
             <div className="grid grid-cols-7 gap-1">
@@ -245,22 +245,22 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
                     onClick={() => item.dateStr && handleDateClick(item.dateStr)}
                     className={`h-20 p-1 rounded-lg border transition-all text-left ${
                       isSelected
-                        ? 'border-cyan-500 bg-cyan-500/20'
+                        ? 'border-(--accent) bg-(--accent-soft)'
                         : isCurrentDay
-                        ? 'border-yellow-500/50 bg-yellow-500/10'
+                        ? 'border-(--warn)/50 bg-(--warn-soft)'
                         : summary
-                        ? 'border-navy-500 bg-navy-700/50 hover:bg-navy-600/50'
-                        : 'border-transparent hover:bg-navy-700/30'
+                        ? 'border-(--hairline-2) bg-(--surface-3) hover:bg-(--surface-3)/50'
+                        : 'border-transparent hover:bg-(--surface-3)'
                     }`}
                   >
                     {/* Day number */}
                     <div
                       className={`text-sm font-medium mb-1 ${
                         isCurrentDay
-                          ? 'text-yellow-400'
+                          ? 'text-(--warn)'
                           : isSelected
-                          ? 'text-cyan-400'
-                          : 'text-gray-300'
+                          ? 'text-(--accent)'
+                          : 'text-(--ink-soft)'
                       }`}
                     >
                       {item.day}
@@ -272,18 +272,18 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
                         {/* Task count badge */}
                         <div className="flex items-center gap-1">
                           {summary.is_overdue && (
-                            <span className="w-2 h-2 rounded-full bg-red-500" title="Overdue" />
+                            <span className="w-2 h-2 rounded-full bg-(--crit)" title="Overdue" />
                           )}
                           {summary.has_high_priority && !summary.is_overdue && (
-                            <span className="w-2 h-2 rounded-full bg-orange-500" title="High priority" />
+                            <span className="w-2 h-2 rounded-full bg-(--warn-soft)0" title="High priority" />
                           )}
-                          <span className="text-xs text-gray-400">
+                          <span className="text-xs text-(--ink-soft)">
                             {summary.pending > 0 && (
-                              <span className="text-cyan-400">{summary.pending}</span>
+                              <span className="text-(--accent)">{summary.pending}</span>
                             )}
                             {summary.pending > 0 && summary.completed > 0 && '/'}
                             {summary.completed > 0 && (
-                              <span className="text-green-400">{summary.completed}</span>
+                              <span className="text-(--ok)">{summary.completed}</span>
                             )}
                           </span>
                         </div>
@@ -296,21 +296,21 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
           )}
 
           {/* Legend */}
-          <div className="flex items-center gap-4 mt-4 text-xs text-gray-500">
+          <div className="flex items-center gap-4 mt-4 text-xs text-(--ink-mute)">
             <div className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-red-500" />
+              <span className="w-2 h-2 rounded-full bg-(--crit)" />
               <span>Overdue</span>
             </div>
             <div className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-orange-500" />
+              <span className="w-2 h-2 rounded-full bg-(--warn-soft)0" />
               <span>High Priority</span>
             </div>
             <div className="flex items-center gap-1">
-              <span className="text-cyan-400">N</span>
+              <span className="text-(--accent)">N</span>
               <span>Pending</span>
             </div>
             <div className="flex items-center gap-1">
-              <span className="text-green-400">N</span>
+              <span className="text-(--ok)">N</span>
               <span>Completed</span>
             </div>
           </div>
@@ -318,14 +318,14 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
 
         {/* Day Detail Panel */}
         {selectedDate && (
-          <div className="w-80 border-l border-navy-600 p-4 bg-navy-900/50">
+          <div className="w-80 border-l border-(--hairline-2) p-4 bg-(--surface)">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold text-white text-sm">
+              <h3 className="font-semibold text-(--ink) text-sm">
                 {formatSelectedDate(selectedDate)}
               </h3>
               <button
                 onClick={() => setSelectedDate(null)}
-                className="p-1 text-gray-500 hover:text-white"
+                className="p-1 text-(--ink-mute) hover:text-(--ink)"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -333,10 +333,10 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
 
             {dayLoading ? (
               <div className="flex items-center justify-center h-32">
-                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-cyan-500"></div>
+                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-(--accent)"></div>
               </div>
             ) : selectedDateTasks.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">
+              <div className="text-center py-8 text-(--ink-mute)">
                 <CalendarIcon className="w-10 h-10 mx-auto mb-2 opacity-50" />
                 <p className="text-sm">No tasks due this day</p>
               </div>
@@ -348,8 +348,8 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
                     onClick={() => onTaskClick?.(task)}
                     className={`p-3 rounded-lg border transition-all cursor-pointer ${
                       task.status === 'done'
-                        ? 'bg-green-500/10 border-green-500/30'
-                        : 'bg-navy-800 border-navy-600 hover:border-cyan-500/50'
+                        ? 'bg-(--ok-soft) border-(--ok-line)'
+                        : 'bg-(--surface-2) border-(--hairline-2) hover:border-(--accent)/50'
                     }`}
                   >
                     {/* Task header */}
@@ -357,20 +357,20 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
                       <div
                         className={`flex-shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
                           task.status === 'done'
-                            ? 'bg-green-500 border-green-500'
-                            : 'border-gray-500'
+                            ? 'bg-(--ok) border-(--ok)'
+                            : 'border-(--hairline-2)'
                         }`}
                       >
                         {task.status === 'done' && (
-                          <Check className="w-3 h-3 text-white" />
+                          <Check className="w-3 h-3 text-(--ink)" />
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
                         <p
                           className={`text-sm ${
                             task.status === 'done'
-                              ? 'text-gray-500 line-through'
-                              : 'text-white'
+                              ? 'text-(--ink-mute) line-through'
+                              : 'text-(--ink)'
                           }`}
                         >
                           {task.task_text}
@@ -382,17 +382,17 @@ const TaskCalendar: React.FC<TaskCalendarProps> = ({ onClose, onTaskClick }) => 
                             <span
                               className={`px-1.5 py-0.5 rounded text-xs font-medium ${
                                 task.priority === 'high'
-                                  ? 'bg-red-500/20 text-red-400'
+                                  ? 'bg-(--crit-soft) text-(--crit)'
                                   : task.priority === 'medium'
-                                  ? 'bg-yellow-500/20 text-yellow-400'
-                                  : 'bg-blue-500/20 text-blue-400'
+                                  ? 'bg-(--warn-soft) text-(--warn)'
+                                  : 'bg-(--accent-soft) text-(--accent)'
                               }`}
                             >
                               {task.priority}
                             </span>
                           )}
                           {task.assignee_name && (
-                            <span className="flex items-center gap-1 text-xs text-cyan-400">
+                            <span className="flex items-center gap-1 text-xs text-(--accent)">
                               <User className="w-3 h-3" />
                               {task.assignee_name}
                             </span>

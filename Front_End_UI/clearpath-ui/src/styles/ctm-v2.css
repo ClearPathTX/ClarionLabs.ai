@@ -1,0 +1,913 @@
+/* ============================================================
+ * CTM (CallTrackingMetrics) V2 — Clarion-aligned dashboard styles
+ * ------------------------------------------------------------
+ * Builds on Clarion tokens (var(--ink), var(--surface), etc.)
+ * so the CTM dashboard flips cleanly between light and dark
+ * modes. The `.ctm-v2` namespace scopes everything to the CTM
+ * pages (CTMDashboard, CTMAgentProfile).
+ *
+ * Module accent is `--mod-ctm` (#00c3b4 dark / #008b82 light).
+ * Action accent is the standard --accent (teal — same hue as
+ * CTM's module identity, so the two are intentionally aligned).
+ * ============================================================ */
+
+.ctm-v2 {
+  /* Module accent — re-declared at component scope so the dashboard
+   * doesn't depend on living under .mc-shell. Light variant overrides
+   * below. */
+  --mod-ctm: #00c3b4;
+
+  /* Heatmap base hue (RGB triplet) — used by the agent profile's
+   * activity heatmap to render a single-hue intensity ramp without
+   * authoring 5 named tokens. Light variant overrides below. */
+  --ctm-heat-rgb: 0, 195, 180;
+
+  /* Chart palette — 8 distinct hues that read in both modes.
+   * 1–5 are tokens; 6–7 borrow from --mod-meta/--mod-ben to keep
+   * categorical series visually separable. */
+  --ctm-chart-1: var(--mod-ctm);
+  --ctm-chart-2: var(--accent-2);
+  --ctm-chart-3: var(--accent);
+  --ctm-chart-4: var(--warn);
+  --ctm-chart-5: var(--ok);
+  --ctm-chart-6: #5b8def;
+  --ctm-chart-7: #a98bff;
+  --ctm-chart-8: var(--ink-mute);
+
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--f-body);
+  min-height: 100vh;
+}
+.mode-light .ctm-v2 {
+  --mod-ctm: #008b82;
+  --ctm-heat-rgb: 0, 139, 130;
+  --ctm-chart-6: #2563d8;
+  --ctm-chart-7: #6e4dd2;
+}
+
+/* ---- Page frame (sticky sub-header + body) ---- */
+.ctm-v2 .ctm-subnav {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--hairline);
+}
+.ctm-v2 .ctm-subnav-inner {
+  max-width: 1536px;
+  margin: 0 auto;
+  padding: 12px 24px;
+}
+.ctm-v2 .ctm-page {
+  max-width: 1536px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+/* ---- Tabs ---- */
+.ctm-v2 .ctm-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 4px;
+}
+.ctm-v2 .ctm-tabs-mobile {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.ctm-v2 .ctm-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease),
+              background var(--dur-fast) var(--ease),
+              border-color var(--dur-fast) var(--ease);
+}
+.ctm-v2 .ctm-tab:hover {
+  color: var(--ink);
+}
+.ctm-v2 .ctm-tab-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.ctm-v2 .ctm-tab svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---- GlobalNav action controls (date, client, refresh) ---- */
+.ctm-v2 .ctm-control,
+.ctm-v2 .ctm-select {
+  appearance: none;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink);
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.ctm-v2 .ctm-select {
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' stroke='currentColor' stroke-width='1.5' fill='none' stroke-linecap='round' opacity='0.5'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  max-width: 180px;
+}
+.ctm-v2 .ctm-control:focus,
+.ctm-v2 .ctm-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+.ctm-v2 .ctm-control:hover,
+.ctm-v2 .ctm-select:hover {
+  border-color: var(--accent-line);
+}
+.ctm-v2 .ctm-date-input {
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink);
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 12px;
+}
+.ctm-v2 .ctm-date-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.ctm-v2 .ctm-date-arrow {
+  color: var(--ink-mute);
+  font-size: 12px;
+}
+.ctm-v2 .ctm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink-soft);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease),
+              border-color var(--dur-fast) var(--ease);
+}
+.ctm-v2 .ctm-icon-btn:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+.ctm-v2 .ctm-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ctm-v2 .ctm-btn-apply {
+  padding: 8px 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+.ctm-v2 .ctm-btn-apply:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.ctm-v2 .ctm-btn-apply:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ---- Panel (Card) ---- */
+.ctm-v2 .ctm-panel {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  padding: 20px;
+  position: relative;
+  box-shadow: var(--shadow-sm);
+}
+.ctm-v2 .ctm-panel-head {
+  margin-bottom: 16px;
+}
+.ctm-v2 .ctm-panel-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ctm-v2 .ctm-panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ctm-v2 .ctm-panel-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-mute);
+}
+
+/* ---- KPI tiles ---- */
+.ctm-v2 .ctm-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+@media (min-width: 768px) {
+  .ctm-v2 .ctm-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .ctm-v2 .ctm-kpi-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.ctm-v2 .ctm-kpi {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  padding: 18px;
+  transition: border-color var(--dur-fast) var(--ease),
+              box-shadow var(--dur-fast) var(--ease);
+}
+.ctm-v2 .ctm-kpi:hover {
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow-sm);
+}
+.ctm-v2 .ctm-kpi::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--kpi-accent, var(--mod-ctm)),
+    transparent
+  );
+  opacity: 0.7;
+}
+.ctm-v2 .ctm-kpi-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.ctm-v2 .ctm-kpi-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-mute);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ctm-v2 .ctm-kpi-value {
+  margin-top: 6px;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.ctm-v2 .ctm-kpi-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+.ctm-v2 .ctm-kpi-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--kpi-accent, var(--mod-ctm));
+  flex-shrink: 0;
+}
+.ctm-v2 .ctm-kpi-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.ctm-v2 .ctm-kpi-trend {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.ctm-v2 .ctm-up    { color: var(--ok); }
+.ctm-v2 .ctm-down  { color: var(--crit); }
+.ctm-v2 .ctm-warn  { color: var(--warn); }
+.ctm-v2 .ctm-muted { color: var(--ink-mute); }
+
+/* ---- Date-range hero card (last KPI slot) ---- */
+.ctm-v2 .ctm-kpi-daterange {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface) 70%);
+  border: 1px solid var(--accent-line);
+  border-radius: 20px;
+}
+.ctm-v2 .ctm-kpi-daterange-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.ctm-v2 .ctm-kpi-daterange-icon svg {
+  width: 28px;
+  height: 28px;
+}
+.ctm-v2 .ctm-kpi-daterange-label {
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+.ctm-v2 .ctm-kpi-daterange-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-top: 2px;
+}
+
+/* ---- Section header (within a panel) ---- */
+.ctm-v2 .ctm-section-head {
+  margin-bottom: 14px;
+}
+.ctm-v2 .ctm-section-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ctm-v2 .ctm-section-head p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+
+/* ---- Tables ---- */
+.ctm-v2 .ctm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ctm-v2 .ctm-table thead th {
+  padding: 10px 14px 10px 0;
+  text-align: left;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-mute);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+.ctm-v2 .ctm-table thead th.r {
+  text-align: right;
+  padding-right: 16px;
+}
+.ctm-v2 .ctm-table thead th:last-child {
+  padding-right: 0;
+}
+.ctm-v2 .ctm-table tbody td {
+  padding: 12px 14px 12px 0;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink);
+}
+.ctm-v2 .ctm-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.ctm-v2 .ctm-table tbody tr.ctm-row-clickable {
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+.ctm-v2 .ctm-table tbody tr.ctm-row-clickable:hover td {
+  background: var(--surface-2);
+}
+.ctm-v2 .ctm-table td.r,
+.ctm-v2 .ctm-table th.r {
+  text-align: right;
+}
+.ctm-v2 .ctm-table-num {
+  color: var(--mod-ctm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ctm-v2 .ctm-table-num-strong {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ctm-v2 .ctm-table-soft {
+  color: var(--ink-soft);
+}
+.ctm-v2 .ctm-table-mute {
+  color: var(--ink-mute);
+}
+.ctm-v2 .ctm-mono {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Status pills ---- */
+.ctm-v2 .ctm-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: capitalize;
+  border: 1px solid;
+}
+
+/* ---- Empty state ---- */
+.ctm-v2 .ctm-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--ink-mute);
+  font-size: 13px;
+}
+
+/* ---- Error banner ---- */
+.ctm-v2 .ctm-error {
+  margin-bottom: 24px;
+  padding: 12px 16px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  border-radius: 12px;
+  color: var(--crit);
+  font-size: 13px;
+}
+
+/* ---- Skeleton loader ---- */
+.ctm-v2 .ctm-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface) 0%,
+    var(--surface-2) 50%,
+    var(--surface) 100%
+  );
+  background-size: 200% 100%;
+  animation: ctm-shimmer 1.5s ease-in-out infinite;
+  border-radius: 16px;
+}
+@keyframes ctm-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ---- Tooltip (Recharts) ---- */
+.ctm-v2 .ctm-tooltip {
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  color: var(--ink);
+}
+.ctm-v2 .ctm-tooltip-label {
+  color: var(--ink-mute);
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  letter-spacing: 0.04em;
+}
+.ctm-v2 .ctm-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 0;
+}
+.ctm-v2 .ctm-tooltip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.ctm-v2 .ctm-tooltip-name {
+  color: var(--ink-mute);
+}
+.ctm-v2 .ctm-tooltip-value {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+/* ---- Progress / volume bars (used in keywords, geo, sources tables) ---- */
+.ctm-v2 .ctm-bar-track {
+  background: var(--surface-2);
+  border-radius: 999px;
+  overflow: hidden;
+  height: 6px;
+}
+.ctm-v2 .ctm-bar-track-thin {
+  height: 4px;
+}
+.ctm-v2 .ctm-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--mod-ctm), var(--accent));
+  transition: width var(--dur-mode) var(--ease);
+}
+
+/* ---- Source row index chip ---- */
+.ctm-v2 .ctm-rank {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  color: var(--ink-mute);
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* ---- Keyword row layout ---- */
+.ctm-v2 .ctm-keyword-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.ctm-v2 .ctm-keyword-row:last-child { border-bottom: 0; }
+.ctm-v2 .ctm-keyword-rank {
+  width: 22px;
+  text-align: center;
+  font-family: var(--f-mono);
+  font-size: 10px;
+  color: var(--ink-mute);
+  flex-shrink: 0;
+}
+.ctm-v2 .ctm-keyword-body { flex: 1; min-width: 0; }
+.ctm-v2 .ctm-keyword-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.ctm-v2 .ctm-keyword-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctm-v2 .ctm-keyword-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+.ctm-v2 .ctm-keyword-dur {
+  font-size: 11px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+.ctm-v2 .ctm-keyword-count {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--mod-ctm);
+  font-variant-numeric: tabular-nums;
+  width: 48px;
+  text-align: right;
+}
+
+/* ---- Geo row layout ---- */
+.ctm-v2 .ctm-geo-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+}
+.ctm-v2 .ctm-geo-state {
+  width: 32px;
+  font-family: var(--f-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  flex-shrink: 0;
+}
+.ctm-v2 .ctm-geo-pct {
+  font-size: 11px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+.ctm-v2 .ctm-geo-count {
+  width: 40px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Avatar (agent initials, chevron, etc.) ---- */
+.ctm-v2 .ctm-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--mod-ctm), var(--accent));
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.ctm-v2 .ctm-avatar-lg {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  font-size: 17px;
+  box-shadow: var(--shadow-sm);
+}
+.ctm-v2 .ctm-agent-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ctm-v2 .ctm-agent-name {
+  font-weight: 500;
+  color: var(--ink);
+  transition: color var(--dur-fast) var(--ease);
+}
+.ctm-v2 .ctm-row-clickable:hover .ctm-agent-name {
+  color: var(--accent);
+}
+.ctm-v2 .ctm-star {
+  color: var(--warn);
+  width: 12px;
+  height: 12px;
+}
+
+/* ---- Likelihood score color helpers ---- */
+.ctm-v2 .ctm-score-high { color: var(--ok); font-weight: 600; }
+.ctm-v2 .ctm-score-mid  { color: var(--warn); font-weight: 600; }
+.ctm-v2 .ctm-score-low  { color: var(--crit); font-weight: 600; }
+.ctm-v2 .ctm-score-none { color: var(--ink-mute); }
+
+/* ---- Pagination ---- */
+.ctm-v2 .ctm-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.ctm-v2 .ctm-pagination-info {
+  font-size: 12px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+.ctm-v2 .ctm-pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- Heatmap (agent profile) ---- */
+.ctm-v2 .ctm-heatmap-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ctm-v2 .ctm-heatmap-table th {
+  font-size: 9px;
+  font-weight: 400;
+  color: var(--ink-mute);
+  text-align: center;
+  padding: 0 0 4px;
+}
+.ctm-v2 .ctm-heatmap-table th.ctm-heatmap-row-label {
+  text-align: left;
+  padding-right: 8px;
+  width: 36px;
+}
+.ctm-v2 .ctm-heatmap-table td {
+  padding: 1px 0;
+}
+.ctm-v2 .ctm-heatmap-table td.ctm-heatmap-row-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  padding-right: 8px;
+}
+.ctm-v2 .ctm-heatmap-cell {
+  width: 18px;
+  height: 16px;
+  border-radius: 3px;
+  margin: 0 auto;
+}
+.ctm-v2 .ctm-heatmap-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+.ctm-v2 .ctm-heatmap-legend-label {
+  font-size: 10px;
+  color: var(--ink-mute);
+}
+.ctm-v2 .ctm-heatmap-legend-swatch {
+  width: 14px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+/* ---- Agent profile header ---- */
+.ctm-v2 .ctm-agent-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--hairline);
+}
+.ctm-v2 .ctm-agent-header-inner {
+  max-width: 1536px;
+  margin: 0 auto;
+  padding: 16px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.ctm-v2 .ctm-agent-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+.ctm-v2 .ctm-agent-subtitle {
+  font-size: 11px;
+  color: var(--ink-mute);
+  margin: 2px 0 0;
+}
+.ctm-v2 .ctm-agent-daterange {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.ctm-v2 .ctm-agent-daterange svg {
+  color: var(--accent);
+  width: 14px;
+  height: 14px;
+}
+
+/* ---- Status legend list (next to pie) ---- */
+.ctm-v2 .ctm-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.ctm-v2 .ctm-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.ctm-v2 .ctm-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.ctm-v2 .ctm-legend-name {
+  color: var(--ink-soft);
+  text-transform: capitalize;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctm-v2 .ctm-legend-value {
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Recording link ---- */
+.ctm-v2 .ctm-rec-link {
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  transition: color var(--dur-fast) var(--ease);
+}
+.ctm-v2 .ctm-rec-link:hover {
+  color: var(--mod-ctm);
+}
+
+/* ---- First-call indicator ---- */
+.ctm-v2 .ctm-first-yes  { color: var(--ok); font-weight: 700; }
+.ctm-v2 .ctm-first-no   { color: var(--ink-mute); }
+.ctm-v2 .ctm-first-unk  { color: var(--ink-mute); }
+
+/* ============================================================
+ * Phone widget (.ctm-phone-widget) — global floating softphone
+ * ------------------------------------------------------------
+ * Rendered outside any .ctm-v2 page so the namespace must be
+ * its own. Tokens come straight from clarion-tokens.css so the
+ * widget reads correctly on light or dark surfaces.
+ * ============================================================ */
+.ctm-phone-widget {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-family: var(--f-body);
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--hairline-2);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+  transition: background var(--dur-fast) var(--ease),
+              border-color var(--dur-fast) var(--ease),
+              color var(--dur-fast) var(--ease);
+}
+.ctm-phone-widget:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.ctm-phone-widget svg {
+  width: 12px;
+  height: 12px;
+}
+.ctm-phone-widget-active {
+  background: var(--crit);
+  border-color: var(--crit);
+  color: var(--accent-2-ink, #ffffff);
+}
+.ctm-phone-widget-active:hover {
+  background: color-mix(in srgb, var(--crit) 88%, white);
+  border-color: color-mix(in srgb, var(--crit) 88%, white);
+  color: var(--accent-2-ink, #ffffff);
+}
+.ctm-phone-widget-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: ctm-phone-pulse 1.6s ease-in-out infinite;
+}
+@keyframes ctm-phone-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}

@@ -154,7 +154,7 @@ export const ContactDetail = () => {
       {contact.converted_to_lead_id ? (
         <button
           onClick={() => navigate(`${crmBase}/leads/${contact.converted_to_lead_id}`)}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--ok-line) bg-(--ok-soft) text-(--ok) hover:bg-(--ok-soft)"
         >
           Open Lead #{contact.converted_to_lead_id}
         </button>
@@ -162,7 +162,7 @@ export const ContactDetail = () => {
         <button
           onClick={convert}
           disabled={converting || contact.is_deleted}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--accent-line) bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft) disabled:opacity-50"
         >
           <ArrowRightCircle className="w-4 h-4" />
           {converting ? 'Converting...' : 'Convert to Lead'}
@@ -171,13 +171,13 @@ export const ContactDetail = () => {
       <button
         onClick={save}
         disabled={saving || Object.keys(dirty).length === 0}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--accent-line) bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft) disabled:opacity-50"
       >
         <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save'}
       </button>
       <button
         onClick={remove}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3)"
       >
         {contact.is_deleted ? (
           <>
@@ -200,13 +200,13 @@ export const ContactDetail = () => {
       loadingMessage="Loading contact..."
     >
       {!contact ? (
-        <div className="flex items-center justify-center py-20 text-gray-400">
+        <div className="flex items-center justify-center py-20 text-(--ink-soft)">
           Contact not found
         </div>
       ) : (
         <>
       {error && (
-        <div className="max-w-6xl mx-auto px-6 mt-4 text-sm text-rose-300">{error}</div>
+        <div className="max-w-6xl mx-auto px-6 mt-4 text-sm text-(--accent-2)">{error}</div>
       )}
 
       <div className="max-w-6xl mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -282,7 +282,7 @@ export const ContactDetail = () => {
               rows={4}
               value={contact.description || ''}
               onChange={(e) => setField('description', e.target.value)}
-              className="w-full px-3 py-2 rounded-md bg-navy-900/60 border border-navy-700/50 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+              className="w-full px-3 py-2 rounded-md bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)/50"
               placeholder="Notes about this contact, relationship history, conversation context…"
             />
           </Section>
@@ -293,17 +293,17 @@ export const ContactDetail = () => {
           <Section icon={<TagIcon className="w-4 h-4" />} title="Tags">
             <div className="flex flex-wrap gap-1.5 mb-3">
               {(contact.tags || []).length === 0 && !newTag && (
-                <span className="text-xs text-gray-500">No tags yet.</span>
+                <span className="text-xs text-(--ink-mute)">No tags yet.</span>
               )}
               {(contact.tags || []).map((t) => (
                 <span
                   key={t}
-                  className="text-xs px-2 py-0.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 text-cyan-200 flex items-center gap-1 group"
+                  className="text-xs px-2 py-0.5 rounded-full border border-(--accent-line) bg-(--accent-soft) text-(--accent) flex items-center gap-1 group"
                 >
                   {t}
                   <button
                     onClick={() => removeTag(t)}
-                    className="opacity-0 group-hover:opacity-100 text-cyan-400 hover:text-rose-400 transition-opacity"
+                    className="opacity-0 group-hover:opacity-100 text-(--accent) hover:text-(--accent-2) transition-opacity"
                     title="Remove tag"
                   >
                     <X className="w-3 h-3" />
@@ -318,12 +318,12 @@ export const ContactDetail = () => {
                 onKeyDown={(e) => e.key === 'Enter' && addTag()}
                 placeholder="Add tag..."
                 maxLength={40}
-                className="flex-1 px-2.5 py-1.5 rounded-md bg-navy-900/60 border border-navy-700/50 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+                className="flex-1 px-2.5 py-1.5 rounded-md bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)/50"
               />
               <button
                 onClick={addTag}
                 disabled={!newTag.trim()}
-                className="p-1.5 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="p-1.5 rounded-md bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft) disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -331,25 +331,25 @@ export const ContactDetail = () => {
           </Section>
 
           <Section icon={<Calendar className="w-4 h-4" />} title="System">
-            <div className="space-y-2 text-xs text-gray-400">
+            <div className="space-y-2 text-xs text-(--ink-soft)">
               <div className="flex justify-between">
                 <span>Created</span>
-                <span className="text-gray-200">{formatDateTime(contact.created_at)}</span>
+                <span className="text-(--ink)">{formatDateTime(contact.created_at)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Updated</span>
-                <span className="text-gray-200">{formatDateTime(contact.updated_at)}</span>
+                <span className="text-(--ink)">{formatDateTime(contact.updated_at)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Owner</span>
-                <span className="text-gray-200">
+                <span className="text-(--ink)">
                   {resolveUserName(contact.owner_user_id)}
                 </span>
               </div>
               {contact.converted_at && (
                 <div className="flex justify-between">
                   <span>Converted</span>
-                  <span className="text-gray-200">{formatDateTime(contact.converted_at)}</span>
+                  <span className="text-(--ink)">{formatDateTime(contact.converted_at)}</span>
                 </div>
               )}
             </div>
@@ -371,9 +371,9 @@ const Section = ({
   title: string
   children: React.ReactNode
 }) => (
-  <div className="rounded-xl border border-navy-700/50 bg-navy-800/50 overflow-hidden">
-    <div className="px-4 py-2.5 border-b border-navy-700/50 flex items-center gap-2 text-sm font-medium text-gray-200">
-      <span className="text-cyan-300">{icon}</span> {title}
+  <div className="rounded-xl border border-(--hairline-2) bg-(--surface-2) overflow-hidden">
+    <div className="px-4 py-2.5 border-b border-(--hairline-2) flex items-center gap-2 text-sm font-medium text-(--ink)">
+      <span className="text-(--accent)">{icon}</span> {title}
     </div>
     <div className="p-4">{children}</div>
   </div>
@@ -384,7 +384,7 @@ const Grid = ({ children }: { children: React.ReactNode }) => (
 )
 
 const inputCls =
-  'w-full px-2.5 py-1.5 rounded-md bg-navy-900/60 border border-navy-700/50 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 disabled:opacity-60'
+  'w-full px-2.5 py-1.5 rounded-md bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)/50 disabled:opacity-60'
 
 const Editable = ({
   label,
@@ -400,7 +400,7 @@ const Editable = ({
   disabled?: boolean
 }) => (
   <label className="block text-xs">
-    <span className="text-gray-400">{label}</span>
+    <span className="text-(--ink-soft)">{label}</span>
     <input
       type={inputType}
       disabled={disabled}
@@ -413,8 +413,8 @@ const Editable = ({
 
 const ReadField = ({ label, value }: { label: string; value: string }) => (
   <div className="text-xs">
-    <div className="text-gray-400">{label}</div>
-    <div className="mt-1 px-2.5 py-1.5 rounded-md bg-navy-900/40 border border-navy-700/30 text-sm text-gray-200">
+    <div className="text-(--ink-soft)">{label}</div>
+    <div className="mt-1 px-2.5 py-1.5 rounded-md bg-(--surface) border border-(--hairline) text-sm text-(--ink)">
       {value}
     </div>
   </div>
@@ -432,7 +432,7 @@ const SelectField = ({
   onChange: (v: string) => void
 }) => (
   <label className="block text-xs">
-    <span className="text-gray-400">{label}</span>
+    <span className="text-(--ink-soft)">{label}</span>
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}

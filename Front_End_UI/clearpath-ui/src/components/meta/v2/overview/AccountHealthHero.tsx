@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, ExternalLink, Wand2 } from 'lucide-react'
+import { Activity, ChevronDown, ChevronUp } from 'lucide-react'
 import {
   metaDashboardV2Api,
   type HealthResponse,
@@ -11,9 +11,61 @@ interface Props {
   refreshNonce?: number
 }
 
+const SCORE_FORMULA =
+  'Score = 0.3 × pacing + 0.3 × CPL outliers + 0.2 × frequency + 0.2 × CPL consistency'
+
+const ScoreAxis = ({
+  label,
+  score,
+  explainer,
+}: {
+  label: string
+  score: number
+  explainer: string
+}) => (
+  <div title={explainer}>
+    <div
+      style={{
+        fontSize: 10.5,
+        letterSpacing: '0.12em',
+        textTransform: 'uppercase',
+        color: 'var(--ink-mute)',
+        fontWeight: 600,
+      }}
+    >
+      {label}
+    </div>
+    <div
+      style={{
+        fontFamily: 'var(--f-mono)',
+        fontSize: 22,
+        color: 'var(--ink)',
+        fontWeight: 600,
+        marginTop: 2,
+      }}
+    >
+      {score}
+      <span style={{ fontSize: 12, color: 'var(--ink-mute)', fontWeight: 400 }}>
+        /100
+      </span>
+    </div>
+    <div
+      style={{
+        fontSize: 11,
+        color: 'var(--ink-soft)',
+        lineHeight: 1.45,
+        marginTop: 6,
+      }}
+    >
+      {explainer}
+    </div>
+  </div>
+)
+
 export const AccountHealthHero = ({ accountId, days, refreshNonce }: Props) => {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [loading, setLoading] = useState(true)
+  const [showBreakdown, setShowBreakdown] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -101,15 +153,53 @@ export const AccountHealthHero = ({ accountId, days, refreshNonce }: Props) => {
         </div>
       </div>
       <div className="ma-hero-actions">
-        <button className="ma-btn ma-btn-ghost" type="button">
-          <ExternalLink size={12} />
-          View report
-        </button>
-        <button className="ma-btn ma-btn-primary" type="button">
-          <Wand2 size={12} />
-          Auto-fix all
+        <button
+          className="ma-btn ma-btn-ghost"
+          type="button"
+          onClick={() => setShowBreakdown(s => !s)}
+          title={SCORE_FORMULA}
+          aria-expanded={showBreakdown}
+        >
+          {showBreakdown ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          {showBreakdown ? 'Hide breakdown' : 'How is this scored?'}
         </button>
       </div>
+      {showBreakdown && (
+        <div
+          style={{
+            gridColumn: '1 / -1',
+            marginTop: 16,
+            padding: '16px 18px',
+            background: 'var(--surface-2)',
+            borderRadius: 'var(--r-md)',
+            border: '1px solid var(--hairline)',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, 1fr)',
+            gap: 20,
+          }}
+        >
+          <ScoreAxis
+            label="Pacing"
+            score={health.pacing_score}
+            explainer="Mean delivery rate across active campaigns. 100 means every campaign is on or over its expected daily spend; below 70 = under-delivering. For CBO campaigns we read the campaign's daily/lifetime budget; for ABO campaigns (Meta's default) we sum the budgets across the campaign's ad sets."
+          />
+          <ScoreAxis
+            label="CPL outliers"
+            score={health.cpl_score}
+            explainer="Penalises campaigns whose CPL is more than 2× the account median. Lower score = more outliers dragging the average."
+          />
+          <ScoreAxis
+            label="Frequency"
+            score={health.frequency_score}
+            explainer="Degrades above an avg frequency of 3.0. High frequency = audience saturation risk."
+          />
+          <ScoreAxis
+            label="CPL consistency"
+            score={health.roas_score}
+            explainer="Coefficient of variation across per-campaign CPL. Higher score = more consistent performance. (Used as a ROAS proxy since conversion-value isn't synced.)"
+          />
+        </div>
+      )}
     </div>
   )
 }

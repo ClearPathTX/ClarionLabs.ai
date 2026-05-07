@@ -13,6 +13,8 @@ import { useEffect, useRef, useCallback, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Brain, Phone } from 'lucide-react'
 import { authApi } from '../services/authApi'
+import '../styles/clarion-tokens.css'
+import '../styles/ctm-v2.css'
 
 declare global {
   namespace JSX {
@@ -320,23 +322,23 @@ export const CtmPhoneWidget = () => {
     <div className="fixed bottom-4 left-4 z-50 flex flex-col items-start gap-2">
       {callActive && (
         <button
+          type="button"
           onClick={() => navigate('/live-coach')}
-          className="flex items-center gap-2 px-3 py-2 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-semibold shadow-xl transition-colors"
+          className="ctm-phone-widget ctm-phone-widget-active"
         >
-          <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-          <Brain className="w-3 h-3" />
+          <span className="ctm-phone-widget-pulse" />
+          <Brain />
           LIVE · View Coaching
         </button>
       )}
 
       <button
+        type="button"
         onClick={() => navigate('/live-coach')}
-        className={`flex items-center gap-2 px-3 py-2 rounded-full text-white text-xs font-semibold shadow-xl transition-colors ${
-          callActive ? 'bg-red-600 hover:bg-red-500' : 'bg-gray-700 hover:bg-gray-600'
-        }`}
+        className={`ctm-phone-widget ${callActive ? 'ctm-phone-widget-active' : ''}`}
       >
-        {callActive && <span className="w-2 h-2 rounded-full bg-white animate-pulse" />}
-        <Phone className="w-3 h-3" />
+        {callActive && <span className="ctm-phone-widget-pulse" />}
+        <Phone />
         {callActive ? 'On Call' : 'Phone'}
       </button>
     </div>

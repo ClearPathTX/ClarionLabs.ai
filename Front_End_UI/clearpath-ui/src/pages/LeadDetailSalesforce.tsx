@@ -1,17 +1,17 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  User, Phone, Mail, MapPin, Building2, Heart,
+  User, Phone, MapPin, Building2, Heart,
   DollarSign, Plane, AlertCircle, Briefcase, BarChart3, Settings,
-  CheckCircle, Star, XCircle, TrendingUp, Activity, FileText,
+  CheckCircle, Star, XCircle, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
-  ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2
+  ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, ClipboardList, ChevronDown, UserPlus, Edit
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { GlobalNav } from '../components/navigation/GlobalNav'
-import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
+import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal, InternalMessenger } from '../components/crm'
 import { crmApi } from '../services/crmApi'
-import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest } from '../services/crmApi'
+import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest, PreScreenRecord } from '../services/crmApi'
 
 // Facility list for VOB and Admit Alert checkboxes
 const FACILITIES = [
@@ -121,7 +121,7 @@ const cleanPII = (val: string | null | undefined): string | null => {
   return val
 }
 
-export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {}) => {
+export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: string; embedded?: boolean } = {}) => {
   const navigate = useNavigate()
   const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
   const params = useParams<{ leadId: string }>()
@@ -129,7 +129,8 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
   const [lead, setLead] = useState<LeadDetail | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'details' | 'activity' | 'chatter' | 'tasks'>('details')
+  const [activeTab, setActiveTab] = useState<'details' | 'activity' | 'messenger' | 'tasks' | 'pre-screen'>('details')
+  const [messengerUnread, setMessengerUnread] = useState(0)
   const [benEligibility, setBenEligibility] = useState<BenEligibilityData | null>(null)
   const [benLoading, setBenLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
@@ -159,11 +160,14 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
   const [newTaskAssignee, setNewTaskAssignee] = useState<number | ''>('')
   const [showCompletedTasks, setShowCompletedTasks] = useState(false)
 
-  // SMS state
-  const [showSmsPanel, setShowSmsPanel] = useState(false)
-  const [smsMessage, setSmsMessage] = useState('')
-  const [smsSending, setSmsSending] = useState(false)
-  const [smsResult, setSmsResult] = useState<{ success: boolean; error?: string } | null>(null)
+  // Pre-screen state
+  const [preScreens, setPreScreens] = useState<PreScreenRecord[]>([])
+  const [showNewPreScreen, setShowNewPreScreen] = useState(false)
+  const [editingPreScreen, setEditingPreScreen] = useState<PreScreenRecord | null>(null)
+  const [preScreenForm, setPreScreenForm] = useState<Record<string, any>>({})
+  const [sendToClinicalId, setSendToClinicalId] = useState<string | null>(null)
+  const [selectedClinicalUserId, setSelectedClinicalUserId] = useState<number | null>(null)
+
 
   useEffect(() => {
     if (leadId) {
@@ -176,7 +180,7 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
 
   // Load notes when Activity or Chatter tab is active
   useEffect(() => {
-    if (leadId && (activeTab === 'activity' || activeTab === 'chatter')) {
+    if (leadId && activeTab === 'activity') {
       loadNotes()
     }
   }, [leadId, activeTab])
@@ -187,6 +191,25 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
       loadTasks()
     }
   }, [leadId, activeTab, showCompletedTasks])
+
+  // Load pre-screens when Pre-Screen tab is active
+  useEffect(() => {
+    if (leadId && activeTab === 'pre-screen') {
+      crmApi.getLeadPreScreens(Number(leadId)).then(setPreScreens).catch(() => {})
+    }
+  }, [leadId, activeTab])
+
+  // Listen for parent "New Prescreen" button click (from OpportunityDetail header)
+  useEffect(() => {
+    const handler = () => {
+      setActiveTab('pre-screen')
+      setPreScreenForm({})
+      setEditingPreScreen(null)
+      setShowNewPreScreen(true)
+    }
+    window.addEventListener('open-prescreen-form', handler)
+    return () => window.removeEventListener('open-prescreen-form', handler)
+  }, [])
 
   const loadNotes = async () => {
     if (!leadId) return
@@ -332,28 +355,6 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
     }
   }
 
-  // SMS handler
-  const handleSendSms = async () => {
-    if (!leadId || !smsMessage.trim()) return
-    setSmsSending(true)
-    setSmsResult(null)
-    try {
-      const result = await crmApi.sendSMS(Number(leadId), { message: smsMessage.trim() })
-      if (result.success) {
-        setSmsResult({ success: true })
-        setSmsMessage('')
-        // Reload notes to show the SMS log entry
-        if (activeTab === 'activity' || activeTab === 'chatter') loadNotes()
-      } else {
-        setSmsResult({ success: false, error: result.error || 'Failed to send' })
-      }
-    } catch (err: any) {
-      setSmsResult({ success: false, error: err.message || 'Failed to send SMS' })
-    } finally {
-      setSmsSending(false)
-      setTimeout(() => setSmsResult(null), 5000)
-    }
-  }
 
   const logger = (...args: unknown[]) => console.error(...args)
 
@@ -435,10 +436,10 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
+      <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
         <div className="text-center">
-          <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500 mb-3"></div>
-          <p className="text-gray-400">Loading lead details...</p>
+          <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-(--accent) mb-3"></div>
+          <p className="text-(--ink-soft)">Loading lead details...</p>
         </div>
       </div>
     )
@@ -446,9 +447,9 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
 
   if (error || !lead) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
+      <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
         <div className="text-center">
-          <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
+          <p className="text-(--crit) mb-4">{error || 'Lead not found'}</p>
           <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Leads</Button>
         </div>
       </div>
@@ -474,222 +475,135 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
   // Status flag color
   const getFlagColor = (flag: string | null) => {
     switch (flag) {
-      case 'red': return 'bg-red-500 shadow-red-500/50'
-      case 'yellow': return 'bg-yellow-500 shadow-yellow-500/50'
-      case 'green': return 'bg-green-500 shadow-green-500/50'
+      case 'red': return 'bg-(--crit) shadow-red-500/50'
+      case 'yellow': return 'bg-(--warn-soft)0 shadow-yellow-500/50'
+      case 'green': return 'bg-(--ok) shadow-green-500/50'
       default: return 'bg-gray-500'
     }
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
-      {/* Header */}
-      <GlobalNav
-        module={{ title: 'CRM', path: crmBase }}
-        trailing={[
-          { label: 'Leads', path: `${crmBase}/leads` },
-          { label: cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id || 'Lead' },
-        ]}
-        actions={
-          <>
-            {lead.is_hotlist && (
-              <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
-            )}
-            {/* Status Badge */}
-            <span className={`px-3 py-1 text-xs font-bold rounded-full border ${
-              lead.admitted
-                ? 'bg-green-500/20 text-green-400 border-green-500/30'
-                : lead.vob_verified
-                ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30'
-                : lead.status === 'new'
-                ? 'bg-blue-500/20 text-blue-400 border-blue-500/30'
-                : 'bg-gray-500/20 text-gray-400 border-gray-500/30'
-            }`}>
-              {lead.admitted ? 'ADMITTED' : lead.vob_verified ? 'VOB VERIFIED' : (lead.status || 'NEW').toUpperCase()}
-            </span>
-            {/* Status Flag */}
-            {lead.lead_status_flag && lead.lead_status_flag !== 'none' && (
-              <div className={`w-4 h-4 rounded-full ${getFlagColor(lead.lead_status_flag)} shadow-lg`} title={`Flag: ${lead.lead_status_flag}`} />
-            )}
-            {/* View in Salesforce Button */}
-            {lead.salesforce_lead_id && lead.salesforce_instance_url && (
-              <a
-                href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 px-3 py-2 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 rounded-lg transition-colors border border-blue-500/50"
-                title="View this lead in Salesforce"
-              >
-                <ExternalLink className="w-4 h-4" />
-                <span className="text-sm font-medium">View in Salesforce</span>
-              </a>
-            )}
-            {cleanPII(lead.contact_phone) && (
-              <button
-                onClick={() => setShowSmsPanel(!showSmsPanel)}
-                className={`flex items-center gap-2 px-3 py-2 rounded-lg transition-colors border ${
-                  showSmsPanel ? 'bg-green-500/20 border-green-500/40 text-green-300' : 'bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 border-navy-600/50'
-                }`}
-                title="Send SMS"
-              >
-                <Phone className="w-4 h-4" />
-                <span className="text-sm font-medium">SMS</span>
-              </button>
-            )}
-            <button
-              onClick={() => navigate(`${crmBase}/leads`)}
-              className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
-            >
-              <span className="text-sm font-medium">Back to Leads</span>
-            </button>
-          </>
-        }
-      />
-
-      {/* SMS Panel (slides in below header) */}
-      {showSmsPanel && (
-        <div className="bg-navy-900/95 border-b border-green-500/20 px-6 py-3 backdrop-blur-xl">
-          <div className="max-w-7xl mx-auto">
-            <div className="flex items-center gap-3">
-              <div className="text-xs text-gray-400 flex-shrink-0">
-                To: <span className="text-white">{cleanPII(lead.contact_phone) || 'No phone'}</span>
-              </div>
-              <input
-                value={smsMessage}
-                onChange={(e) => setSmsMessage(e.target.value)}
-                placeholder="Type your message..."
-                className="flex-1 bg-gray-800/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-green-500 focus:outline-none"
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendSms() } }}
-                disabled={smsSending}
-                maxLength={1600}
-              />
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={handleSendSms}
-                disabled={smsSending || !smsMessage.trim()}
-              >
-                {smsSending ? 'Sending...' : 'Send'}
-              </Button>
-              {smsResult && (
-                <span className={`text-xs ${smsResult.success ? 'text-green-400' : 'text-red-400'}`}>
-                  {smsResult.success ? 'Sent!' : smsResult.error}
+    <div className={embedded ? '' : 'min-h-screen bg-(--canvas)'}>
+      {!embedded && (
+        <>
+          {/* Header */}
+          <GlobalNav
+            module={{ title: 'CRM', path: crmBase }}
+            trailing={[
+              { label: 'Leads', path: `${crmBase}/leads` },
+              { label: cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id || 'Lead' },
+            ]}
+            actions={
+              <>
+                {lead.is_hotlist && (
+                  <Star className="w-4 h-4 text-(--warn) fill-yellow-500" />
+                )}
+                {/* Status Badge */}
+                <span className={`px-3 py-1 text-xs font-bold rounded-full border ${
+                  lead.admitted
+                    ? 'bg-(--ok-soft) text-(--ok) border-(--ok-line)'
+                    : lead.vob_verified
+                    ? 'bg-(--accent-soft) text-(--accent) border-(--accent-line)'
+                    : lead.status === 'new'
+                    ? 'bg-(--accent-soft) text-(--accent) border-(--accent-line)'
+                    : 'bg-gray-500/20 text-(--ink-soft) border-(--hairline-2)/30'
+                }`}>
+                  {lead.admitted ? 'ADMITTED' : lead.vob_verified ? 'VOB VERIFIED' : (lead.status || 'NEW').toUpperCase()}
                 </span>
-              )}
-            </div>
-            <p className="text-[10px] text-gray-600 mt-1">{smsMessage.length}/1600 &middot; Press Enter to send</p>
-          </div>
-        </div>
+                {/* Status Flag */}
+                {lead.lead_status_flag && lead.lead_status_flag !== 'none' && (
+                  <div className={`w-4 h-4 rounded-full ${getFlagColor(lead.lead_status_flag)} shadow-lg`} title={`Flag: ${lead.lead_status_flag}`} />
+                )}
+                {/* View in Salesforce Button */}
+                {lead.salesforce_lead_id && lead.salesforce_instance_url && (
+                  <a
+                    href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-2 px-3 py-2 bg-(--accent)/20 hover:bg-(--accent)/30 text-(--accent) rounded-lg transition-colors border border-(--accent)/50"
+                    title="View this lead in Salesforce"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span className="text-sm font-medium">View in Salesforce</span>
+                  </a>
+                )}
+                <button
+                  onClick={() => navigate(`${crmBase}/leads`)}
+                  className="flex items-center gap-2 px-3 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink-soft) rounded-lg transition-colors border border-(--hairline-2)/50"
+                >
+                  <span className="text-sm font-medium">Back to Leads</span>
+                </button>
+              </>
+            }
+          />
+
+        </>
       )}
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-6 py-6">
-        {/* KPI Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-          {/* VOB Status */}
-          <div className={`p-5 rounded-2xl border-2 transition-all ${
-            lead.vob_verified
-              ? 'bg-gradient-to-br from-green-500/20 via-emerald-500/10 to-cyan-500/10 border-green-500/30 shadow-lg shadow-green-500/10'
-              : 'bg-gradient-to-br from-navy-800/80 to-navy-700/50 border-navy-500/30'
-          }`}>
-            <div className="flex items-center gap-2 mb-3">
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                lead.vob_verified ? 'bg-green-500/30' : 'bg-gray-500/30'
-              }`}>
-                {lead.vob_verified ? <CheckCircle className="w-4 h-4 text-green-400" /> : <XCircle className="w-4 h-4 text-gray-400" />}
-              </div>
-              <span className="text-xs text-gray-400 uppercase tracking-wider font-medium">VOB Status</span>
-            </div>
-            <p className={`text-xl font-bold ${lead.vob_verified ? 'text-green-400' : 'text-gray-400'}`}>
+      <main className={embedded ? 'px-0 py-0' : 'max-w-7xl mx-auto px-6 py-6'}>
+        {/* Quick Stats */}
+        <div className="flex items-center gap-6 mb-8 py-4 px-1 border-b border-(--hairline)">
+          <div className="flex items-center gap-2.5">
+            <div className={`w-2 h-2 rounded-full ${lead.vob_verified ? 'bg-(--ok)' : 'bg-gray-600'}`} />
+            <span className="text-xs text-(--ink-mute)">VOB</span>
+            <span className={`text-sm font-semibold ${lead.vob_verified ? 'text-(--ok)' : 'text-(--ink-soft)'}`}>
               {lead.vob_verified ? 'Verified' : 'Not Verified'}
-            </p>
+            </span>
           </div>
-
-          {/* Admission Status */}
-          <div className={`p-5 rounded-2xl border-2 transition-all ${
-            lead.admitted
-              ? 'bg-gradient-to-br from-purple-500/20 via-pink-500/10 to-blue-500/10 border-purple-500/30 shadow-lg shadow-purple-500/10'
-              : 'bg-gradient-to-br from-navy-800/80 to-navy-700/50 border-navy-500/30'
-          }`}>
-            <div className="flex items-center gap-2 mb-3">
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                lead.admitted ? 'bg-purple-500/30' : 'bg-gray-500/30'
-              }`}>
-                {lead.admitted ? <CheckCircle className="w-4 h-4 text-purple-400" /> : <XCircle className="w-4 h-4 text-gray-400" />}
-              </div>
-              <span className="text-xs text-gray-400 uppercase tracking-wider font-medium">Admission</span>
-            </div>
-            <p className={`text-xl font-bold ${lead.admitted ? 'text-purple-400' : 'text-gray-400'}`}>
+          <div className="h-4 w-px bg-(--surface-3)" />
+          <div className="flex items-center gap-2.5">
+            <div className={`w-2 h-2 rounded-full ${lead.admitted ? 'bg-(--accent-2)' : 'bg-gray-600'}`} />
+            <span className="text-xs text-(--ink-mute)">Admission</span>
+            <span className={`text-sm font-semibold ${lead.admitted ? 'text-(--accent-2)' : 'text-(--ink-soft)'}`}>
               {lead.admitted ? 'Admitted' : 'Not Admitted'}
-            </p>
+            </span>
           </div>
-
-          {/* Rate */}
-          <div className={`p-5 rounded-2xl border-2 transition-all ${
-            lead.rate
-              ? 'bg-gradient-to-br from-emerald-500/20 via-green-500/10 to-teal-500/10 border-emerald-500/30 shadow-lg shadow-emerald-500/10'
-              : 'bg-gradient-to-br from-navy-800/80 to-navy-700/50 border-navy-500/30'
-          }`}>
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/30 flex items-center justify-center">
-                <TrendingUp className="w-4 h-4 text-emerald-400" />
-              </div>
-              <span className="text-xs text-gray-400 uppercase tracking-wider font-medium">Daily Rate</span>
-            </div>
-            <p className={`text-2xl font-bold ${lead.rate ? 'text-emerald-400' : 'text-gray-500'}`}>
-              {lead.rate ? `$${lead.rate.toLocaleString()}` : '—'}
-            </p>
+          <div className="h-4 w-px bg-(--surface-3)" />
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs text-(--ink-mute)">Rate</span>
+            <span className={`text-sm font-semibold ${lead.rate ? 'text-(--ok)' : 'text-(--ink-mute)'}`}>
+              {lead.rate ? `$${lead.rate.toLocaleString()}/day` : '—'}
+            </span>
           </div>
-
-          {/* Lead Score */}
-          <div className="p-5 rounded-2xl border-2 bg-gradient-to-br from-cyan-500/20 via-blue-500/10 to-purple-500/10 border-cyan-500/30 shadow-lg shadow-cyan-500/10">
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-8 h-8 rounded-lg bg-cyan-500/30 flex items-center justify-center">
-                <Activity className="w-4 h-4 text-cyan-400" />
-              </div>
-              <span className="text-xs text-gray-400 uppercase tracking-wider font-medium">Lead Score</span>
-            </div>
-            <p className="text-2xl font-bold text-cyan-400">{lead.lead_score || 0}</p>
+          <div className="h-4 w-px bg-(--surface-3)" />
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs text-(--ink-mute)">Score</span>
+            <span className="text-sm font-semibold text-(--ink)">{lead.lead_score || 0}</span>
           </div>
         </div>
 
         {/* Tabs */}
-        <div className="bg-navy-900/60 border-b border-navy-700/50 rounded-t-xl mb-6">
-          <div className="flex gap-1 px-2">
+        <div className="border-b border-(--hairline) mb-6">
+          <div className="flex gap-0">
             {[
-              { id: 'details' as const, label: 'Details', icon: FileText, color: 'cyan' },
-              { id: 'tasks' as const, label: 'Tasks', icon: ListTodo, color: 'amber' },
-              { id: 'activity' as const, label: 'Activity', icon: Activity, color: 'blue' },
-              { id: 'chatter' as const, label: 'Chatter', icon: Mail, color: 'purple' },
+              { id: 'details' as const, label: 'Details', icon: FileText, badge: 0 },
+              { id: 'pre-screen' as const, label: 'Pre-Screen', icon: ClipboardList, badge: 0 },
+              { id: 'tasks' as const, label: 'Tasks', icon: ListTodo, badge: 0 },
+              { id: 'activity' as const, label: 'Activity', icon: Activity, badge: 0 },
+              { id: 'messenger' as const, label: 'Internal Messenger', icon: MessageSquare, badge: messengerUnread },
             ].map((tab) => {
               const Icon = tab.icon
               const isActive = activeTab === tab.id
-              const colorMap: Record<string, string> = {
-                cyan: 'text-cyan-400',
-                blue: 'text-blue-400',
-                purple: 'text-purple-400',
-                amber: 'text-amber-400',
-              }
-              const gradientMap: Record<string, string> = {
-                cyan: 'from-cyan-500 to-blue-500',
-                blue: 'from-blue-500 to-indigo-500',
-                purple: 'from-purple-500 to-pink-500',
-                amber: 'from-amber-500 to-orange-500',
-              }
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`px-6 py-3 font-medium text-sm transition-all relative ${
-                    isActive ? colorMap[tab.color] : 'text-gray-400 hover:text-white'
+                  onClick={() => { setActiveTab(tab.id); if (tab.id === 'messenger') setMessengerUnread(0) }}
+                  className={`px-5 py-2.5 text-sm font-medium transition-all relative ${
+                    isActive ? 'text-(--ink)' : 'text-(--ink-mute) hover:text-(--ink-soft)'
                   }`}
                 >
                   <div className="flex items-center gap-2">
                     <Icon className="w-4 h-4" />
                     {tab.label}
+                    {tab.badge > 0 && !isActive && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-(--accent) text-(--ink) min-w-[18px] text-center animate-pulse">
+                        {tab.badge}
+                      </span>
+                    )}
                   </div>
                   {isActive && (
-                    <div className={`absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r ${gradientMap[tab.color]}`} />
+                    <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-(--surface) rounded-full" />
                   )}
                 </button>
               )
@@ -703,11 +617,11 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
             <CollapsibleSection title="Lead Information" icon={<User className="w-5 h-5" />} accentColor="cyan">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-gray-400 mb-1">Lead Owner</label>
+                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Lead Owner</label>
                   <select
                     value={lead.lead_owner_user_id || ''}
                     onChange={(e) => handleFieldSave('lead_owner_user_id', e.target.value ? Number(e.target.value) : null)}
-                    className="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                    className="w-full bg-(--surface-3) border border-(--hairline-2) rounded-lg px-3 py-2 text-sm text-(--ink) focus:border-(--accent) focus:outline-none"
                   >
                     <option value="">Unassigned</option>
                     {teamMembers.map((m) => (
@@ -719,11 +633,11 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                 </div>
                 <EditableField label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
                 <div>
-                  <label className="block text-xs font-medium text-gray-400 mb-1">Closer</label>
+                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Closer</label>
                   <select
                     value={lead.closer_user_id || ''}
                     onChange={(e) => handleFieldSave('closer_user_id', e.target.value ? Number(e.target.value) : null)}
-                    className="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                    className="w-full bg-(--surface-3) border border-(--hairline-2) rounded-lg px-3 py-2 text-sm text-(--ink) focus:border-(--accent) focus:outline-none"
                   >
                     <option value="">Unassigned</option>
                     {teamMembers.map((m) => (
@@ -752,25 +666,25 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
 
                 {/* Qualifying Factors — read-only pill display */}
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-gray-400 mb-1">Qualifying Factors</label>
+                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Qualifying Factors</label>
                   <div className="flex flex-wrap gap-1.5">
                     {(lead.qualifying_factors && lead.qualifying_factors.length > 0) ? lead.qualifying_factors.map((f: string) => (
-                      <span key={f} className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-xs border border-cyan-500/30">
+                      <span key={f} className="px-2 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) text-xs border border-(--accent-line)">
                         {f.replace(/_/g, ' ')}
                       </span>
-                    )) : <span className="text-xs text-gray-500">None</span>}
+                    )) : <span className="text-xs text-(--ink-mute)">None</span>}
                   </div>
                 </div>
 
                 {/* Labels */}
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-gray-400 mb-1">Labels</label>
+                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Labels</label>
                   <div className="flex flex-wrap gap-1.5">
                     {(lead.labels && lead.labels.length > 0) ? lead.labels.map((l: string) => (
-                      <span key={l} className="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 text-xs border border-purple-500/30">
+                      <span key={l} className="px-2 py-0.5 rounded-full bg-(--accent-2-soft) text-(--accent-2) text-xs border border-(--accent-2-line)">
                         {l}
                       </span>
-                    )) : <span className="text-xs text-gray-500">None</span>}
+                    )) : <span className="text-xs text-(--ink-mute)">None</span>}
                   </div>
                 </div>
               </div>
@@ -806,14 +720,14 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
             <CollapsibleSection title="Emergency Contacts" icon={<Phone className="w-5 h-5" />} accentColor="orange">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div className="space-y-4">
-                  <h4 className="font-semibold text-orange-400 border-b border-orange-500/30 pb-2">Emergency Contact 1</h4>
+                  <h4 className="font-semibold text-(--warn) border-b border-(--warn-line) pb-2">Emergency Contact 1</h4>
                   <EditableField label="Name" value={lead.ec1_name} fieldKey="ec1_name" onSave={handleFieldSave} />
                   <EditableField label="Phone" value={lead.ec1_phone} fieldKey="ec1_phone" onSave={handleFieldSave} type="phone" />
                   <EditableField label="Email" value={lead.ec1_email} fieldKey="ec1_email" onSave={handleFieldSave} type="email" />
                   <EditableField label="Relationship" value={lead.ec1_relationship} fieldKey="ec1_relationship" onSave={handleFieldSave} type="select" options={RELATIONSHIP_OPTIONS} />
                 </div>
                 <div className="space-y-4">
-                  <h4 className="font-semibold text-orange-400 border-b border-orange-500/30 pb-2">Emergency Contact 2</h4>
+                  <h4 className="font-semibold text-(--warn) border-b border-(--warn-line) pb-2">Emergency Contact 2</h4>
                   <EditableField label="Name" value={lead.ec2_name} fieldKey="ec2_name" onSave={handleFieldSave} />
                   <EditableField label="Phone" value={lead.ec2_phone} fieldKey="ec2_phone" onSave={handleFieldSave} type="phone" />
                   <EditableField label="Email" value={lead.ec2_email} fieldKey="ec2_email" onSave={handleFieldSave} type="email" />
@@ -836,15 +750,35 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
               </div>
             </CollapsibleSection>
 
+            {/* Section 5b: Secondary Insurance */}
+            <CollapsibleSection title="Secondary Insurance" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                <EditableField label="Secondary Insurance Provider" value={lead.sec_insurance_provider} fieldKey="sec_insurance_provider" onSave={handleFieldSave} />
+                <EditableField label="Secondary Subscriber Name" value={lead.sec_subscriber_name} fieldKey="sec_subscriber_name" onSave={handleFieldSave} />
+                <EditableField label="Secondary Member ID" value={lead.sec_member_id} fieldKey="sec_member_id" onSave={handleFieldSave} />
+                <EditableField label="Secondary Subscriber Relationship" value={lead.sec_subscriber_relationship} fieldKey="sec_subscriber_relationship" onSave={handleFieldSave} />
+                <EditableField label="Secondary Group Number" value={lead.sec_group_number} fieldKey="sec_group_number" onSave={handleFieldSave} />
+                <EditableField label="Secondary Subscriber Employer" value={lead.sec_subscriber_employer} fieldKey="sec_subscriber_employer" onSave={handleFieldSave} />
+                <EditableField label="Secondary Ins Provider Number" value={lead.sec_provider_phone} fieldKey="sec_provider_phone" onSave={handleFieldSave} />
+                <EditableField label="Plan Type 2" value={lead.sec_plan_type} fieldKey="sec_plan_type" onSave={handleFieldSave} />
+              </div>
+            </CollapsibleSection>
+
             {/* Section 6: VOB */}
             <CollapsibleSection title="VOB" icon={<CheckCircle className="w-5 h-5" />} accentColor="green">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                <FacilityCheckboxGrid title="Live VOB by Facility" facilities={vobFacilities} onToggle={handleVobToggle} />
-                <div className="space-y-4">
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                  <EditableField label="Rx Bin" value={lead.rx_bin} fieldKey="rx_bin" onSave={handleFieldSave} />
+                  <EditableField label="VOB Priority" value={lead.vob_priority} fieldKey="vob_priority" onSave={handleFieldSave} />
+                  <EditableField label="Rx PCN" value={lead.rx_pcn} fieldKey="rx_pcn" onSave={handleFieldSave} />
                   <EditableField label="VOB Status" value={lead.vob_status} fieldKey="vob_status" onSave={handleFieldSave} />
-                  <EditableField label="Assessment" value={lead.assessment_status} fieldKey="assessment_status" onSave={handleFieldSave} />
-                  <EditableField label="VOB Verified" value={lead.vob_verified} fieldKey="vob_verified" onSave={handleFieldSave} type="checkbox" />
+                  <EditableField label="Rx Group" value={lead.rx_group} fieldKey="rx_group" onSave={handleFieldSave} />
+                  <EditableField label="VOB Working" value={lead.vob_working} fieldKey="vob_working" onSave={handleFieldSave} type="checkbox" />
+                  <EditableField label="VOB Pulled By" value={lead.vob_pulled_by_user_id} fieldKey="vob_pulled_by_user_id" onSave={handleFieldSave} />
+                  <EditableField label="VOB Complete" value={lead.vob_verified} fieldKey="vob_verified" onSave={handleFieldSave} type="checkbox" />
+                  <EditableField label="VOB Pulled Date" value={lead.vob_pulled_date} fieldKey="vob_pulled_date" onSave={handleFieldSave} type="date" />
                 </div>
+                <FacilityCheckboxGrid title="Live VOB by Facility" facilities={vobFacilities} onToggle={handleVobToggle} />
               </div>
             </CollapsibleSection>
 
@@ -852,36 +786,36 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
             <CollapsibleSection title="B.E.N. Eligibility Verification" icon={<Shield className="w-5 h-5" />} accentColor="green">
               {benLoading ? (
                 <div className="flex items-center justify-center py-8">
-                  <RefreshCw className="w-5 h-5 text-cyan-500 animate-spin mr-2" />
-                  <span className="text-gray-400">Loading eligibility data...</span>
+                  <RefreshCw className="w-5 h-5 text-(--accent) animate-spin mr-2" />
+                  <span className="text-(--ink-soft)">Loading eligibility data...</span>
                 </div>
               ) : benEligibility?.has_eligibility ? (
                 <div className="space-y-6">
                   {/* Status Banner */}
                   <div className={`rounded-xl p-4 border-2 ${
                     benEligibility.is_active
-                      ? 'bg-gradient-to-r from-green-500/20 to-emerald-500/10 border-green-500/30'
-                      : 'bg-gradient-to-r from-red-500/20 to-orange-500/10 border-red-500/30'
+                      ? 'bg-gradient-to-r from-green-500/20 to-emerald-500/10 border-(--ok-line)'
+                      : 'bg-gradient-to-r from-red-500/20 to-orange-500/10 border-(--crit-line)'
                   }`}>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
                         {benEligibility.is_active ? (
-                          <CheckCircle className="w-6 h-6 text-green-400" />
+                          <CheckCircle className="w-6 h-6 text-(--ok)" />
                         ) : (
-                          <XCircle className="w-6 h-6 text-red-400" />
+                          <XCircle className="w-6 h-6 text-(--crit)" />
                         )}
                         <div>
-                          <p className={`text-lg font-bold ${benEligibility.is_active ? 'text-green-400' : 'text-red-400'}`}>
+                          <p className={`text-lg font-bold ${benEligibility.is_active ? 'text-(--ok)' : 'text-(--crit)'}`}>
                             {benEligibility.is_active ? 'Active Coverage' : 'Inactive Coverage'}
                           </p>
-                          <p className="text-sm text-gray-400">
+                          <p className="text-sm text-(--ink-soft)">
                             {benEligibility.payer_name} • {benEligibility.plan_name || benEligibility.plan_type || 'Plan'}
                           </p>
                         </div>
                       </div>
                       <div className="text-right">
-                        <p className="text-xs text-gray-500">Last Verified</p>
-                        <p className="text-sm text-gray-300">
+                        <p className="text-xs text-(--ink-mute)">Last Verified</p>
+                        <p className="text-sm text-(--ink-soft)">
                           {benEligibility.latest_check_date
                             ? new Date(benEligibility.latest_check_date).toLocaleDateString()
                             : 'N/A'}
@@ -893,35 +827,35 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                   {/* Key Benefits Grid */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     {/* Deductible */}
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Deductible Remaining</p>
-                      <p className="text-xl font-bold text-cyan-400">
+                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                      <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Deductible Remaining</p>
+                      <p className="text-xl font-bold text-(--accent)">
                         {benEligibility.ind_deductible_remaining != null
                           ? `$${benEligibility.ind_deductible_remaining.toLocaleString()}`
                           : '—'}
                       </p>
                       {benEligibility.ind_deductible_total != null && (
-                        <p className="text-xs text-gray-500">of ${benEligibility.ind_deductible_total.toLocaleString()}</p>
+                        <p className="text-xs text-(--ink-mute)">of ${benEligibility.ind_deductible_total.toLocaleString()}</p>
                       )}
                     </div>
 
                     {/* OOP */}
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">OOP Remaining</p>
-                      <p className="text-xl font-bold text-purple-400">
+                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                      <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">OOP Remaining</p>
+                      <p className="text-xl font-bold text-(--accent-2)">
                         {benEligibility.ind_oop_remaining != null
                           ? `$${benEligibility.ind_oop_remaining.toLocaleString()}`
                           : '—'}
                       </p>
                       {benEligibility.ind_oop_max != null && (
-                        <p className="text-xs text-gray-500">of ${benEligibility.ind_oop_max.toLocaleString()}</p>
+                        <p className="text-xs text-(--ink-mute)">of ${benEligibility.ind_oop_max.toLocaleString()}</p>
                       )}
                     </div>
 
                     {/* Copay */}
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
-                      <p className="text-xl font-bold text-green-400">
+                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                      <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Copay</p>
+                      <p className="text-xl font-bold text-(--ok)">
                         {benEligibility.copay_amount != null
                           ? `$${benEligibility.copay_amount.toLocaleString()}`
                           : benEligibility.mh_copay != null
@@ -931,9 +865,9 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                     </div>
 
                     {/* Coinsurance */}
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
-                      <p className="text-xl font-bold text-amber-400">
+                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                      <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Coinsurance</p>
+                      <p className="text-xl font-bold text-(--warn)">
                         {benEligibility.coinsurance_percent != null
                           ? `${benEligibility.coinsurance_percent}%`
                           : benEligibility.mh_coinsurance_percent != null
@@ -948,24 +882,24 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                     benEligibility.sa_detox_days_remaining != null ||
                     benEligibility.residential_days_remaining != null) && (
                     <div className="space-y-3">
-                      <h4 className="text-xs text-gray-400 uppercase tracking-wider font-semibold">Treatment Benefits</h4>
+                      <h4 className="text-xs text-(--ink-soft) uppercase tracking-wider font-semibold">Treatment Benefits</h4>
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                         {benEligibility.mh_inpatient_days_remaining != null && (
-                          <div className="bg-navy-800/40 rounded-lg p-3 flex items-center justify-between">
-                            <span className="text-sm text-gray-400">MH Inpatient Days</span>
-                            <span className="text-sm font-bold text-cyan-400">{benEligibility.mh_inpatient_days_remaining} remaining</span>
+                          <div className="bg-(--surface-2) rounded-lg p-3 flex items-center justify-between">
+                            <span className="text-sm text-(--ink-soft)">MH Inpatient Days</span>
+                            <span className="text-sm font-bold text-(--accent)">{benEligibility.mh_inpatient_days_remaining} remaining</span>
                           </div>
                         )}
                         {benEligibility.sa_detox_days_remaining != null && (
-                          <div className="bg-navy-800/40 rounded-lg p-3 flex items-center justify-between">
-                            <span className="text-sm text-gray-400">SA Detox Days</span>
-                            <span className="text-sm font-bold text-purple-400">{benEligibility.sa_detox_days_remaining} remaining</span>
+                          <div className="bg-(--surface-2) rounded-lg p-3 flex items-center justify-between">
+                            <span className="text-sm text-(--ink-soft)">SA Detox Days</span>
+                            <span className="text-sm font-bold text-(--accent-2)">{benEligibility.sa_detox_days_remaining} remaining</span>
                           </div>
                         )}
                         {benEligibility.residential_days_remaining != null && (
-                          <div className="bg-navy-800/40 rounded-lg p-3 flex items-center justify-between">
-                            <span className="text-sm text-gray-400">Residential Days</span>
-                            <span className="text-sm font-bold text-green-400">{benEligibility.residential_days_remaining} remaining</span>
+                          <div className="bg-(--surface-2) rounded-lg p-3 flex items-center justify-between">
+                            <span className="text-sm text-(--ink-soft)">Residential Days</span>
+                            <span className="text-sm font-bold text-(--ok)">{benEligibility.residential_days_remaining} remaining</span>
                           </div>
                         )}
                       </div>
@@ -975,57 +909,57 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                   {/* Prior Auth & Contact */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Prior Auth */}
-                    <div className="bg-navy-800/40 rounded-xl p-4 border border-navy-600/30">
+                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
                       <div className="flex items-center gap-2 mb-2">
-                        <AlertCircle className="w-4 h-4 text-amber-400" />
-                        <span className="text-sm font-semibold text-gray-300">Prior Authorization</span>
+                        <AlertCircle className="w-4 h-4 text-(--warn)" />
+                        <span className="text-sm font-semibold text-(--ink-soft)">Prior Authorization</span>
                       </div>
-                      <p className={`text-lg font-bold ${benEligibility.prior_auth_required ? 'text-amber-400' : 'text-green-400'}`}>
+                      <p className={`text-lg font-bold ${benEligibility.prior_auth_required ? 'text-(--warn)' : 'text-(--ok)'}`}>
                         {benEligibility.prior_auth_required ? 'Required' : 'Not Required'}
                       </p>
                       {benEligibility.prior_auth_phone && (
-                        <p className="text-xs text-gray-500 mt-1">Phone: {benEligibility.prior_auth_phone}</p>
+                        <p className="text-xs text-(--ink-mute) mt-1">Phone: {benEligibility.prior_auth_phone}</p>
                       )}
                     </div>
 
                     {/* Policy Info */}
-                    <div className="bg-navy-800/40 rounded-xl p-4 border border-navy-600/30">
+                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
                       <div className="flex items-center gap-2 mb-2">
-                        <FileText className="w-4 h-4 text-cyan-400" />
-                        <span className="text-sm font-semibold text-gray-300">Policy Details</span>
+                        <FileText className="w-4 h-4 text-(--accent)" />
+                        <span className="text-sm font-semibold text-(--ink-soft)">Policy Details</span>
                       </div>
                       <div className="space-y-1">
                         {benEligibility.member_id && (
-                          <p className="text-xs text-gray-400">Member ID: <span className="text-gray-200">{benEligibility.member_id}</span></p>
+                          <p className="text-xs text-(--ink-soft)">Member ID: <span className="text-(--ink)">{benEligibility.member_id}</span></p>
                         )}
                         {benEligibility.group_number && (
-                          <p className="text-xs text-gray-400">Group #: <span className="text-gray-200">{benEligibility.group_number}</span></p>
+                          <p className="text-xs text-(--ink-soft)">Group #: <span className="text-(--ink)">{benEligibility.group_number}</span></p>
                         )}
                         {benEligibility.total_checks > 0 && (
-                          <p className="text-xs text-gray-500 mt-2">{benEligibility.total_checks} verification{benEligibility.total_checks > 1 ? 's' : ''} on file</p>
+                          <p className="text-xs text-(--ink-mute) mt-2">{benEligibility.total_checks} verification{benEligibility.total_checks > 1 ? 's' : ''} on file</p>
                         )}
                       </div>
                     </div>
                   </div>
 
                   {/* Actions */}
-                  <div className="flex items-center justify-between pt-2 border-t border-navy-700/50">
-                    <p className="text-xs text-gray-500">
+                  <div className="flex items-center justify-between pt-2 border-t border-(--hairline-2)">
+                    <p className="text-xs text-(--ink-mute)">
                       Data from B.E.N. (Benefits Eligibility Navigator) via Stedi
                     </p>
                     <div className="flex items-center gap-3">
                       <button
                         onClick={() => setShowVobModal(true)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-green-500/20 to-emerald-500/20
-                          border border-green-500/30 rounded-lg text-green-400 text-xs font-medium
-                          hover:border-green-400/50 hover:shadow-lg hover:shadow-green-500/10 transition-all"
+                          border border-(--ok-line) rounded-lg text-(--ok) text-xs font-medium
+                          hover:border-(--ok) hover:shadow-lg hover:shadow-(--shadow-sm) transition-all"
                       >
                         <RefreshCw className="w-3 h-3" />
                         Re-verify
                       </button>
                       <button
                         onClick={() => navigate('/ben')}
-                        className="flex items-center gap-1 text-xs text-cyan-400 hover:text-cyan-300 transition-colors"
+                        className="flex items-center gap-1 text-xs text-(--accent) hover:text-(--accent) transition-colors"
                       >
                         View in B.E.N. <ExternalLink className="w-3 h-3" />
                       </button>
@@ -1034,9 +968,9 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                 </div>
               ) : (
                 <div className="text-center py-8">
-                  <Shield className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-                  <p className="text-gray-400 mb-2">No eligibility data available</p>
-                  <p className="text-xs text-gray-500 mb-4">
+                  <Shield className="w-12 h-12 text-(--ink-mute) mx-auto mb-3" />
+                  <p className="text-(--ink-soft) mb-2">No eligibility data available</p>
+                  <p className="text-xs text-(--ink-mute) mb-4">
                     {benEligibility?.patient_name
                       ? `Patient: ${benEligibility.patient_name} - No successful checks yet`
                       : 'Run a VOB check to verify insurance eligibility'}
@@ -1044,7 +978,7 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                   <button
                     onClick={() => setShowVobModal(true)}
                     className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500
-                      hover:from-green-400 hover:to-emerald-400 text-white text-sm font-semibold
+                      hover:from-green-400 hover:to-emerald-400 text-(--ink) text-sm font-semibold
                       rounded-xl shadow-lg shadow-green-500/25 transition-all"
                   >
                     <Shield className="w-4 h-4" />
@@ -1070,18 +1004,45 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
               </div>
             </CollapsibleSection>
 
-            {/* Section 8: Travel Information */}
-            <CollapsibleSection title="Travel Information" icon={<Plane className="w-5 h-5" />} accentColor="blue">
+            {/* Section 7b: HFA / Finance Details */}
+            <CollapsibleSection title="HFA / Finance Details" icon={<DollarSign className="w-5 h-5" />} accentColor="green">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Pick-Up / Drop-Off" value={lead.travel_type} fieldKey="travel_type" onSave={handleFieldSave} type="select" options={[{ value: 'pick_up', label: 'Pick-Up' }, { value: 'drop_off', label: 'Drop-Off' }]} />
-                <EditableField label="Airline / Flight" value={lead.airline_flight} fieldKey="airline_flight" onSave={handleFieldSave} />
-                <EditableField label="Airport" value={lead.airport_location} fieldKey="airport_location" onSave={handleFieldSave} />
+                <EditableField label="Total Amount Collected" value={lead.total_amount_collected} fieldKey="total_amount_collected" onSave={handleFieldSave} type="currency" />
+                <EditableField label="Billing Account #" value={lead.billing_account_number} fieldKey="billing_account_number" onSave={handleFieldSave} />
+                <EditableField label="Amount Collected" value={lead.amount_collected} fieldKey="amount_collected" onSave={handleFieldSave} type="currency" />
+                <EditableField label="Date Processed" value={lead.date_processed} fieldKey="date_processed" onSave={handleFieldSave} type="datetime" />
+                <EditableField label="Type of Payment" value={lead.type_of_payment} fieldKey="type_of_payment" onSave={handleFieldSave} type="select" options={[{ value: 'cash', label: 'Cash' }, { value: 'credit_card', label: 'Credit Card' }, { value: 'insurance', label: 'Insurance' }, { value: 'check', label: 'Check' }, { value: 'wire', label: 'Wire' }, { value: 'other', label: 'Other' }]} />
+                <EditableField label="Processed By" value={lead.processed_by_user_id} fieldKey="processed_by_user_id" onSave={handleFieldSave} type="number" />
+                <div className="md:col-span-2">
+                  <EditableField label="Financial Notes" value={lead.financial_notes} fieldKey="financial_notes" onSave={handleFieldSave} type="textarea" />
+                </div>
+                <EditableField label="Add. Funds Collected" value={lead.additional_funds_collected} fieldKey="additional_funds_collected" onSave={handleFieldSave} type="currency" />
+                <EditableField label="Add. Funds Date" value={lead.additional_funds_date} fieldKey="additional_funds_date" onSave={handleFieldSave} type="datetime" />
+                <EditableField label="Was HFA Discussed For Flight/PR" value={lead.hfa_discussed_for_travel} fieldKey="hfa_discussed_for_travel" onSave={handleFieldSave} type="checkbox" />
+                <EditableField label="Add. Funds By" value={lead.additional_funds_by_user_id} fieldKey="additional_funds_by_user_id" onSave={handleFieldSave} type="number" />
+                <EditableField label="Ct HFA'd Travel" value={lead.cost_hfa_travel} fieldKey="cost_hfa_travel" onSave={handleFieldSave} type="currency" />
+              </div>
+            </CollapsibleSection>
+
+            {/* Section 8: Travel */}
+            <CollapsibleSection title="Travel" icon={<Plane className="w-5 h-5" />} accentColor="blue">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                <EditableField label="Travel Type" value={lead.travel_type} fieldKey="travel_type" onSave={handleFieldSave} type="select" options={[{ value: 'pick_up', label: 'Pick-Up' }, { value: 'drop_off', label: 'Drop-Off' }]} />
+                <EditableField label="Guest Phone" value={lead.guest_phone} fieldKey="guest_phone" onSave={handleFieldSave} />
                 <EditableField label="Flight Route" value={lead.flight_route} fieldKey="flight_route" onSave={handleFieldSave} />
-                <EditableField label="Departure Date/Time" value={lead.departure_datetime} fieldKey="departure_datetime" onSave={handleFieldSave} type="datetime" />
-                <EditableField label="Appearance" value={lead.appearance_description} fieldKey="appearance_description" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Arrival Date/Time" value={lead.arrival_datetime} fieldKey="arrival_datetime" onSave={handleFieldSave} type="datetime" />
+                <EditableField label="Description" value={lead.travel_description} fieldKey="travel_description" onSave={handleFieldSave} type="textarea" />
+                <EditableField label="Flight Number(s)" value={lead.flight_number} fieldKey="flight_number" onSave={handleFieldSave} />
                 <EditableField label="Travel Notes" value={lead.travel_notes} fieldKey="travel_notes" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Flight Cost" value={lead.flight_cost} fieldKey="flight_cost" onSave={handleFieldSave} type="currency" />
+                <EditableField label="Departure Date/Time" value={lead.departure_datetime} fieldKey="departure_datetime" onSave={handleFieldSave} type="datetime" />
+                <EditableField label="Arrival Date/Time" value={lead.arrival_datetime} fieldKey="arrival_datetime" onSave={handleFieldSave} type="datetime" />
+                <EditableField label="Website Booked On" value={lead.website_booked_on} fieldKey="website_booked_on" onSave={handleFieldSave} />
+                <EditableField label="Close Date" value={lead.travel_close_date} fieldKey="travel_close_date" onSave={handleFieldSave} type="datetime" />
+                <EditableField label="Confirmation Number" value={lead.confirmation_number} fieldKey="confirmation_number" onSave={handleFieldSave} />
+                <EditableField label="Ct Paid For Travel" value={lead.ct_paid_for_travel} fieldKey="ct_paid_for_travel" onSave={handleFieldSave} type="checkbox" />
+                <EditableField label="Booked Date" value={lead.booked_date} fieldKey="booked_date" onSave={handleFieldSave} type="datetime" />
+                <EditableField label="Travel Cost" value={lead.travel_cost} fieldKey="travel_cost" onSave={handleFieldSave} type="currency" />
+                <EditableField label="Promissory Note" value={lead.promissory_note} fieldKey="promissory_note" onSave={handleFieldSave} type="textarea" />
+                <EditableField label="Admit Alert" value={lead.travel_admit_alert} fieldKey="travel_admit_alert" onSave={handleFieldSave} type="checkbox" />
               </div>
             </CollapsibleSection>
 
@@ -1112,6 +1073,13 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
             {/* Section 10: Business Development */}
             <CollapsibleSection title="Business Development" icon={<Briefcase className="w-5 h-5" />} accentColor="purple">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                <EditableField label="Insurance Type" value={lead.refer_out_insurance_type} fieldKey="refer_out_insurance_type" onSave={handleFieldSave} />
+                <EditableField label="Willing to Travel?" value={lead.willing_to_travel} fieldKey="willing_to_travel" onSave={handleFieldSave} />
+                <EditableField label="SA/MH?" value={lead.sa_or_mh} fieldKey="sa_or_mh" onSave={handleFieldSave} />
+                <EditableField label="Desired LOC" value={lead.desired_loc} fieldKey="desired_loc" onSave={handleFieldSave} />
+                <EditableField label="Transferred To" value={lead.transferred_to} fieldKey="transferred_to" onSave={handleFieldSave} />
+                <EditableField label="Refer Out Note" value={lead.refer_out_note} fieldKey="refer_out_note" onSave={handleFieldSave} type="textarea" />
+                <EditableField label="Refer Out" value={lead.is_refer_out} fieldKey="is_refer_out" onSave={handleFieldSave} type="checkbox" />
                 <EditableField label="Reason for Refer Out" value={lead.reason_for_refer_out} fieldKey="reason_for_refer_out" onSave={handleFieldSave} type="textarea" />
                 <EditableField label="Referred To" value={lead.referred_to} fieldKey="referred_to" onSave={handleFieldSave} />
                 <EditableField label="Facility Buckets" value={lead.facility_buckets} fieldKey="facility_buckets" onSave={handleFieldSave} />
@@ -1154,23 +1122,169 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                 <EditableField label="Ad Campaign" value={lead.ad_campaign_name} fieldKey="ad_campaign_name" onSave={handleFieldSave} />
                 <EditableField label="Lead Record Type" value={lead.lead_record_type} fieldKey="lead_record_type" onSave={handleFieldSave} />
                 <EditableField label="Ad Group" value={lead.ad_group_assignment} fieldKey="ad_group_assignment" onSave={handleFieldSave} />
+                <EditableField label="Probability" value={lead.probability} fieldKey="probability" onSave={handleFieldSave} type="number" />
               </div>
             </CollapsibleSection>
           </div>
         )}
+
+        {activeTab === 'pre-screen' && (() => {
+          const RISK_COLORS: Record<string, string> = { none: 'bg-gray-500/20 text-(--ink-soft)', low: 'bg-(--ok-soft) text-(--ok)', moderate: 'bg-(--warn-soft) text-(--warn)', high: 'bg-(--accent-2-soft) text-(--accent-2)' }
+          const PS_STATUS_COLORS: Record<string, string> = { draft: 'bg-gray-500/20 text-(--ink-soft)', submitted: 'bg-(--accent-soft) text-(--accent)', in_review: 'bg-(--warn-soft) text-(--warn)', cleared: 'bg-(--ok-soft) text-(--ok)', rejected: 'bg-(--accent-2-soft) text-(--accent-2)' }
+          const resetPSForm = () => setPreScreenForm({})
+          const handleCreatePS = async () => {
+            if (!leadId) return
+            try { const ps = await crmApi.createLeadPreScreen(Number(leadId), preScreenForm); setPreScreens([ps, ...preScreens]); setShowNewPreScreen(false); resetPSForm() } catch {}
+          }
+          const handleUpdatePS = async () => {
+            if (!leadId || !editingPreScreen) return
+            try { const ps = await crmApi.updateLeadPreScreen(Number(leadId), editingPreScreen.id, preScreenForm); setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p)); setEditingPreScreen(null); resetPSForm() } catch {}
+          }
+          const handleSendToClinical = async () => {
+            if (!leadId || !sendToClinicalId || !selectedClinicalUserId) return
+            try { const ps = await crmApi.sendPreScreenToClinical(Number(leadId), sendToClinicalId, selectedClinicalUserId); setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p)); setSendToClinicalId(null); setSelectedClinicalUserId(null) } catch {}
+          }
+          const handleClearPS = async (id: string) => {
+            if (!leadId) return
+            try { const ps = await crmApi.clearPreScreen(Number(leadId), id); setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p)) } catch {}
+          }
+          const openEditPS = (ps: PreScreenRecord) => {
+            setEditingPreScreen(ps)
+            const copy: Record<string, any> = {}
+            const skip = new Set(['id','organization_id','lead_id','submitted_by_user_id','submitted_by_name','assigned_clinical_user_id','assigned_clinical_name','status','cleared_at','cleared_by_user_id','cleared_by_name','created_at','updated_at'])
+            for (const [k,v] of Object.entries(ps)) { if (!skip.has(k) && v != null) copy[k] = v }
+            setPreScreenForm(copy)
+          }
+          // Form helpers
+          const f = preScreenForm
+          const set = (key: string, val: any) => setPreScreenForm({ ...f, [key]: val })
+          const ic = 'mt-1 w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-violet-500/40'
+          const lc = 'text-[10px] uppercase tracking-wider text-(--ink-mute)'
+          const Inp = ({ label: l, k, type = 'text' }: { label: string; k: string; type?: string }) => (
+            <div><label className={lc}>{l}</label><input type={type} value={f[k] ?? ''} onChange={e => set(k, type === 'number' ? (e.target.value ? Number(e.target.value) : '') : e.target.value)} className={ic} /></div>
+          )
+          const Txt = ({ label: l, k }: { label: string; k: string }) => (
+            <div><label className={lc}>{l}</label><textarea rows={2} value={f[k] ?? ''} onChange={e => set(k, e.target.value)} className={ic + ' resize-none'} /></div>
+          )
+          const Chk = ({ label: l, k }: { label: string; k: string }) => (
+            <label className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!f[k]} onChange={e => set(k, e.target.checked)} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{l}</label>
+          )
+          const CGrid = ({ jk, items }: { jk: string; items: { key: string; label: string }[] }) => {
+            const obj = (f[jk] || {}) as Record<string, boolean>
+            return (<div className="grid grid-cols-2 md:grid-cols-3 gap-2">{items.map(it => (<label key={it.key} className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!obj[it.key]} onChange={e => set(jk, { ...obj, [it.key]: e.target.checked })} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{it.label}</label>))}</div>)
+          }
+          const PSec = ({ title: t, children: ch, open: o = false }: { title: string; children: React.ReactNode; open?: boolean }) => {
+            const [isO, setO] = useState(o)
+            return (<div className="border border-(--hairline) rounded-lg overflow-hidden"><button type="button" onClick={() => setO(!isO)} className="w-full flex items-center justify-between px-3 py-2 bg-(--surface-2) text-xs font-semibold text-(--ink-soft) hover:text-(--ink) transition-colors">{t}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${isO ? 'rotate-180' : ''}`} /></button>{isO && <div className="p-3 space-y-3">{ch}</div>}</div>)
+          }
+          return (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-medium text-(--ink-soft)">{preScreens.length} pre-screen{preScreens.length !== 1 ? 's' : ''}</h3>
+              <button onClick={() => { resetPSForm(); setEditingPreScreen(null); setShowNewPreScreen(true) }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-xs font-medium hover:bg-(--accent-2-soft) transition-colors">
+                <Plus className="w-3.5 h-3.5" /> New Pre-Screen
+              </button>
+            </div>
+
+            {/* Create / Edit form */}
+            {(showNewPreScreen || editingPreScreen) && (
+              <div className="rounded-xl border border-(--accent-2-line) bg-(--surface) p-5 space-y-3">
+                <p className="text-sm font-semibold text-(--ink)">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
+                <PSec title="1. Identity / Header" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Pre Screen Name" k="pre_screen_name" /><Inp label="First Name Last Initial" k="first_name_last_initial" /><Inp label="Age" k="age" type="number" /><Inp label="BMI" k="bmi" type="number" /><Inp label="Insurance Provider" k="ps_insurance_provider" /><Inp label="Created Date" k="created_date_custom" type="date" /></div></PSec>
+                <PSec title="2. Consequences"><Txt label="Consequences / Contributing Factors" k="consequences_contributing_factors" /></PSec>
+                <PSec title="3. Alcohol Use"><Chk label="Alcohol Use" k="alcohol_use" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Last Use" k="alcohol_last_use" /><Inp label="Amount" k="alcohol_amount" /><Inp label="Frequency" k="alcohol_frequency" /><Inp label="Length of Use" k="alcohol_length_of_use" /></div></PSec>
+                <PSec title="4. Substances">{[1,2,3].map(n => (<div key={n} className="space-y-2"><p className="text-[10px] font-semibold text-(--ink-soft) uppercase">Substance {n}</p><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Substance" k={`substance_${n}_name`} /><Inp label="DOLU" k={`substance_${n}_dolu`} /><Inp label="Amount" k={`substance_${n}_amount`} /><Inp label="Frequency" k={`substance_${n}_frequency`} /><Inp label="Length of Use" k={`substance_${n}_length_of_use`} /></div></div>))}<Txt label="Other Substances" k="other_substances" /></PSec>
+                <PSec title="5. Overdose / Withdrawal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Ever Overdosed?" k="ever_overdosed" /><Txt label="Seizures/Blackouts/DTs?" k="seizures_blackouts_dts" /><Txt label="Current/Past Withdrawal?" k="current_past_withdrawal" /><Txt label="Other Addictions?" k="other_addictions" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Withdrawal Symptoms</p><CGrid jk="withdrawal_symptoms_checklist" items={[{key:'agitation',label:'Agitation'},{key:'hypersensitivity',label:'Hypersensitivity'},{key:'anxiety',label:'Anxiety'},{key:'insomnia',label:'Insomnia'},{key:'chills',label:'Chills'},{key:'nausea',label:'Nausea'},{key:'depression',label:'Depression'},{key:'shakes_tremors',label:'Shakes/Tremors'},{key:'diarrhea',label:'Diarrhea'},{key:'sweats',label:'Sweats'},{key:'high_blood_pressure',label:'High BP'},{key:'vomiting',label:'Vomiting'}]} /></PSec>
+                <PSec title="6. Treatment History"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Been to Treatment?" k="been_to_treatment" /><Inp label="How Many Times?" k="treatment_times" type="number" /><Txt label="Last 3 Centers" k="last_3_treatment_centers" /><Txt label="LOC & Length of Stay" k="loc_length_of_stay" /><Txt label="12-Step?" k="twelve_step_involvement" /><Inp label="Longest Sobriety" k="longest_sobriety" /></div></PSec>
+                <PSec title="7. Mental Health"><Txt label="MH History (notes)" k="mental_health_history" /><CGrid jk="mh_conditions_checklist" items={[{key:'anxiety',label:'Anxiety'},{key:'schizophrenia',label:'Schizophrenia'},{key:'depression',label:'Depression'},{key:'schizoaffective',label:'Schizoaffective'},{key:'bipolar',label:'Bi-polar'},{key:'ocd',label:'OCD'},{key:'ptsd',label:'PTSD'},{key:'add',label:'ADD'},{key:'adhd',label:'ADHD'},{key:'learning_disability',label:'Learning Disability'}]} /></PSec>
+                <PSec title="8. Risk Assessment" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Suicide Risk Assessment" k="suicide_risk_assessment" /><div><label className={lc}>Suicide Risk Level</label><select value={f.suicide_risk_level ?? ''} onChange={e => set('suicide_risk_level', e.target.value)} className={ic}><option value="">— Select —</option><option value="none">None</option><option value="low">Low</option><option value="moderate">Moderate</option><option value="high">High</option></select></div><Txt label="Helplessness?" k="helplessness_hopelessness" /><Txt label="Abuse History?" k="abuse_history" /><Txt label="Paranoia/Hallucinations?" k="paranoia_hallucinations" /><Txt label="Traumatic Events?" k="traumatic_events" /><Txt label="Self-Harm?" k="self_harm_history" /><Txt label="Eating Disorder?" k="eating_disorder" /><Txt label="Sex Offender?" k="sex_offender_registry" /><Txt label="Fire History?" k="fire_history" /></div></PSec>
+                <PSec title="9. ADLs / Social"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="ADL Impact?" k="adl_impact" /><Txt label="Marital Problems?" k="marital_problems" /><Txt label="Employed?" k="currently_employed" /><Txt label="Occupation Jeopardy?" k="occupation_jeopardy" /><Txt label="FMLA?" k="short_term_disability_fmla" /><Txt label="Living Situation?" k="living_situation" /><Txt label="Children?" k="children" /><Txt label="Family Support?" k="family_support" /><Txt label="Family Addiction/MH?" k="family_addiction_mh_history" /></div></PSec>
+                <PSec title="10. Legal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Legal History" k="legal_history" /><Txt label="Pending Court Cases?" k="pending_court_cases" /></div></PSec>
+                <PSec title="11. Pregnancy / Hospitalization"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Pregnant?" k="is_pregnant" /><Txt label="Recent Hospitalizations?" k="recent_hospitalizations" /><Txt label="Nicotine Use?" k="nicotine_use" /><Txt label="When/Why Hospitalized?" k="when_why_hospitalized" /></div></PSec>
+                <PSec title="12. Physical / Medical"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Height" k="pt_height" /><Inp label="Weight" k="pt_weight" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Conditions</p><CGrid jk="physical_conditions_checklist" items={[{key:'high_blood_pressure',label:'High BP'},{key:'heart_chest_pain',label:'Heart/Chest Pain'},{key:'asthma_copd',label:'Asthma/COPD'},{key:'heart_disease',label:'Heart Disease'},{key:'seizures',label:'Seizures'},{key:'hiv_aids',label:'HIV/AIDS'},{key:'liver_disease',label:'Liver Disease'},{key:'tuberculosis',label:'Tuberculosis'},{key:'chronic_pain',label:'Chronic Pain'},{key:'ulcers_gi',label:'Ulcers/GI'},{key:'hepatitis_c',label:'Hepatitis C'},{key:'bloody_cough',label:'Bloody Cough'},{key:'obesity',label:'Obesity'}]} /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Txt label="Other Details" k="physical_other_details" /><Txt label="Rx Medications" k="prescription_medications_detail" /><Txt label="Allergies" k="known_allergies" /><Txt label="Prescribed Med History" k="prescribed_medication_history" /><Txt label="Dietary Restrictions?" k="dietary_restrictions" /><Txt label="Willing to Change Meds?" k="willing_to_change_medications" /></div></PSec>
+                <PSec title="13. Completion / Approval"><Chk label="Pre Screen Complete" k="pre_screen_complete" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Program" k="ps_program" /><Inp label="Approval Status" k="ps_approval_status" /><Txt label="Clinical Info Needed" k="clinical_info_needed" /><Inp label="PA Reviewed By" k="pa_reviewed_by_name" /><Txt label="Medical Info Needed" k="medical_info_needed" /></div></PSec>
+                <div className="flex gap-2 pt-2">
+                  <button onClick={editingPreScreen ? handleUpdatePS : handleCreatePS} className="px-4 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-sm font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
+                  <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPSForm() }} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
+                </div>
+              </div>
+            )}
+
+            {/* Send to Clinical */}
+            {sendToClinicalId && (
+              <div className="rounded-xl border border-(--warn-line) bg-(--surface) p-4 space-y-3">
+                <p className="text-sm font-semibold text-(--warn)">Assign to Clinical Reviewer</p>
+                <select value={selectedClinicalUserId || ''} onChange={e => setSelectedClinicalUserId(e.target.value ? Number(e.target.value) : null)}
+                  className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--warn-line)">
+                  <option value="">— Select team member —</option>
+                  {teamMembers.map(m => { const nm = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email; return <option key={m.user_id} value={String(m.user_id)}>{nm}</option> })}
+                </select>
+                <div className="flex gap-2">
+                  <button onClick={handleSendToClinical} disabled={!selectedClinicalUserId} className="px-4 py-2 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-sm font-medium hover:bg-(--warn)/30 transition-colors disabled:opacity-40">Send to Clinical</button>
+                  <button onClick={() => { setSendToClinicalId(null); setSelectedClinicalUserId(null) }} className="px-4 py-2 rounded-lg bg-(--surface-3)/60 border border-(--hairline-2)/40 text-(--ink-soft) text-sm hover:text-(--ink) transition-colors">Cancel</button>
+                </div>
+              </div>
+            )}
+
+            {/* Pre-screen record list */}
+            {preScreens.length === 0 && !showNewPreScreen && (
+              <div className="text-center py-12">
+                <ClipboardList className="w-10 h-10 text-(--ink-mute) mx-auto mb-3" />
+                <p className="text-sm text-(--ink-mute)">No pre-screens yet</p>
+                <p className="text-xs text-(--ink-mute) mt-1">Click "New Pre-Screen" to create one</p>
+              </div>
+            )}
+            {preScreens.map(ps => (
+              <div key={ps.id} className="rounded-xl border border-(--hairline-2) bg-(--surface) p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${PS_STATUS_COLORS[ps.status] || PS_STATUS_COLORS.draft}`}>{ps.status.replace('_', ' ')}</span>
+                    {ps.suicide_risk_level && ps.suicide_risk_level !== 'none' && (<span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${RISK_COLORS[ps.suicide_risk_level] || RISK_COLORS.none}`}>Risk: {ps.suicide_risk_level}</span>)}
+                    {ps.pre_screen_name && <span className="text-sm text-(--ink) font-medium">{ps.pre_screen_name}</span>}
+                    <span className="text-[10px] text-(--ink-mute)">{new Date(ps.created_at).toLocaleDateString()}</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {ps.status !== 'cleared' && ps.status !== 'rejected' && (<>
+                      <button onClick={() => openEditPS(ps)} className="p-1.5 text-(--ink-mute) hover:text-(--accent) transition-colors rounded-md hover:bg-(--surface-3)" title="Edit"><Edit className="w-4 h-4" /></button>
+                      <button onClick={() => setSendToClinicalId(ps.id)} className="p-1.5 text-(--ink-mute) hover:text-(--warn) transition-colors rounded-md hover:bg-(--surface-3)" title="Send to Clinical"><UserPlus className="w-4 h-4" /></button>
+                    </>)}
+                    {(ps.status === 'in_review' || ps.status === 'submitted') && (
+                      <button onClick={() => handleClearPS(ps.id)} className="p-1.5 text-(--ink-mute) hover:text-(--ok) transition-colors rounded-md hover:bg-(--surface-3)" title="Mark Cleared"><CheckCircle2 className="w-4 h-4" /></button>
+                    )}
+                  </div>
+                </div>
+                {/* Summary fields */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                  {ps.ps_insurance_provider && <div><span className="text-(--ink-mute)">Insurance:</span> <span className="text-(--ink-soft)">{ps.ps_insurance_provider}</span></div>}
+                  {ps.age && <div><span className="text-(--ink-mute)">Age:</span> <span className="text-(--ink-soft)">{ps.age}</span></div>}
+                  {ps.substance_history && <div><span className="text-(--ink-mute)">Substance History:</span> <span className="text-(--ink-soft) line-clamp-1">{ps.substance_history}</span></div>}
+                  {ps.suicide_risk_assessment && <div><span className="text-(--ink-mute)">Risk Assessment:</span> <span className="text-(--ink-soft) line-clamp-1">{ps.suicide_risk_assessment}</span></div>}
+                  {ps.ps_approval_status && <div><span className="text-(--ink-mute)">Approval:</span> <span className="text-(--ink-soft)">{ps.ps_approval_status}</span></div>}
+                  {ps.pre_screen_complete != null && <div><span className="text-(--ink-mute)">Complete:</span> <span className={ps.pre_screen_complete ? 'text-(--ok)' : 'text-(--ink-soft)'}>{ps.pre_screen_complete ? 'Yes' : 'No'}</span></div>}
+                </div>
+                <div className="flex flex-wrap gap-3 text-[10px] text-(--ink-mute) pt-1 border-t border-(--hairline)">
+                  {ps.submitted_by_name && <span>By {ps.submitted_by_name}</span>}
+                  {ps.assigned_clinical_name && <span>Assigned to {ps.assigned_clinical_name}</span>}
+                  {ps.cleared_by_name && <span>Cleared by {ps.cleared_by_name}</span>}
+                </div>
+              </div>
+            ))}
+          </div>)
+        })()}
 
         {activeTab === 'tasks' && (
           <div className="space-y-4">
             {/* Header: Add Task + Show Completed toggle */}
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <h3 className="text-sm font-medium text-gray-300">{tasksTotal} task{tasksTotal !== 1 ? 's' : ''}</h3>
-                <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
+                <h3 className="text-sm font-medium text-(--ink-soft)">{tasksTotal} task{tasksTotal !== 1 ? 's' : ''}</h3>
+                <label className="flex items-center gap-1.5 text-xs text-(--ink-mute) cursor-pointer">
                   <input
                     type="checkbox"
                     checked={showCompletedTasks}
                     onChange={(e) => setShowCompletedTasks(e.target.checked)}
-                    className="rounded border-gray-600 bg-gray-800 text-cyan-500 focus:ring-cyan-500"
+                    className="rounded border-(--hairline-2) bg-(--surface-3) text-(--accent) focus:ring-(--accent)"
                   />
                   Show completed
                 </label>
@@ -1187,30 +1301,30 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
 
             {/* Create Task Form */}
             {showTaskForm && (
-              <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5">
+              <div className="p-4 rounded-xl border border-(--warn-line) bg-(--warn-soft)">
                 <div className="space-y-3">
                   <input
                     value={newTaskText}
                     onChange={(e) => setNewTaskText(e.target.value)}
                     placeholder="What needs to be done?"
-                    className="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                    className="w-full bg-(--surface-2)/50 border border-(--hairline-2) rounded-lg px-3 py-2 text-sm text-(--ink) placeholder-gray-500 focus:border-(--warn) focus:outline-none"
                     onKeyDown={(e) => { if (e.key === 'Enter') handleCreateTask() }}
                     autoFocus
                   />
                   <div className="flex flex-wrap gap-3">
                     <div className="flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-gray-500" />
+                      <Calendar className="w-3.5 h-3.5 text-(--ink-mute)" />
                       <input
                         type="date"
                         value={newTaskDueDate}
                         onChange={(e) => setNewTaskDueDate(e.target.value)}
-                        className="bg-gray-900/50 border border-gray-600 rounded-lg px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                        className="bg-(--surface-2)/50 border border-(--hairline-2) rounded-lg px-2 py-1 text-xs text-(--ink) focus:border-(--warn) focus:outline-none"
                       />
                     </div>
                     <select
                       value={newTaskPriority}
                       onChange={(e) => setNewTaskPriority(e.target.value as 'low' | 'medium' | 'high' | '')}
-                      className="bg-gray-900/50 border border-gray-600 rounded-lg px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                      className="bg-(--surface-2)/50 border border-(--hairline-2) rounded-lg px-2 py-1 text-xs text-(--ink) focus:border-(--warn) focus:outline-none"
                     >
                       <option value="">No Priority</option>
                       <option value="high">High</option>
@@ -1220,7 +1334,7 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                     <select
                       value={newTaskAssignee}
                       onChange={(e) => setNewTaskAssignee(e.target.value ? Number(e.target.value) : '')}
-                      className="bg-gray-900/50 border border-gray-600 rounded-lg px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                      className="bg-(--surface-2)/50 border border-(--hairline-2) rounded-lg px-2 py-1 text-xs text-(--ink) focus:border-(--warn) focus:outline-none"
                     >
                       <option value="">Assign to me</option>
                       {teamMembers.map((m) => (
@@ -1240,9 +1354,9 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
 
             {/* Task List */}
             {tasksLoading ? (
-              <div className="text-center py-8 text-gray-500">Loading tasks...</div>
+              <div className="text-center py-8 text-(--ink-mute)">Loading tasks...</div>
             ) : tasks.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-(--ink-mute)">
                 <ListTodo className="w-10 h-10 mx-auto mb-3 opacity-40" />
                 <p>No tasks yet. Create one to track follow-ups.</p>
               </div>
@@ -1250,24 +1364,24 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
               <div className="space-y-2">
                 {tasks.map((task) => {
                   const isDone = task.status === 'done'
-                  const priorityColor = task.priority === 'high' ? 'text-red-400' : task.priority === 'medium' ? 'text-amber-400' : task.priority === 'low' ? 'text-blue-400' : 'text-gray-500'
+                  const priorityColor = task.priority === 'high' ? 'text-(--crit)' : task.priority === 'medium' ? 'text-(--warn)' : task.priority === 'low' ? 'text-(--accent)' : 'text-(--ink-mute)'
 
                   return (
                     <div
                       key={task.id}
                       className={`group flex items-start gap-3 p-3 rounded-xl border transition-all ${
                         isDone
-                          ? 'border-gray-700/30 bg-gray-800/20 opacity-60'
+                          ? 'border-(--hairline) bg-(--surface-3)/20 opacity-60'
                           : task.is_overdue
-                            ? 'border-red-500/40 bg-red-500/5'
-                            : 'border-gray-700/50 bg-gray-800/30 hover:border-gray-600/50'
+                            ? 'border-(--crit-line) bg-(--crit-soft)'
+                            : 'border-(--hairline-2) bg-(--surface-3)/30 hover:border-(--hairline-2)/50'
                       }`}
                     >
                       {/* Check circle */}
                       <button
                         onClick={() => isDone ? handleReopenTask(task.id) : handleCompleteTask(task.id)}
                         className={`mt-0.5 flex-shrink-0 transition-colors ${
-                          isDone ? 'text-green-500 hover:text-gray-400' : 'text-gray-600 hover:text-green-500'
+                          isDone ? 'text-(--ok) hover:text-(--ink-soft)' : 'text-(--ink-mute) hover:text-(--ok)'
                         }`}
                         title={isDone ? 'Reopen' : 'Complete'}
                       >
@@ -1281,31 +1395,31 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                       {/* Content */}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className={`text-sm ${isDone ? 'line-through text-gray-500' : 'text-white'}`}>
+                          <span className={`text-sm ${isDone ? 'line-through text-(--ink-mute)' : 'text-(--ink)'}`}>
                             {task.task_text}
                           </span>
                           {task.priority && (
                             <Flag className={`w-3 h-3 flex-shrink-0 ${priorityColor}`} />
                           )}
                           {task.is_overdue && !isDone && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 font-medium">OVERDUE</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-(--crit-soft) text-(--crit) font-medium">OVERDUE</span>
                           )}
                         </div>
                         <div className="flex items-center gap-3 mt-1">
                           {task.due_date && (
-                            <span className={`text-xs flex items-center gap-1 ${task.is_overdue && !isDone ? 'text-red-400' : 'text-gray-500'}`}>
+                            <span className={`text-xs flex items-center gap-1 ${task.is_overdue && !isDone ? 'text-(--crit)' : 'text-(--ink-mute)'}`}>
                               <Calendar className="w-3 h-3" />
                               {new Date(task.due_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                             </span>
                           )}
                           {task.assignee_name && (
-                            <span className="text-xs text-gray-500 flex items-center gap-1">
+                            <span className="text-xs text-(--ink-mute) flex items-center gap-1">
                               <User className="w-3 h-3" />
                               {task.assignee_name}
                             </span>
                           )}
                           {isDone && task.completed_at && (
-                            <span className="text-xs text-green-500/70">
+                            <span className="text-xs text-(--ok)/70">
                               Done {new Date(task.completed_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                             </span>
                           )}
@@ -1315,7 +1429,7 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                       {/* Delete */}
                       <button
                         onClick={() => handleDeleteTask(task.id)}
-                        className="opacity-0 group-hover:opacity-100 p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-red-400 transition-all"
+                        className="opacity-0 group-hover:opacity-100 p-1 hover:bg-gray-700 rounded text-(--ink-mute) hover:text-(--crit) transition-all"
                         title="Delete"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1328,21 +1442,25 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
           </div>
         )}
 
-        {(activeTab === 'activity' || activeTab === 'chatter') && (
+        {activeTab === 'messenger' && lead && (
+          <InternalMessenger leadId={lead.id} leadName={lead.contact_name || lead.patient_name || undefined} onUnreadChange={setMessengerUnread} />
+        )}
+
+        {activeTab === 'activity' && (
           <div className="space-y-4">
             {/* Add Note Form */}
-            <div className="p-4 rounded-xl border border-gray-700/50 bg-gray-800/50">
+            <div className="p-4 rounded-xl border border-(--hairline-2) bg-(--surface-3)/50">
               <div className="flex items-center gap-2 mb-3">
                 <select
                   value={noteType}
                   onChange={(e) => setNoteType(e.target.value as 'comment' | 'call_note' | 'follow_up')}
-                  className="bg-gray-700 border border-gray-600 rounded-lg px-3 py-1.5 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                  className="bg-gray-700 border border-(--hairline-2) rounded-lg px-3 py-1.5 text-sm text-(--ink) focus:border-(--accent) focus:outline-none"
                 >
                   <option value="comment">Comment</option>
                   <option value="call_note">Call Note</option>
                   <option value="follow_up">Follow-up</option>
                 </select>
-                <span className="text-xs text-gray-500">{notesTotal} note{notesTotal !== 1 ? 's' : ''}</span>
+                <span className="text-xs text-(--ink-mute)">{notesTotal} note{notesTotal !== 1 ? 's' : ''}</span>
               </div>
               <div className="flex gap-2">
                 <textarea
@@ -1350,7 +1468,7 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                   onChange={(e) => setNewNote(e.target.value)}
                   placeholder="Add a note..."
                   rows={2}
-                  className="flex-1 bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-cyan-500 focus:outline-none resize-none"
+                  className="flex-1 bg-(--surface-2)/50 border border-(--hairline-2) rounded-lg px-3 py-2 text-sm text-(--ink) placeholder-gray-500 focus:border-(--accent) focus:outline-none resize-none"
                   onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleAddNote() }}
                 />
                 <Button
@@ -1363,14 +1481,14 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                   <Send className="w-4 h-4" />
                 </Button>
               </div>
-              <p className="text-xs text-gray-600 mt-1">Cmd+Enter to submit</p>
+              <p className="text-xs text-(--ink-mute) mt-1">Cmd+Enter to submit</p>
             </div>
 
             {/* Notes List */}
             {notesLoading ? (
-              <div className="text-center py-8 text-gray-500">Loading notes...</div>
+              <div className="text-center py-8 text-(--ink-mute)">Loading notes...</div>
             ) : notes.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-(--ink-mute)">
                 <MessageSquare className="w-10 h-10 mx-auto mb-3 opacity-40" />
                 <p>No notes yet. Add the first one above.</p>
               </div>
@@ -1384,43 +1502,43 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                     : MessageSquare
                   const NoteIcon = noteIcon
                   const isSystem = note.note_type === 'system' || note.note_type === 'status_change'
-                  const typeColor = note.note_type === 'call_note' ? 'text-green-400 border-green-500/30'
-                    : note.note_type === 'follow_up' ? 'text-amber-400 border-amber-500/30'
-                    : note.note_type === 'status_change' ? 'text-blue-400 border-blue-500/30'
-                    : note.note_type === 'system' ? 'text-gray-400 border-gray-500/30'
-                    : 'text-cyan-400 border-cyan-500/30'
+                  const typeColor = note.note_type === 'call_note' ? 'text-(--ok) border-(--ok-line)'
+                    : note.note_type === 'follow_up' ? 'text-(--warn) border-(--warn-line)'
+                    : note.note_type === 'status_change' ? 'text-(--accent) border-(--accent-line)'
+                    : note.note_type === 'system' ? 'text-(--ink-soft) border-(--hairline-2)/30'
+                    : 'text-(--accent) border-(--accent-line)'
 
                   return (
-                    <div key={note.id} className={`rounded-xl border ${note.is_pinned ? 'border-amber-500/40 bg-amber-500/5' : 'border-gray-700/50 bg-gray-800/30'} ${isSystem ? 'opacity-70' : ''}`}>
+                    <div key={note.id} className={`rounded-xl border ${note.is_pinned ? 'border-(--warn-line) bg-(--warn-soft)' : 'border-(--hairline-2) bg-(--surface-3)/30'} ${isSystem ? 'opacity-70' : ''}`}>
                       <div className="p-4">
                         {/* Header */}
                         <div className="flex items-center justify-between mb-2">
                           <div className="flex items-center gap-2">
-                            <div className={`p-1.5 rounded-lg border ${typeColor} bg-gray-800/50`}>
+                            <div className={`p-1.5 rounded-lg border ${typeColor} bg-(--surface-3)/50`}>
                               <NoteIcon className="w-3.5 h-3.5" />
                             </div>
-                            <span className="text-sm font-medium text-white">{note.user_name || note.user_email || 'System'}</span>
-                            <span className="text-xs text-gray-500 capitalize">{note.note_type.replace('_', ' ')}</span>
-                            {note.is_pinned && <Pin className="w-3 h-3 text-amber-400" />}
+                            <span className="text-sm font-medium text-(--ink)">{note.user_name || note.user_email || 'System'}</span>
+                            <span className="text-xs text-(--ink-mute) capitalize">{note.note_type.replace('_', ' ')}</span>
+                            {note.is_pinned && <Pin className="w-3 h-3 text-(--warn)" />}
                           </div>
                           <div className="flex items-center gap-1">
-                            <span className="text-xs text-gray-500">
+                            <span className="text-xs text-(--ink-mute)">
                               {new Date(note.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                               {' '}
                               {new Date(note.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                             </span>
                             {!isSystem && (
                               <div className="flex items-center gap-0.5 ml-2">
-                                <button onClick={() => handlePinNote(note.id, note.is_pinned)} className="p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-amber-400" title={note.is_pinned ? 'Unpin' : 'Pin'}>
+                                <button onClick={() => handlePinNote(note.id, note.is_pinned)} className="p-1 hover:bg-gray-700 rounded text-(--ink-mute) hover:text-(--warn)" title={note.is_pinned ? 'Unpin' : 'Pin'}>
                                   <Pin className="w-3 h-3" />
                                 </button>
-                                <button onClick={() => { setReplyingTo(replyingTo === note.id ? null : note.id); setReplyContent('') }} className="p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-cyan-400" title="Reply">
+                                <button onClick={() => { setReplyingTo(replyingTo === note.id ? null : note.id); setReplyContent('') }} className="p-1 hover:bg-gray-700 rounded text-(--ink-mute) hover:text-(--accent)" title="Reply">
                                   <Reply className="w-3 h-3" />
                                 </button>
-                                <button onClick={() => { setEditingNote(note.id); setEditContent(note.content) }} className="p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-white" title="Edit">
+                                <button onClick={() => { setEditingNote(note.id); setEditContent(note.content) }} className="p-1 hover:bg-gray-700 rounded text-(--ink-mute) hover:text-(--ink)" title="Edit">
                                   <Edit3 className="w-3 h-3" />
                                 </button>
-                                <button onClick={() => handleDeleteNote(note.id)} className="p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-red-400" title="Delete">
+                                <button onClick={() => handleDeleteNote(note.id)} className="p-1 hover:bg-gray-700 rounded text-(--ink-mute) hover:text-(--crit)" title="Delete">
                                   <Trash2 className="w-3 h-3" />
                                 </button>
                               </div>
@@ -1431,30 +1549,30 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                         {/* Content */}
                         {editingNote === note.id ? (
                           <div className="flex gap-2 mt-1">
-                            <textarea value={editContent} onChange={(e) => setEditContent(e.target.value)} rows={2} className="flex-1 bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none resize-none" />
+                            <textarea value={editContent} onChange={(e) => setEditContent(e.target.value)} rows={2} className="flex-1 bg-(--surface-2)/50 border border-(--hairline-2) rounded-lg px-3 py-2 text-sm text-(--ink) focus:border-(--accent) focus:outline-none resize-none" />
                             <div className="flex flex-col gap-1">
                               <Button variant="primary" size="sm" onClick={() => handleEditNote(note.id)}>Save</Button>
                               <Button variant="secondary" size="sm" onClick={() => setEditingNote(null)}>Cancel</Button>
                             </div>
                           </div>
                         ) : (
-                          <p className="text-sm text-gray-300 whitespace-pre-wrap">{note.content}</p>
+                          <p className="text-sm text-(--ink-soft) whitespace-pre-wrap">{note.content}</p>
                         )}
 
                         {/* Replies */}
                         {note.replies.length > 0 && (
-                          <div className="mt-3 ml-6 border-l-2 border-gray-700 pl-3 space-y-2">
+                          <div className="mt-3 ml-6 border-l-2 border-(--hairline-2) pl-3 space-y-2">
                             {note.replies.map((reply) => (
                               <div key={reply.id} className="text-sm">
                                 <div className="flex items-center gap-2 mb-0.5">
-                                  <span className="font-medium text-white text-xs">{reply.user_name || reply.user_email || 'System'}</span>
-                                  <span className="text-xs text-gray-500">
+                                  <span className="font-medium text-(--ink) text-xs">{reply.user_name || reply.user_email || 'System'}</span>
+                                  <span className="text-xs text-(--ink-mute)">
                                     {new Date(reply.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                     {' '}
                                     {new Date(reply.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                                   </span>
                                 </div>
-                                <p className="text-gray-400 text-xs">{reply.content}</p>
+                                <p className="text-(--ink-soft) text-xs">{reply.content}</p>
                               </div>
                             ))}
                           </div>
@@ -1467,7 +1585,7 @@ export const LeadDetailSalesforce = ({ leadIdProp }: { leadIdProp?: string } = {
                               value={replyContent}
                               onChange={(e) => setReplyContent(e.target.value)}
                               placeholder="Write a reply..."
-                              className="flex-1 bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-cyan-500 focus:outline-none"
+                              className="flex-1 bg-(--surface-2)/50 border border-(--hairline-2) rounded-lg px-3 py-1.5 text-sm text-(--ink) placeholder-gray-500 focus:border-(--accent) focus:outline-none"
                               onKeyDown={(e) => { if (e.key === 'Enter') handleReply(note.id) }}
                               autoFocus
                             />
