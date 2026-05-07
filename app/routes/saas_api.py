@@ -58,6 +58,7 @@ from app.services.oauth_token_service import (
     validate_and_refresh_connection,
     TokenRefreshError
 )
+from app.services.meta_page_subscription import subscribe_page_to_leadgen
 
 
 # ---------------------------------------------------------------------------
@@ -3830,29 +3831,16 @@ async def select_meta_pages(
 
                 db.flush()
 
-                # Subscribe to leadgen webhook
                 subscription_success = False
                 subscription_error = None
                 if page_token:
-                    try:
-                        sub_response = await client.post(
-                            f"https://graph.facebook.com/v21.0/{pid}/subscribed_apps",
-                            params={
-                                "access_token": page_token,
-                                "subscribed_fields": "leadgen",
-                            }
-                        )
-
-                        if sub_response.status_code == 200 and sub_response.json().get("success"):
-                            subscription_success = True
-                            logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
-                        else:
-                            error_data = sub_response.json().get("error", {})
-                            subscription_error = error_data.get("message", f"HTTP {sub_response.status_code}")
-                            logger.warning(f"Failed to subscribe page {pid}: {subscription_error}")
-                    except Exception as sub_err:
-                        subscription_error = str(sub_err)
-                        logger.error(f"Error subscribing page {pid}: {sub_err}")
+                    subscription_success, subscription_error = await subscribe_page_to_leadgen(
+                        pid, page_token, client
+                    )
+                    if subscription_success:
+                        logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
+                    else:
+                        logger.warning(f"Failed to subscribe page {pid} for org {org_id}: {subscription_error}")
 
                 page_record.is_subscribed = subscription_success
                 page_record.subscription_error = subscription_error
