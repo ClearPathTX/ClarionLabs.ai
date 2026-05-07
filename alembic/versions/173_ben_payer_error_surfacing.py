@@ -24,8 +24,8 @@ Forward-only, all nullable. Existing rows stay as-is. coverage_status='Payer
 Rejected' is the new sentinel value the parser sets when payer_error_code is
 non-null.
 
-Revision ID: 165_ben_payer_error_surfacing
-Revises: 164_chat_room_lead_id
+Revision ID: 173_ben_payer_error_surfacing
+Revises: 172_opportunity_contact_roles
 Create Date: 2026-05-07
 """
 
@@ -33,8 +33,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = '165_ben_payer_error_surfacing'
-down_revision = '164_chat_room_lead_id'
+revision = '173_ben_payer_error_surfacing'
+down_revision = '172_opportunity_contact_roles'
 branch_labels = None
 depends_on = None
 
