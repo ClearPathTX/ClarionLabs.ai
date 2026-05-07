@@ -6511,6 +6511,36 @@ class CRMOpportunity(Base):
     )
 
 
+class OpportunityContactRole(Base):
+    """Many-to-many link between opportunities and contacts with a relationship type.
+
+    In behavioral health the caller is often not the patient — it's their mom,
+    spouse, friend, etc. This table tracks who is connected to each opportunity
+    and in what capacity.
+    """
+    __tablename__ = "opportunity_contact_roles"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    opportunity_id = Column(String(36), nullable=False, index=True)
+    contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='CASCADE'), nullable=False, index=True)
+    relationship = Column(String(50), nullable=False)
+    # relationship: self, mother, father, spouse, sibling, child, friend, guardian, counselor, other
+    is_primary = Column(Boolean, default=False, nullable=False)
+    notes = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    contact = relationship("CRMContact", foreign_keys=[contact_id])
+
+    __table_args__ = (
+        UniqueConstraint('opportunity_id', 'contact_id', name='uq_opp_contact_role'),
+        Index('ix_opp_contact_roles_org', 'organization_id'),
+        Index('ix_opp_contact_roles_opp', 'opportunity_id'),
+    )
+
+
 class CRMImportJob(Base):
     """Persistent import job tracking — survives Redis TTL expiry.
 
