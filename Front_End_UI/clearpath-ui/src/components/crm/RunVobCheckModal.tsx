@@ -206,6 +206,20 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
       setError('Please enter date of birth')
       return
     }
+    // Without subscriber names + relationship, the backend silently falls back
+    // to a "self" 270 — payers (Aetna in particular) then validate the member
+    // ID and return the primary policyholder, which produces a wrong-name VOB
+    // and skewed benefits.
+    if (!isSubscriber) {
+      if (!subscriberFirstName || !subscriberLastName) {
+        setError('Subscriber first and last name are required when patient is a dependent')
+        return
+      }
+      if (relationship === 'self') {
+        setError('Choose a relationship (spouse, child, other) when patient is a dependent')
+        return
+      }
+    }
 
     setIsSubmitting(true)
     setError(null)
@@ -419,21 +433,23 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                     <h4 className="text-sm font-semibold text-(--ink-soft)">Subscriber Information</h4>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs text-(--ink-soft) mb-1">Subscriber First Name</label>
+                        <label className="block text-xs text-(--ink-soft) mb-1">Subscriber First Name *</label>
                         <input
                           type="text"
                           value={subscriberFirstName}
                           onChange={(e) => setSubscriberFirstName(e.target.value)}
                           className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
+                          required
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-(--ink-soft) mb-1">Subscriber Last Name</label>
+                        <label className="block text-xs text-(--ink-soft) mb-1">Subscriber Last Name *</label>
                         <input
                           type="text"
                           value={subscriberLastName}
                           onChange={(e) => setSubscriberLastName(e.target.value)}
                           className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
+                          required
                         />
                       </div>
                       <div>
@@ -527,33 +543,151 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Benefits Summary */}
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
-                      <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Deductible Remaining</p>
-                      <p className="text-2xl font-bold text-(--accent)">
-                        {result.ind_deductible_remaining != null ? `$${result.ind_deductible_remaining.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
-                      <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">OOP Remaining</p>
-                      <p className="text-2xl font-bold text-(--accent-2)">
-                        {result.ind_oop_remaining != null ? `$${result.ind_oop_remaining.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
-                      <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Copay</p>
-                      <p className="text-2xl font-bold text-(--ok)">
-                        {result.copay_amount != null ? `$${result.copay_amount.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
-                      <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Coinsurance</p>
-                      <p className="text-2xl font-bold text-(--warn)">
-                        {result.coinsurance_percent != null ? `${result.coinsurance_percent}%` : '—'}
-                      </p>
+                  {/*
+                    Subscriber-vs-patient mismatch banner. When the 271's
+                    subscriber name doesn't share a surname with the entered
+                    patient, the policy is most likely held by someone else
+                    (parent, spouse). Surfacing this at the moment of
+                    verification — the UI used to silently store the entered
+                    name and return Active without any indication that the
+                    benefits returned belong to a different person on the
+                    plan.
+                  */}
+                  {result.subscriber_name && (() => {
+                    // 271 NM103/NM104 segments arrive in two common shapes:
+                    //   "LAST, FIRST [MIDDLE]"  (Aetna, BCBS often)
+                    //   "FIRST [MIDDLE] LAST [SUFFIX]"
+                    // Comma-form: take the part before the comma, then its last
+                    // token (handles unusual "LAST FIRST, JR" too). Otherwise
+                    // strip a known suffix off the tail before taking the last
+                    // token. Without these, "SMITH, JOHN" yields "JOHN" and
+                    // "JOHN SMITH JR" yields "JR" — both false-positive mismatches.
+                    const SUFFIX_RE = /^(JR|SR|II|III|IV|V|MD|DO|PHD|ESQ)\.?$/i
+                    const raw = result.subscriber_name.trim()
+                    let surnamePart: string
+                    if (raw.includes(',')) {
+                      surnamePart = raw.split(',')[0]
+                    } else {
+                      const tokens = raw.split(/\s+/).filter(t => !SUFFIX_RE.test(t))
+                      surnamePart = tokens.length ? tokens.join(' ') : raw
+                    }
+                    const subscriberLast = surnamePart
+                      .trim()
+                      .split(/\s+/)
+                      .pop()
+                      ?.toUpperCase() || ''
+                    const enteredLast = lastName.trim().toUpperCase()
+                    const mismatch = subscriberLast && enteredLast && subscriberLast !== enteredLast
+                    return (
+                      <div className={`rounded-xl p-3 border ${
+                        mismatch
+                          ? 'bg-(--warn-soft) border-(--warn-line)'
+                          : 'bg-(--surface-2) border-(--hairline-2)/30'
+                      }`}>
+                        <div className="flex items-start gap-2">
+                          {mismatch && <AlertCircle className="w-4 h-4 text-(--warn) shrink-0 mt-0.5" />}
+                          <div className="text-sm">
+                            <p className="text-(--ink-soft)">
+                              <span className="text-(--ink-mute)">Policy subscriber:</span>{' '}
+                              <span className={mismatch ? 'text-(--warn) font-semibold' : 'text-(--ink)'}>
+                                {result.subscriber_name}
+                              </span>
+                            </p>
+                            {mismatch && (
+                              <p className="text-xs text-(--warn) mt-1">
+                                Subscriber surname differs from the entered patient ({lastName}). The policy is likely held by someone other than the patient — confirm the dependent relationship was set correctly.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
+                  {/* In-Network Benefits Summary */}
+                  <div>
+                    <p className="text-xs font-semibold text-(--accent) uppercase tracking-wider mb-2">In-Network</p>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                        <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Deductible Remaining</p>
+                        <p className="text-2xl font-bold text-(--accent)">
+                          {result.ind_deductible_remaining != null ? `$${result.ind_deductible_remaining.toLocaleString()}` : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                        <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">OOP Remaining</p>
+                        <p className="text-2xl font-bold text-(--accent-2)">
+                          {result.ind_oop_remaining != null ? `$${result.ind_oop_remaining.toLocaleString()}` : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                        <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Copay</p>
+                        <p className="text-2xl font-bold text-(--ok)">
+                          {result.copay_amount != null ? `$${result.copay_amount.toLocaleString()}` : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                        <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Coinsurance</p>
+                        <p className="text-2xl font-bold text-(--warn)">
+                          {result.coinsurance_percent != null ? `${result.coinsurance_percent}%` : '—'}
+                        </p>
+                      </div>
                     </div>
                   </div>
+
+                  {/*
+                    Out-of-Network. Render when the parser surfaced any OON
+                    value at either coverage level. Many Aetna POS plans
+                    return OON only at the family level (with `coverageLevelCode:
+                    FAM` and `inPlanNetworkIndicatorCode: N`) — the individual
+                    fields stay null and a strict-individual check would hide a
+                    populated family deductible. Display individual when
+                    available, otherwise fall back to family with a "(Family)"
+                    label.
+                  */}
+                  {(() => {
+                    const oonDed = result.ind_deductible_oon_remaining ?? result.fam_deductible_oon_remaining
+                    const oonDedIsFamily = result.ind_deductible_oon_remaining == null && result.fam_deductible_oon_remaining != null
+                    const oonOop = result.ind_oop_oon_remaining ?? result.fam_oop_oon_remaining
+                    const oonOopIsFamily = result.ind_oop_oon_remaining == null && result.fam_oop_oon_remaining != null
+                    const hasAnyOon = oonDed != null || oonOop != null || result.copay_oon_amount != null || result.coinsurance_oon_percent != null
+                    if (!hasAnyOon) return null
+                    return (
+                      <div>
+                        <p className="text-xs font-semibold text-orange-400 uppercase tracking-wider mb-2">Out-of-Network</p>
+                        <div className="grid grid-cols-2 gap-4">
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">
+                              Deductible Remaining{oonDedIsFamily && <span className="ml-1 text-gray-600 normal-case">(Family)</span>}
+                            </p>
+                            <p className="text-2xl font-bold text-cyan-400">
+                              {oonDed != null ? `$${oonDed.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">
+                              OOP Remaining{oonOopIsFamily && <span className="ml-1 text-gray-600 normal-case">(Family)</span>}
+                            </p>
+                            <p className="text-2xl font-bold text-purple-400">
+                              {oonOop != null ? `$${oonOop.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
+                            <p className="text-2xl font-bold text-green-400">
+                              {result.copay_oon_amount != null ? `$${result.copay_oon_amount.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
+                            <p className="text-2xl font-bold text-amber-400">
+                              {result.coinsurance_oon_percent != null ? `${result.coinsurance_oon_percent}%` : '—'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
 
                   {/* Prior Auth */}
                   {result.prior_auth_required !== null && (

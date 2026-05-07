@@ -166,6 +166,10 @@ async def widget_verify_eligibility(
             status="pending",
             provider_npi_used=npi,
             provider_name_used=facility_name,
+            # Sentinel — widget is unauthenticated, so there is no user.id.
+            # Distinguishes widget-originated checks from authenticated ones
+            # that legitimately failed to record a user.
+            requested_by="widget",
         )
 
         if response.get("success"):

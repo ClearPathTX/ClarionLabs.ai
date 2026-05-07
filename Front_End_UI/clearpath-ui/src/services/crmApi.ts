@@ -735,10 +735,18 @@ export interface RunVobCheckResponse {
   coverage_status?: string
   payer_name?: string
   plan_name?: string
+  plan_type?: string
+  subscriber_name?: string
   ind_deductible_remaining?: number
   ind_oop_remaining?: number
   copay_amount?: number
   coinsurance_percent?: number
+  ind_deductible_oon_remaining?: number
+  ind_oop_oon_remaining?: number
+  fam_deductible_oon_remaining?: number
+  fam_oop_oon_remaining?: number
+  copay_oon_amount?: number
+  coinsurance_oon_percent?: number
   prior_auth_required?: boolean
   error_message?: string
 }

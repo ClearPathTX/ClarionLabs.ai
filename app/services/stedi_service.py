@@ -39,6 +39,57 @@ _PLAN_NAME_MATCH_THRESHOLD = 75
 _PLAN_NAME_MIN_TOKENS = 2
 
 
+# Field names that carry PHI in 270/271 payloads. Used by `_redact_payload_for_log`
+# so DEBUG-level logs that include the full request/response don't ship subscriber
+# names, DOBs, member IDs, or addresses to CloudWatch — which is not necessarily a
+# HIPAA-scoped data store. Add to this set if Stedi adds new identifying fields.
+#
+# Note: bare "name" intentionally is NOT here. The 270/271 spec uses `firstName`
+# / `lastName` / `middleName` for personal names; bare `name` is reserved for
+# organizational entities (`payer.name`, `provider.name`,
+# `tradingPartnerServiceId.name`) which are non-PHI and useful in debug logs.
+_PHI_KEYS = frozenset({
+    "firstName", "lastName", "middleName",
+    "dateOfBirth", "dob",
+    "memberId", "subscriberMemberId",
+    "address", "address1", "address2",
+    "phone", "phoneNumber", "email",
+    "ssn", "socialSecurityNumber",
+    "subscriberTraceNumbers",
+    "referenceIdentification",  # individual trace IDs include member identifiers
+})
+
+# Container keys whose nested `name` field IS a personal name and should be
+# redacted (e.g. `subscriber.name`, `dependent.name`, `patient.name`). When
+# walking the payload we also redact any `name` directly under one of these.
+_NAME_PHI_PARENTS = frozenset({"subscriber", "dependent", "patient", "member"})
+
+
+def _redact_payload_for_log(payload: Any, _parent_key: Optional[str] = None) -> Any:
+    """Return a copy of `payload` with PHI-bearing keys masked as "***".
+
+    Walks dicts/lists recursively. Non-PHI structural fields (controlNumber,
+    tradingPartnerServiceId, payer.name, provider.name, planStatus,
+    benefitsInformation, etc.) are preserved so the log line stays useful for
+    debugging. PHI keys in `_PHI_KEYS` are always masked; bare `name` is masked
+    only when it sits directly under a person-bearing parent
+    (`subscriber.name`, `dependent.name`, …).
+    """
+    if isinstance(payload, dict):
+        out = {}
+        for k, v in payload.items():
+            if k in _PHI_KEYS:
+                out[k] = "***"
+            elif k == "name" and _parent_key in _NAME_PHI_PARENTS:
+                out[k] = "***"
+            else:
+                out[k] = _redact_payload_for_log(v, _parent_key=k)
+        return out
+    if isinstance(payload, list):
+        return [_redact_payload_for_log(item, _parent_key=_parent_key) for item in payload]
+    return payload
+
+
 def _is_trivial_plan_name(plan_name: Optional[str], payer_name: Optional[str]) -> bool:
     """True if plan_name is too generic to reliably fuzzy-match on."""
     if not plan_name or not plan_name.strip():
@@ -521,6 +572,22 @@ class StediService:
         if not service_type_codes:
             service_type_codes = self.DEFAULT_BEHAVIORAL_HEALTH_STCS
 
+        # Strip leading/trailing whitespace from names. Stedi rejects names that
+        # don't match `^[A-Za-z0-9- ]+$` — a stray leading space (common when a
+        # name is copy-pasted or imported from CSV/Salesforce with surrounding
+        # whitespace) makes the entire 270 fail validation. Recent prod
+        # examples: " SHARI", " SHEEHAN-CARTER".
+        first_name = (first_name or "").strip()
+        last_name = (last_name or "").strip()
+        if not first_name or not last_name:
+            raise ValueError(
+                "first_name and last_name are required and cannot be empty after stripping whitespace"
+            )
+        if subscriber_first_name:
+            subscriber_first_name = subscriber_first_name.strip()
+        if subscriber_last_name:
+            subscriber_last_name = subscriber_last_name.strip()
+
         # Use provided provider info or fall back to defaults
         facility_name = provider_name or self.default_provider_name
         facility_npi = provider_npi or self.default_provider_npi
@@ -563,7 +630,20 @@ class StediService:
         if gender:
             request["subscriber"]["gender"] = gender.upper()
 
-        # If patient is a dependent, add dependent info and use subscriber info
+        # If patient is a dependent, add dependent info and use subscriber info.
+        # Refuse to silently fall back to a "self" 270 when the caller signaled
+        # a dependent relationship but didn't supply subscriber names — that
+        # fallback is the root cause of "wrong last name on the policy" bugs:
+        # payers (Aetna especially) validate the member ID, ignore the name
+        # mismatch, and return the primary policyholder's record.
+        if subscriber_relationship and subscriber_relationship != "self":
+            if not subscriber_first_name or not subscriber_last_name:
+                raise ValueError(
+                    "subscriber_first_name and subscriber_last_name are required "
+                    f"when subscriber_relationship is '{subscriber_relationship}'. "
+                    "Without them the request would be sent as 'self' and the payer "
+                    "would return the primary policyholder's data, not the patient's."
+                )
         if subscriber_relationship != "self" and subscriber_first_name and subscriber_last_name:
             # Move patient to dependent
             request["dependent"] = {
@@ -689,8 +769,9 @@ class StediService:
             group_number=group_number,
         )
 
-        logger.info(f"Stedi eligibility check: payer={payer_id}, member={member_id or '(group lookup)'}")
-        logger.debug(f"Request payload: {request_payload}")
+        from app.core.pii_masking import mask_member_id
+        logger.info(f"Stedi eligibility check: payer={payer_id}, member={mask_member_id(member_id) if member_id else '(group lookup)'}")
+        logger.debug(f"Request payload: {_redact_payload_for_log(request_payload)}")
 
         last_error = None
         for attempt in range(max_retries):
@@ -705,7 +786,7 @@ class StediService:
                     response_payload = response.json()
 
                     logger.info(f"Stedi response status: {response.status_code} (attempt {attempt + 1})")
-                    logger.debug(f"Response payload: {response_payload}")
+                    logger.debug(f"Response payload: {_redact_payload_for_log(response_payload)}")
 
                     # Check for errors
                     if response.status_code != 200:
