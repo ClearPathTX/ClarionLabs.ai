@@ -679,7 +679,7 @@ const DobInput = ({
           if (el?.showPicker) el.showPicker()
           else pickerRef.current?.focus()
         }}
-        className="absolute inset-y-0 right-2 flex items-center text-gray-400 hover:text-emerald-400"
+        className="absolute inset-y-0 right-2 flex items-center text-(--ink-soft) hover:text-emerald-400"
         aria-label="Open calendar"
       >
         <Calendar className="w-4 h-4" />
@@ -2039,8 +2039,8 @@ export const BEN = () => {
   // New Verification Modal
   const renderModal = () => (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
-      <div className="bg-navy-900 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-navy-700">
-        <div className="flex items-center justify-between p-6 border-b border-navy-700">
+      <div className="bg-(--canvas) rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-(--hairline)">
+        <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center">
               <Shield className="w-5 h-5 text-white" />
@@ -2049,9 +2049,9 @@ export const BEN = () => {
           </div>
           <button
             onClick={() => setShowModal(false)}
-            className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+            className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
           >
-            <X className="w-5 h-5 text-gray-400 hover:text-white" />
+            <X className="w-5 h-5 text-(--ink-soft) hover:text-white" />
           </button>
         </div>
 
@@ -2064,12 +2064,12 @@ export const BEN = () => {
 
           <div className="space-y-5">
             <div style={{ position: 'relative', zIndex: showPayerDropdown ? 1000 : 1 }}>
-              <label className="block text-sm font-medium text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                 Insurance Company
-                <span className="ml-2 text-xs text-gray-500 font-normal">— leave blank to auto-detect</span>
+                <span className="ml-2 text-xs text-(--ink-mute) font-normal">— leave blank to auto-detect</span>
               </label>
               {payerAutoMatched && formData.payer_id ? (
-                <div className="flex items-center justify-between w-full px-4 py-3 bg-navy-800 border border-emerald-600/50 rounded-lg">
+                <div className="flex items-center justify-between w-full px-4 py-3 bg-(--surface) border border-emerald-600/50 rounded-lg">
                   <div className="flex items-center gap-2 text-emerald-400">
                     <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
@@ -2080,7 +2080,7 @@ export const BEN = () => {
                 </div>
               ) : (
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-(--ink-mute)" />
                 <input
                   type="text"
                   placeholder="Search insurance company..."
@@ -2095,7 +2095,7 @@ export const BEN = () => {
                     }
                   }}
                   onFocus={() => setShowPayerDropdown(true)}
-                  className="w-full pl-10 pr-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                  className="w-full pl-10 pr-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                 />
                 {formData.payer_id && (
                   <button
@@ -2105,7 +2105,7 @@ export const BEN = () => {
                       setPayerSearch('')
                       setPayerAutoMatched(false)
                     }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-(--ink-soft) hover:text-white"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -2123,7 +2123,7 @@ export const BEN = () => {
                   />
                   {/* Dropdown list */}
                   <div
-                    className="absolute left-0 right-0 mt-1 border border-navy-600 rounded-lg shadow-2xl max-h-60 overflow-y-auto"
+                    className="absolute left-0 right-0 mt-1 border border-(--hairline) rounded-lg shadow-2xl max-h-60 overflow-y-auto"
                     style={{ zIndex: 1000, backgroundColor: '#0f172a', top: '100%' }}
                   >
                     {payers
@@ -2141,7 +2141,7 @@ export const BEN = () => {
                             setPayerSearch(payer.name)
                             setShowPayerDropdown(false)
                           }}
-                          className="w-full px-4 py-2.5 text-left text-sm transition-colors border-b border-navy-800 last:border-b-0"
+                          className="w-full px-4 py-2.5 text-left text-sm transition-colors border-b border-(--hairline) last:border-b-0"
                           style={{
                             backgroundColor: formData.payer_id === payer.id ? '#064e3b' : '#0f172a',
                             color: formData.payer_id === payer.id ? '#34d399' : '#ffffff',
@@ -2160,12 +2160,12 @@ export const BEN = () => {
                           <div className="flex justify-between items-center">
                             <span>{payer.name}</span>
                             {payer.states && payer.states.length > 0 && payer.states.length <= 5 && (
-                              <span className="text-xs text-gray-500 ml-2">
+                              <span className="text-xs text-(--ink-mute) ml-2">
                                 {payer.states.join(', ')}
                               </span>
                             )}
                             {payer.states && payer.states.length > 5 && (
-                              <span className="text-xs text-gray-500 ml-2">
+                              <span className="text-xs text-(--ink-mute) ml-2">
                                 National
                               </span>
                             )}
@@ -2173,13 +2173,13 @@ export const BEN = () => {
                         </button>
                       ))}
                     {payers.length === 0 && payerSearch.length >= 2 && (
-                      <div className="px-4 py-3 text-gray-400 text-center text-sm" style={{ backgroundColor: '#0f172a' }}>No payers found for "{payerSearch}"</div>
+                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: '#0f172a' }}>No payers found for "{payerSearch}"</div>
                     )}
                     {payers.length === 0 && payerSearch.length < 2 && (
-                      <div className="px-4 py-3 text-gray-400 text-center text-sm" style={{ backgroundColor: '#0f172a' }}>Type at least 2 characters to search</div>
+                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: '#0f172a' }}>Type at least 2 characters to search</div>
                     )}
                     {payers.length > 20 && (
-                      <div className="px-4 py-2 text-gray-500 text-xs text-center border-t border-navy-700 sticky bottom-0" style={{ backgroundColor: '#0f172a' }}>
+                      <div className="px-4 py-2 text-(--ink-mute) text-xs text-center border-t border-(--hairline) sticky bottom-0" style={{ backgroundColor: '#0f172a' }}>
                         Showing top 20 results. Type more to narrow down.
                       </div>
                     )}
@@ -2189,7 +2189,7 @@ export const BEN = () => {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                 Member Id <span className="text-emerald-400">*</span>
               </label>
               <input
@@ -2197,12 +2197,12 @@ export const BEN = () => {
                 placeholder="Member Id"
                 value={formData.member_id}
                 onChange={(e) => setFormData({ ...formData, member_id: e.target.value })}
-                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                 First Name <span className="text-emerald-400">*</span>
               </label>
               <input
@@ -2210,12 +2210,12 @@ export const BEN = () => {
                 placeholder="First Name"
                 value={formData.first_name}
                 onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
-                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                 Last Name <span className="text-emerald-400">*</span>
               </label>
               <input
@@ -2223,35 +2223,35 @@ export const BEN = () => {
                 placeholder="Last Name"
                 value={formData.last_name}
                 onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
-                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                 Date of birth <span className="text-emerald-400">*</span>
               </label>
               <DobInput
                 value={formData.date_of_birth}
                 onChange={(iso) => setFormData({ ...formData, date_of_birth: iso })}
-                className="w-full px-4 py-3 pr-9 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                className="w-full px-4 py-3 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                 As Of Date <span className="text-emerald-400">*</span>
               </label>
               <input
                 type="date"
                 value={formData.as_of_date}
                 onChange={(e) => setFormData({ ...formData, as_of_date: e.target.value })}
-                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 [color-scheme:dark]"
+                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 [color-scheme:dark]"
               />
             </div>
 
             {/* Dependent / Insurance Holder block */}
-            <div className="border border-navy-600 rounded-lg p-3 bg-navy-900/40">
+            <div className="border border-(--hairline) rounded-lg p-3 bg-(--canvas)/40">
               <label className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -2264,11 +2264,11 @@ export const BEN = () => {
               {formData.is_dependent && (
                 <div className="mt-3 grid grid-cols-2 gap-3">
                   <div className="col-span-2">
-                    <label className="block text-xs text-gray-400 mb-1">Relationship to subscriber</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Relationship to subscriber</label>
                     <select
                       value={formData.subscriber_relationship}
                       onChange={(e) => setFormData({ ...formData, subscriber_relationship: e.target.value })}
-                      className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
                       <option value="Spouse">Spouse</option>
                       <option value="Child">Child</option>
@@ -2276,29 +2276,29 @@ export const BEN = () => {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Insurance holder first name</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Insurance holder first name</label>
                     <input
                       type="text"
                       value={formData.subscriber_first_name}
                       onChange={(e) => setFormData({ ...formData, subscriber_first_name: e.target.value })}
-                      className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Insurance holder last name</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Insurance holder last name</label>
                     <input
                       type="text"
                       value={formData.subscriber_last_name}
                       onChange={(e) => setFormData({ ...formData, subscriber_last_name: e.target.value })}
-                      className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                   <div className="col-span-2">
-                    <label className="block text-xs text-gray-400 mb-1">Insurance holder date of birth</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Insurance holder date of birth</label>
                     <DobInput
                       value={formData.subscriber_dob}
                       onChange={(iso) => setFormData({ ...formData, subscriber_dob: iso })}
-                      className="w-full px-3 py-2 pr-9 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full px-3 py-2 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                 </div>
@@ -2306,21 +2306,21 @@ export const BEN = () => {
             </div>
 
             {/* Additional Information Accordion */}
-            <div className="border border-navy-600 rounded-lg">
+            <div className="border border-(--hairline) rounded-lg">
               <button
                 type="button"
                 onClick={() => setShowAdditionalInfo(!showAdditionalInfo)}
-                className="w-full px-4 py-3 flex items-center justify-between text-gray-300 hover:bg-navy-800 transition-colors rounded-lg"
+                className="w-full px-4 py-3 flex items-center justify-between text-(--ink-soft) hover:bg-(--surface) transition-colors rounded-lg"
               >
                 <span className="font-medium">Additional Information (optional)</span>
-                <ChevronDown className={`w-5 h-5 text-gray-500 transition-transform ${showAdditionalInfo ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-5 h-5 text-(--ink-mute) transition-transform ${showAdditionalInfo ? 'rotate-180' : ''}`} />
               </button>
 
               {showAdditionalInfo && (
-                <div className="px-4 pb-4 space-y-4 border-t border-navy-700">
+                <div className="px-4 pb-4 space-y-4 border-t border-(--hairline)">
                   <div className="pt-4">
                     <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Company</label>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-1">Insurance Company</label>
                       <Select
                         value={formData.payer_id || '__none__'}
                         onValueChange={(val) => {
@@ -2332,7 +2332,7 @@ export const BEN = () => {
                           })
                         }}
                       >
-                        <SelectTrigger className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+                        <SelectTrigger className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
                           <SelectValue placeholder="Select Payer" />
                         </SelectTrigger>
                         <SelectContent>
@@ -2345,20 +2345,20 @@ export const BEN = () => {
                     </div>
 
                     <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Group Number</label>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-1">Group Number</label>
                       <input
                         type="text"
                         placeholder="Group Number"
                         value={formData.group_number}
                         onChange={(e) => setFormData({ ...formData, group_number: e.target.value })}
-                        className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                        className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                       />
                     </div>
 
                     <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Gender</label>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-1">Gender</label>
                       <Select value={formData.gender || '__none__'} onValueChange={(val) => setFormData({ ...formData, gender: val === '__none__' ? '' : val })}>
-                        <SelectTrigger className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+                        <SelectTrigger className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
                           <SelectValue placeholder="Select Gender" />
                         </SelectTrigger>
                         <SelectContent>
@@ -2371,19 +2371,19 @@ export const BEN = () => {
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Phone</label>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-1">Phone</label>
                       <input
                         type="tel"
                         placeholder="Phone Number"
                         value={formData.phone}
                         onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                        className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                        className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                       />
                     </div>
 
                     {/* Address Section for Dashboard Analytics */}
-                    <div className="mt-4 pt-4 border-t border-navy-600">
-                      <p className="text-xs text-gray-500 mb-3">Address (for analytics)</p>
+                    <div className="mt-4 pt-4 border-t border-(--hairline)">
+                      <p className="text-xs text-(--ink-mute) mb-3">Address (for analytics)</p>
                       <div className="grid grid-cols-2 gap-3">
                         <div className="col-span-2">
                           <input
@@ -2391,7 +2391,7 @@ export const BEN = () => {
                             placeholder="Street Address"
                             value={formData.address_line1}
                             onChange={(e) => setFormData({ ...formData, address_line1: e.target.value })}
-                            className="w-full px-4 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500"
                           />
                         </div>
                         <div>
@@ -2400,12 +2400,12 @@ export const BEN = () => {
                             placeholder="City"
                             value={formData.city}
                             onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                            className="w-full px-4 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500"
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <Select value={formData.state || '__none__'} onValueChange={(val) => setFormData({ ...formData, state: val === '__none__' ? '' : val })}>
-                            <SelectTrigger className="w-full px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <SelectTrigger className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                               <SelectValue placeholder="State" />
                             </SelectTrigger>
                             <SelectContent>
@@ -2434,7 +2434,7 @@ export const BEN = () => {
                             placeholder="ZIP"
                             value={formData.zip_code}
                             onChange={(e) => setFormData({ ...formData, zip_code: e.target.value })}
-                            className="w-full px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500"
                             maxLength={10}
                           />
                         </div>
@@ -2447,7 +2447,7 @@ export const BEN = () => {
           </div>
         </div>
 
-        <div className="p-6 border-t border-navy-700">
+        <div className="p-6 border-t border-(--hairline)">
           <button
             onClick={handleSubmit}
             disabled={loading}
@@ -2473,8 +2473,8 @@ export const BEN = () => {
   // Insurance Discovery Modal
   const renderDiscoveryModal = () => (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
-      <div className="bg-navy-900 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-navy-700">
-        <div className="flex items-center justify-between p-6 border-b border-navy-700">
+      <div className="bg-(--canvas) rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-(--hairline)">
+        <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-cyan-600 rounded-lg flex items-center justify-center">
               <Search className="w-5 h-5 text-white" />
@@ -2483,14 +2483,14 @@ export const BEN = () => {
           </div>
           <button
             onClick={() => { setShowDiscoveryModal(false); setDiscoveryResults(null); setDiscoveryError(null); }}
-            className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+            className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
           >
-            <X className="w-5 h-5 text-gray-400 hover:text-white" />
+            <X className="w-5 h-5 text-(--ink-soft) hover:text-white" />
           </button>
         </div>
 
         <div className="p-6">
-          <p className="text-gray-400 text-sm mb-4">
+          <p className="text-(--ink-soft) text-sm mb-4">
             Find insurance coverage for a patient without knowing their Member ID. Provide patient demographics and we'll search for their active coverage.
           </p>
 
@@ -2504,7 +2504,7 @@ export const BEN = () => {
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     First Name <span className="text-cyan-400">*</span>
                   </label>
                   <input
@@ -2512,11 +2512,11 @@ export const BEN = () => {
                     placeholder="First Name"
                     value={discoveryFormData.first_name}
                     onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, first_name: e.target.value })}
-                    className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-cyan-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     Last Name <span className="text-cyan-400">*</span>
                   </label>
                   <input
@@ -2524,31 +2524,31 @@ export const BEN = () => {
                     placeholder="Last Name"
                     value={discoveryFormData.last_name}
                     onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, last_name: e.target.value })}
-                    className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-cyan-500"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">
+                <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                   Date of Birth <span className="text-cyan-400">*</span>
                 </label>
                 <DobInput
                   value={discoveryFormData.date_of_birth}
                   onChange={(iso) => setDiscoveryFormData({ ...discoveryFormData, date_of_birth: iso })}
-                  className="w-full px-4 py-3 pr-9 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  className="w-full px-4 py-3 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
                 />
               </div>
 
-              <div className="pt-2 border-t border-navy-700">
-                <p className="text-xs text-gray-500 mb-3">Address (optional, improves match accuracy)</p>
+              <div className="pt-2 border-t border-(--hairline)">
+                <p className="text-xs text-(--ink-mute) mb-3">Address (optional, improves match accuracy)</p>
                 <div className="space-y-3">
                   <input
                     type="text"
                     placeholder="Address Line 1"
                     value={discoveryFormData.address_line1}
                     onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, address_line1: e.target.value })}
-                    className="w-full px-4 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
+                    className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
                   />
                   <div className="grid grid-cols-5 gap-2">
                     <input
@@ -2556,7 +2556,7 @@ export const BEN = () => {
                       placeholder="City"
                       value={discoveryFormData.city}
                       onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, city: e.target.value })}
-                      className="col-span-2 px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
+                      className="col-span-2 px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
                     />
                     <input
                       type="text"
@@ -2564,7 +2564,7 @@ export const BEN = () => {
                       maxLength={2}
                       value={discoveryFormData.state}
                       onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, state: e.target.value.toUpperCase() })}
-                      className="px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
+                      className="px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
                     />
                     <input
                       type="text"
@@ -2572,7 +2572,7 @@ export const BEN = () => {
                       maxLength={5}
                       value={discoveryFormData.zip_code}
                       onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, zip_code: e.target.value })}
-                      className="col-span-2 px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
+                      className="col-span-2 px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
                     />
                   </div>
                 </div>
@@ -2583,16 +2583,16 @@ export const BEN = () => {
               {discoveryResults.length === 0 ? (
                 <div className="text-center py-8">
                   <AlertCircle className="w-12 h-12 mx-auto mb-3 text-gray-600" />
-                  <p className="text-gray-400">No insurance coverage found</p>
-                  <p className="text-gray-500 text-sm mt-1">Try checking the patient demographics</p>
+                  <p className="text-(--ink-soft)">No insurance coverage found</p>
+                  <p className="text-(--ink-mute) text-sm mt-1">Try checking the patient demographics</p>
                 </div>
               ) : (
                 <>
-                  <p className="text-sm text-gray-400 mb-3">Found {discoveryResults.length} coverage(s):</p>
+                  <p className="text-sm text-(--ink-soft) mb-3">Found {discoveryResults.length} coverage(s):</p>
                   {discoveryResults.map((coverage, idx) => (
                     <div
                       key={idx}
-                      className="p-4 bg-navy-800 rounded-lg border border-navy-600 hover:border-cyan-500/50 transition-colors"
+                      className="p-4 bg-(--surface) rounded-lg border border-(--hairline) hover:border-cyan-500/50 transition-colors"
                     >
                       <div className="flex items-start justify-between">
                         <div>
@@ -2604,8 +2604,8 @@ export const BEN = () => {
                               <span className="px-2 py-0.5 bg-red-500/20 text-red-400 text-xs rounded-full">Inactive</span>
                             )}
                           </div>
-                          {coverage.plan_name && <p className="text-sm text-gray-400 mt-1">{coverage.plan_name}</p>}
-                          <div className="mt-2 text-xs text-gray-500 space-y-0.5">
+                          {coverage.plan_name && <p className="text-sm text-(--ink-soft) mt-1">{coverage.plan_name}</p>}
+                          <div className="mt-2 text-xs text-(--ink-mute) space-y-0.5">
                             {coverage.member_id && <p>Member ID: {coverage.member_id}</p>}
                             {coverage.group_number && <p>Group: {coverage.group_number}</p>}
                             {coverage.coverage_start_date && <p>Effective: {formatDate(coverage.coverage_start_date)}</p>}
@@ -2624,7 +2624,7 @@ export const BEN = () => {
               )}
               <button
                 onClick={() => setDiscoveryResults(null)}
-                className="w-full mt-4 py-2 text-gray-400 hover:text-white text-sm transition-colors"
+                className="w-full mt-4 py-2 text-(--ink-soft) hover:text-white text-sm transition-colors"
               >
                 ← Back to Search
               </button>
@@ -2633,7 +2633,7 @@ export const BEN = () => {
         </div>
 
         {!discoveryResults && (
-          <div className="p-6 border-t border-navy-700">
+          <div className="p-6 border-t border-(--hairline)">
             <button
               onClick={handleDiscoverySubmit}
               disabled={discoveryLoading}
@@ -2660,8 +2660,8 @@ export const BEN = () => {
   // Batch Upload Modal
   const renderBatchModal = () => (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
-      <div className="bg-navy-900 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-navy-700">
-        <div className="flex items-center justify-between p-6 border-b border-navy-700">
+      <div className="bg-(--canvas) rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-(--hairline)">
+        <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-pink-600 rounded-lg flex items-center justify-center">
               <Layers className="w-5 h-5 text-white" />
@@ -2670,28 +2670,28 @@ export const BEN = () => {
           </div>
           <button
             onClick={() => { setShowBatchModal(false); setBatchFile(null); setBatchResults(null); }}
-            className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+            className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
           >
-            <X className="w-5 h-5 text-gray-400 hover:text-white" />
+            <X className="w-5 h-5 text-(--ink-soft) hover:text-white" />
           </button>
         </div>
 
         <div className="p-6">
           {!batchResults ? (
             <>
-              <p className="text-gray-400 text-sm mb-4">
+              <p className="text-(--ink-soft) text-sm mb-4">
                 Upload a CSV file with patient information to check eligibility for multiple patients at once (up to 10,000 records).
               </p>
 
-              <div className="mb-4 p-4 bg-navy-800 rounded-lg border border-dashed border-navy-600">
-                <p className="text-sm text-gray-400 mb-2">Required CSV columns:</p>
+              <div className="mb-4 p-4 bg-(--surface) rounded-lg border border-dashed border-(--hairline)">
+                <p className="text-sm text-(--ink-soft) mb-2">Required CSV columns:</p>
                 <code className="text-xs text-cyan-400 font-mono">
                   first_name, last_name, dob, member_id, payer_id
                 </code>
-                <p className="text-xs text-gray-500 mt-2">Optional: payer_name, group_number</p>
+                <p className="text-xs text-(--ink-mute) mt-2">Optional: payer_name, group_number</p>
               </div>
 
-              <div className="border-2 border-dashed border-navy-600 rounded-lg p-8 text-center hover:border-purple-500/50 transition-colors">
+              <div className="border-2 border-dashed border-(--hairline) rounded-lg p-8 text-center hover:border-purple-500/50 transition-colors">
                 <input
                   type="file"
                   accept=".csv"
@@ -2705,8 +2705,8 @@ export const BEN = () => {
                     <p className="text-white font-medium">{batchFile.name}</p>
                   ) : (
                     <>
-                      <p className="text-gray-400">Click to select CSV file</p>
-                      <p className="text-gray-500 text-sm mt-1">or drag and drop</p>
+                      <p className="text-(--ink-soft)">Click to select CSV file</p>
+                      <p className="text-(--ink-mute) text-sm mt-1">or drag and drop</p>
                     </>
                   )}
                 </label>
@@ -2714,7 +2714,7 @@ export const BEN = () => {
             </>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-center gap-3 p-4 bg-navy-800 rounded-lg">
+              <div className="flex items-center gap-3 p-4 bg-(--surface) rounded-lg">
                 {batchResults.status === 'completed' ? (
                   <CheckCircle className="w-8 h-8 text-green-400" />
                 ) : batchResults.status === 'processing' ? (
@@ -2724,7 +2724,7 @@ export const BEN = () => {
                 )}
                 <div>
                   <p className="text-white font-medium capitalize">{batchResults.status}</p>
-                  <p className="text-sm text-gray-400">
+                  <p className="text-sm text-(--ink-soft)">
                     {batchResults.completed_checks} of {batchResults.total_checks} completed
                     {batchResults.failed_checks > 0 && ` (${batchResults.failed_checks} failed)`}
                   </p>
@@ -2741,7 +2741,7 @@ export const BEN = () => {
                           ? 'bg-green-500/10 border-green-500/30'
                           : result.status === 'error'
                           ? 'bg-red-500/10 border-red-500/30'
-                          : 'bg-navy-800 border-navy-600'
+                          : 'bg-(--surface) border-(--hairline)'
                       }`}
                     >
                       <div className="flex items-center justify-between">
@@ -2753,7 +2753,7 @@ export const BEN = () => {
                         ) : result.status === 'error' ? (
                           <XCircle className="w-4 h-4 text-red-400" />
                         ) : (
-                          <Clock className="w-4 h-4 text-gray-400" />
+                          <Clock className="w-4 h-4 text-(--ink-soft)" />
                         )}
                       </div>
                       {result.error_message && (
@@ -2766,7 +2766,7 @@ export const BEN = () => {
 
               <button
                 onClick={() => { setBatchFile(null); setBatchResults(null); }}
-                className="w-full py-2 text-gray-400 hover:text-white text-sm transition-colors"
+                className="w-full py-2 text-(--ink-soft) hover:text-white text-sm transition-colors"
               >
                 Upload Another File
               </button>
@@ -2775,7 +2775,7 @@ export const BEN = () => {
         </div>
 
         {!batchResults && (
-          <div className="p-6 border-t border-navy-700">
+          <div className="p-6 border-t border-(--hairline)">
             <button
               onClick={handleBatchUpload}
               disabled={batchLoading || !batchFile}
@@ -2805,8 +2805,8 @@ export const BEN = () => {
     const saveHandler = editTab === 'workflow' ? handleSaveWorkflow : editTab === 'patient' ? handleSavePatient : handleSavePolicy
     return (
       <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
-        <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-lg shadow-2xl">
-          <div className="flex items-center justify-between p-6 border-b border-navy-700">
+        <div className="bg-(--canvas) border border-(--hairline) rounded-2xl w-full max-w-lg shadow-2xl">
+          <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
             <div className="flex items-center gap-3">
               <div className="p-2 bg-emerald-500/20 rounded-lg"><Edit3 className="w-5 h-5 text-emerald-400" /></div>
               <div>
@@ -2816,26 +2816,26 @@ export const BEN = () => {
                   const subscriberName = (currentCheck.subscriber_name || '').trim()
                   const showSubscriber = subscriberName && subscriberName.toLowerCase() !== patientName.toLowerCase()
                   return (
-                    <p className="text-xs text-gray-400">
+                    <p className="text-xs text-(--ink-soft)">
                       {patientName || subscriberName || '—'}
                       {showSubscriber && (
-                        <span className="ml-2 text-gray-500">· subscriber: {subscriberName}</span>
+                        <span className="ml-2 text-(--ink-mute)">· subscriber: {subscriberName}</span>
                       )}
                     </p>
                   )
                 })()}
               </div>
             </div>
-            <button onClick={() => setShowEditModal(false)} className="text-gray-400 hover:text-white p-1 rounded">✕</button>
+            <button onClick={() => setShowEditModal(false)} className="text-(--ink-soft) hover:text-white p-1 rounded">✕</button>
           </div>
 
           {/* Tabs */}
-          <div className="flex border-b border-navy-700">
+          <div className="flex border-b border-(--hairline)">
             {(['workflow', 'patient', 'policy'] as const).map(tab => (
               <button
                 key={tab}
                 onClick={() => { setEditTab(tab); setEditError(null) }}
-                className={`flex-1 py-3 text-sm font-medium transition-colors ${editTab === tab ? 'text-emerald-400 border-b-2 border-emerald-500' : 'text-gray-400 hover:text-white'}`}
+                className={`flex-1 py-3 text-sm font-medium transition-colors ${editTab === tab ? 'text-emerald-400 border-b-2 border-emerald-500' : 'text-(--ink-soft) hover:text-white'}`}
               >
                 {tab === 'workflow' ? 'Workflow' : tab === 'patient' ? 'Patient' : 'Policy'}
               </button>
@@ -2846,16 +2846,16 @@ export const BEN = () => {
             {editFetching && (
               <div className="flex items-center justify-center py-8 gap-3">
                 <div className="w-5 h-5 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
-                <span className="text-sm text-gray-400">Loading current values...</span>
+                <span className="text-sm text-(--ink-soft)">Loading current values...</span>
               </div>
             )}
             {!editFetching && editTab === 'workflow' && (
               <>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Workflow Status</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Workflow Status</label>
                     <select value={editWorkflowForm.workflow_status} onChange={e => setEditWorkflowForm(p => ({ ...p, workflow_status: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
                       <option value="new">New</option>
                       <option value="in_review">In Review</option>
                       <option value="pending_auth">Pending Auth</option>
@@ -2865,9 +2865,9 @@ export const BEN = () => {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Priority</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Priority</label>
                     <select value={editWorkflowForm.priority} onChange={e => setEditWorkflowForm(p => ({ ...p, priority: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
                       <option value="urgent">Urgent</option>
                       <option value="high">High</option>
                       <option value="normal">Normal</option>
@@ -2876,22 +2876,22 @@ export const BEN = () => {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs text-gray-400 mb-1">Due Date <span className="text-gray-600">(optional)</span></label>
+                  <label className="block text-xs text-(--ink-soft) mb-1">Due Date <span className="text-gray-600">(optional)</span></label>
                   <input type="date" value={editWorkflowForm.due_date} onChange={e => setEditWorkflowForm(p => ({ ...p, due_date: e.target.value }))}
-                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
                 </div>
                 <div>
-                  <label className="block text-xs text-gray-400 mb-1">Internal Notes <span className="text-gray-600">(not shared with payer)</span></label>
+                  <label className="block text-xs text-(--ink-soft) mb-1">Internal Notes <span className="text-gray-600">(not shared with payer)</span></label>
                   <textarea value={editWorkflowForm.internal_notes} onChange={e => setEditWorkflowForm(p => ({ ...p, internal_notes: e.target.value }))} rows={3}
-                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 resize-none"
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 resize-none"
                     placeholder="Add internal notes..." />
                 </div>
                 <div>
-                  <label className="block text-xs text-gray-400 mb-1">Tags <span className="text-gray-600">(comma-separated)</span></label>
+                  <label className="block text-xs text-(--ink-soft) mb-1">Tags <span className="text-gray-600">(comma-separated)</span></label>
                   <input
                     value={editWorkflowForm.tags.join(', ')}
                     onChange={e => setEditWorkflowForm(p => ({ ...p, tags: e.target.value.split(',').map(t => t.trim()).filter(Boolean) }))}
-                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500"
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500"
                     placeholder="e.g. rush, medicaid, prior-auth" />
                 </div>
               </>
@@ -2901,29 +2901,29 @@ export const BEN = () => {
               <>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">First Name</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">First Name</label>
                     <input value={editPatientForm.first_name} onChange={e => setEditPatientForm(p => ({ ...p, first_name: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Last Name</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Last Name</label>
                     <input value={editPatientForm.last_name} onChange={e => setEditPatientForm(p => ({ ...p, last_name: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Date of Birth</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Date of Birth</label>
                     <DobInput
                       value={editPatientForm.date_of_birth}
                       onChange={(iso) => setEditPatientForm(p => ({ ...p, date_of_birth: iso }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 pr-9 text-white text-sm focus:outline-none focus:border-emerald-500"
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 pr-9 text-white text-sm focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Gender</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Gender</label>
                     <select value={editPatientForm.gender} onChange={e => setEditPatientForm(p => ({ ...p, gender: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
                       <option value="">Unknown</option>
                       <option value="M">Male</option>
                       <option value="F">Female</option>
@@ -2931,9 +2931,9 @@ export const BEN = () => {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs text-gray-400 mb-1">Phone</label>
+                  <label className="block text-xs text-(--ink-soft) mb-1">Phone</label>
                   <input value={editPatientForm.phone} onChange={e => setEditPatientForm(p => ({ ...p, phone: e.target.value }))}
-                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500"
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500"
                     placeholder="555-555-5555" />
                 </div>
               </>
@@ -2942,27 +2942,27 @@ export const BEN = () => {
             {!editFetching && editTab === 'policy' && (
               <>
                 <div>
-                  <label className="block text-xs text-gray-400 mb-1">Insurance Company</label>
+                  <label className="block text-xs text-(--ink-soft) mb-1">Insurance Company</label>
                   <input value={editPolicyForm.payer_name} onChange={e => setEditPolicyForm(p => ({ ...p, payer_name: e.target.value }))}
-                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Member ID</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Member ID</label>
                     <input value={editPolicyForm.member_id} onChange={e => setEditPolicyForm(p => ({ ...p, member_id: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 font-mono" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 font-mono" />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Group Number</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Group Number</label>
                     <input value={editPolicyForm.group_number} onChange={e => setEditPolicyForm(p => ({ ...p, group_number: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 font-mono" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 font-mono" />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Plan Type</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Plan Type</label>
                     <select value={editPolicyForm.plan_type} onChange={e => setEditPolicyForm(p => ({ ...p, plan_type: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
                       <option value="">Unknown</option>
                       <option value="PPO">PPO</option>
                       <option value="HMO">HMO</option>
@@ -2974,9 +2974,9 @@ export const BEN = () => {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Relationship</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Relationship</label>
                     <select value={editPolicyForm.subscriber_relationship} onChange={e => setEditPolicyForm(p => ({ ...p, subscriber_relationship: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
                       <option value="self">Self</option>
                       <option value="spouse">Spouse</option>
                       <option value="child">Child</option>
@@ -2993,7 +2993,7 @@ export const BEN = () => {
             {!editFetching && (
               <div className="flex gap-2 pt-2">
                 <button onClick={() => setShowEditModal(false)}
-                  className="flex-1 py-2.5 bg-navy-800 border border-navy-600 hover:border-gray-500 text-gray-300 text-sm rounded-lg transition-all">
+                  className="flex-1 py-2.5 bg-(--surface) border border-(--hairline) hover:border-gray-500 text-(--ink-soft) text-sm rounded-lg transition-all">
                   Cancel
                 </button>
                 <button onClick={saveHandler} disabled={editLoading}
@@ -3024,9 +3024,9 @@ export const BEN = () => {
     })) || []
 
     return (
-      <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
+      <div className="min-h-screen bg-(--canvas)">
         {/* Header */}
-        <div className="bg-navy-900/80 border-b border-navy-700 backdrop-blur-sm">
+        <div className="bg-(--surface)/80 border-b border-(--hairline) backdrop-blur-sm">
           <div className="max-w-7xl mx-auto px-6 py-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-4">
@@ -3040,20 +3040,20 @@ export const BEN = () => {
                   </div>
                   <div>
                     <h1 className="text-xl font-bold text-white">B.E.N.</h1>
-                    <p className="text-sm text-gray-400">Benefits Eligibility Navigator</p>
+                    <p className="text-sm text-(--ink-soft)">Benefits Eligibility Navigator</p>
                   </div>
                 </div>
               </div>
 
               {/* Tab Navigation */}
               <div className="flex items-center gap-2">
-                <div className="flex bg-navy-800 rounded-lg p-1 border border-navy-600">
+                <div className="flex bg-(--surface) rounded-lg p-1 border border-(--hairline)">
                   <button
                     onClick={() => setView('list')}
                     className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
                       view === 'list'
                         ? 'bg-emerald-500 text-white'
-                        : 'text-gray-400 hover:text-white'
+                        : 'text-(--ink-soft) hover:text-white'
                     }`}
                   >
                     Verifications
@@ -3063,7 +3063,7 @@ export const BEN = () => {
                     className={`px-4 py-2 rounded-md text-sm font-medium transition-all flex items-center gap-2 ${
                       view === 'dashboard'
                         ? 'bg-emerald-500 text-white'
-                        : 'text-gray-400 hover:text-white'
+                        : 'text-(--ink-soft) hover:text-white'
                     }`}
                   >
                     <BarChart3 className="w-4 h-4" />
@@ -3081,13 +3081,13 @@ export const BEN = () => {
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-2xl font-bold text-white">VOB Analytics</h2>
             <div className="flex items-center gap-3">
-              <div className="flex bg-navy-800 rounded-lg p-1 border border-navy-600">
+              <div className="flex bg-(--surface) rounded-lg p-1 border border-(--hairline)">
                 <button
                   onClick={() => setDashboardDateRange('7d')}
                   className={`px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
                     dashboardDateRange === '7d'
                       ? 'bg-cyan-500 text-white'
-                      : 'text-gray-400 hover:text-white'
+                      : 'text-(--ink-soft) hover:text-white'
                   }`}
                 >
                   7 Days
@@ -3097,7 +3097,7 @@ export const BEN = () => {
                   className={`px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
                     dashboardDateRange === '30d'
                       ? 'bg-cyan-500 text-white'
-                      : 'text-gray-400 hover:text-white'
+                      : 'text-(--ink-soft) hover:text-white'
                   }`}
                 >
                   30 Days
@@ -3107,7 +3107,7 @@ export const BEN = () => {
                   className={`px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
                     dashboardDateRange === 'custom'
                       ? 'bg-cyan-500 text-white'
-                      : 'text-gray-400 hover:text-white'
+                      : 'text-(--ink-soft) hover:text-white'
                   }`}
                 >
                   Custom
@@ -3119,14 +3119,14 @@ export const BEN = () => {
                     type="date"
                     value={dashboardStartDate}
                     onChange={(e) => setDashboardStartDate(e.target.value)}
-                    className="px-3 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm"
+                    className="px-3 py-1.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm"
                   />
-                  <span className="text-gray-500">to</span>
+                  <span className="text-(--ink-mute)">to</span>
                   <input
                     type="date"
                     value={dashboardEndDate}
                     onChange={(e) => setDashboardEndDate(e.target.value)}
-                    className="px-3 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm"
+                    className="px-3 py-1.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm"
                   />
                 </div>
               )}
@@ -3136,7 +3136,7 @@ export const BEN = () => {
                 className={`p-2 border rounded-lg transition-colors ${
                   autoRefresh
                     ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-400'
-                    : 'bg-navy-800 border-navy-600 text-gray-400 hover:text-cyan-400'
+                    : 'bg-(--surface) border-(--hairline) text-(--ink-soft) hover:text-cyan-400'
                 }`}
                 title={autoRefresh ? 'Auto-refresh ON (5 min)' : 'Auto-refresh OFF'}
               >
@@ -3144,7 +3144,7 @@ export const BEN = () => {
               </button>
               <button
                 onClick={loadDashboardData}
-                className="p-2 bg-navy-800 border border-navy-600 rounded-lg text-gray-400 hover:text-cyan-400 transition-colors"
+                className="p-2 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink-soft) hover:text-cyan-400 transition-colors"
                 title="Refresh"
               >
                 <RefreshCw className={`w-4 h-4 ${dashboardLoading ? 'animate-spin' : ''}`} />
@@ -3152,7 +3152,7 @@ export const BEN = () => {
               {/* Export to CSV */}
               <button
                 onClick={() => exportDashboardToCSV()}
-                className="p-2 bg-navy-800 border border-navy-600 rounded-lg text-gray-400 hover:text-emerald-400 transition-colors"
+                className="p-2 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink-soft) hover:text-emerald-400 transition-colors"
                 title="Export to CSV"
               >
                 <Download className="w-4 h-4" />
@@ -3180,13 +3180,13 @@ export const BEN = () => {
               {/* KPI Cards Row 1 - Core Metrics with Trend Indicators */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 {/* Total Patients */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-cyan-500/30 transition-colors">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-5 hover:border-cyan-500/30 transition-colors">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 bg-cyan-500/20 rounded-lg flex items-center justify-center">
                         <Users className="w-5 h-5 text-cyan-400" />
                       </div>
-                      <span className="text-gray-400 text-sm">Total Patients</span>
+                      <span className="text-(--ink-soft) text-sm">Total Patients</span>
                     </div>
                     {dashboardData.summary.patients_change_percent !== null && (
                       <div className={`flex items-center gap-1 text-xs font-medium px-2 py-1 rounded ${
@@ -3204,7 +3204,7 @@ export const BEN = () => {
                     )}
                   </div>
                   <p className="text-3xl font-bold text-white">{dashboardData.summary.total_patients.toLocaleString()}</p>
-                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                  <p className="text-xs text-(--ink-mute) mt-2 flex items-center gap-1">
                     <span className="text-cyan-400">→</span>
                     {dashboardData.summary.patients_previous_period > 0
                       ? `${dashboardData.summary.patients_previous_period} new last period`
@@ -3213,13 +3213,13 @@ export const BEN = () => {
                 </div>
 
                 {/* Total VOBs with Trend */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-emerald-500/30 transition-colors">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-5 hover:border-emerald-500/30 transition-colors">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 bg-emerald-500/20 rounded-lg flex items-center justify-center">
                         <FileText className="w-5 h-5 text-emerald-400" />
                       </div>
-                      <span className="text-gray-400 text-sm">VOBs This Period</span>
+                      <span className="text-(--ink-soft) text-sm">VOBs This Period</span>
                     </div>
                     {dashboardData.summary.vobs_change_percent !== null && (
                       <div className={`flex items-center gap-1 text-xs font-medium px-2 py-1 rounded ${
@@ -3237,18 +3237,18 @@ export const BEN = () => {
                     )}
                   </div>
                   <p className="text-3xl font-bold text-white">{dashboardData.summary.total_vobs_period.toLocaleString()}</p>
-                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                  <p className="text-xs text-(--ink-mute) mt-2 flex items-center gap-1">
                     <span className="text-emerald-400">→</span>
                     vs {dashboardData.summary.vobs_previous_period} last period • {dashboardData.summary.total_vobs} all time
                   </p>
                 </div>
 
                 {/* Success Rate */}
-                <div className={`bg-navy-800/50 rounded-xl border p-5 transition-colors ${
+                <div className={`bg-(--surface-2) rounded-xl border p-5 transition-colors ${
                   dashboardData.summary.success_rate >= 95
                     ? 'border-emerald-500/30 hover:border-emerald-500/50'
                     : dashboardData.summary.success_rate >= 80
-                      ? 'border-navy-700 hover:border-yellow-500/30'
+                      ? 'border-(--hairline) hover:border-yellow-500/30'
                       : 'border-red-500/30 hover:border-red-500/50'
                 }`}>
                   <div className="flex items-center gap-3 mb-3">
@@ -3267,7 +3267,7 @@ export const BEN = () => {
                             : 'text-red-400'
                       }`} />
                     </div>
-                    <span className="text-gray-400 text-sm">Success Rate</span>
+                    <span className="text-(--ink-soft) text-sm">Success Rate</span>
                   </div>
                   <p className={`text-3xl font-bold ${
                     dashboardData.summary.success_rate >= 95
@@ -3276,7 +3276,7 @@ export const BEN = () => {
                         ? 'text-yellow-400'
                         : 'text-red-400'
                   }`}>{dashboardData.summary.success_rate}%</p>
-                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                  <p className="text-xs text-(--ink-mute) mt-2 flex items-center gap-1">
                     <span className={dashboardData.summary.error_count > 0 ? 'text-red-400' : 'text-emerald-400'}>
                       {dashboardData.summary.error_count > 0 ? '⚠' : '✓'}
                     </span>
@@ -3285,11 +3285,11 @@ export const BEN = () => {
                 </div>
 
                 {/* Active Coverage Rate */}
-                <div className={`bg-navy-800/50 rounded-xl border p-5 transition-colors ${
+                <div className={`bg-(--surface-2) rounded-xl border p-5 transition-colors ${
                   dashboardData.summary.active_coverage_rate >= 90
                     ? 'border-emerald-500/30 hover:border-emerald-500/50'
                     : dashboardData.summary.active_coverage_rate >= 70
-                      ? 'border-navy-700 hover:border-yellow-500/30'
+                      ? 'border-(--hairline) hover:border-yellow-500/30'
                       : 'border-red-500/30 hover:border-red-500/50'
                 }`}>
                   <div className="flex items-center gap-3 mb-3">
@@ -3308,7 +3308,7 @@ export const BEN = () => {
                             : 'text-red-400'
                       }`} />
                     </div>
-                    <span className="text-gray-400 text-sm">Active Coverage</span>
+                    <span className="text-(--ink-soft) text-sm">Active Coverage</span>
                   </div>
                   <p className={`text-3xl font-bold ${
                     dashboardData.summary.active_coverage_rate >= 90
@@ -3317,7 +3317,7 @@ export const BEN = () => {
                         ? 'text-yellow-400'
                         : 'text-red-400'
                   }`}>{dashboardData.summary.active_coverage_rate}%</p>
-                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                  <p className="text-xs text-(--ink-mute) mt-2 flex items-center gap-1">
                     {dashboardData.summary.active_coverage_rate < 100 ? (
                       <>
                         <span className="text-amber-400">⚠</span>
@@ -3336,27 +3336,27 @@ export const BEN = () => {
               {/* KPI Cards Row 2 - Secondary Metrics */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {/* Facilities */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-purple-500/30 transition-colors">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-5 hover:border-purple-500/30 transition-colors">
                   <div className="flex items-center gap-3 mb-3">
                     <div className="w-10 h-10 bg-purple-500/20 rounded-lg flex items-center justify-center">
                       <Building2 className="w-5 h-5 text-purple-400" />
                     </div>
-                    <span className="text-gray-400 text-sm">Facilities</span>
+                    <span className="text-(--ink-soft) text-sm">Facilities</span>
                   </div>
                   <p className="text-3xl font-bold text-white">{dashboardData.summary.total_facilities}</p>
-                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                  <p className="text-xs text-(--ink-mute) mt-2 flex items-center gap-1">
                     <span className="text-purple-400">→</span>
                     {dashboardData.summary.total_facilities === 1 ? 'Single-site volume' : 'Multi-site operations'}
                   </p>
                 </div>
 
                 {/* Avg Processing Time */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-blue-500/30 transition-colors">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-5 hover:border-blue-500/30 transition-colors">
                   <div className="flex items-center gap-3 mb-3">
                     <div className="w-10 h-10 bg-blue-500/20 rounded-lg flex items-center justify-center">
                       <Timer className="w-5 h-5 text-blue-400" />
                     </div>
-                    <span className="text-gray-400 text-sm">Avg Processing Time</span>
+                    <span className="text-(--ink-soft) text-sm">Avg Processing Time</span>
                   </div>
                   <p className="text-3xl font-bold text-white">
                     {dashboardData.summary.avg_processing_time_seconds !== null
@@ -3365,7 +3365,7 @@ export const BEN = () => {
                         : `${Math.round(dashboardData.summary.avg_processing_time_seconds / 60)}m`
                       : 'N/A'}
                   </p>
-                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                  <p className="text-xs text-(--ink-mute) mt-2 flex items-center gap-1">
                     <span className="text-blue-400">→</span>
                     {dashboardData.summary.avg_processing_time_seconds !== null
                       ? dashboardData.summary.avg_processing_time_seconds < 10
@@ -3378,19 +3378,19 @@ export const BEN = () => {
                 </div>
 
                 {/* Daily Average */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-amber-500/30 transition-colors">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-5 hover:border-amber-500/30 transition-colors">
                   <div className="flex items-center gap-3 mb-3">
                     <div className="w-10 h-10 bg-amber-500/20 rounded-lg flex items-center justify-center">
                       <Activity className="w-5 h-5 text-amber-400" />
                     </div>
-                    <span className="text-gray-400 text-sm">Daily Average</span>
+                    <span className="text-(--ink-soft) text-sm">Daily Average</span>
                   </div>
                   <p className="text-3xl font-bold text-white">
                     {dashboardData.vobs_by_day.length > 0
                       ? (dashboardData.summary.total_vobs_period / dashboardData.vobs_by_day.length).toFixed(1)
                       : '0'}
                   </p>
-                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                  <p className="text-xs text-(--ink-mute) mt-2 flex items-center gap-1">
                     <span className="text-amber-400">→</span>
                     VOBs per day this period
                   </p>
@@ -3398,7 +3398,7 @@ export const BEN = () => {
               </div>
 
               {/* VOBs Over Time Chart - Improved contrast */}
-              <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+              <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-6">
                 <h3 className="text-lg font-semibold text-white mb-4">VOBs Over Time</h3>
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
@@ -3423,12 +3423,12 @@ export const BEN = () => {
               </div>
 
               {/* US Map */}
-              <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6 overflow-hidden">
+              <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-6 overflow-hidden">
                 <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
                   <MapPin className="w-5 h-5 text-cyan-400" />
                   VOBs by State
                   {mapData.length === 0 && (
-                    <span className="text-xs text-gray-500 font-normal ml-2">(No state data yet - add patient addresses)</span>
+                    <span className="text-xs text-(--ink-mute) font-normal ml-2">(No state data yet - add patient addresses)</span>
                   )}
                 </h3>
                 <div className="overflow-hidden" style={{ height: '350px' }}>
@@ -3439,7 +3439,7 @@ export const BEN = () => {
               {/* Charts Grid */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Top Payers - with percentages */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-6">
                   <h3 className="text-lg font-semibold text-white mb-4">Top Payers</h3>
                   {dashboardData.top_payers.length > 0 ? (
                     <div className="space-y-3">
@@ -3451,15 +3451,15 @@ export const BEN = () => {
                           return (
                             <div key={payer.payer_name} className="relative">
                               <div className="flex items-center justify-between mb-1">
-                                <span className="text-sm text-gray-300 truncate max-w-[180px]" title={payer.payer_name}>
+                                <span className="text-sm text-(--ink-soft) truncate max-w-[180px]" title={payer.payer_name}>
                                   {payer.payer_name}
                                   {isTopPayer && <span className="ml-2 text-xs text-cyan-400 font-medium">Primary</span>}
                                 </span>
                                 <span className="text-sm font-medium text-white">
-                                  {payer.count} <span className="text-gray-500">({percentage}%)</span>
+                                  {payer.count} <span className="text-(--ink-mute)">({percentage}%)</span>
                                 </span>
                               </div>
-                              <div className="h-2 bg-navy-900 rounded-full overflow-hidden">
+                              <div className="h-2 bg-(--canvas) rounded-full overflow-hidden">
                                 <div
                                   className="h-full rounded-full transition-all duration-500"
                                   style={{
@@ -3474,7 +3474,7 @@ export const BEN = () => {
                       })()}
                     </div>
                   ) : (
-                    <div className="h-64 flex items-center justify-center text-gray-500">
+                    <div className="h-64 flex items-center justify-center text-(--ink-mute)">
                       <div className="text-center">
                         <Building2 className="w-12 h-12 mx-auto mb-2 opacity-30" />
                         <p>No payer data</p>
@@ -3485,7 +3485,7 @@ export const BEN = () => {
                 </div>
 
                 {/* Plan Types */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-6">
                   <h3 className="text-lg font-semibold text-white mb-4">Plan Types</h3>
                   {dashboardData.plan_types.length > 0 ? (
                     <div className="h-64">
@@ -3512,12 +3512,12 @@ export const BEN = () => {
                         <div className="w-16 h-16 bg-purple-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
                           <Layers className="w-8 h-8 text-purple-400/50" />
                         </div>
-                        <p className="text-gray-400 font-medium mb-1">Plan Types Not Captured</p>
-                        <p className="text-sm text-gray-500 mb-4">
+                        <p className="text-(--ink-soft) font-medium mb-1">Plan Types Not Captured</p>
+                        <p className="text-sm text-(--ink-mute) mb-4">
                           Plan type data (PPO, HMO, EPO, etc.) is returned by some payers in the eligibility response.
                         </p>
-                        <div className="bg-navy-900/50 rounded-lg p-3 border border-navy-600">
-                          <p className="text-xs text-gray-400">
+                        <div className="bg-(--canvas)/50 rounded-lg p-3 border border-(--hairline)">
+                          <p className="text-xs text-(--ink-soft)">
                             <span className="text-purple-400 font-medium">Tip:</span> Plan types are automatically extracted when available in the 271 response from the payer.
                           </p>
                         </div>
@@ -3527,7 +3527,7 @@ export const BEN = () => {
                 </div>
 
                 {/* Insurance Types - Summary card when single type, chart when multiple */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-6">
                   <h3 className="text-lg font-semibold text-white mb-4">Insurance Types</h3>
                   {dashboardData.insurance_types.length > 1 ? (
                     // Multiple types - show chart
@@ -3543,10 +3543,10 @@ export const BEN = () => {
                           return (
                             <div key={type.insurance_type}>
                               <div className="flex items-center justify-between mb-1">
-                                <span className="text-sm text-gray-300">{type.insurance_type}</span>
+                                <span className="text-sm text-(--ink-soft)">{type.insurance_type}</span>
                                 <span className="text-sm font-medium text-white">{type.count} ({percentage}%)</span>
                               </div>
-                              <div className="h-2 bg-navy-900 rounded-full overflow-hidden">
+                              <div className="h-2 bg-(--canvas) rounded-full overflow-hidden">
                                 <div
                                   className="h-full rounded-full"
                                   style={{
@@ -3568,12 +3568,12 @@ export const BEN = () => {
                       </div>
                       <p className="text-3xl font-bold text-white mb-1">100%</p>
                       <p className="text-lg text-cyan-400 font-medium">{dashboardData.insurance_types[0].insurance_type}</p>
-                      <p className="text-sm text-gray-500 mt-2">
+                      <p className="text-sm text-(--ink-mute) mt-2">
                         All {dashboardData.insurance_types[0].count} VOBs are {dashboardData.insurance_types[0].insurance_type.toLowerCase()}
                       </p>
                     </div>
                   ) : (
-                    <div className="h-48 flex items-center justify-center text-gray-500">
+                    <div className="h-48 flex items-center justify-center text-(--ink-mute)">
                       <div className="text-center">
                         <Shield className="w-12 h-12 mx-auto mb-2 opacity-30" />
                         <p>No insurance type data</p>
@@ -3583,7 +3583,7 @@ export const BEN = () => {
                 </div>
 
                 {/* Workflow Status - Summary card when single status, breakdown when multiple */}
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-6">
                   <h3 className="text-lg font-semibold text-white mb-4">Workflow Status</h3>
                   {dashboardData.workflow_status.length > 1 ? (
                     // Multiple statuses - show breakdown
@@ -3608,13 +3608,13 @@ export const BEN = () => {
                               <div className="flex items-center justify-between mb-1">
                                 <div className="flex items-center gap-2">
                                   <div className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
-                                  <span className="text-sm text-gray-300">
+                                  <span className="text-sm text-(--ink-soft)">
                                     {statusLabels[status.status.toLowerCase()] || status.status}
                                   </span>
                                 </div>
                                 <span className="text-sm font-medium text-white">{status.count}</span>
                               </div>
-                              <div className="h-2 bg-navy-900 rounded-full overflow-hidden">
+                              <div className="h-2 bg-(--canvas) rounded-full overflow-hidden">
                                 <div
                                   className="h-full rounded-full"
                                   style={{ width: `${percentage}%`, backgroundColor: color }}
@@ -3651,12 +3651,12 @@ export const BEN = () => {
                               {status.status.replace('_', ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())}
                             </p>
                             {isNew && (
-                              <p className="text-sm text-gray-400 mt-2 text-center">
+                              <p className="text-sm text-(--ink-soft) mt-2 text-center">
                                 {status.count === 1 ? 'VOB needs' : 'VOBs need'} processing
                               </p>
                             )}
                             {isCompleted && (
-                              <p className="text-sm text-gray-400 mt-2 text-center">
+                              <p className="text-sm text-(--ink-soft) mt-2 text-center">
                                 All VOBs processed
                               </p>
                             )}
@@ -3665,7 +3665,7 @@ export const BEN = () => {
                       })()}
                     </div>
                   ) : (
-                    <div className="h-48 flex items-center justify-center text-gray-500">
+                    <div className="h-48 flex items-center justify-center text-(--ink-mute)">
                       <div className="text-center">
                         <Activity className="w-12 h-12 mx-auto mb-2 opacity-30" />
                         <p>No workflow data</p>
@@ -3677,21 +3677,21 @@ export const BEN = () => {
 
               {/* Payer Denial Rates - Full Width */}
               {dashboardData.payer_denial_rates && dashboardData.payer_denial_rates.length > 0 && (
-                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                <div className="bg-(--surface-2) rounded-xl border border-(--hairline) p-6">
                   <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
                     <AlertCircle className="w-5 h-5 text-red-400" />
                     Payer Denial Rates
-                    <span className="text-xs text-gray-500 font-normal ml-2">(Inactive coverage by payer)</span>
+                    <span className="text-xs text-(--ink-mute) font-normal ml-2">(Inactive coverage by payer)</span>
                   </h3>
                   <div className="space-y-3">
                     {dashboardData.payer_denial_rates.map((payer) => (
                       <div key={payer.payer_name} className="relative">
                         <div className="flex items-center justify-between mb-1">
-                          <span className="text-sm text-gray-300 truncate max-w-[200px]" title={payer.payer_name}>
+                          <span className="text-sm text-(--ink-soft) truncate max-w-[200px]" title={payer.payer_name}>
                             {payer.payer_name}
                           </span>
                           <div className="flex items-center gap-4 text-sm">
-                            <span className="text-gray-500">
+                            <span className="text-(--ink-mute)">
                               {payer.active_count} active / {payer.inactive_count} inactive
                             </span>
                             <span className={`font-medium ${
@@ -3705,7 +3705,7 @@ export const BEN = () => {
                             </span>
                           </div>
                         </div>
-                        <div className="h-2 bg-navy-900 rounded-full overflow-hidden flex">
+                        <div className="h-2 bg-(--canvas) rounded-full overflow-hidden flex">
                           <div
                             className="h-full bg-emerald-500 transition-all duration-500"
                             style={{ width: `${100 - payer.denial_rate}%` }}
@@ -3737,8 +3737,8 @@ export const BEN = () => {
 
   // Recent checks list view
   const renderList = () => (
-    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
-      <div className="bg-navy-900/80 border-b border-navy-700 backdrop-blur-sm">
+    <div className="min-h-screen bg-(--canvas)">
+      <div className="bg-(--surface)/80 border-b border-(--hairline) backdrop-blur-sm">
         <div className="max-w-7xl mx-auto px-6 py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
@@ -3752,20 +3752,20 @@ export const BEN = () => {
                 </div>
                 <div>
                   <h1 className="text-xl font-bold text-white">B.E.N.</h1>
-                  <p className="text-sm text-gray-400">Benefits Eligibility Navigator</p>
+                  <p className="text-sm text-(--ink-soft)">Benefits Eligibility Navigator</p>
                 </div>
               </div>
             </div>
 
             {/* Tab Navigation + Actions */}
             <div className="flex items-center gap-4">
-              <div className="flex bg-navy-800 rounded-lg p-1 border border-navy-600">
+              <div className="flex bg-(--surface) rounded-lg p-1 border border-(--hairline)">
                 <button
                   onClick={() => setView('list')}
                   className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
                     view === 'list'
                       ? 'bg-emerald-500 text-white'
-                      : 'text-gray-400 hover:text-white'
+                      : 'text-(--ink-soft) hover:text-white'
                   }`}
                 >
                   Verifications
@@ -3775,7 +3775,7 @@ export const BEN = () => {
                   className={`px-4 py-2 rounded-md text-sm font-medium transition-all flex items-center gap-2 ${
                     view === 'dashboard'
                       ? 'bg-emerald-500 text-white'
-                      : 'text-gray-400 hover:text-white'
+                      : 'text-(--ink-soft) hover:text-white'
                   }`}
                 >
                   <BarChart3 className="w-4 h-4" />
@@ -3786,7 +3786,7 @@ export const BEN = () => {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setShowBatchModal(true)}
-                  className="px-4 py-2.5 bg-navy-800 border border-navy-600 hover:border-purple-500/50 text-gray-300 hover:text-white font-medium rounded-lg flex items-center gap-2 transition-all"
+                  className="px-4 py-2.5 bg-(--surface) border border-(--hairline) hover:border-purple-500/50 text-(--ink-soft) hover:text-white font-medium rounded-lg flex items-center gap-2 transition-all"
                   title="Batch Check"
                 >
                   <Layers className="w-4 h-4" />
@@ -3807,7 +3807,7 @@ export const BEN = () => {
                 </button>
                 <button
                   onClick={() => setShowDiscoveryModal(true)}
-                  className="px-4 py-2.5 bg-navy-800 border border-navy-600 hover:border-cyan-500/50 text-gray-300 hover:text-white font-medium rounded-lg flex items-center gap-2 transition-all"
+                  className="px-4 py-2.5 bg-(--surface) border border-(--hairline) hover:border-cyan-500/50 text-(--ink-soft) hover:text-white font-medium rounded-lg flex items-center gap-2 transition-all"
                   title="Find Insurance"
                 >
                   <Search className="w-4 h-4" />
@@ -3827,24 +3827,24 @@ export const BEN = () => {
       </div>
 
       <div className="max-w-7xl mx-auto px-6 py-8">
-        <div className="bg-navy-800/50 rounded-xl border border-navy-700">
+        <div className="bg-(--surface-2) rounded-xl border border-(--hairline)">
           {/* Header with Search and Actions */}
-          <div className="px-6 py-4 border-b border-navy-700">
+          <div className="px-6 py-4 border-b border-(--hairline)">
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div className="flex items-center gap-4">
                 <h2 className="text-lg font-semibold text-white">Recent Verifications</h2>
-                <span className="text-sm text-gray-500">({filteredChecks.length} results)</span>
+                <span className="text-sm text-(--ink-mute)">({filteredChecks.length} results)</span>
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 {/* Search */}
                 <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-(--ink-mute)" />
                   <input
                     type="text"
                     placeholder="Search patient, payer, ID..."
                     value={listSearch}
                     onChange={(e) => { setListSearch(e.target.value); setCurrentPage(1) }}
-                    className="pl-9 pr-4 py-2 bg-navy-900 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 w-64"
+                    className="pl-9 pr-4 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-white text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-emerald-500 w-64"
                   />
                 </div>
                 {/* Filter Toggle */}
@@ -3853,7 +3853,7 @@ export const BEN = () => {
                   className={`px-3 py-2 rounded-lg border text-sm flex items-center gap-2 transition-colors ${
                     showFilters || statusFilter !== 'all' || dateFrom || dateTo || payerFilter || facilityFilter || planTypeFilter || userFilter
                       ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-400'
-                      : 'bg-navy-900 border-navy-600 text-gray-400 hover:text-white'
+                      : 'bg-(--canvas) border-(--hairline) text-(--ink-soft) hover:text-white'
                   }`}
                 >
                   <Filter className="w-4 h-4" />
@@ -3874,7 +3874,7 @@ export const BEN = () => {
                     setSortOrder(order as 'asc' | 'desc')
                   }}
                 >
-                  <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                  <SelectTrigger className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                     <SelectValue placeholder="Sort by" />
                   </SelectTrigger>
                   <SelectContent>
@@ -3891,7 +3891,7 @@ export const BEN = () => {
                 {/* Export */}
                 <button
                   onClick={exportToCSV}
-                  className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-400 hover:text-white text-sm flex items-center gap-2 transition-colors"
+                  className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) hover:text-white text-sm flex items-center gap-2 transition-colors"
                 >
                   <Download className="w-4 h-4" />
                   Export
@@ -3901,13 +3901,13 @@ export const BEN = () => {
 
             {/* Expanded Filters */}
             {showFilters && (
-              <div className="mt-4 pt-4 border-t border-navy-700">
+              <div className="mt-4 pt-4 border-t border-(--hairline)">
                 <div className="flex flex-wrap items-end gap-4">
                   {/* Status Filter */}
                   <div>
-                    <label className="block text-xs text-gray-500 mb-1">Coverage Status</label>
+                    <label className="block text-xs text-(--ink-mute) mb-1">Coverage Status</label>
                     <Select value={statusFilter} onValueChange={(val) => { setStatusFilter(val as typeof statusFilter); setCurrentPage(1) }}>
-                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                      <SelectTrigger className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                         <SelectValue placeholder="All Statuses" />
                       </SelectTrigger>
                       <SelectContent>
@@ -3920,9 +3920,9 @@ export const BEN = () => {
                   </div>
                   {/* Insurance Company Filter */}
                   <div>
-                    <label className="block text-xs text-gray-500 mb-1">Insurance Company</label>
+                    <label className="block text-xs text-(--ink-mute) mb-1">Insurance Company</label>
                     <Select value={payerFilter || '__all__'} onValueChange={(val) => { setPayerFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
-                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]">
+                      <SelectTrigger className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]">
                         <SelectValue placeholder="All Payers" />
                       </SelectTrigger>
                       <SelectContent>
@@ -3935,9 +3935,9 @@ export const BEN = () => {
                   </div>
                   {/* Plan Type Filter */}
                   <div>
-                    <label className="block text-xs text-gray-500 mb-1">Plan Type</label>
+                    <label className="block text-xs text-(--ink-mute) mb-1">Plan Type</label>
                     <Select value={planTypeFilter || '__all__'} onValueChange={(val) => { setPlanTypeFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
-                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                      <SelectTrigger className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                         <SelectValue placeholder="All Types" />
                       </SelectTrigger>
                       <SelectContent>
@@ -3950,9 +3950,9 @@ export const BEN = () => {
                   </div>
                   {/* Facility Filter */}
                   <div>
-                    <label className="block text-xs text-gray-500 mb-1">Facility</label>
+                    <label className="block text-xs text-(--ink-mute) mb-1">Facility</label>
                     <Select value={facilityFilter || '__all__'} onValueChange={(val) => { setFacilityFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
-                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]">
+                      <SelectTrigger className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]">
                         <SelectValue placeholder="All Facilities" />
                       </SelectTrigger>
                       <SelectContent>
@@ -3965,9 +3965,9 @@ export const BEN = () => {
                   </div>
                   {/* User Filter */}
                   <div>
-                    <label className="block text-xs text-gray-500 mb-1">Verified By</label>
+                    <label className="block text-xs text-(--ink-mute) mb-1">Verified By</label>
                     <Select value={userFilter || '__all__'} onValueChange={(val) => { setUserFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
-                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                      <SelectTrigger className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                         <SelectValue placeholder="All Users" />
                       </SelectTrigger>
                       <SelectContent>
@@ -3982,28 +3982,28 @@ export const BEN = () => {
                 <div className="flex flex-wrap items-end gap-4 mt-3">
                   {/* Date From */}
                   <div>
-                    <label className="block text-xs text-gray-500 mb-1">From Date</label>
+                    <label className="block text-xs text-(--ink-mute) mb-1">From Date</label>
                     <input
                       type="date"
                       value={dateFrom}
                       onChange={(e) => { setDateFrom(e.target.value); setCurrentPage(1) }}
-                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                   {/* Date To */}
                   <div>
-                    <label className="block text-xs text-gray-500 mb-1">To Date</label>
+                    <label className="block text-xs text-(--ink-mute) mb-1">To Date</label>
                     <input
                       type="date"
                       value={dateTo}
                       onChange={(e) => { setDateTo(e.target.value); setCurrentPage(1) }}
-                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="px-3 py-2 bg-(--canvas) border border-(--hairline) rounded-lg text-(--ink-soft) text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                   {/* Reset */}
                   <button
                     onClick={resetFilters}
-                    className="px-3 py-2 text-gray-400 hover:text-white text-sm flex items-center gap-2 transition-colors"
+                    className="px-3 py-2 text-(--ink-soft) hover:text-white text-sm flex items-center gap-2 transition-colors"
                   >
                     <RotateCcw className="w-4 h-4" />
                     Reset All
@@ -4016,15 +4016,15 @@ export const BEN = () => {
           {/* List Content */}
           {recentChecks.length === 0 ? (
             <div className="p-12 text-center">
-              <Shield className="w-16 h-16 mx-auto mb-4 text-navy-600" />
-              <p className="text-gray-400 text-lg">No verification searches yet</p>
-              <p className="text-gray-500 text-sm mt-1">Click "New Search" to run your first VOB check</p>
+              <Shield className="w-16 h-16 mx-auto mb-4 text-(--ink-mute)" />
+              <p className="text-(--ink-soft) text-lg">No verification searches yet</p>
+              <p className="text-(--ink-mute) text-sm mt-1">Click "New Search" to run your first VOB check</p>
             </div>
           ) : filteredChecks.length === 0 ? (
             <div className="p-12 text-center">
-              <Search className="w-16 h-16 mx-auto mb-4 text-navy-600" />
-              <p className="text-gray-400 text-lg">No matching results</p>
-              <p className="text-gray-500 text-sm mt-1">Try adjusting your search or filters</p>
+              <Search className="w-16 h-16 mx-auto mb-4 text-(--ink-mute)" />
+              <p className="text-(--ink-soft) text-lg">No matching results</p>
+              <p className="text-(--ink-mute) text-sm mt-1">Try adjusting your search or filters</p>
               <button onClick={resetFilters} className="mt-4 text-emerald-400 hover:text-emerald-300 text-sm">
                 Clear all filters
               </button>
@@ -4040,7 +4040,7 @@ export const BEN = () => {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => { setSelectedChecks(new Set()); setSelectAll(false) }}
-                      className="px-3 py-1.5 text-gray-400 hover:text-white text-sm"
+                      className="px-3 py-1.5 text-(--ink-soft) hover:text-white text-sm"
                     >
                       Clear selection
                     </button>
@@ -4080,13 +4080,13 @@ export const BEN = () => {
               )}
 
               {/* Table Header with checkboxes */}
-              <div className="px-6 py-3 bg-navy-900/50 border-b border-navy-700 flex items-center gap-4 text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <div className="px-6 py-3 bg-(--canvas)/50 border-b border-(--hairline) flex items-center gap-4 text-xs font-medium text-(--ink-mute) uppercase tracking-wider">
                 <div className="w-6">
                   <input
                     type="checkbox"
                     checked={selectAll}
                     onChange={handleSelectAll}
-                    className="w-4 h-4 rounded border-navy-600 bg-navy-900 text-emerald-500 focus:ring-emerald-500 focus:ring-offset-0"
+                    className="w-4 h-4 rounded border-(--hairline) bg-(--canvas) text-emerald-500 focus:ring-emerald-500 focus:ring-offset-0"
                   />
                 </div>
                 <div className="flex-1 min-w-[200px]">Patient / Payer</div>
@@ -4098,11 +4098,11 @@ export const BEN = () => {
                 <div className="w-5"></div>
               </div>
 
-              <div className="divide-y divide-navy-700">
+              <div className="divide-y divide-(--hairline)">
                 {paginatedChecks.map((check) => (
                   <div
                     key={check.id}
-                    className={`px-6 py-4 hover:bg-navy-700/50 cursor-pointer transition-colors flex items-center gap-4 group ${
+                    className={`px-6 py-4 hover:bg-(--surface-2)/50 cursor-pointer transition-colors flex items-center gap-4 group ${
                       selectedChecks.has(check.id) ? 'bg-emerald-500/5' : ''
                     }`}
                   >
@@ -4116,7 +4116,7 @@ export const BEN = () => {
                           handleSelectCheck(check.id)
                         }}
                         onClick={(e) => e.stopPropagation()}
-                        className="w-4 h-4 rounded border-navy-600 bg-navy-900 text-emerald-500 focus:ring-emerald-500 focus:ring-offset-0"
+                        className="w-4 h-4 rounded border-(--hairline) bg-(--canvas) text-emerald-500 focus:ring-emerald-500 focus:ring-offset-0"
                       />
                     </div>
 
@@ -4129,7 +4129,7 @@ export const BEN = () => {
                           ? 'bg-red-500/20 text-red-400'
                           : check.status === 'error'
                           ? 'bg-amber-500/20 text-amber-400'
-                          : 'bg-gray-500/20 text-gray-400'
+                          : 'bg-gray-500/20 text-(--ink-soft)'
                       }`}>
                         {check.status === 'success' && check.is_active ? (
                           <CheckCircle className="w-4 h-4" />
@@ -4143,7 +4143,7 @@ export const BEN = () => {
                       </div>
                       <div className="min-w-0">
                         <p className="font-medium text-white truncate">{check.patient_name}</p>
-                        <p className="text-sm text-gray-400 truncate">{check.payer_name} • {check.member_id}</p>
+                        <p className="text-sm text-(--ink-soft) truncate">{check.payer_name} • {check.member_id}</p>
                       </div>
                     </div>
 
@@ -4160,7 +4160,7 @@ export const BEN = () => {
 
                     {/* Facility */}
                     <div className="w-40 hidden lg:block" onClick={() => viewCheck(check.id)}>
-                      <p className="text-sm text-gray-400 truncate" title={check.facility_name || ''}>
+                      <p className="text-sm text-(--ink-soft) truncate" title={check.facility_name || ''}>
                         {check.facility_name || <span className="text-gray-600">-</span>}
                       </p>
                     </div>
@@ -4174,7 +4174,7 @@ export const BEN = () => {
                           ? 'bg-red-500/20 text-red-400'
                           : check.status === 'error'
                           ? 'bg-amber-500/20 text-amber-400'
-                          : 'bg-gray-500/20 text-gray-400'
+                          : 'bg-gray-500/20 text-(--ink-soft)'
                       }`}>
                         {check.status === 'success' && check.is_active ? 'Active' :
                          check.status === 'success' && !check.is_active ? 'Inactive' :
@@ -4189,7 +4189,7 @@ export const BEN = () => {
                           <div className="w-6 h-6 rounded-full bg-purple-500/20 flex items-center justify-center shrink-0">
                             <UserCheck className="w-3 h-3 text-purple-400" />
                           </div>
-                          <span className="text-sm text-gray-400 truncate" title={check.verified_by_name}>
+                          <span className="text-sm text-(--ink-soft) truncate" title={check.verified_by_name}>
                             {check.verified_by_name}
                           </span>
                         </div>
@@ -4200,12 +4200,12 @@ export const BEN = () => {
 
                     {/* Date */}
                     <div className="w-24 text-right" onClick={() => viewCheck(check.id)}>
-                      <p className="text-xs text-gray-500">{timeAgo(check.created_at)}</p>
+                      <p className="text-xs text-(--ink-mute)">{timeAgo(check.created_at)}</p>
                     </div>
 
                     {/* Arrow */}
                     <div className="w-5" onClick={() => viewCheck(check.id)}>
-                      <ChevronRight className="w-5 h-5 text-gray-500 group-hover:text-gray-300 transition-colors" />
+                      <ChevronRight className="w-5 h-5 text-(--ink-mute) group-hover:text-(--ink-soft) transition-colors" />
                     </div>
                   </div>
                 ))}
@@ -4213,15 +4213,15 @@ export const BEN = () => {
 
               {/* Pagination */}
               {totalPages > 1 && (
-                <div className="px-6 py-4 border-t border-navy-700 flex items-center justify-between">
-                  <p className="text-sm text-gray-500">
+                <div className="px-6 py-4 border-t border-(--hairline) flex items-center justify-between">
+                  <p className="text-sm text-(--ink-mute)">
                     Showing {((currentPage - 1) * itemsPerPage) + 1} to {Math.min(currentPage * itemsPerPage, filteredChecks.length)} of {filteredChecks.length}
                   </p>
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                       disabled={currentPage === 1}
-                      className="p-2 rounded-lg border border-navy-600 text-gray-400 hover:text-white hover:bg-navy-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      className="p-2 rounded-lg border border-(--hairline) text-(--ink-soft) hover:text-white hover:bg-(--surface-2) disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -4243,7 +4243,7 @@ export const BEN = () => {
                           className={`w-8 h-8 rounded-lg text-sm font-medium transition-colors ${
                             currentPage === pageNum
                               ? 'bg-emerald-500 text-white'
-                              : 'text-gray-400 hover:text-white hover:bg-navy-700'
+                              : 'text-(--ink-soft) hover:text-white hover:bg-(--surface-2)'
                           }`}
                         >
                           {pageNum}
@@ -4253,7 +4253,7 @@ export const BEN = () => {
                     <button
                       onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                       disabled={currentPage === totalPages}
-                      className="p-2 rounded-lg border border-navy-600 text-gray-400 hover:text-white hover:bg-navy-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      className="p-2 rounded-lg border border-(--hairline) text-(--ink-soft) hover:text-white hover:bg-(--surface-2) disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -4325,8 +4325,8 @@ export const BEN = () => {
           </div>
           <div className="flex-1">
             <h3 className={`text-xl font-bold ${palette.heading}`}>{heading}</h3>
-            <p className="text-sm text-gray-300 mt-2">{body}</p>
-            <p className="text-sm text-gray-400 mt-2">
+            <p className="text-sm text-(--ink-soft) mt-2">{body}</p>
+            <p className="text-sm text-(--ink-soft) mt-2">
               {hasOther
                 ? 'See the Coverage tab — the payer returned other active plans for this member that may be usable. Re-verify with the new policy details to pull benefits for that plan.'
                 : 'Re-verify with the patient\'s current policy details if they have alternate coverage.'}
@@ -4412,7 +4412,7 @@ export const BEN = () => {
           } else if (isMatchedActive && noCoverageFound) {
             bg = 'bg-gray-500/10 border-gray-500/30'
             iconBg = 'bg-gray-500/20'
-            textColor = 'text-gray-300'
+            textColor = 'text-(--ink-soft)'
             Icon = AlertCircle
             heading = 'Coverage Status Unknown'
             body = 'Unable to determine coverage for substance abuse/rehab services. Contact the payer directly.'
@@ -4433,14 +4433,14 @@ export const BEN = () => {
                 </div>
                 <div className="flex-1">
                   <h2 className={`text-2xl font-bold ${textColor}`}>{heading}</h2>
-                  <p className="text-gray-400 mt-1">{body}</p>
+                  <p className="text-(--ink-soft) mt-1">{body}</p>
                 </div>
                 <div className="text-right">
                   {(() => {
                     const { label, textColor: lblColor } = getCoverageStatusUI(currentCheck)
                     return <div className={`text-3xl font-bold ${lblColor}`}>{label}</div>
                   })()}
-                  <div className="text-sm text-gray-400">Coverage Status</div>
+                  <div className="text-sm text-(--ink-soft)">Coverage Status</div>
                 </div>
               </div>
             </div>
@@ -4453,7 +4453,7 @@ export const BEN = () => {
             <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
             <div>
               <p className="font-medium text-amber-400">Network Status May Not Be Accurate</p>
-              <p className="text-sm text-gray-400 mt-1">
+              <p className="text-sm text-(--ink-soft) mt-1">
                 This eligibility check was run <strong className="text-white">without your facility's NPI</strong>.
                 The in-network/out-of-network determination is based on general benefits, not your specific facility.
               </p>
@@ -4483,7 +4483,7 @@ export const BEN = () => {
             <Info className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
             <div className="flex-1">
               <p className="font-medium text-emerald-400">Other Active Coverage on File</p>
-              <p className="text-sm text-gray-400 mt-1">
+              <p className="text-sm text-(--ink-soft) mt-1">
                 The payer returned additional active plans for this member that were not the plan entered for this check. Contact the patient about potentially using these for treatment.
               </p>
               <ul className="mt-2 space-y-1">
@@ -4491,7 +4491,7 @@ export const BEN = () => {
                   <li key={idx} className="text-sm text-white">
                     <span className="font-medium">{plan.plan_details || 'Unnamed plan'}</span>
                     {plan.status && (
-                      <span className="text-gray-400"> — {plan.status}</span>
+                      <span className="text-(--ink-soft)"> — {plan.status}</span>
                     )}
                   </li>
                 ))}
@@ -4502,8 +4502,8 @@ export const BEN = () => {
 
         {/* Services Checked Indicator */}
         {serviceCodesUsed.length > 0 && (
-          <div className="p-3 bg-navy-800/50 border border-navy-700 rounded-xl">
-            <p className="text-sm text-gray-400 mb-2">
+          <div className="p-3 bg-(--surface-2) border border-(--hairline) rounded-xl">
+            <p className="text-sm text-(--ink-soft) mb-2">
               <strong className="text-white">Services checked in this eligibility request:</strong>
             </p>
             <div className="flex flex-wrap gap-2">
@@ -4521,8 +4521,8 @@ export const BEN = () => {
 
         {/* Patient & Insurance Quick Info */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700">
-            <h3 className="text-sm font-medium text-gray-400 mb-3">Patient</h3>
+          <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
+            <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Patient</h3>
             <p className="text-xl font-bold text-white">
               {currentCheck.dependent_name
                 || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
@@ -4532,19 +4532,19 @@ export const BEN = () => {
             {currentCheck.subscriber_name &&
               currentCheck.subscriber_name.toUpperCase() !==
                 `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim().toUpperCase() && (
-              <p className="text-xs text-gray-500 mt-0.5">Policy held by {currentCheck.subscriber_name}</p>
+              <p className="text-xs text-(--ink-mute) mt-0.5">Policy held by {currentCheck.subscriber_name}</p>
             )}
-            <p className="text-sm text-gray-400">
+            <p className="text-sm text-(--ink-soft)">
               DOB: {formatDate(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response || '')} |
               Member ID: {currentCheck.subscriber_member_id || currentCheck.member_id || '-'}
             </p>
           </div>
-          <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700">
-            <h3 className="text-sm font-medium text-gray-400 mb-3">Insurance</h3>
+          <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
+            <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Insurance</h3>
             <p className="text-xl font-bold text-white">
               {currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name}
             </p>
-            <p className="text-sm text-gray-400">
+            <p className="text-sm text-(--ink-soft)">
               Plan: {currentCheck.plan_name || '-'} |
               Group: {currentCheck.group_number_from_response || currentCheck.subscriber_group_number || '-'}
             </p>
@@ -4581,14 +4581,14 @@ export const BEN = () => {
               </div>
               <div className="flex-1">
                 <h3 className={`text-xl font-bold ${palette.heading}`}>{heading}</h3>
-                <p className="text-sm text-gray-300 mt-2">{body}</p>
+                <p className="text-sm text-(--ink-soft) mt-2">{body}</p>
                 {(currentCheck.other_active_plans?.length || 0) > 0 ? (
-                  <p className="text-sm text-gray-400 mt-2">
+                  <p className="text-sm text-(--ink-soft) mt-2">
                     See the <strong className="text-emerald-400">Other Active Coverage on File</strong> alert
                     above. Re-verify with the new policy details to pull benefits for that plan.
                   </p>
                 ) : (
-                  <p className="text-sm text-gray-400 mt-2">
+                  <p className="text-sm text-(--ink-soft) mt-2">
                     Re-verify with the patient's current policy details if they have alternate coverage.
                   </p>
                 )}
@@ -4600,81 +4600,81 @@ export const BEN = () => {
         {/* Financial Summary for YOUR Facility */}
         {!shouldSuppressBenefitDetails(currentCheck) && !noCoverageFound && (
           <>
-            <div className="bg-navy-800/30 rounded-xl border border-navy-700 p-6">
+            <div className="bg-(--surface)/30 rounded-xl border border-(--hairline) p-6">
               <div className="flex items-center gap-3 mb-6">
                 <div className="p-2 bg-primary-500/20 rounded-lg">
                   <DollarSign className="w-6 h-6 text-primary-400" />
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold text-white">Patient's Financial Responsibility</h3>
-                  <p className="text-sm text-gray-400">
+                  <p className="text-sm text-(--ink-soft)">
                     Based on {hasInNetworkCoverage ? 'IN-NETWORK' : 'OUT-OF-NETWORK'} benefits for rehab services
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                <div className="bg-navy-900/50 rounded-xl p-4 text-center">
-                  <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Deductible Remaining</p>
+                <div className="bg-(--canvas)/50 rounded-xl p-4 text-center">
+                  <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-2">Deductible Remaining</p>
                   <p className="text-2xl font-bold text-white">{formatCurrency(relevantDeductible)}</p>
-                  <p className="text-xs text-gray-500 mt-1">of {formatCurrency(relevantDeductibleTotal)}</p>
+                  <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(relevantDeductibleTotal)}</p>
                 </div>
-                <div className="bg-navy-900/50 rounded-xl p-4 text-center">
-                  <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Out-of-Pocket Max</p>
+                <div className="bg-(--canvas)/50 rounded-xl p-4 text-center">
+                  <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-2">Out-of-Pocket Max</p>
                   <p className="text-2xl font-bold text-white">{formatCurrency(relevantOOP)}</p>
-                  <p className="text-xs text-gray-500 mt-1">of {formatCurrency(relevantOOPTotal)}</p>
+                  <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(relevantOOPTotal)}</p>
                 </div>
-                <div className="bg-navy-900/50 rounded-xl p-4 text-center">
-                  <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Coinsurance</p>
+                <div className="bg-(--canvas)/50 rounded-xl p-4 text-center">
+                  <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-2">Coinsurance</p>
                   <p className="text-2xl font-bold text-primary-400">
                     {saCoinsurance != null ? `${saCoinsurance}%` : relevantCoinsurance != null ? `${relevantCoinsurance}%` : '-'}
                   </p>
-                  <p className="text-xs text-gray-500 mt-1">patient pays</p>
+                  <p className="text-xs text-(--ink-mute) mt-1">patient pays</p>
                 </div>
-                <div className="bg-navy-900/50 rounded-xl p-4 text-center">
-                  <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Copay</p>
+                <div className="bg-(--canvas)/50 rounded-xl p-4 text-center">
+                  <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-2">Copay</p>
                   <p className="text-2xl font-bold text-white">
                     {formatCurrency(saCopay ?? relevantCopay)}
                   </p>
-                  <p className="text-xs text-gray-500 mt-1">per visit/day</p>
+                  <p className="text-xs text-(--ink-mute) mt-1">per visit/day</p>
                 </div>
               </div>
 
               {/* Days/Visits Allowed */}
               {(saInpatientDays != null || saDetoxDays != null || currentCheck.residential_days_remaining != null) && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-navy-700">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-(--hairline)">
                   {saInpatientDays != null && (
-                    <div className="flex items-center gap-3 p-3 bg-navy-900/30 rounded-lg">
+                    <div className="flex items-center gap-3 p-3 bg-(--canvas)/30 rounded-lg">
                       <Home className="w-5 h-5 text-emerald-400" />
                       <div>
-                        <p className="text-sm text-gray-400">Inpatient/Residential Days</p>
+                        <p className="text-sm text-(--ink-soft)">Inpatient/Residential Days</p>
                         <p className="text-lg font-bold text-white">
-                          {saInpatientDays} <span className="text-sm font-normal text-gray-400">remaining</span>
+                          {saInpatientDays} <span className="text-sm font-normal text-(--ink-soft)">remaining</span>
                           {saInpatientDaysTotal != null && (
-                            <span className="text-sm font-normal text-gray-500"> / {saInpatientDaysTotal} total</span>
+                            <span className="text-sm font-normal text-(--ink-mute)"> / {saInpatientDaysTotal} total</span>
                           )}
                         </p>
                       </div>
                     </div>
                   )}
                   {saDetoxDays != null && (
-                    <div className="flex items-center gap-3 p-3 bg-navy-900/30 rounded-lg">
+                    <div className="flex items-center gap-3 p-3 bg-(--canvas)/30 rounded-lg">
                       <Pill className="w-5 h-5 text-amber-400" />
                       <div>
-                        <p className="text-sm text-gray-400">Detox Days</p>
+                        <p className="text-sm text-(--ink-soft)">Detox Days</p>
                         <p className="text-lg font-bold text-white">
-                          {saDetoxDays} <span className="text-sm font-normal text-gray-400">remaining</span>
+                          {saDetoxDays} <span className="text-sm font-normal text-(--ink-soft)">remaining</span>
                         </p>
                       </div>
                     </div>
                   )}
                   {currentCheck.residential_days_remaining != null && (
-                    <div className="flex items-center gap-3 p-3 bg-navy-900/30 rounded-lg">
+                    <div className="flex items-center gap-3 p-3 bg-(--canvas)/30 rounded-lg">
                       <Building2 className="w-5 h-5 text-cyan-400" />
                       <div>
-                        <p className="text-sm text-gray-400">Residential Days</p>
+                        <p className="text-sm text-(--ink-soft)">Residential Days</p>
                         <p className="text-lg font-bold text-white">
-                          {currentCheck.residential_days_remaining} <span className="text-sm font-normal text-gray-400">remaining</span>
+                          {currentCheck.residential_days_remaining} <span className="text-sm font-normal text-(--ink-soft)">remaining</span>
                         </p>
                       </div>
                     </div>
@@ -4689,13 +4689,13 @@ export const BEN = () => {
                 <AlertCircle className="w-8 h-8 text-amber-400 flex-shrink-0" />
                 <div className="flex-1">
                   <h4 className="font-semibold text-amber-400">Prior Authorization Required</h4>
-                  <p className="text-sm text-gray-400">
+                  <p className="text-sm text-(--ink-soft)">
                     Contact the insurance company before admission to obtain pre-authorization.
                   </p>
                 </div>
                 {currentCheck.prior_auth_phone && (
                   <div className="text-right">
-                    <p className="text-xs text-gray-400">Auth Phone</p>
+                    <p className="text-xs text-(--ink-soft)">Auth Phone</p>
                     <p className="font-medium text-white">{currentCheck.prior_auth_phone}</p>
                   </div>
                 )}
@@ -4709,13 +4709,13 @@ export const BEN = () => {
                   <Info className="w-5 h-5 text-cyan-400" />
                   <h4 className="font-semibold text-cyan-400">Behavioral Health Carve-Out</h4>
                 </div>
-                <p className="text-sm text-gray-400 mb-3">
+                <p className="text-sm text-(--ink-soft) mb-3">
                   Mental health and substance abuse benefits are managed by a separate company:
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {currentCheck.sa_carveout_name && (
-                    <div className="bg-navy-900/50 p-3 rounded-lg">
-                      <p className="text-xs text-gray-500">Substance Abuse Administrator</p>
+                    <div className="bg-(--canvas)/50 p-3 rounded-lg">
+                      <p className="text-xs text-(--ink-mute)">Substance Abuse Administrator</p>
                       <p className="font-medium text-white">{currentCheck.sa_carveout_name}</p>
                       {currentCheck.sa_carveout_phone && (
                         <p className="text-sm text-primary-400">{currentCheck.sa_carveout_phone}</p>
@@ -4723,8 +4723,8 @@ export const BEN = () => {
                     </div>
                   )}
                   {currentCheck.mh_carveout_name && (
-                    <div className="bg-navy-900/50 p-3 rounded-lg">
-                      <p className="text-xs text-gray-500">Mental Health Administrator</p>
+                    <div className="bg-(--canvas)/50 p-3 rounded-lg">
+                      <p className="text-xs text-(--ink-mute)">Mental Health Administrator</p>
                       <p className="font-medium text-white">{currentCheck.mh_carveout_name}</p>
                       {currentCheck.mh_carveout_phone && (
                         <p className="text-sm text-primary-400">{currentCheck.mh_carveout_phone}</p>
@@ -4744,7 +4744,7 @@ export const BEN = () => {
                   </div>
                   <div>
                     <h3 className="text-xl font-bold text-white">Estimated Patient Cost</h3>
-                    <p className="text-sm text-gray-400">
+                    <p className="text-sm text-(--ink-soft)">
                       Based on your facility rates and patient's {hasInNetworkCoverage ? 'in-network' : 'out-of-network'} benefits
                     </p>
                   </div>
@@ -4775,31 +4775,31 @@ export const BEN = () => {
                     const insurancePays = totalCost - patientTotal
 
                     return (
-                      <div key={service.id} className="bg-navy-900/50 rounded-xl p-4 border border-navy-700">
+                      <div key={service.id} className="bg-(--canvas)/50 rounded-xl p-4 border border-(--hairline)">
                         <div className="flex items-center justify-between mb-4">
                           <div>
                             <h4 className="font-semibold text-white">{service.service_name}</h4>
-                            <p className="text-sm text-gray-400">
+                            <p className="text-sm text-(--ink-soft)">
                               {stayDays} days @ ${service.daily_rate.toLocaleString()}/day
                             </p>
                           </div>
                           <div className="text-right">
-                            <p className="text-sm text-gray-400">Total Treatment Cost</p>
+                            <p className="text-sm text-(--ink-soft)">Total Treatment Cost</p>
                             <p className="text-2xl font-bold text-white">${totalCost.toLocaleString()}</p>
                           </div>
                         </div>
 
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-                          <div className="bg-navy-800/50 rounded-lg p-3 text-center">
-                            <p className="text-xs text-gray-500 mb-1">Deductible</p>
+                          <div className="bg-(--surface-2) rounded-lg p-3 text-center">
+                            <p className="text-xs text-(--ink-mute) mb-1">Deductible</p>
                             <p className="text-lg font-semibold text-amber-400">${deductiblePortion.toLocaleString()}</p>
                           </div>
-                          <div className="bg-navy-800/50 rounded-lg p-3 text-center">
-                            <p className="text-xs text-gray-500 mb-1">Coinsurance ({Math.round(coinsurancePercent * 100)}%)</p>
+                          <div className="bg-(--surface-2) rounded-lg p-3 text-center">
+                            <p className="text-xs text-(--ink-mute) mb-1">Coinsurance ({Math.round(coinsurancePercent * 100)}%)</p>
                             <p className="text-lg font-semibold text-amber-400">${Math.round(coinsurancePortion).toLocaleString()}</p>
                           </div>
-                          <div className="bg-navy-800/50 rounded-lg p-3 text-center">
-                            <p className="text-xs text-gray-500 mb-1">Insurance Pays</p>
+                          <div className="bg-(--surface-2) rounded-lg p-3 text-center">
+                            <p className="text-xs text-(--ink-mute) mb-1">Insurance Pays</p>
                             <p className="text-lg font-semibold text-emerald-400">${Math.round(insurancePays).toLocaleString()}</p>
                           </div>
                           <div className="bg-green-500/20 rounded-lg p-3 text-center border border-green-500/30">
@@ -4817,7 +4817,7 @@ export const BEN = () => {
 
                         {/* Visual breakdown bar */}
                         <div className="mt-4">
-                          <div className="flex h-3 rounded-full overflow-hidden bg-navy-700">
+                          <div className="flex h-3 rounded-full overflow-hidden bg-(--surface-2)">
                             <div
                               className="bg-emerald-500"
                               style={{ width: `${(insurancePays / totalCost) * 100}%` }}
@@ -4839,7 +4839,7 @@ export const BEN = () => {
                   })}
                 </div>
 
-                <p className="text-xs text-gray-500 mt-4 text-center">
+                <p className="text-xs text-(--ink-mute) mt-4 text-center">
                   * Estimates based on current benefit information. Actual costs may vary based on authorization, medical necessity, and final billing.
                 </p>
               </div>
@@ -4847,10 +4847,10 @@ export const BEN = () => {
 
             {/* No rates configured prompt */}
             {facilityServices.length === 0 && (
-              <div className="bg-navy-800/30 rounded-xl border border-navy-700 p-6 text-center">
-                <DollarSign className="w-12 h-12 text-gray-500 mx-auto mb-3" />
+              <div className="bg-(--surface)/30 rounded-xl border border-(--hairline) p-6 text-center">
+                <DollarSign className="w-12 h-12 text-(--ink-mute) mx-auto mb-3" />
                 <h4 className="font-medium text-white mb-2">Cost Estimation Available</h4>
-                <p className="text-sm text-gray-400 mb-4">
+                <p className="text-sm text-(--ink-soft) mb-4">
                   Configure your facility's daily service rates in Settings to see estimated patient costs based on their insurance benefits.
                 </p>
                 <button
@@ -4867,9 +4867,9 @@ export const BEN = () => {
         {/* Rehab-Specific Benefits Found — suppressed when entered policy is
             inactive; those benefits belong to a different plan. */}
         {!shouldSuppressBenefitDetails(currentCheck) && (
-        <div className="bg-navy-800/30 rounded-xl border border-navy-700 overflow-hidden">
-          <div className="px-4 py-3 border-b border-navy-700 bg-navy-800/50 flex items-center justify-between">
-            <h4 className="text-sm font-medium text-gray-300">
+        <div className="bg-(--surface)/30 rounded-xl border border-(--hairline) overflow-hidden">
+          <div className="px-4 py-3 border-b border-(--hairline) bg-(--surface-2) flex items-center justify-between">
+            <h4 className="text-sm font-medium text-(--ink-soft)">
               Substance Abuse & Rehab Benefits ({rehabBenefits.length} found)
             </h4>
             {hasInNetworkCoverage && (
@@ -4879,9 +4879,9 @@ export const BEN = () => {
             )}
           </div>
           {rehabBenefits.length > 0 ? (
-            <div className="divide-y divide-navy-700">
+            <div className="divide-y divide-(--hairline)">
               {rehabBenefits.slice(0, 10).map((benefit, idx) => (
-                <div key={idx} className="p-4 hover:bg-navy-700/30 transition-colors">
+                <div key={idx} className="p-4 hover:bg-(--surface-2)/30 transition-colors">
                   <div className="flex items-start justify-between">
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
@@ -4894,7 +4894,7 @@ export const BEN = () => {
                         </span>
                       </div>
                       {benefit.service_types && (
-                        <p className="text-xs text-gray-500 mt-1">
+                        <p className="text-xs text-(--ink-mute) mt-1">
                           {benefit.service_types.slice(0, 3).join(', ')}
                         </p>
                       )}
@@ -4907,28 +4907,28 @@ export const BEN = () => {
                         <p className="font-bold text-primary-400">{benefit.benefit_percent}%</p>
                       )}
                       {benefit.benefit_quantity != null && (
-                        <p className="text-sm text-gray-400">
+                        <p className="text-sm text-(--ink-soft)">
                           {benefit.benefit_quantity} {benefit.benefit_quantity_qualifier_name || benefit.time_qualifier || ''}
                         </p>
                       )}
                       {benefit.coverage_level && (
-                        <p className="text-xs text-gray-500">{benefit.coverage_level}</p>
+                        <p className="text-xs text-(--ink-mute)">{benefit.coverage_level}</p>
                       )}
                     </div>
                   </div>
                 </div>
               ))}
               {rehabBenefits.length > 10 && (
-                <div className="p-3 text-center text-sm text-gray-400">
+                <div className="p-3 text-center text-sm text-(--ink-soft)">
                   + {rehabBenefits.length - 10} more benefits. See In-Network/Out-of-Network tabs for full details.
                 </div>
               )}
             </div>
           ) : (
             <div className="p-8 text-center">
-              <AlertCircle className="w-12 h-12 text-gray-500 mx-auto mb-3" />
-              <p className="text-gray-400">No substance abuse or rehab-specific benefits found in this response.</p>
-              <p className="text-sm text-gray-500 mt-1">Check the In-Network or Out-of-Network tabs for all benefits.</p>
+              <AlertCircle className="w-12 h-12 text-(--ink-mute) mx-auto mb-3" />
+              <p className="text-(--ink-soft)">No substance abuse or rehab-specific benefits found in this response.</p>
+              <p className="text-sm text-(--ink-mute) mt-1">Check the In-Network or Out-of-Network tabs for all benefits.</p>
             </div>
           )}
         </div>
@@ -4952,7 +4952,7 @@ export const BEN = () => {
           </button>
           <button
             onClick={() => setActiveTab('details')}
-            className="px-4 py-2 bg-navy-700 text-gray-300 rounded-lg hover:bg-navy-600 transition-colors text-sm"
+            className="px-4 py-2 bg-(--surface-2) text-(--ink-soft) rounded-lg hover:bg-(--surface-3) transition-colors text-sm"
           >
             View Full VOB Details
           </button>
@@ -5004,7 +5004,7 @@ export const BEN = () => {
                     : 'bg-amber-500/20'
               }`}>
                 {networkStatusUnknown ? (
-                  <AlertCircle className="w-8 h-8 text-gray-400" />
+                  <AlertCircle className="w-8 h-8 text-(--ink-soft)" />
                 ) : hasInNetworkCoverage ? (
                   <CheckCircle className="w-8 h-8 text-emerald-400" />
                 ) : (
@@ -5014,7 +5014,7 @@ export const BEN = () => {
               <div className="flex-1">
                 <h3 className={`text-xl font-bold ${
                   networkStatusUnknown
-                    ? 'text-gray-300'
+                    ? 'text-(--ink-soft)'
                     : hasInNetworkCoverage
                       ? 'text-emerald-400'
                       : 'text-amber-400'
@@ -5025,7 +5025,7 @@ export const BEN = () => {
                       ? 'IN-NETWORK Coverage Available'
                       : 'OUT-OF-NETWORK Only'}
                 </h3>
-                <p className="text-sm text-gray-400 mt-1">
+                <p className="text-sm text-(--ink-soft) mt-1">
                   {networkStatusUnknown
                     ? 'Unable to determine network status for substance abuse services. Check detailed benefits below.'
                     : hasInNetworkCoverage
@@ -5036,7 +5036,7 @@ export const BEN = () => {
                 </p>
               </div>
               <div className="text-right">
-                <div className="text-sm text-gray-400">Coverage Status</div>
+                <div className="text-sm text-(--ink-soft)">Coverage Status</div>
                 {(() => {
                   const { label, textColor } = getCoverageStatusUI(currentCheck)
                   return <div className={`text-lg font-bold ${textColor}`}>{label}</div>
@@ -5044,7 +5044,7 @@ export const BEN = () => {
               </div>
             </div>
             {hasInNetworkCoverage && outOfNetworkBenefits.length > 0 && (
-              <div className="mt-3 pt-3 border-t border-emerald-500/20 text-sm text-gray-400">
+              <div className="mt-3 pt-3 border-t border-emerald-500/20 text-sm text-(--ink-soft)">
                 <span className="text-emerald-400 font-medium">{inNetworkBenefits.length}</span> in-network benefits + <span className="text-amber-400 font-medium">{outOfNetworkBenefits.length}</span> out-of-network benefits found
               </div>
             )}
@@ -5055,8 +5055,8 @@ export const BEN = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Left Column - Patient Info */}
           <div className="space-y-4">
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">Name</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">Name</span>
               <div className="flex items-center gap-2">
                 <span className="text-white font-medium uppercase">
                   {currentCheck.dependent_name
@@ -5067,48 +5067,48 @@ export const BEN = () => {
                 <button onClick={() => copyField('name', currentCheck.dependent_name
                   || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
                   || currentCheck.subscriber_name
-                  || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'name' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">Date of Birth</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">Date of Birth</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">
                   {(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)
                     ? formatDate(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response || '')
                     : '-'}
                 </span>
-                <button onClick={() => copyField('dob', (currentCheck.patient_dob || currentCheck.subscriber_dob_from_response) ? formatDate(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response || '') : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('dob', (currentCheck.patient_dob || currentCheck.subscriber_dob_from_response) ? formatDate(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response || '') : '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'dob' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">Age</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">Age</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">{calculateAge(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)}</span>
-                <button onClick={() => copyField('age', String(calculateAge(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('age', String(calculateAge(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'age' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">Gender</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">Gender</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">
                   {(currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' :
                    (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-'}
                 </span>
-                <button onClick={() => copyField('gender', (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' : (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('gender', (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' : (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'gender' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
             {currentCheck.subscriber_address && (
-              <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                <span className="text-gray-400">Address</span>
+              <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                <span className="text-(--ink-soft)">Address</span>
                 <div className="flex items-center gap-2">
                   <span className="text-white text-right text-sm">
                     {currentCheck.subscriber_address.line1 && <div>{currentCheck.subscriber_address.line1}</div>}
@@ -5116,7 +5116,7 @@ export const BEN = () => {
                       <div>{currentCheck.subscriber_address.city}, {currentCheck.subscriber_address.state} {currentCheck.subscriber_address.zip}</div>
                     )}
                   </span>
-                  <button onClick={() => copyField('address', [currentCheck.subscriber_address?.line1, currentCheck.subscriber_address?.city ? `${currentCheck.subscriber_address.city}, ${currentCheck.subscriber_address.state} ${currentCheck.subscriber_address.zip}` : ''].filter(Boolean).join('\n'))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  <button onClick={() => copyField('address', [currentCheck.subscriber_address?.line1, currentCheck.subscriber_address?.city ? `${currentCheck.subscriber_address.city}, ${currentCheck.subscriber_address.state} ${currentCheck.subscriber_address.zip}` : ''].filter(Boolean).join('\n'))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                     {copiedField === 'address' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
                 </div>
@@ -5126,69 +5126,69 @@ export const BEN = () => {
 
           {/* Right Column - Insurance Info */}
           <div className="space-y-4">
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">Insurance Company</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">Insurance Company</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
-                <button onClick={() => copyField('insurance', currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('insurance', currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'insurance' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">Member ID</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">Member ID</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</span>
-                <button onClick={() => copyField('memberId', currentCheck.subscriber_member_id || currentCheck.member_id || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('memberId', currentCheck.subscriber_member_id || currentCheck.member_id || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'memberId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">Group Number</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">Group Number</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">{currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-'}</span>
-                <button onClick={() => copyField('groupNumber', currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('groupNumber', currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'groupNumber' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
             {currentCheck.group_name && (
-              <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                <span className="text-gray-400">Group Name</span>
+              <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                <span className="text-(--ink-soft)">Group Name</span>
                 <div className="flex items-center gap-2">
                   <span className="text-white">{currentCheck.group_name}</span>
-                  <button onClick={() => copyField('groupName', currentCheck.group_name || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  <button onClick={() => copyField('groupName', currentCheck.group_name || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                     {copiedField === 'groupName' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
                 </div>
               </div>
             )}
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">Subscriber Relation</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">Subscriber Relation</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">{currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self'}</span>
-                <button onClick={() => copyField('subRelation', currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('subRelation', currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'subRelation' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
             {currentCheck.payer_contact_info?.phone && (
-              <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                <span className="text-gray-400">Payer Phone</span>
+              <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                <span className="text-(--ink-soft)">Payer Phone</span>
                 <div className="flex items-center gap-2">
                   <span className="text-white">{currentCheck.payer_contact_info.phone}</span>
-                  <button onClick={() => copyField('payerPhone', currentCheck.payer_contact_info?.phone || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  <button onClick={() => copyField('payerPhone', currentCheck.payer_contact_info?.phone || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                     {copiedField === 'payerPhone' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
                 </div>
               </div>
             )}
-            <div className="flex justify-between items-center py-3 border-b border-navy-700">
-              <span className="text-gray-400">As of Date</span>
+            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+              <span className="text-(--ink-soft)">As of Date</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">{formatDate(currentCheck.created_at)}</span>
-                <button onClick={() => copyField('asOfDate', formatDate(currentCheck.created_at))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('asOfDate', formatDate(currentCheck.created_at))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'asOfDate' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
@@ -5198,22 +5198,22 @@ export const BEN = () => {
 
         {/* Coverage Information Section */}
         <div className="mt-8">
-          <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-emerald-500 flex items-center gap-2">
+          <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-emerald-500 flex items-center gap-2">
             <Shield className="w-5 h-5 text-emerald-400" />
             Coverage Information
           </h3>
-          <div className="bg-navy-800/30 p-4 rounded-b-lg">
+          <div className="bg-(--surface)/30 p-4 rounded-b-lg">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className="space-y-4">
-                <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                  <span className="text-gray-400">Coverage</span>
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Coverage</span>
                   <div className="flex items-center gap-2">
                     {(() => {
                       const { label, textColor } = getCoverageStatusUI(currentCheck)
                       return (
                         <>
                           <span className={`font-medium ${textColor}`}>{label}</span>
-                          <button onClick={() => copyField('coverage', label)} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                          <button onClick={() => copyField('coverage', label)} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                             {copiedField === 'coverage' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                           </button>
                         </>
@@ -5221,52 +5221,52 @@ export const BEN = () => {
                     })()}
                   </div>
                 </div>
-                <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                  <span className="text-gray-400">Plan Name</span>
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Plan Name</span>
                   <div className="flex items-center gap-2">
                     <span className="text-white">{currentCheck.plan_name || '-'}</span>
-                    <button onClick={() => copyField('planName', currentCheck.plan_name || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    <button onClick={() => copyField('planName', currentCheck.plan_name || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'planName' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
-                <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                  <span className="text-gray-400">Plan Type</span>
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Plan Type</span>
                   <div className="flex items-center gap-2">
                     <span className="text-white">{currentCheck.plan_type || '-'}</span>
-                    <button onClick={() => copyField('planType', currentCheck.plan_type || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    <button onClick={() => copyField('planType', currentCheck.plan_type || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'planType' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
                 {currentCheck.plan_network_description && (
-                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Network</span>
+                  <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Network</span>
                     <div className="flex items-center gap-2">
                       <span className="text-white">{currentCheck.plan_network_description}</span>
-                      <button onClick={() => copyField('network', currentCheck.plan_network_description || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      <button onClick={() => copyField('network', currentCheck.plan_network_description || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'network' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   </div>
                 )}
-                <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                  <span className="text-gray-400">Plan Start</span>
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Plan Start</span>
                   <div className="flex items-center gap-2">
                     <span className="text-white">
                       {currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-'}
                     </span>
-                    <button onClick={() => copyField('planStart', currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    <button onClick={() => copyField('planStart', currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'planStart' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
                 {currentCheck.plan_end_date && (
-                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Plan End</span>
+                  <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Plan End</span>
                     <div className="flex items-center gap-2">
                       <span className="text-white">{formatDate(currentCheck.plan_end_date)}</span>
-                      <button onClick={() => copyField('planEnd', formatDate(currentCheck.plan_end_date || ''))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      <button onClick={() => copyField('planEnd', formatDate(currentCheck.plan_end_date || ''))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'planEnd' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
@@ -5275,89 +5275,89 @@ export const BEN = () => {
               </div>
 
               <div className="space-y-4">
-                <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                  <span className="text-gray-400">Prior Auth Required</span>
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Prior Auth Required</span>
                   <div className="flex items-center gap-2">
                     <span className={`font-medium ${currentCheck.prior_auth_required ? 'text-amber-400' : 'text-emerald-400'}`}>
                       {currentCheck.prior_auth_required ? 'Yes' : 'No'}
                     </span>
-                    <button onClick={() => copyField('priorAuth', currentCheck.prior_auth_required ? 'Yes' : 'No')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    <button onClick={() => copyField('priorAuth', currentCheck.prior_auth_required ? 'Yes' : 'No')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'priorAuth' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
                 {currentCheck.prior_auth_phone && (
-                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Prior Auth Phone</span>
+                  <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Prior Auth Phone</span>
                     <div className="flex items-center gap-2">
                       <span className="text-white">{currentCheck.prior_auth_phone}</span>
-                      <button onClick={() => copyField('priorAuthPhone', currentCheck.prior_auth_phone || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      <button onClick={() => copyField('priorAuthPhone', currentCheck.prior_auth_phone || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'priorAuthPhone' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   </div>
                 )}
-                <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                  <span className="text-gray-400">Referral Required</span>
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Referral Required</span>
                   <div className="flex items-center gap-2">
                     <span className={`font-medium ${currentCheck.referral_required ? 'text-amber-400' : 'text-emerald-400'}`}>
                       {currentCheck.referral_required ? 'Yes' : 'No'}
                     </span>
-                    <button onClick={() => copyField('referral', currentCheck.referral_required ? 'Yes' : 'No')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    <button onClick={() => copyField('referral', currentCheck.referral_required ? 'Yes' : 'No')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'referral' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
-                <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                  <span className="text-gray-400">Reference Number</span>
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Reference Number</span>
                   <div className="flex items-center gap-2">
                     <span className="text-white text-sm">{currentCheck.stedi_eligibility_search_id || '-'}</span>
-                    <button onClick={() => copyField('refNumber', currentCheck.stedi_eligibility_search_id || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    <button onClick={() => copyField('refNumber', currentCheck.stedi_eligibility_search_id || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'refNumber' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
                 {(currentCheck.is_medicare || currentCheck.is_medicaid) && (
-                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Coverage Type</span>
+                  <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Coverage Type</span>
                     <div className="flex items-center gap-2">
                       <span className="text-cyan-400 font-medium">
                         {currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid'}
                       </span>
-                      <button onClick={() => copyField('coverageType', currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      <button onClick={() => copyField('coverageType', currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'coverageType' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   </div>
                 )}
                 {currentCheck.medicare_mbi && (
-                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Medicare MBI</span>
+                  <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Medicare MBI</span>
                     <div className="flex items-center gap-2">
                       <span className="text-white">{currentCheck.medicare_mbi}</span>
-                      <button onClick={() => copyField('medicareMbi', currentCheck.medicare_mbi || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      <button onClick={() => copyField('medicareMbi', currentCheck.medicare_mbi || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'medicareMbi' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   </div>
                 )}
                 {currentCheck.medicaid_recipient_id && (
-                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Medicaid Recipient ID</span>
+                  <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Medicaid Recipient ID</span>
                     <div className="flex items-center gap-2">
                       <span className="text-white">{currentCheck.medicaid_recipient_id}</span>
-                      <button onClick={() => copyField('medicaidId', currentCheck.medicaid_recipient_id || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      <button onClick={() => copyField('medicaidId', currentCheck.medicaid_recipient_id || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'medicaidId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   </div>
                 )}
                 {currentCheck.is_managed_care && (
-                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Managed Care</span>
+                  <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Managed Care</span>
                     <div className="flex items-center gap-2">
                       <span className="text-cyan-400 font-medium">Yes</span>
-                      <button onClick={() => copyField('managedCare', 'Yes')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      <button onClick={() => copyField('managedCare', 'Yes')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'managedCare' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
@@ -5371,34 +5371,34 @@ export const BEN = () => {
         {/* Carve-outs / Behavioral Health Manager Section */}
         {(currentCheck.mh_carveout_name || currentCheck.sa_carveout_name || currentCheck.pbm_name) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-purple-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-purple-500 flex items-center gap-2">
               <Users className="w-5 h-5 text-purple-400" />
               Carve-Out Information
             </h3>
-            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+            <div className="bg-(--surface)/30 p-4 rounded-b-lg">
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 {currentCheck.mh_carveout_name && (
                   <div className="bg-purple-500/10 rounded-lg p-4 border border-purple-500/30">
                     <h4 className="text-purple-400 font-medium mb-2">Mental Health Carve-Out</h4>
                     <p className="text-white font-medium">{currentCheck.mh_carveout_name}</p>
-                    {currentCheck.mh_carveout_phone && <p className="text-gray-400 text-sm">{currentCheck.mh_carveout_phone}</p>}
-                    {currentCheck.mh_carveout_member_id && <p className="text-gray-400 text-sm">ID: {currentCheck.mh_carveout_member_id}</p>}
+                    {currentCheck.mh_carveout_phone && <p className="text-(--ink-soft) text-sm">{currentCheck.mh_carveout_phone}</p>}
+                    {currentCheck.mh_carveout_member_id && <p className="text-(--ink-soft) text-sm">ID: {currentCheck.mh_carveout_member_id}</p>}
                   </div>
                 )}
                 {currentCheck.sa_carveout_name && (
                   <div className="bg-emerald-500/10 rounded-lg p-4 border border-emerald-500/30">
                     <h4 className="text-emerald-400 font-medium mb-2">Substance Abuse Carve-Out</h4>
                     <p className="text-white font-medium">{currentCheck.sa_carveout_name}</p>
-                    {currentCheck.sa_carveout_phone && <p className="text-gray-400 text-sm">{currentCheck.sa_carveout_phone}</p>}
-                    {currentCheck.sa_carveout_member_id && <p className="text-gray-400 text-sm">ID: {currentCheck.sa_carveout_member_id}</p>}
+                    {currentCheck.sa_carveout_phone && <p className="text-(--ink-soft) text-sm">{currentCheck.sa_carveout_phone}</p>}
+                    {currentCheck.sa_carveout_member_id && <p className="text-(--ink-soft) text-sm">ID: {currentCheck.sa_carveout_member_id}</p>}
                   </div>
                 )}
                 {currentCheck.pbm_name && (
                   <div className="bg-blue-500/10 rounded-lg p-4 border border-blue-500/30">
                     <h4 className="text-blue-400 font-medium mb-2">Pharmacy Benefit Manager</h4>
                     <p className="text-white font-medium">{currentCheck.pbm_name}</p>
-                    {currentCheck.pbm_phone && <p className="text-gray-400 text-sm">{currentCheck.pbm_phone}</p>}
-                    {currentCheck.pbm_member_id && <p className="text-gray-400 text-sm">Rx ID: {currentCheck.pbm_member_id}</p>}
+                    {currentCheck.pbm_phone && <p className="text-(--ink-soft) text-sm">{currentCheck.pbm_phone}</p>}
+                    {currentCheck.pbm_member_id && <p className="text-(--ink-soft) text-sm">Rx ID: {currentCheck.pbm_member_id}</p>}
                   </div>
                 )}
               </div>
@@ -5409,35 +5409,35 @@ export const BEN = () => {
         {/* Hospital & Facility Copays */}
         {(currentCheck.hospital_inpatient_copay || currentCheck.hospital_outpatient_copay || currentCheck.urgent_care_copay || currentCheck.er_copay) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-amber-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-amber-500 flex items-center gap-2">
               <Building2 className="w-5 h-5 text-amber-400" />
               Hospital & Facility Copays
             </h3>
-            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+            <div className="bg-(--surface)/30 p-4 rounded-b-lg">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 {currentCheck.hospital_inpatient_copay != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Hospital Inpatient</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Hospital Inpatient</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.hospital_inpatient_copay)}</p>
-                    {currentCheck.hospital_inpatient_coinsurance && <p className="text-xs text-gray-500">+ {currentCheck.hospital_inpatient_coinsurance}%</p>}
+                    {currentCheck.hospital_inpatient_coinsurance && <p className="text-xs text-(--ink-mute)">+ {currentCheck.hospital_inpatient_coinsurance}%</p>}
                   </div>
                 )}
                 {currentCheck.hospital_outpatient_copay != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Hospital Outpatient</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Hospital Outpatient</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.hospital_outpatient_copay)}</p>
-                    {currentCheck.hospital_outpatient_coinsurance && <p className="text-xs text-gray-500">+ {currentCheck.hospital_outpatient_coinsurance}%</p>}
+                    {currentCheck.hospital_outpatient_coinsurance && <p className="text-xs text-(--ink-mute)">+ {currentCheck.hospital_outpatient_coinsurance}%</p>}
                   </div>
                 )}
                 {currentCheck.urgent_care_copay != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Urgent Care</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Urgent Care</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.urgent_care_copay)}</p>
                   </div>
                 )}
                 {currentCheck.er_copay != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Emergency Room</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Emergency Room</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.er_copay)}</p>
                   </div>
                 )}
@@ -5449,49 +5449,49 @@ export const BEN = () => {
         {/* Pharmacy Benefits */}
         {(currentCheck.rx_generic_copay || currentCheck.rx_brand_copay || currentCheck.pharmacy_deductible) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-blue-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-blue-500 flex items-center gap-2">
               <Pill className="w-5 h-5 text-blue-400" />
               Pharmacy Benefits
             </h3>
-            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+            <div className="bg-(--surface)/30 p-4 rounded-b-lg">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 {currentCheck.pharmacy_deductible != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Rx Deductible</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Rx Deductible</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.pharmacy_deductible)}</p>
                     {currentCheck.pharmacy_deductible_remaining != null && (
-                      <p className="text-xs text-gray-500">{formatCurrency(currentCheck.pharmacy_deductible_remaining)} remaining</p>
+                      <p className="text-xs text-(--ink-mute)">{formatCurrency(currentCheck.pharmacy_deductible_remaining)} remaining</p>
                     )}
                   </div>
                 )}
                 {currentCheck.rx_generic_copay != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Generic Copay</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Generic Copay</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_generic_copay)}</p>
                   </div>
                 )}
                 {currentCheck.rx_brand_copay != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Brand Copay</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Brand Copay</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_brand_copay)}</p>
                   </div>
                 )}
                 {currentCheck.rx_specialty_copay != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Specialty Copay</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Specialty Copay</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_specialty_copay)}</p>
                   </div>
                 )}
                 {currentCheck.rx_mail_order_copay != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Mail Order Copay</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Mail Order Copay</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_mail_order_copay)}</p>
                   </div>
                 )}
               </div>
               {currentCheck.drug_formulary_number && (
-                <div className="mt-4 pt-4 border-t border-navy-700">
-                  <p className="text-sm text-gray-400">Drug Formulary Number: <span className="text-white font-medium">{currentCheck.drug_formulary_number}</span></p>
+                <div className="mt-4 pt-4 border-t border-(--hairline)">
+                  <p className="text-sm text-(--ink-soft)">Drug Formulary Number: <span className="text-white font-medium">{currentCheck.drug_formulary_number}</span></p>
                 </div>
               )}
             </div>
@@ -5501,11 +5501,11 @@ export const BEN = () => {
         {/* Residential/PHP/IOP Treatment Benefits */}
         {(currentCheck.residential_days_allowed != null || currentCheck.php_days_allowed != null || currentCheck.iop_days_allowed != null) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-teal-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-teal-500 flex items-center gap-2">
               <Home className="w-5 h-5 text-teal-400" />
               Treatment Level Benefits
             </h3>
-            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+            <div className="bg-(--surface)/30 p-4 rounded-b-lg">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {/* Residential */}
                 {(currentCheck.residential_days_allowed != null || currentCheck.residential_days_remaining != null) && (
@@ -5513,30 +5513,30 @@ export const BEN = () => {
                     <h4 className="text-teal-400 font-medium mb-3">Residential Treatment</h4>
                     <div className="space-y-2">
                       <div className="flex justify-between">
-                        <span className="text-gray-400 text-sm">Days Remaining</span>
+                        <span className="text-(--ink-soft) text-sm">Days Remaining</span>
                         <span className="text-white font-medium">{currentCheck.residential_days_remaining ?? '-'}</span>
                       </div>
                       {currentCheck.residential_days_allowed != null && (
                         <div className="flex justify-between">
-                          <span className="text-gray-400 text-sm">Days Allowed</span>
+                          <span className="text-(--ink-soft) text-sm">Days Allowed</span>
                           <span className="text-white">{currentCheck.residential_days_allowed}</span>
                         </div>
                       )}
                       {currentCheck.residential_days_used != null && (
                         <div className="flex justify-between">
-                          <span className="text-gray-400 text-sm">Days Used</span>
+                          <span className="text-(--ink-soft) text-sm">Days Used</span>
                           <span className="text-teal-400">{currentCheck.residential_days_used}</span>
                         </div>
                       )}
                       {currentCheck.residential_copay != null && (
                         <div className="flex justify-between">
-                          <span className="text-gray-400 text-sm">Copay</span>
+                          <span className="text-(--ink-soft) text-sm">Copay</span>
                           <span className="text-white">{formatCurrency(currentCheck.residential_copay)}</span>
                         </div>
                       )}
                       {currentCheck.residential_coinsurance != null && (
                         <div className="flex justify-between">
-                          <span className="text-gray-400 text-sm">Coinsurance</span>
+                          <span className="text-(--ink-soft) text-sm">Coinsurance</span>
                           <span className="text-white">{currentCheck.residential_coinsurance}%</span>
                         </div>
                       )}
@@ -5549,18 +5549,18 @@ export const BEN = () => {
                     <h4 className="text-cyan-400 font-medium mb-3">Partial Hospitalization (PHP)</h4>
                     <div className="space-y-2">
                       <div className="flex justify-between">
-                        <span className="text-gray-400 text-sm">Days Remaining</span>
+                        <span className="text-(--ink-soft) text-sm">Days Remaining</span>
                         <span className="text-white font-medium">{currentCheck.php_days_remaining ?? '-'}</span>
                       </div>
                       {currentCheck.php_days_allowed != null && (
                         <div className="flex justify-between">
-                          <span className="text-gray-400 text-sm">Days Allowed</span>
+                          <span className="text-(--ink-soft) text-sm">Days Allowed</span>
                           <span className="text-white">{currentCheck.php_days_allowed}</span>
                         </div>
                       )}
                       {currentCheck.php_copay != null && (
                         <div className="flex justify-between">
-                          <span className="text-gray-400 text-sm">Copay</span>
+                          <span className="text-(--ink-soft) text-sm">Copay</span>
                           <span className="text-white">{formatCurrency(currentCheck.php_copay)}</span>
                         </div>
                       )}
@@ -5573,18 +5573,18 @@ export const BEN = () => {
                     <h4 className="text-indigo-400 font-medium mb-3">Intensive Outpatient (IOP)</h4>
                     <div className="space-y-2">
                       <div className="flex justify-between">
-                        <span className="text-gray-400 text-sm">Days Remaining</span>
+                        <span className="text-(--ink-soft) text-sm">Days Remaining</span>
                         <span className="text-white font-medium">{currentCheck.iop_days_remaining ?? '-'}</span>
                       </div>
                       {currentCheck.iop_days_allowed != null && (
                         <div className="flex justify-between">
-                          <span className="text-gray-400 text-sm">Days Allowed</span>
+                          <span className="text-(--ink-soft) text-sm">Days Allowed</span>
                           <span className="text-white">{currentCheck.iop_days_allowed}</span>
                         </div>
                       )}
                       {currentCheck.iop_copay != null && (
                         <div className="flex justify-between">
-                          <span className="text-gray-400 text-sm">Copay</span>
+                          <span className="text-(--ink-soft) text-sm">Copay</span>
                           <span className="text-white">{formatCurrency(currentCheck.iop_copay)}</span>
                         </div>
                       )}
@@ -5599,15 +5599,15 @@ export const BEN = () => {
         {/* Lifetime & Annual Limits */}
         {(currentCheck.lifetime_max != null || currentCheck.annual_benefit_max != null) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-rose-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-rose-500 flex items-center gap-2">
               <DollarSign className="w-5 h-5 text-rose-400" />
               Benefit Limits
             </h3>
-            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+            <div className="bg-(--surface)/30 p-4 rounded-b-lg">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 {currentCheck.lifetime_max != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Lifetime Maximum</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Lifetime Maximum</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.lifetime_max)}</p>
                     {currentCheck.lifetime_remaining != null && (
                       <p className="text-xs text-rose-400 mt-1">{formatCurrency(currentCheck.lifetime_remaining)} remaining</p>
@@ -5615,8 +5615,8 @@ export const BEN = () => {
                   </div>
                 )}
                 {currentCheck.annual_benefit_max != null && (
-                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
-                    <p className="text-sm text-gray-400 mb-1">Annual Maximum</p>
+                  <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
+                    <p className="text-sm text-(--ink-soft) mb-1">Annual Maximum</p>
                     <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.annual_benefit_max)}</p>
                     {currentCheck.annual_benefit_remaining != null && (
                       <p className="text-xs text-rose-400 mt-1">{formatCurrency(currentCheck.annual_benefit_remaining)} remaining</p>
@@ -5631,24 +5631,24 @@ export const BEN = () => {
         {/* Coordination of Benefits / Other Insurance */}
         {(currentCheck.cob_indicator || currentCheck.other_insurance_info) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-orange-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-orange-500 flex items-center gap-2">
               <Layers className="w-5 h-5 text-orange-400" />
               Coordination of Benefits
             </h3>
-            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+            <div className="bg-(--surface)/30 p-4 rounded-b-lg">
               <div className="space-y-4">
                 {currentCheck.cob_indicator && (
                   <div className="flex items-center gap-3 p-3 bg-orange-500/10 rounded-lg border border-orange-500/30">
                     <Info className="w-5 h-5 text-orange-400 flex-shrink-0" />
                     <div>
-                      <p className="text-sm text-gray-300">COB Indicator: <span className="text-white font-medium">{currentCheck.cob_indicator}</span></p>
+                      <p className="text-sm text-(--ink-soft)">COB Indicator: <span className="text-white font-medium">{currentCheck.cob_indicator}</span></p>
                     </div>
                   </div>
                 )}
                 {currentCheck.other_insurance_info && (
-                  <div className="bg-navy-900/50 rounded-lg p-4">
+                  <div className="bg-(--canvas)/50 rounded-lg p-4">
                     <h4 className="text-orange-400 font-medium mb-2">Other Insurance Information</h4>
-                    <pre className="text-sm text-gray-300 whitespace-pre-wrap">
+                    <pre className="text-sm text-(--ink-soft) whitespace-pre-wrap">
                       {typeof currentCheck.other_insurance_info === 'string'
                         ? currentCheck.other_insurance_info
                         : JSON.stringify(currentCheck.other_insurance_info, null, 2)}
@@ -5663,25 +5663,25 @@ export const BEN = () => {
         {/* Dependent Information */}
         {currentCheck.dependent_name && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-pink-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-pink-500 flex items-center gap-2">
               <UserCheck className="w-5 h-5 text-pink-400" />
               Dependent Information
             </h3>
-            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+            <div className="bg-(--surface)/30 p-4 rounded-b-lg">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="flex justify-between py-2 border-b border-navy-700">
-                  <span className="text-gray-400">Dependent Name</span>
+                <div className="flex justify-between py-2 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Dependent Name</span>
                   <span className="text-white">{currentCheck.dependent_name}</span>
                 </div>
                 {currentCheck.dependent_relationship && (
-                  <div className="flex justify-between py-2 border-b border-navy-700">
-                    <span className="text-gray-400">Relationship</span>
+                  <div className="flex justify-between py-2 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Relationship</span>
                     <span className="text-white">{currentCheck.dependent_relationship}</span>
                   </div>
                 )}
                 {currentCheck.dependent_dob_from_response && (
-                  <div className="flex justify-between py-2 border-b border-navy-700">
-                    <span className="text-gray-400">Date of Birth</span>
+                  <div className="flex justify-between py-2 border-b border-(--hairline)">
+                    <span className="text-(--ink-soft)">Date of Birth</span>
                     <span className="text-white">{formatDate(currentCheck.dependent_dob_from_response)}</span>
                   </div>
                 )}
@@ -5702,7 +5702,7 @@ export const BEN = () => {
                   </div>
                   <div>
                     <h3 className="text-lg font-semibold text-white">Payer Notes</h3>
-                    <p className="text-sm text-gray-400">Important information from the insurance payer</p>
+                    <p className="text-sm text-(--ink-soft)">Important information from the insurance payer</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-amber-400/80 bg-amber-500/10 px-3 py-1.5 rounded-full">
@@ -5713,17 +5713,17 @@ export const BEN = () => {
             </div>
 
             {/* Notes Content */}
-            <div className="bg-navy-800/40 rounded-b-xl border border-amber-500/20 border-t-0 p-5">
+            <div className="bg-(--surface)/40 rounded-b-xl border border-amber-500/20 border-t-0 p-5">
               <div className="space-y-3 max-h-96 overflow-y-auto pr-2 custom-scrollbar">
                 {currentCheck.payer_notes.split('\n').filter(n => n.trim()).map((note, idx) => (
                   <div
                     key={idx}
-                    className="flex items-start gap-3 p-3 bg-navy-900/50 rounded-lg border border-navy-700/50 hover:border-amber-500/30 transition-colors group"
+                    className="flex items-start gap-3 p-3 bg-(--canvas)/50 rounded-lg border border-(--hairline)/50 hover:border-amber-500/30 transition-colors group"
                   >
                     <div className="flex-shrink-0 w-6 h-6 bg-amber-500/10 rounded-full flex items-center justify-center mt-0.5">
                       <span className="text-xs font-medium text-amber-400">{idx + 1}</span>
                     </div>
-                    <p className="text-sm text-gray-300 leading-relaxed group-hover:text-gray-200 transition-colors">
+                    <p className="text-sm text-(--ink-soft) leading-relaxed group-hover:text-gray-200 transition-colors">
                       {note}
                     </p>
                   </div>
@@ -5746,8 +5746,8 @@ export const BEN = () => {
           }`}>
             <Shield className={`w-8 h-8 ${isOutOfNetwork ? 'text-red-400/50' : 'text-emerald-400/50'}`} />
           </div>
-          <p className="text-gray-400 font-medium">No {title.toLowerCase()} benefits found</p>
-          <p className="text-gray-500 text-sm mt-1">Benefits data was not returned by the payer</p>
+          <p className="text-(--ink-soft) font-medium">No {title.toLowerCase()} benefits found</p>
+          <p className="text-(--ink-mute) text-sm mt-1">Benefits data was not returned by the payer</p>
         </div>
       )
     }
@@ -5758,18 +5758,18 @@ export const BEN = () => {
       <div className="overflow-x-auto">
         <table className="w-full">
           <thead>
-            <tr className={`bg-gradient-to-r ${isOutOfNetwork ? 'from-red-500/10 to-transparent' : 'from-emerald-500/10 to-transparent'} border-b border-navy-700`}>
-              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Type</th>
-              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Service</th>
-              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Level</th>
-              <th className="text-right px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Amount</th>
-              <th className="text-right px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">%</th>
-              <th className="text-right px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Qty</th>
-              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Period</th>
-              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Setting</th>
-              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Plan/Type</th>
-              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Description</th>
-              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Contact Info</th>
+            <tr className={`bg-gradient-to-r ${isOutOfNetwork ? 'from-red-500/10 to-transparent' : 'from-emerald-500/10 to-transparent'} border-b border-(--hairline)`}>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Type</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Service</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Level</th>
+              <th className="text-right px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Amount</th>
+              <th className="text-right px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">%</th>
+              <th className="text-right px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Qty</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Period</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Setting</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Plan/Type</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Description</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Contact Info</th>
             </tr>
           </thead>
           <tbody>
@@ -5780,8 +5780,8 @@ export const BEN = () => {
               return (
               <tr
                 key={benefit.id}
-                className={`border-b border-navy-800 hover:bg-navy-700/20 transition-colors ${
-                  idx % 2 === 0 ? 'bg-navy-900/20' : ''
+                className={`border-b border-(--hairline) hover:bg-(--surface-2)/20 transition-colors ${
+                  idx % 2 === 0 ? 'bg-(--canvas)/20' : ''
                 } ${isRehab ? 'border-l-2 border-l-amber-500' : isMH ? 'border-l-2 border-l-purple-500' : ''}`}
               >
                 <td className="px-3 py-3">
@@ -5799,7 +5799,7 @@ export const BEN = () => {
                       benefit.code === 'B' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
                       benefit.code === 'A' ? 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30' :
                       benefit.code === '6' ? 'bg-red-500/15 text-red-400 border-red-500/30' :
-                      'bg-gray-500/15 text-gray-400 border-gray-500/30'
+                      'bg-gray-500/15 text-(--ink-soft) border-gray-500/30'
                     }`}>
                       {getBenefitTypeName(benefit.code)}
                     </span>
@@ -5825,7 +5825,7 @@ export const BEN = () => {
                     )}
                   </div>
                   {benefit.service_types && benefit.service_types.length > 0 && (
-                    <div className="text-xs text-gray-500 mt-0.5 max-w-[250px] truncate" title={benefit.service_types.join(', ')}>
+                    <div className="text-xs text-(--ink-mute) mt-0.5 max-w-[250px] truncate" title={benefit.service_types.join(', ')}>
                       {benefit.service_types.join(', ')}
                     </div>
                   )}
@@ -5836,7 +5836,7 @@ export const BEN = () => {
                   )}
                 </td>
                 <td className="px-3 py-3">
-                  <span className="text-sm text-gray-300">{benefit.coverage_level || '-'}</span>
+                  <span className="text-sm text-(--ink-soft)">{benefit.coverage_level || '-'}</span>
                 </td>
                 <td className="px-3 py-3 text-right">
                   {benefit.benefit_amount != null ? (
@@ -5863,7 +5863,7 @@ export const BEN = () => {
                         {benefit.benefit_quantity}
                       </span>
                       {benefit.benefit_quantity_qualifier_name && (
-                        <span className="text-xs text-gray-500 ml-1">
+                        <span className="text-xs text-(--ink-mute) ml-1">
                           {benefit.benefit_quantity_qualifier_name}
                         </span>
                       )}
@@ -5873,11 +5873,11 @@ export const BEN = () => {
                   )}
                 </td>
                 <td className="px-3 py-3">
-                  <span className="text-sm text-gray-300">{benefit.time_qualifier || '-'}</span>
+                  <span className="text-sm text-(--ink-soft)">{benefit.time_qualifier || '-'}</span>
                 </td>
                 <td className="px-3 py-3">
                   {benefit.place_of_service ? (
-                    <span className="text-xs text-gray-400" title={`POS Code: ${benefit.place_of_service_code || '-'}`}>
+                    <span className="text-xs text-(--ink-soft)" title={`POS Code: ${benefit.place_of_service_code || '-'}`}>
                       {benefit.place_of_service}
                     </span>
                   ) : (
@@ -5887,10 +5887,10 @@ export const BEN = () => {
                 <td className="px-3 py-3">
                   <div className="text-xs">
                     {benefit.plan_coverage && (
-                      <div className="text-gray-300">{benefit.plan_coverage}</div>
+                      <div className="text-(--ink-soft)">{benefit.plan_coverage}</div>
                     )}
                     {benefit.insurance_type && (
-                      <div className="text-gray-500">{benefit.insurance_type}</div>
+                      <div className="text-(--ink-mute)">{benefit.insurance_type}</div>
                     )}
                     {!benefit.plan_coverage && !benefit.insurance_type && (
                       <span className="text-gray-600">-</span>
@@ -5900,10 +5900,10 @@ export const BEN = () => {
                 <td className="px-3 py-3">
                   <div className="text-xs max-w-[200px]">
                     {benefit.description && (
-                      <div className="text-gray-300" title={benefit.description}>{benefit.description}</div>
+                      <div className="text-(--ink-soft)" title={benefit.description}>{benefit.description}</div>
                     )}
                     {benefit.message_text && (
-                      <div className="text-gray-500 mt-0.5" title={benefit.message_text}>{benefit.message_text}</div>
+                      <div className="text-(--ink-mute) mt-0.5" title={benefit.message_text}>{benefit.message_text}</div>
                     )}
                     {!benefit.description && !benefit.message_text && (
                       <span className="text-gray-600">-</span>
@@ -5913,10 +5913,10 @@ export const BEN = () => {
                 <td className="px-3 py-3">
                   <div className="text-xs space-y-0.5">
                     {benefit.entity_name && (
-                      <div className="text-gray-300 font-medium">{benefit.entity_name}</div>
+                      <div className="text-(--ink-soft) font-medium">{benefit.entity_name}</div>
                     )}
                     {benefit.entity_contact_name && (
-                      <div className="text-gray-500">{benefit.entity_contact_name}</div>
+                      <div className="text-(--ink-mute)">{benefit.entity_contact_name}</div>
                     )}
                     {benefit.entity_phone && (
                       <div className="text-emerald-400">
@@ -5924,7 +5924,7 @@ export const BEN = () => {
                       </div>
                     )}
                     {benefit.entity_fax && (
-                      <div className="text-gray-500">Fax: {benefit.entity_fax}</div>
+                      <div className="text-(--ink-mute)">Fax: {benefit.entity_fax}</div>
                     )}
                     {benefit.entity_url && (
                       <div className="text-blue-400">
@@ -5932,7 +5932,7 @@ export const BEN = () => {
                       </div>
                     )}
                     {benefit.entity_address && (
-                      <div className="text-gray-500">
+                      <div className="text-(--ink-mute)">
                         {benefit.entity_address.address1}
                         {benefit.entity_address.city && `, ${benefit.entity_address.city}`}
                         {benefit.entity_address.state && `, ${benefit.entity_address.state}`}
@@ -5940,10 +5940,10 @@ export const BEN = () => {
                       </div>
                     )}
                     {benefit.entity_npi && (
-                      <div className="text-gray-500">NPI: {benefit.entity_npi}</div>
+                      <div className="text-(--ink-mute)">NPI: {benefit.entity_npi}</div>
                     )}
                     {benefit.entity_taxonomy && (
-                      <div className="text-gray-500">Tax: {benefit.entity_taxonomy}</div>
+                      <div className="text-(--ink-mute)">Tax: {benefit.entity_taxonomy}</div>
                     )}
                     {!benefit.entity_name && !benefit.entity_phone && !benefit.entity_fax && !benefit.entity_contact_name && !benefit.entity_address && !benefit.entity_url && !benefit.entity_npi && !benefit.entity_taxonomy && (
                       <span className="text-gray-600">-</span>
@@ -5966,9 +5966,9 @@ export const BEN = () => {
     const totalBenefits = currentCheck?.benefits?.filter(b => b.is_in_network === isInNetwork).length || 0
 
     return (
-      <div className="mb-6 p-4 bg-navy-800/50 rounded-xl border border-navy-700">
+      <div className="mb-6 p-4 bg-(--surface-2) rounded-xl border border-(--hairline)">
         <div className="flex items-center justify-between mb-3">
-          <span className="text-sm font-medium text-gray-400">Filter by Service Type</span>
+          <span className="text-sm font-medium text-(--ink-soft)">Filter by Service Type</span>
           {serviceFilter !== 'all' && (
             <button
               onClick={() => setServiceFilter('all')}
@@ -5984,7 +5984,7 @@ export const BEN = () => {
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
               serviceFilter === 'all'
                 ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/20'
-                : 'bg-navy-900 text-gray-400 hover:text-white border border-navy-600'
+                : 'bg-(--canvas) text-(--ink-soft) hover:text-white border border-(--hairline)'
             }`}
           >
             All Services ({totalBenefits})
@@ -5994,7 +5994,7 @@ export const BEN = () => {
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
               serviceFilter === 'rehab'
                 ? 'bg-amber-500 text-white shadow-lg shadow-amber-500/20'
-                : 'bg-navy-900 text-gray-400 hover:text-white border border-navy-600'
+                : 'bg-(--canvas) text-(--ink-soft) hover:text-white border border-(--hairline)'
             }`}
           >
             <Pill className="w-4 h-4" />
@@ -6005,7 +6005,7 @@ export const BEN = () => {
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
               serviceFilter === 'mental_health'
                 ? 'bg-purple-500 text-white shadow-lg shadow-purple-500/20'
-                : 'bg-navy-900 text-gray-400 hover:text-white border border-navy-600'
+                : 'bg-(--canvas) text-(--ink-soft) hover:text-white border border-(--hairline)'
             }`}
           >
             <Users className="w-4 h-4" />
@@ -6016,7 +6016,7 @@ export const BEN = () => {
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
               serviceFilter === 'medical'
                 ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/20'
-                : 'bg-navy-900 text-gray-400 hover:text-white border border-navy-600'
+                : 'bg-(--canvas) text-(--ink-soft) hover:text-white border border-(--hairline)'
             }`}
           >
             <Building2 className="w-4 h-4" />
@@ -6042,7 +6042,7 @@ export const BEN = () => {
             </div>
             <div>
               <h3 className="text-lg font-semibold text-white">In-Network Benefits</h3>
-              <p className="text-sm text-gray-500">Coverage when using network providers</p>
+              <p className="text-sm text-(--ink-mute)">Coverage when using network providers</p>
             </div>
           </div>
           <span className="px-3 py-1 bg-emerald-500/10 text-emerald-400 text-sm font-medium rounded-full border border-emerald-500/30">
@@ -6055,9 +6055,9 @@ export const BEN = () => {
 
         {/* Info note about missing data */}
         {(currentCheck?.coinsurance_percent == null || currentCheck?.copay_amount == null) && (
-          <div className="mb-4 p-3 bg-navy-800/50 border border-navy-600 rounded-lg flex items-start gap-2">
-            <Info className="w-4 h-4 text-gray-400 mt-0.5 flex-shrink-0" />
-            <p className="text-xs text-gray-400">
+          <div className="mb-4 p-3 bg-(--surface-2) border border-(--hairline) rounded-lg flex items-start gap-2">
+            <Info className="w-4 h-4 text-(--ink-soft) mt-0.5 flex-shrink-0" />
+            <p className="text-xs text-(--ink-soft)">
               Fields showing "-" indicate the insurance payer did not return this data in their eligibility response.
               Some payers don't include specific copay/coinsurance in the 271 response.
             </p>
@@ -6066,34 +6066,34 @@ export const BEN = () => {
 
         {/* Individual Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-          <div className="bg-gradient-to-br from-navy-800 to-navy-900 rounded-xl p-4 border border-navy-700 relative overflow-hidden">
+          <div className="bg-(--surface) rounded-xl p-4 border border-(--hairline) relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-emerald-500/5 rounded-full -mr-8 -mt-8" />
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. Deductible</p>
+            <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Ind. Deductible</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_deductible_remaining)}</p>
-            <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_deductible_total)} total</p>
+            <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.ind_deductible_total)} total</p>
             {currentCheck?.ind_deductible_met != null && (
               <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_deductible_met)} met</p>
             )}
           </div>
-          <div className="bg-gradient-to-br from-navy-800 to-navy-900 rounded-xl p-4 border border-navy-700 relative overflow-hidden">
+          <div className="bg-(--surface) rounded-xl p-4 border border-(--hairline) relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-emerald-500/5 rounded-full -mr-8 -mt-8" />
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. OOP Max</p>
+            <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Ind. OOP Max</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_oop_remaining)}</p>
-            <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_oop_max)} total</p>
+            <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.ind_oop_max)} total</p>
             {currentCheck?.ind_oop_met != null && (
               <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_oop_met)} met</p>
             )}
           </div>
-          <div className="bg-gradient-to-br from-navy-800 to-navy-900 rounded-xl p-4 border border-navy-700 relative overflow-hidden">
+          <div className="bg-(--surface) rounded-xl p-4 border border-(--hairline) relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-cyan-500/5 rounded-full -mr-8 -mt-8" />
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Coinsurance</p>
+            <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Coinsurance</p>
             <p className="text-2xl font-bold text-emerald-400">
               {currentCheck?.coinsurance_percent != null ? `${currentCheck.coinsurance_percent}%` : '-'}
             </p>
           </div>
-          <div className="bg-gradient-to-br from-navy-800 to-navy-900 rounded-xl p-4 border border-navy-700 relative overflow-hidden">
+          <div className="bg-(--surface) rounded-xl p-4 border border-(--hairline) relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-cyan-500/5 rounded-full -mr-8 -mt-8" />
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Copay</p>
+            <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Copay</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.copay_amount)}</p>
           </div>
         </div>
@@ -6101,20 +6101,20 @@ export const BEN = () => {
         {/* Family Summary Cards */}
         {(currentCheck?.fam_deductible_total || currentCheck?.fam_oop_max) && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-            <div className="bg-gradient-to-br from-cyan-500/10 to-navy-900 rounded-xl p-4 border border-cyan-500/20 relative overflow-hidden">
+            <div className="bg-gradient-to-br from-cyan-500/10 to-transparent rounded-xl p-4 border border-cyan-500/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-cyan-500/5 rounded-full -mr-8 -mt-8" />
-              <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Fam. Deductible</p>
+              <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Fam. Deductible</p>
               <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_deductible_remaining)}</p>
-              <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_deductible_total)} total</p>
+              <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.fam_deductible_total)} total</p>
               {currentCheck?.fam_deductible_met != null && (
                 <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_deductible_met)} met</p>
               )}
             </div>
-            <div className="bg-gradient-to-br from-cyan-500/10 to-navy-900 rounded-xl p-4 border border-cyan-500/20 relative overflow-hidden">
+            <div className="bg-gradient-to-br from-cyan-500/10 to-transparent rounded-xl p-4 border border-cyan-500/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-cyan-500/5 rounded-full -mr-8 -mt-8" />
-              <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Fam. OOP Max</p>
+              <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Fam. OOP Max</p>
               <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_oop_remaining)}</p>
-              <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_oop_max)} total</p>
+              <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.fam_oop_max)} total</p>
               {currentCheck?.fam_oop_met != null && (
                 <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_oop_met)} met</p>
               )}
@@ -6132,23 +6132,23 @@ export const BEN = () => {
               <h4 className="text-purple-400 font-semibold">Mental Health</h4>
             </div>
             <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="bg-navy-900/50 rounded-lg p-3">
-                <span className="text-xs text-gray-500 block mb-1">Copay</span>
+              <div className="bg-(--canvas)/50 rounded-lg p-3">
+                <span className="text-xs text-(--ink-mute) block mb-1">Copay</span>
                 <span className="text-white font-medium">{formatCurrency(currentCheck?.mh_copay)}</span>
               </div>
-              <div className="bg-navy-900/50 rounded-lg p-3">
-                <span className="text-xs text-gray-500 block mb-1">Coinsurance</span>
+              <div className="bg-(--canvas)/50 rounded-lg p-3">
+                <span className="text-xs text-(--ink-mute) block mb-1">Coinsurance</span>
                 <span className="text-white font-medium">
                   {currentCheck?.mh_coinsurance_percent != null ? `${currentCheck.mh_coinsurance_percent}%` : '-'}
                 </span>
               </div>
               {(currentCheck?.mh_inpatient_days_allowed != null || currentCheck?.mh_inpatient_days_remaining != null) && (
-                <div className="bg-navy-900/50 rounded-lg p-3">
-                  <span className="text-xs text-gray-500 block mb-1">Inpatient Days</span>
+                <div className="bg-(--canvas)/50 rounded-lg p-3">
+                  <span className="text-xs text-(--ink-mute) block mb-1">Inpatient Days</span>
                   <span className="text-white font-medium">
                     {currentCheck?.mh_inpatient_days_remaining ?? '-'} left
                     {currentCheck?.mh_inpatient_days_allowed != null && (
-                      <span className="text-gray-500"> / {currentCheck.mh_inpatient_days_allowed}</span>
+                      <span className="text-(--ink-mute)"> / {currentCheck.mh_inpatient_days_allowed}</span>
                     )}
                   </span>
                   {currentCheck?.mh_inpatient_days_used != null && (
@@ -6157,12 +6157,12 @@ export const BEN = () => {
                 </div>
               )}
               {(currentCheck?.mh_outpatient_visits_allowed != null || currentCheck?.mh_outpatient_visits_remaining != null) && (
-                <div className="bg-navy-900/50 rounded-lg p-3">
-                  <span className="text-xs text-gray-500 block mb-1">Outpatient Visits</span>
+                <div className="bg-(--canvas)/50 rounded-lg p-3">
+                  <span className="text-xs text-(--ink-mute) block mb-1">Outpatient Visits</span>
                   <span className="text-white font-medium">
                     {currentCheck?.mh_outpatient_visits_remaining ?? '-'} left
                     {currentCheck?.mh_outpatient_visits_allowed != null && (
-                      <span className="text-gray-500"> / {currentCheck.mh_outpatient_visits_allowed}</span>
+                      <span className="text-(--ink-mute)"> / {currentCheck.mh_outpatient_visits_allowed}</span>
                     )}
                   </span>
                   {currentCheck?.mh_outpatient_visits_used != null && (
@@ -6180,23 +6180,23 @@ export const BEN = () => {
               <h4 className="text-emerald-400 font-semibold">Substance Abuse</h4>
             </div>
             <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="bg-navy-900/50 rounded-lg p-3">
-                <span className="text-xs text-gray-500 block mb-1">Copay</span>
+              <div className="bg-(--canvas)/50 rounded-lg p-3">
+                <span className="text-xs text-(--ink-mute) block mb-1">Copay</span>
                 <span className="text-white font-medium">{formatCurrency(currentCheck?.sa_copay)}</span>
               </div>
-              <div className="bg-navy-900/50 rounded-lg p-3">
-                <span className="text-xs text-gray-500 block mb-1">Coinsurance</span>
+              <div className="bg-(--canvas)/50 rounded-lg p-3">
+                <span className="text-xs text-(--ink-mute) block mb-1">Coinsurance</span>
                 <span className="text-white font-medium">
                   {currentCheck?.sa_coinsurance_percent != null ? `${currentCheck.sa_coinsurance_percent}%` : '-'}
                 </span>
               </div>
               {(currentCheck?.sa_inpatient_days_allowed != null || currentCheck?.sa_inpatient_days_remaining != null) && (
-                <div className="bg-navy-900/50 rounded-lg p-3">
-                  <span className="text-xs text-gray-500 block mb-1">Inpatient Days</span>
+                <div className="bg-(--canvas)/50 rounded-lg p-3">
+                  <span className="text-xs text-(--ink-mute) block mb-1">Inpatient Days</span>
                   <span className="text-white font-medium">
                     {currentCheck?.sa_inpatient_days_remaining ?? '-'} left
                     {currentCheck?.sa_inpatient_days_allowed != null && (
-                      <span className="text-gray-500"> / {currentCheck.sa_inpatient_days_allowed}</span>
+                      <span className="text-(--ink-mute)"> / {currentCheck.sa_inpatient_days_allowed}</span>
                     )}
                   </span>
                   {currentCheck?.sa_inpatient_days_used != null && (
@@ -6205,12 +6205,12 @@ export const BEN = () => {
                 </div>
               )}
               {(currentCheck?.sa_detox_days_allowed != null || currentCheck?.sa_detox_days_remaining != null) && (
-                <div className="bg-navy-900/50 rounded-lg p-3">
-                  <span className="text-xs text-gray-500 block mb-1">Detox Days</span>
+                <div className="bg-(--canvas)/50 rounded-lg p-3">
+                  <span className="text-xs text-(--ink-mute) block mb-1">Detox Days</span>
                   <span className="text-white font-medium">
                     {currentCheck?.sa_detox_days_remaining ?? '-'} left
                     {currentCheck?.sa_detox_days_allowed != null && (
-                      <span className="text-gray-500"> / {currentCheck.sa_detox_days_allowed}</span>
+                      <span className="text-(--ink-mute)"> / {currentCheck.sa_detox_days_allowed}</span>
                     )}
                   </span>
                   {currentCheck?.sa_detox_days_used != null && (
@@ -6223,9 +6223,9 @@ export const BEN = () => {
         </div>
 
         {/* Benefits Table */}
-        <div className="bg-navy-800/30 rounded-xl border border-navy-700 overflow-hidden">
-          <div className="px-4 py-3 border-b border-navy-700 bg-navy-800/50">
-            <h4 className="text-sm font-medium text-gray-300">Detailed Benefits Breakdown</h4>
+        <div className="bg-(--surface)/30 rounded-xl border border-(--hairline) overflow-hidden">
+          <div className="px-4 py-3 border-b border-(--hairline) bg-(--surface-2)">
+            <h4 className="text-sm font-medium text-(--ink-soft)">Detailed Benefits Breakdown</h4>
           </div>
           {renderBenefitsTable(benefits, 'In-Network', false)}
         </div>
@@ -6248,7 +6248,7 @@ export const BEN = () => {
             </div>
             <div>
               <h3 className="text-lg font-semibold text-white">Out-of-Network Benefits</h3>
-              <p className="text-sm text-gray-500">Coverage when using non-network providers</p>
+              <p className="text-sm text-(--ink-mute)">Coverage when using non-network providers</p>
             </div>
           </div>
           <span className="px-3 py-1 bg-red-500/10 text-red-400 text-sm font-medium rounded-full border border-red-500/30">
@@ -6261,9 +6261,9 @@ export const BEN = () => {
 
         {/* Info note about missing data */}
         {(currentCheck?.coinsurance_oon_percent == null || currentCheck?.copay_oon_amount == null) && (
-          <div className="mb-4 p-3 bg-navy-800/50 border border-navy-600 rounded-lg flex items-start gap-2">
-            <Info className="w-4 h-4 text-gray-400 mt-0.5 flex-shrink-0" />
-            <p className="text-xs text-gray-400">
+          <div className="mb-4 p-3 bg-(--surface-2) border border-(--hairline) rounded-lg flex items-start gap-2">
+            <Info className="w-4 h-4 text-(--ink-soft) mt-0.5 flex-shrink-0" />
+            <p className="text-xs text-(--ink-soft)">
               Fields showing "-" indicate the insurance payer did not return this data in their response.
               OON copay/coinsurance details may need to be obtained by calling the payer directly or reviewing plan documents.
             </p>
@@ -6272,34 +6272,34 @@ export const BEN = () => {
 
         {/* Individual OON Summary */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
+          <div className="bg-gradient-to-br from-red-500/10 to-transparent rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. Deductible</p>
+            <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Ind. Deductible</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_deductible_oon_remaining)}</p>
-            <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_deductible_oon_total)} total</p>
+            <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.ind_deductible_oon_total)} total</p>
             {currentCheck?.ind_deductible_oon_met != null && (
               <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_deductible_oon_met)} met</p>
             )}
           </div>
-          <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
+          <div className="bg-gradient-to-br from-red-500/10 to-transparent rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. OOP Max</p>
+            <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Ind. OOP Max</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_oop_oon_remaining)}</p>
-            <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_oop_oon_max)} total</p>
+            <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.ind_oop_oon_max)} total</p>
             {currentCheck?.ind_oop_oon_met != null && (
               <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_oop_oon_met)} met</p>
             )}
           </div>
-          <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
+          <div className="bg-gradient-to-br from-red-500/10 to-transparent rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Coinsurance</p>
+            <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Coinsurance</p>
             <p className="text-2xl font-bold text-red-400">
               {currentCheck?.coinsurance_oon_percent != null ? `${currentCheck.coinsurance_oon_percent}%` : '-'}
             </p>
           </div>
-          <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
+          <div className="bg-gradient-to-br from-red-500/10 to-transparent rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
-            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Copay</p>
+            <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Copay</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.copay_oon_amount)}</p>
           </div>
         </div>
@@ -6307,20 +6307,20 @@ export const BEN = () => {
         {/* Family OON Summary */}
         {(currentCheck?.fam_deductible_oon_total || currentCheck?.fam_oop_oon_max) && (
           <div className="grid grid-cols-2 gap-4 mb-6">
-            <div className="bg-gradient-to-br from-orange-500/10 to-navy-900 rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
+            <div className="bg-gradient-to-br from-orange-500/10 to-transparent rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-full -mr-8 -mt-8" />
-              <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Family Deductible</p>
+              <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Family Deductible</p>
               <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_deductible_oon_remaining)}</p>
-              <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_deductible_oon_total)} total</p>
+              <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.fam_deductible_oon_total)} total</p>
               {currentCheck?.fam_deductible_oon_met != null && (
                 <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_deductible_oon_met)} met</p>
               )}
             </div>
-            <div className="bg-gradient-to-br from-orange-500/10 to-navy-900 rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
+            <div className="bg-gradient-to-br from-orange-500/10 to-transparent rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-full -mr-8 -mt-8" />
-              <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Family OOP Max</p>
+              <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Family OOP Max</p>
               <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_oop_oon_remaining)}</p>
-              <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_oop_oon_max)} total</p>
+              <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.fam_oop_oon_max)} total</p>
               {currentCheck?.fam_oop_oon_met != null && (
                 <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_oop_oon_met)} met</p>
               )}
@@ -6338,25 +6338,25 @@ export const BEN = () => {
               <h4 className="text-purple-400 font-semibold">Mental Health (OON)</h4>
             </div>
             <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="bg-navy-900/50 rounded-lg p-3">
-                <span className="text-xs text-gray-500 block mb-1">Copay</span>
+              <div className="bg-(--canvas)/50 rounded-lg p-3">
+                <span className="text-xs text-(--ink-mute) block mb-1">Copay</span>
                 <span className="text-white font-medium">{formatCurrency(currentCheck?.mh_copay_oon)}</span>
               </div>
-              <div className="bg-navy-900/50 rounded-lg p-3">
-                <span className="text-xs text-gray-500 block mb-1">Coinsurance</span>
+              <div className="bg-(--canvas)/50 rounded-lg p-3">
+                <span className="text-xs text-(--ink-mute) block mb-1">Coinsurance</span>
                 <span className="text-white font-medium">
                   {currentCheck?.mh_coinsurance_oon_percent != null ? `${currentCheck.mh_coinsurance_oon_percent}%` : '-'}
                 </span>
               </div>
               {(currentCheck?.mh_inpatient_days_oon_allowed || currentCheck?.mh_inpatient_days_oon_remaining) && (
-                <div className="bg-navy-900/50 rounded-lg p-3">
-                  <span className="text-xs text-gray-500 block mb-1">Inpatient Days</span>
+                <div className="bg-(--canvas)/50 rounded-lg p-3">
+                  <span className="text-xs text-(--ink-mute) block mb-1">Inpatient Days</span>
                   <span className="text-white font-medium">{currentCheck?.mh_inpatient_days_oon_remaining ?? '-'} left</span>
                 </div>
               )}
               {currentCheck?.mh_outpatient_visits_oon_remaining && (
-                <div className="bg-navy-900/50 rounded-lg p-3">
-                  <span className="text-xs text-gray-500 block mb-1">Outpatient Visits</span>
+                <div className="bg-(--canvas)/50 rounded-lg p-3">
+                  <span className="text-xs text-(--ink-mute) block mb-1">Outpatient Visits</span>
                   <span className="text-white font-medium">{currentCheck?.mh_outpatient_visits_oon_remaining} left</span>
                 </div>
               )}
@@ -6370,34 +6370,34 @@ export const BEN = () => {
               <h4 className="text-emerald-400 font-semibold">Substance Abuse (OON)</h4>
             </div>
             <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="bg-navy-900/50 rounded-lg p-3">
-                <span className="text-xs text-gray-500 block mb-1">Copay</span>
+              <div className="bg-(--canvas)/50 rounded-lg p-3">
+                <span className="text-xs text-(--ink-mute) block mb-1">Copay</span>
                 <span className="text-white font-medium">{formatCurrency(currentCheck?.sa_copay_oon)}</span>
               </div>
-              <div className="bg-navy-900/50 rounded-lg p-3">
-                <span className="text-xs text-gray-500 block mb-1">Coinsurance</span>
+              <div className="bg-(--canvas)/50 rounded-lg p-3">
+                <span className="text-xs text-(--ink-mute) block mb-1">Coinsurance</span>
                 <span className="text-white font-medium">
                   {currentCheck?.sa_coinsurance_oon_percent != null ? `${currentCheck.sa_coinsurance_oon_percent}%` : '-'}
                 </span>
               </div>
               {(currentCheck?.sa_inpatient_days_oon_allowed || currentCheck?.sa_inpatient_days_oon_remaining) && (
-                <div className="bg-navy-900/50 rounded-lg p-3">
-                  <span className="text-xs text-gray-500 block mb-1">Inpatient Days</span>
+                <div className="bg-(--canvas)/50 rounded-lg p-3">
+                  <span className="text-xs text-(--ink-mute) block mb-1">Inpatient Days</span>
                   <span className="text-white font-medium">
                     {currentCheck?.sa_inpatient_days_oon_remaining ?? '-'} left
                     {currentCheck?.sa_inpatient_days_oon_allowed != null && (
-                      <span className="text-gray-500"> / {currentCheck.sa_inpatient_days_oon_allowed}</span>
+                      <span className="text-(--ink-mute)"> / {currentCheck.sa_inpatient_days_oon_allowed}</span>
                     )}
                   </span>
                 </div>
               )}
               {(currentCheck?.sa_detox_days_oon_allowed || currentCheck?.sa_detox_days_oon_remaining) && (
-                <div className="bg-navy-900/50 rounded-lg p-3">
-                  <span className="text-xs text-gray-500 block mb-1">Detox Days</span>
+                <div className="bg-(--canvas)/50 rounded-lg p-3">
+                  <span className="text-xs text-(--ink-mute) block mb-1">Detox Days</span>
                   <span className="text-white font-medium">
                     {currentCheck?.sa_detox_days_oon_remaining ?? '-'} left
                     {currentCheck?.sa_detox_days_oon_allowed != null && (
-                      <span className="text-gray-500"> / {currentCheck.sa_detox_days_oon_allowed}</span>
+                      <span className="text-(--ink-mute)"> / {currentCheck.sa_detox_days_oon_allowed}</span>
                     )}
                   </span>
                 </div>
@@ -6407,9 +6407,9 @@ export const BEN = () => {
         </div>
 
         {/* Benefits Table */}
-        <div className="bg-navy-800/30 rounded-xl border border-navy-700 overflow-hidden">
-          <div className="px-4 py-3 border-b border-navy-700 bg-navy-800/50">
-            <h4 className="text-sm font-medium text-gray-300">Detailed Benefits Breakdown</h4>
+        <div className="bg-(--surface)/30 rounded-xl border border-(--hairline) overflow-hidden">
+          <div className="px-4 py-3 border-b border-(--hairline) bg-(--surface-2)">
+            <h4 className="text-sm font-medium text-(--ink-soft)">Detailed Benefits Breakdown</h4>
           </div>
           {renderBenefitsTable(benefits, 'Out-of-Network', true)}
         </div>
@@ -6428,7 +6428,7 @@ export const BEN = () => {
         <h3 className="text-lg font-semibold text-white mb-4">Verification History</h3>
 
         {patientChecks.length === 0 ? (
-          <div className="text-center text-gray-500 py-8">
+          <div className="text-center text-(--ink-mute) py-8">
             No previous verifications found
           </div>
         ) : (
@@ -6437,7 +6437,7 @@ export const BEN = () => {
               <div
                 key={check.id}
                 onClick={() => viewCheck(check.id)}
-                className="bg-navy-800/50 rounded-lg p-4 border border-navy-700 hover:border-navy-600 cursor-pointer transition-colors"
+                className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline) hover:border-(--hairline) cursor-pointer transition-colors"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -6456,7 +6456,7 @@ export const BEN = () => {
                     })()}
                     <div>
                       <p className="text-white font-medium">{check.payer_name}</p>
-                      <p className="text-sm text-gray-400">{check.member_id}</p>
+                      <p className="text-sm text-(--ink-soft)">{check.member_id}</p>
                     </div>
                   </div>
                   <div className="text-right">
@@ -6464,7 +6464,7 @@ export const BEN = () => {
                       const { label, textColor } = getCoverageStatusUI(check)
                       return <p className={`text-sm font-medium ${textColor}`}>{label}</p>
                     })()}
-                    <p className="text-xs text-gray-500">{formatDate(check.created_at)}</p>
+                    <p className="text-xs text-(--ink-mute)">{formatDate(check.created_at)}</p>
                   </div>
                 </div>
               </div>
@@ -6480,12 +6480,12 @@ export const BEN = () => {
     if (!currentCheck) return null
 
     return (
-      <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
+      <div className="min-h-screen bg-(--canvas)">
         {/* Header */}
-        <div className="bg-navy-900/80 border-b border-navy-700 backdrop-blur-sm">
+        <div className="bg-(--surface)/80 border-b border-(--hairline) backdrop-blur-sm">
           <div className="max-w-7xl mx-auto px-6">
             {/* Top Bar - Navigation and Actions */}
-            <div className="flex items-center justify-between py-3 border-b border-navy-800">
+            <div className="flex items-center justify-between py-3 border-b border-(--hairline)">
               <div className="flex items-center gap-3">
                 <button onClick={() => navigate('/home')} className="relative group">
                   <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300" />
@@ -6496,14 +6496,14 @@ export const BEN = () => {
                     setView('list')
                     setCurrentCheck(null)
                   }}
-                  className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+                  className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
                 >
-                  <ArrowLeft className="w-5 h-5 text-gray-400" />
+                  <ArrowLeft className="w-5 h-5 text-(--ink-soft)" />
                 </button>
                 <div className="w-9 h-9 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center">
                   <Shield className="w-4 h-4 text-white" />
                 </div>
-                <span className="text-sm font-medium text-gray-400">B.E.N.</span>
+                <span className="text-sm font-medium text-(--ink-soft)">B.E.N.</span>
               </div>
 
               {/* Action Buttons */}
@@ -6511,16 +6511,16 @@ export const BEN = () => {
                 <div className="relative">
                   <button
                     onClick={() => setShowMoreOptions(p => !p)}
-                    className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+                    className="p-2 text-(--ink-soft) hover:text-white hover:bg-(--surface-2) rounded-lg transition-colors"
                     title="More options"
                   >
                     <MoreHorizontal className="w-5 h-5" />
                   </button>
                   {showMoreOptions && (
-                    <div className="absolute right-0 top-full mt-1 w-44 bg-navy-800 border border-navy-600 rounded-lg shadow-xl z-20">
+                    <div className="absolute right-0 top-full mt-1 w-44 bg-(--surface) border border-(--hairline) rounded-lg shadow-xl z-20">
                       <button
                         onClick={() => { setDeleteMode('single'); setDeleteTargetId(currentCheck?.id || null); setShowDeleteConfirm(true); setShowMoreOptions(false) }}
-                        className="w-full px-4 py-2.5 text-left text-sm text-red-400 hover:bg-navy-700 rounded-lg flex items-center gap-2 transition-colors"
+                        className="w-full px-4 py-2.5 text-left text-sm text-red-400 hover:bg-(--surface-2) rounded-lg flex items-center gap-2 transition-colors"
                       >
                         <X className="w-4 h-4" />
                         Delete Check
@@ -6530,25 +6530,25 @@ export const BEN = () => {
                 </div>
                 <button
                   onClick={openEditModal}
-                  className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+                  className="p-2 text-(--ink-soft) hover:text-white hover:bg-(--surface-2) rounded-lg transition-colors"
                   title="Edit"
                 >
                   <Edit3 className="w-5 h-5" />
                 </button>
                 <div className="relative group">
-                  <button className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors" title="Export VOB">
+                  <button className="p-2 text-(--ink-soft) hover:text-white hover:bg-(--surface-2) rounded-lg transition-colors" title="Export VOB">
                     <Download className="w-5 h-5" />
                   </button>
-                  <div className="absolute right-0 top-full mt-1 w-32 bg-navy-800 border border-navy-600 rounded-lg shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-10">
+                  <div className="absolute right-0 top-full mt-1 w-32 bg-(--surface) border border-(--hairline) rounded-lg shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-10">
                     <button
                       onClick={() => exportCheck(currentCheck.id, 'json')}
-                      className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-navy-700 hover:text-white rounded-t-lg transition-colors"
+                      className="w-full px-4 py-2 text-left text-sm text-(--ink-soft) hover:bg-(--surface-2) hover:text-white rounded-t-lg transition-colors"
                     >
                       Export JSON
                     </button>
                     <button
                       onClick={() => exportCheck(currentCheck.id, 'csv')}
-                      className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-navy-700 hover:text-white rounded-b-lg transition-colors"
+                      className="w-full px-4 py-2 text-left text-sm text-(--ink-soft) hover:bg-(--surface-2) hover:text-white rounded-b-lg transition-colors"
                     >
                       Export CSV
                     </button>
@@ -6580,7 +6580,7 @@ export const BEN = () => {
                     {currentCheck.subscriber_name &&
                       currentCheck.subscriber_name.toUpperCase() !==
                         `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim().toUpperCase() && (
-                      <p className="text-xs text-gray-500 mt-0.5">Policy held by {currentCheck.subscriber_name}</p>
+                      <p className="text-xs text-(--ink-mute) mt-0.5">Policy held by {currentCheck.subscriber_name}</p>
                     )}
                     <div className="flex items-center gap-3 mt-1">
                       {(() => {
@@ -6600,7 +6600,7 @@ export const BEN = () => {
                           </span>
                         )
                       })()}
-                      <span className="text-gray-400 text-sm">{currentCheck.subscriber_relationship || 'Self'}</span>
+                      <span className="text-(--ink-soft) text-sm">{currentCheck.subscriber_relationship || 'Self'}</span>
                     </div>
                   </div>
                 </div>
@@ -6608,17 +6608,17 @@ export const BEN = () => {
                 {/* Key Info Pills */}
                 <div className="flex items-center gap-6">
                   <div className="text-right">
-                    <p className="text-xs text-gray-500 uppercase tracking-wide">Payer</p>
+                    <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Payer</p>
                     <p className="text-sm text-white font-medium">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
                   </div>
-                  <div className="h-8 w-px bg-navy-700" />
+                  <div className="h-8 w-px bg-(--surface-2)" />
                   <div className="text-right">
-                    <p className="text-xs text-gray-500 uppercase tracking-wide">Member ID</p>
+                    <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Member ID</p>
                     <p className="text-sm text-white font-medium">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</p>
                   </div>
-                  <div className="h-8 w-px bg-navy-700" />
+                  <div className="h-8 w-px bg-(--surface-2)" />
                   <div className="text-right">
-                    <p className="text-xs text-gray-500 uppercase tracking-wide">Verified</p>
+                    <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Verified</p>
                     <p className="text-sm text-white font-medium">{formatDate(currentCheck.created_at)}</p>
                   </div>
                 </div>
@@ -6631,8 +6631,8 @@ export const BEN = () => {
                 onClick={() => setActiveTab('coverage')}
                 className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
                   activeTab === 'coverage'
-                    ? 'text-primary-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
-                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                    ? 'text-primary-400 bg-(--surface)/80 border border-(--hairline) border-b-transparent'
+                    : 'text-(--ink-soft) hover:text-(--ink-soft) hover:bg-(--surface)/30'
                 }`}
               >
                 Your Coverage
@@ -6641,8 +6641,8 @@ export const BEN = () => {
                 onClick={() => setActiveTab('details')}
                 className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
                   activeTab === 'details'
-                    ? 'text-emerald-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
-                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                    ? 'text-emerald-400 bg-(--surface)/80 border border-(--hairline) border-b-transparent'
+                    : 'text-(--ink-soft) hover:text-(--ink-soft) hover:bg-(--surface)/30'
                 }`}
               >
                 VOB Details
@@ -6651,8 +6651,8 @@ export const BEN = () => {
                 onClick={() => setActiveTab('in_network')}
                 className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
                   activeTab === 'in_network'
-                    ? 'text-emerald-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
-                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                    ? 'text-emerald-400 bg-(--surface)/80 border border-(--hairline) border-b-transparent'
+                    : 'text-(--ink-soft) hover:text-(--ink-soft) hover:bg-(--surface)/30'
                 }`}
               >
                 In-Network
@@ -6661,8 +6661,8 @@ export const BEN = () => {
                 onClick={() => setActiveTab('out_network')}
                 className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
                   activeTab === 'out_network'
-                    ? 'text-emerald-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
-                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                    ? 'text-emerald-400 bg-(--surface)/80 border border-(--hairline) border-b-transparent'
+                    : 'text-(--ink-soft) hover:text-(--ink-soft) hover:bg-(--surface)/30'
                 }`}
               >
                 Out-of-Network
@@ -6671,8 +6671,8 @@ export const BEN = () => {
                 onClick={() => setActiveTab('history')}
                 className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
                   activeTab === 'history'
-                    ? 'text-emerald-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
-                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                    ? 'text-emerald-400 bg-(--surface)/80 border border-(--hairline) border-b-transparent'
+                    : 'text-(--ink-soft) hover:text-(--ink-soft) hover:bg-(--surface)/30'
                 }`}
               >
                 VOB History
@@ -6683,7 +6683,7 @@ export const BEN = () => {
 
         {/* Tab Content */}
         <div className="max-w-7xl mx-auto">
-          <div className="bg-navy-800/30 min-h-[600px]">
+          <div className="bg-(--surface)/30 min-h-[600px]">
             {activeTab === 'coverage' && renderYourCoverageTab()}
             {activeTab === 'details' && renderVOBDetailsTab()}
             {activeTab === 'in_network' && renderInNetworkTab()}
@@ -6704,17 +6704,17 @@ export const BEN = () => {
       {showDiscoveryModal && renderDiscoveryModal()}
       {showSmartVerifyModal && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
-          <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-lg shadow-2xl">
+          <div className="bg-(--canvas) border border-(--hairline) rounded-2xl w-full max-w-lg shadow-2xl">
             {/* Header */}
-            <div className="flex items-center justify-between p-6 border-b border-navy-700">
+            <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-violet-500/20 rounded-lg"><Zap className="w-5 h-5 text-violet-400" /></div>
                 <div>
                   <h2 className="text-lg font-semibold text-white">Quick Verify</h2>
-                  <p className="text-xs text-gray-400">We'll find & verify insurance automatically</p>
+                  <p className="text-xs text-(--ink-soft)">We'll find & verify insurance automatically</p>
                 </div>
               </div>
-              <button onClick={() => setShowSmartVerifyModal(false)} className="text-gray-400 hover:text-white p-1 rounded">✕</button>
+              <button onClick={() => setShowSmartVerifyModal(false)} className="text-(--ink-soft) hover:text-white p-1 rounded">✕</button>
             </div>
 
             {/* Form */}
@@ -6722,29 +6722,29 @@ export const BEN = () => {
               <div className="p-6 space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">First Name *</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">First Name *</label>
                     <input value={smartVerifyForm.first_name} onChange={e => setSmartVerifyForm(p => ({ ...p, first_name: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="First" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="First" />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Last Name *</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Last Name *</label>
                     <input value={smartVerifyForm.last_name} onChange={e => setSmartVerifyForm(p => ({ ...p, last_name: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="Last" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="Last" />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Date of Birth *</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Date of Birth *</label>
                     <DobInput
                       value={smartVerifyForm.date_of_birth}
                       onChange={(iso) => setSmartVerifyForm(p => ({ ...p, date_of_birth: iso }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 pr-9 text-white text-sm focus:outline-none focus:border-violet-500"
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 pr-9 text-white text-sm focus:outline-none focus:border-violet-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Gender</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Gender</label>
                     <select value={smartVerifyForm.gender} onChange={e => setSmartVerifyForm(p => ({ ...p, gender: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500">
                       <option value="">Unknown</option>
                       <option value="M">Male</option>
                       <option value="F">Female</option>
@@ -6753,23 +6753,23 @@ export const BEN = () => {
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Member ID *</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Member ID *</label>
                     <input value={smartVerifyForm.member_id} onChange={e => setSmartVerifyForm(p => ({ ...p, member_id: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500 font-mono" placeholder="e.g. VMYH75857160" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500 font-mono" placeholder="e.g. VMYH75857160" />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">State <span className="text-gray-600">(optional)</span></label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">State <span className="text-gray-600">(optional)</span></label>
                     <input value={smartVerifyForm.state} onChange={e => setSmartVerifyForm(p => ({ ...p, state: e.target.value.toUpperCase().slice(0, 2) }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500 uppercase" placeholder="FL" maxLength={2} />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500 uppercase" placeholder="FL" maxLength={2} />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs text-gray-400 mb-1">
+                  <label className="block text-xs text-(--ink-soft) mb-1">
                     Payer <span className="text-gray-600">(optional — leave blank to auto-identify)</span>
                   </label>
                   <input value={smartVerifyForm.payer_name} onChange={e => setSmartVerifyForm(p => ({ ...p, payer_name: e.target.value, payer_stedi_id: '' }))}
-                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="e.g. Florida Blue — only if known" />
-                  <p className="text-xs text-gray-500 mt-1">Payer is identified automatically from member ID. State helps when prefix is unknown.</p>
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="e.g. Florida Blue — only if known" />
+                  <p className="text-xs text-(--ink-mute) mt-1">Payer is identified automatically from member ID. State helps when prefix is unknown.</p>
                 </div>
                 {smartVerifyError && (
                   <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 text-sm text-red-400">{smartVerifyError}</div>
@@ -6797,28 +6797,28 @@ export const BEN = () => {
                       <div className="w-2 h-2 bg-green-400 rounded-full" />
                       <div>
                         <p className="text-sm font-medium text-green-400">Coverage Verified — {smartVerifyResult.is_active ? 'Active' : 'Inactive'}</p>
-                        <p className="text-xs text-gray-400">
+                        <p className="text-xs text-(--ink-soft)">
                           Identified via {smartVerifyResult.identification_method === 'alpha_prefix' ? 'member ID prefix' : smartVerifyResult.identification_method === 'member_id_pattern' ? 'member ID pattern' : 'insurance discovery'}
                           {' '}· Confidence {smartVerifyResult.confidence}%
                         </p>
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-                      <div><p className="text-gray-400 text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.administered_by_name || smartVerifyResult.payer_name}</p></div>
-                      <div><p className="text-gray-400 text-xs">Plan</p><p className="text-white">{smartVerifyResult.plan_name || '—'}</p></div>
-                      <div><p className="text-gray-400 text-xs">Plan Type</p><p className="text-white">{smartVerifyResult.plan_type || '—'}</p></div>
-                      <div><p className="text-gray-400 text-xs">Group #</p><p className="text-white font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.administered_by_name || smartVerifyResult.payer_name}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Plan</p><p className="text-white">{smartVerifyResult.plan_name || '—'}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Plan Type</p><p className="text-white">{smartVerifyResult.plan_type || '—'}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Group #</p><p className="text-white font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
                       {smartVerifyResult.ind_deductible_remaining != null && (
-                        <div><p className="text-gray-400 text-xs">Deductible Remaining</p><p className="text-white">${smartVerifyResult.ind_deductible_remaining?.toLocaleString()}</p></div>
+                        <div><p className="text-(--ink-soft) text-xs">Deductible Remaining</p><p className="text-white">${smartVerifyResult.ind_deductible_remaining?.toLocaleString()}</p></div>
                       )}
                       {smartVerifyResult.ind_oop_remaining != null && (
-                        <div><p className="text-gray-400 text-xs">OOP Remaining</p><p className="text-white">${smartVerifyResult.ind_oop_remaining?.toLocaleString()}</p></div>
+                        <div><p className="text-(--ink-soft) text-xs">OOP Remaining</p><p className="text-white">${smartVerifyResult.ind_oop_remaining?.toLocaleString()}</p></div>
                       )}
                       {smartVerifyResult.mh_inpatient_days_remaining != null && (
-                        <div><p className="text-gray-400 text-xs">MH Inpatient Days Left</p><p className="text-white">{smartVerifyResult.mh_inpatient_days_remaining}</p></div>
+                        <div><p className="text-(--ink-soft) text-xs">MH Inpatient Days Left</p><p className="text-white">{smartVerifyResult.mh_inpatient_days_remaining}</p></div>
                       )}
                       {smartVerifyResult.sa_detox_days_remaining != null && (
-                        <div><p className="text-gray-400 text-xs">Detox Days Left</p><p className="text-white">{smartVerifyResult.sa_detox_days_remaining}</p></div>
+                        <div><p className="text-(--ink-soft) text-xs">Detox Days Left</p><p className="text-white">{smartVerifyResult.sa_detox_days_remaining}</p></div>
                       )}
                     </div>
                     {smartVerifyResult.prior_auth_required && (
@@ -6832,17 +6832,17 @@ export const BEN = () => {
                     <p className="text-sm font-medium text-red-400 mb-1">
                       {smartVerifyResult.status === 'not_found' ? 'Payer Not Identified' : 'Verification Failed'}
                     </p>
-                    <p className="text-xs text-gray-400">{smartVerifyResult.error_message}</p>
-                    <p className="text-xs text-gray-500 mt-2">Try using New Search to select the payer manually.</p>
+                    <p className="text-xs text-(--ink-soft)">{smartVerifyResult.error_message}</p>
+                    <p className="text-xs text-(--ink-mute) mt-2">Try using New Search to select the payer manually.</p>
                   </div>
                 )}
                 <div className="flex gap-2 pt-2">
                   <button onClick={() => { setSmartVerifyResult(null); setSmartVerifyError(null) }}
-                    className="flex-1 py-2 bg-navy-800 border border-navy-600 hover:border-violet-500 text-gray-300 text-sm rounded-lg transition-all">
+                    className="flex-1 py-2 bg-(--surface) border border-(--hairline) hover:border-violet-500 text-(--ink-soft) text-sm rounded-lg transition-all">
                     Verify Another
                   </button>
                   <button onClick={() => setShowSmartVerifyModal(false)}
-                    className="flex-1 py-2 bg-navy-700 text-gray-300 hover:text-white text-sm rounded-lg transition-all">
+                    className="flex-1 py-2 bg-(--surface-2) text-(--ink-soft) hover:text-white text-sm rounded-lg transition-all">
                     Close
                   </button>
                 </div>
@@ -6855,7 +6855,7 @@ export const BEN = () => {
       {showEditModal && renderEditModal()}
       {showDeleteConfirm && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4 backdrop-blur-sm">
-          <div className="bg-navy-900 border border-red-500/40 rounded-2xl w-full max-w-sm shadow-2xl p-6">
+          <div className="bg-(--canvas) border border-red-500/40 rounded-2xl w-full max-w-sm shadow-2xl p-6">
             <div className="flex items-center gap-3 mb-3">
               <div className="p-2 bg-red-500/20 rounded-lg">
                 <AlertCircle className="w-5 h-5 text-red-400" />
@@ -6864,13 +6864,13 @@ export const BEN = () => {
                 {deleteMode === 'bulk' ? `Delete ${selectedChecks.size} Check${selectedChecks.size !== 1 ? 's' : ''}?` : 'Delete Check?'}
               </h3>
             </div>
-            <p className="text-sm text-gray-400 mb-6">
+            <p className="text-sm text-(--ink-soft) mb-6">
               This action cannot be undone. The eligibility check{deleteMode === 'bulk' ? 's' : ''} and all associated notes will be permanently deleted.
             </p>
             <div className="flex gap-3">
               <button
                 onClick={() => { setShowDeleteConfirm(false); setDeleteTargetId(null) }}
-                className="flex-1 py-2.5 bg-navy-800 border border-navy-600 text-gray-300 hover:text-white text-sm rounded-lg transition-all"
+                className="flex-1 py-2.5 bg-(--surface) border border-(--hairline) text-(--ink-soft) hover:text-white text-sm rounded-lg transition-all"
               >
                 Cancel
               </button>
