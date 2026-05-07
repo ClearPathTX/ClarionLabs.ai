@@ -275,9 +275,18 @@ body {
   background: transparent; border: none;
   transition: 150ms ease;
 }
-.mc-tab:hover:not(.on) { color: var(--ink-soft); }
+.mc-tab:hover:not(.on):not(.disabled) { color: var(--ink-soft); }
 .mc-tab.on {
   background: var(--ink); color: var(--canvas); font-weight: 600;
+}
+/* Tab is gated for the current user (e.g. Pulse/SynthReport for reps).
+ * Visually muted, no hover state, click is a no-op. The native :disabled
+ * selector is layered on top so anything we forget here still falls back. */
+.mc-tab.disabled,
+.mc-tab:disabled {
+  color: var(--ink-mute);
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Mobile nav hamburger — hidden at desktop, shown ≤980px (see media block).

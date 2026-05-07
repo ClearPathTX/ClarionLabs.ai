@@ -40,6 +40,15 @@ export interface McHeaderProps {
   notificationSlot?: React.ReactNode
   /** Slot for the existing ProfileButton or SaaSProfileButton. */
   profileSlot?: React.ReactNode
+  /**
+   * Tab slugs to render as disabled (no-op on click, greyed out, tooltip).
+   * Used by MissionControl to hide Pulse/SynthReport from reps without
+   * routing them away — RepGuard would otherwise redirect to /auto-dialer
+   * mid-click, which feels broken.
+   */
+  disabledTabs?: McHeaderTab[]
+  /** Tooltip shown on hovering a disabled tab. */
+  disabledTabTitle?: string
 }
 
 export function McHeader({
@@ -48,10 +57,14 @@ export function McHeader({
   onSearchClick,
   notificationSlot,
   profileSlot,
+  disabledTabs,
+  disabledTabTitle,
 }: McHeaderProps) {
   const { theme, toggleTheme } = useTheme()
+  const isDisabled = (slug: McHeaderTab) =>
+    !!disabledTabs && disabledTabs.includes(slug)
   const tabClass = (slug: McHeaderTab) =>
-    `mc-tab${activeTab === slug ? ' on' : ''}`
+    `mc-tab${activeTab === slug ? ' on' : ''}${isDisabled(slug) ? ' disabled' : ''}`
 
   const [navOpen, setNavOpen] = useState(false)
   const navRef = useRef<HTMLDivElement>(null)
@@ -98,18 +111,27 @@ export function McHeader({
           <button
             className={tabClass('command')}
             onClick={() => onTabClick?.('command')}
+            disabled={isDisabled('command')}
+            aria-disabled={isDisabled('command') || undefined}
+            title={isDisabled('command') ? disabledTabTitle : undefined}
           >
             Command
           </button>
           <button
             className={tabClass('pulse')}
-            onClick={() => onTabClick?.('pulse')}
+            onClick={() => { if (!isDisabled('pulse')) onTabClick?.('pulse') }}
+            disabled={isDisabled('pulse')}
+            aria-disabled={isDisabled('pulse') || undefined}
+            title={isDisabled('pulse') ? disabledTabTitle : undefined}
           >
             Pulse
           </button>
           <button
             className={tabClass('synth')}
-            onClick={() => onTabClick?.('synth')}
+            onClick={() => { if (!isDisabled('synth')) onTabClick?.('synth') }}
+            disabled={isDisabled('synth')}
+            aria-disabled={isDisabled('synth') || undefined}
+            title={isDisabled('synth') ? disabledTabTitle : undefined}
           >
             SynthReport
           </button>
@@ -132,20 +154,29 @@ export function McHeader({
               role="menuitem"
               className={tabClass('command')}
               onClick={() => handleTab('command')}
+              disabled={isDisabled('command')}
+              aria-disabled={isDisabled('command') || undefined}
+              title={isDisabled('command') ? disabledTabTitle : undefined}
             >
               Command
             </button>
             <button
               role="menuitem"
               className={tabClass('pulse')}
-              onClick={() => handleTab('pulse')}
+              onClick={() => { if (!isDisabled('pulse')) handleTab('pulse') }}
+              disabled={isDisabled('pulse')}
+              aria-disabled={isDisabled('pulse') || undefined}
+              title={isDisabled('pulse') ? disabledTabTitle : undefined}
             >
               Pulse
             </button>
             <button
               role="menuitem"
               className={tabClass('synth')}
-              onClick={() => handleTab('synth')}
+              onClick={() => { if (!isDisabled('synth')) handleTab('synth') }}
+              disabled={isDisabled('synth')}
+              aria-disabled={isDisabled('synth') || undefined}
+              title={isDisabled('synth') ? disabledTabTitle : undefined}
             >
               SynthReport
             </button>

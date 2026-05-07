@@ -449,6 +449,11 @@ function App() {
         <Route path="/saas/ben" element={<SaaSProtectedRoute><BEN /></SaaSProtectedRoute>} />
         <Route path="/saas/messages" element={<SaaSProtectedRoute><Messages /></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
+        {/* Productivity modules — same component as the internal route, just
+         * surfaced under /saas so it shows up in the SaaS nav + dashboard and
+         * gets the SaaSProtectedRoute auth check. */}
+        <Route path="/saas/ben" element={<SaaSProtectedRoute><BEN /></SaaSProtectedRoute>} />
+        <Route path="/saas/messages" element={<SaaSProtectedRoute><Messages /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
         <Route path="/verify-email" element={<SaaSVerifyEmail />} />
 
