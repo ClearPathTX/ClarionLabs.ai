@@ -10,10 +10,14 @@ hangs up the active call and clears state once the rep has been silent
 beyond the threshold.
 
 Two guards keep this from killing live conversations:
-  * rep_connected=True on any active call means the rep's softphone has
-    actually answered and audio is flowing — Twilio's WebRTC continues
-    fine even when the tab is backgrounded, so the heartbeat going stale
-    is meaningless.
+  * rep_picked_up_at is set the moment the rep's softphone answers (the
+    rep-dial-status webhook stamps it on CallStatus=in-progress). If it's
+    set on any active call, the rep is currently in a live conversation —
+    leave it alone. Twilio's WebRTC audio is independent of the
+    heartbeat-polling tab, so a backgrounded tab during a real call is
+    fine. NOTE: do not use `rep_connected` for this guard — that flag is
+    set only after the dial leg COMPLETES, so it's always False during a
+    live conversation and provides no protection.
   * The threshold sits above Chrome's backgrounded-tab setInterval throttle
     floor (~60s) so a rep glancing at Salesforce or notes mid-call doesn't
     age out and lose the call.
@@ -64,14 +68,23 @@ def kill_stuck_calls() -> dict:
 
             sids = store.get_active_call_sids(rep_id)
 
-            # Skip if the rep is in a real conversation. rep_connected flips
-            # True on dial-status=completed (rep softphone answered) and the
-            # WebRTC audio path is independent of the heartbeat-polling tab.
+            # Skip if the rep is in a real conversation. The signal we want is
+            # rep_picked_up_at — stamped by the rep-dial-status webhook the
+            # moment the rep's softphone answers, so it's set DURING a live
+            # call (unlike rep_connected, which only flips after the dial leg
+            # completes). rep_connected is checked too as belt-and-suspenders
+            # against schema drift / older call records.
             has_live_call = False
             for sid in sids:
                 try:
                     result = store.get_active_call(sid)
-                    if result and getattr(result[1], "rep_connected", False):
+                    if not result:
+                        continue
+                    call = result[1]
+                    if getattr(call, "rep_picked_up_at", None) is not None:
+                        has_live_call = True
+                        break
+                    if getattr(call, "rep_connected", False):
                         has_live_call = True
                         break
                 except Exception as e:
@@ -79,7 +92,8 @@ def kill_stuck_calls() -> dict:
             if has_live_call:
                 logger.info(
                     f"[WATCHDOG] Rep {rep_id} heartbeat stale ({heartbeat_age:.0f}s) but "
-                    f"rep_connected=True on active call — leaving live conversation alone"
+                    f"active call has rep_picked_up_at/rep_connected set — leaving live "
+                    f"conversation alone"
                 )
                 skipped_live += 1
                 continue

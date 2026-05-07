@@ -171,6 +171,42 @@ def fetch_and_store_meta_lead(
                 f"Stored meta lead {leadgen_id} for org {organization_id} "
                 f"(page={page_id}, form={actual_form_id})"
             )
+
+            # ── Create linked CRM prospect ──────────────────────────
+            try:
+                from app.services.crm_prospect_intake import create_prospect_from_source
+
+                crm_lead, crm_action = create_prospect_from_source(
+                    db=db,
+                    org_id=organization_id,
+                    contact_name=full_name,
+                    contact_phone=phone_normalized,
+                    contact_email=email,
+                    contact_city=city,
+                    contact_state=state,
+                    contact_zip=zip_code,
+                    lead_source="Meta Ads",
+                    attribution_channel="meta",
+                    match_method="phone" if phone_hash else "none",
+                    facebook_lead_id=leadgen_id,
+                    campaign_id=lead_data.get("campaign_id"),
+                    campaign_name=lead_data.get("campaign_name"),
+                    facility_name=lead_data.get("form_name"),
+                    notes=f"Auto-created from Meta lead form: {lead_data.get('form_name', 'Unknown')}",
+                    meta_lead_record_id=meta_lead.id,
+                )
+                db.commit()
+                logger.info(
+                    f"CRM prospect {crm_lead.id} ({crm_action}) "
+                    f"linked to meta lead {leadgen_id}"
+                )
+            except Exception as crm_err:
+                logger.warning(
+                    f"Failed to create CRM prospect for meta lead {leadgen_id}: {crm_err}"
+                )
+                db.rollback()
+                # Don't fail the whole task — OrganizationMetaLead was already saved
+
         except Exception as dup_err:
             db.rollback()
             if "uq_org_meta_lead_id" in str(dup_err) or "unique" in str(dup_err).lower():
@@ -593,3 +629,31 @@ def _store_backfill_lead(
     db.add(meta_lead)
     db.flush()
     db.commit()  # Commit the savepoint
+
+    # Create linked CRM prospect (same pattern as webhook task)
+    try:
+        from app.services.crm_prospect_intake import create_prospect_from_source
+
+        crm_lead, _ = create_prospect_from_source(
+            db=db,
+            org_id=organization_id,
+            contact_name=full_name,
+            contact_phone=phone_normalized,
+            contact_email=email,
+            contact_city=city,
+            contact_state=state,
+            contact_zip=zip_code,
+            lead_source="Meta Ads",
+            attribution_channel="meta",
+            match_method="phone" if phone_hash else "none",
+            facebook_lead_id=meta_lead_id,
+            campaign_id=lead_data.get("campaign_id"),
+            campaign_name=lead_data.get("campaign_name"),
+            facility_name=lead_data.get("form_name"),
+            notes=f"Auto-created from Meta backfill: {lead_data.get('form_name', 'Unknown')}",
+            meta_lead_record_id=meta_lead.id,
+        )
+        db.commit()
+    except Exception as crm_err:
+        logger.warning(f"Failed to create CRM prospect for backfill lead {meta_lead_id}: {crm_err}")
+        db.rollback()

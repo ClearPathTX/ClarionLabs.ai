@@ -1,7 +1,23 @@
-// SynthReport: Overview tab — re-skinned to the Clarion design system.
-// Data fetching, state, and behavior are preserved verbatim from the legacy
-// `OverviewTab` in pages/SynthReport.tsx (lines 380–642). Only the UI swaps
-// Tailwind for the syn-* token-driven primitives.
+// SynthReport: Overview tab — channel-agnostic rollup.
+//
+// Design intent: Lead and Opportunity sides can have *different* per-org
+// pipeline trees (different custom branches, different enabled stages), so a
+// single merged funnel would be misleading. Instead the Overview shows:
+//
+//   • Headline KPIs that don't depend on stage topology (spend, totals,
+//     admit rate, win rate, CPL, CPA).
+//   • Daily ad spend trend.
+//   • Lead funnel via the org's Lead-side stage_definitions (tree-aware).
+//   • Opp funnel via the org's Opportunity-side stage_definitions (tree-aware).
+//   • Combined Source/Owner tables (channel-agnostic — admit rate columns).
+//   • Activity staleness.
+//   • Opportunity scalar summary tile-grid (totals + win rate).
+//
+// What's intentionally NOT here:
+//   • Stage-to-stage conversion grid — moved to the per-scope tabs where it
+//     can render against the correct tree without ambiguity.
+//   • Hardcoded predefined-stage references (`pending_vob`, `viable_vob`,
+//     etc.) — all funnel rendering is driven by the API's stage_definitions.
 import { useEffect, useState } from 'react';
 import type React from 'react';
 import {
@@ -9,7 +25,6 @@ import {
   type OverviewResponse,
   type CombinedSourceRow,
   type TopOwnerRow,
-  type SFFunnelStage,
 } from '../../../services/synthReportApi';
 import { formatCurrency, formatNumber } from '../../../lib/utils';
 import {
@@ -17,10 +32,10 @@ import {
   KpiGrid,
   DataTable,
   DualLineChart,
-  FunnelViz,
+  StageCards,
   type KpiItem,
   type DataTableColumn,
-  type FunnelStage,
+  type StageCard,
   type DualLinePoint,
 } from '../shared';
 
@@ -160,20 +175,48 @@ export function OverviewTab({ startDate, endDate }: OverviewTabProps): React.JSX
   const fmtCurrencyAxis = (v: number): string =>
     v >= 1000 ? `$${(v / 1000).toFixed(0)}k` : `$${v.toFixed(0)}`;
 
-  // ---- Funnel -----------------------------------------------------------
-  const funnelStages: FunnelStage[] = lead_summary.funnel.map((s, i) => {
-    const prev = i > 0 ? lead_summary.funnel[i - 1] : null;
-    const rateFromPrev =
-      prev && prev.count > 0 ? (s.count / prev.count) * 100 : i === 0 ? 100 : 0;
-    return {
-      key: s.stage,
-      label: s.label,
-      count: s.count,
-      color: s.color,
-      rateFromPrev,
-      value: s.amount && s.amount > 0 ? formatCurrency(s.amount) : undefined,
-    };
-  });
+  // ---- Lead funnel ------------------------------------------------------
+  // Tree-aware: pass parent_stage_key from the API and let StageCards compute
+  // rates against the tree parent. Standalone (non-funnel) buckets render in
+  // a separate row below.
+  const leadFunnelItems = lead_summary.funnel.filter((s) => s.is_funnel_stage !== false);
+  const leadStandaloneItems = lead_summary.funnel.filter((s) => s.is_funnel_stage === false);
+  const leadFunnelStages: StageCard[] = leadFunnelItems.map((s) => ({
+    key: s.stage,
+    label: s.label,
+    count: s.count,
+    color: s.color,
+    parentStageKey: s.parent_stage_key ?? null,
+    value: s.amount && s.amount > 0 ? formatCurrency(s.amount) : undefined,
+  }));
+  const leadStandaloneStages: StageCard[] = leadStandaloneItems.map((s) => ({
+    key: s.stage,
+    label: s.label,
+    count: s.count,
+    color: s.color,
+  }));
+
+  // ---- Opp funnel -------------------------------------------------------
+  // Mirrors the Lead block. opp_summary.funnel is optional (legacy response
+  // before the Overview backend started emitting it); when missing we just
+  // skip the slab.
+  const oppFunnelArray = opp_summary.funnel ?? [];
+  const oppFunnelItems = oppFunnelArray.filter((s) => s.is_funnel_stage !== false);
+  const oppStandaloneItems = oppFunnelArray.filter((s) => s.is_funnel_stage === false);
+  const oppFunnelStages: StageCard[] = oppFunnelItems.map((s) => ({
+    key: s.stage,
+    label: s.label,
+    count: s.count,
+    color: s.color,
+    parentStageKey: s.parent_stage_key ?? null,
+    value: s.amount && s.amount > 0 ? formatCurrency(s.amount) : undefined,
+  }));
+  const oppStandaloneStages: StageCard[] = oppStandaloneItems.map((s) => ({
+    key: s.stage,
+    label: s.label,
+    count: s.count,
+    color: s.color,
+  }));
 
   // ---- Combined Source table -------------------------------------------
   const sourceCols: DataTableColumn<CombinedSourceRow>[] = [
@@ -300,19 +343,6 @@ export function OverviewTab({ startDate, endDate }: OverviewTabProps): React.JSX
     });
   }
 
-  // ---- Stage-to-stage conversion ---------------------------------------
-  const conversionSteps: { from: string; to: string; rate: number }[] = (() => {
-    if (!hasSF || lead_summary.funnel.length === 0) return [];
-    const f = lead_summary.funnel;
-    const getCount = (stg: string): number => f.find((s: SFFunnelStage) => s.stage === stg)?.count || 0;
-    return [
-      { from: 'New', to: 'P. VOB', rate: _safe_div(getCount('pending_vob') * 100, getCount('new')) },
-      { from: 'P. VOB', to: 'V. VOB', rate: _safe_div(getCount('viable_vob') * 100, getCount('pending_vob')) },
-      { from: 'V. VOB', to: 'Pitched', rate: _safe_div(getCount('pitched') * 100, getCount('viable_vob')) },
-      { from: 'Pitched', to: 'Admitted', rate: _safe_div(getCount('admitted') * 100, getCount('pitched')) },
-    ];
-  })();
-
   // ---- Staleness cards -------------------------------------------------
   const stalenessTotal =
     staleness.active + staleness.aging + staleness.stale + staleness.dead + staleness.no_activity;
@@ -364,10 +394,26 @@ export function OverviewTab({ startDate, endDate }: OverviewTabProps): React.JSX
         </Slab>
       )}
 
-      {/* Lead funnel */}
-      {hasSF && lead_summary.funnel.length > 0 && (
-        <Slab eyebrow="FUNNEL" title="LEAD FUNNEL" meta="stage-by-stage volume">
-          <FunnelViz stages={funnelStages} />
+      {/* Lead funnel — driven by Lead-side stage_definitions. Tree-aware,
+          so custom branches (e.g. Referred Out) render correctly without
+          inflating their parent's rate. */}
+      {hasSF && leadFunnelStages.length > 0 && (
+        <Slab eyebrow="FUNNEL" title="LEAD FUNNEL" meta="stage-by-stage volume — your Lead pipeline shape">
+          <StageCards
+            stages={leadFunnelStages}
+            nonFunnelStages={leadStandaloneStages.length > 0 ? leadStandaloneStages : undefined}
+          />
+        </Slab>
+      )}
+
+      {/* Opp funnel — driven by Opportunity-side stage_definitions. Renders
+          even when Lead and Opp pipelines have different topologies. */}
+      {hasOpps && oppFunnelStages.length > 0 && (
+        <Slab eyebrow="FUNNEL" title="OPPORTUNITY FUNNEL" meta="stage-by-stage volume — your Opp pipeline shape">
+          <StageCards
+            stages={oppFunnelStages}
+            nonFunnelStages={oppStandaloneStages.length > 0 ? oppStandaloneStages : undefined}
+          />
         </Slab>
       )}
 
@@ -399,24 +445,6 @@ export function OverviewTab({ startDate, endDate }: OverviewTabProps): React.JSX
             rows={top_owners}
             rowKey={(r) => r.owner_name}
             emptyMessage="No owner data in this window"
-          />
-        </Slab>
-      )}
-
-      {/* Stage-to-stage conversion */}
-      {conversionSteps.length > 0 && (
-        <Slab
-          eyebrow="CONVERSION"
-          title="STAGE-TO-STAGE RATES"
-          meta="how leads move through the funnel"
-        >
-          <KpiGrid
-            items={conversionSteps.map((s) => ({
-              label: `${s.from} → ${s.to}`,
-              value: fmtPct(s.rate),
-              tone: stageRateTone(s.rate),
-            }))}
-            cols={6}
           />
         </Slab>
       )}

@@ -10,6 +10,7 @@ import {
   synthReportApi,
   type SFOppsBatchResponse,
   type SFFunnelStage,
+  type StageDefinition,
   type StatusBreakdownItem,
 } from '../../../services/synthReportApi';
 import { formatCurrency, formatNumber } from '../../../lib/utils';
@@ -18,10 +19,10 @@ import {
   KpiGrid,
   DataTable,
   DualLineChart,
-  FunnelViz,
+  StageCards,
   StatusPill,
   SynthSubtabs,
-  type FunnelStage as VizFunnelStage,
+  type StageCard as VizStageCard,
   type DataTableColumn,
   type KpiItem,
   type StatusPillTone,
@@ -65,11 +66,6 @@ const STALE_COLOR: Record<string, string> = {
 };
 
 const PAGE_SIZE = 25;
-
-function safeDiv(num: number, den: number): number {
-  if (den <= 0) return 0;
-  return Math.round((num / den) * 100) / 100;
-}
 
 function formatDateShort(iso: string | null): string {
   if (!iso) return '—';
@@ -253,19 +249,54 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
   const kpiCols = (kpiItems.length === 7 ? 7 : 6) as 6 | 7;
 
   // -------------- Funnel (with rates) --------------
-  const funnelStages: VizFunnelStage[] = summary.funnel.map((s, idx) => {
-    const prev = idx > 0 ? summary.funnel[idx - 1].count : null;
-    const ratePrev = prev != null && prev > 0 ? (s.count / prev) * 100 : undefined;
-    const stageKey = s.stage as FunnelKey;
-    return {
-      key: s.stage,
-      label: s.label || STAGE_LABEL[stageKey] || s.stage,
-      count: s.count,
-      value: s.amount && s.amount > 0 ? formatCurrency(s.amount) : undefined,
-      color: STAGE_COLOR[stageKey] || s.color || '#4FD1C5',
-      rateFromPrev: ratePrev,
-    };
-  });
+  // The server returns predefined funnel stages plus any custom buckets the
+  // user defined in the SF mapping wizard. Custom funnel-stage buckets
+  // (e.g. "Referred Out") render inline with the funnel; standalone
+  // buckets where `is_funnel_stage === false` (e.g. "Not Viable") render
+  // as a separate row below the main funnel — they aren't part of the
+  // cumulative cascade and shouldn't display as connected pipeline cards.
+  const funnelStageItems = summary.funnel.filter((s) => s.is_funnel_stage !== false);
+  const standaloneStageItems = summary.funnel.filter((s) => s.is_funnel_stage === false);
+
+  // Server is authoritative for label/color of both predefined and custom
+  // stages (sourced from stage_definitions on the response). We DO NOT
+  // pre-compute rateFromPrev here — when parentStageKey is set, StageCards
+  // computes the rate against the tree parent's count internally. Computing
+  // it against the layout neighbor here would produce nonsense like
+  // "Viable VOB: 121% of Pending VOB" for branching trees.
+  const funnelStages: VizStageCard[] = funnelStageItems.map((s) => ({
+    key: s.stage,
+    label: s.label,
+    count: s.count,
+    value: s.amount && s.amount > 0 ? formatCurrency(s.amount) : undefined,
+    color: s.color,
+    parentStageKey: s.parent_stage_key ?? null,
+  }));
+  const standaloneStages: VizStageCard[] = standaloneStageItems.map((s) => ({
+    key: s.stage,
+    label: s.label,
+    count: s.count,
+    value: s.amount && s.amount > 0 ? formatCurrency(s.amount) : undefined,
+    color: s.color,
+  }));
+
+  // -------------- Dynamic stage columns for tables --------------
+  // Source breakdown + owner performance tables iterate this in column order.
+  // Sorted by display_order so the user's pipeline layout from the SF mapping
+  // wizard is honoured. Legacy responses without stage_definitions fall
+  // back to the predefined 5-stage list.
+  const stageColumns: StageDefinition[] =
+    data.stage_definitions && data.stage_definitions.funnel.length > 0
+      ? [...data.stage_definitions.funnel].sort((a, b) => a.display_order - b.display_order)
+      : FUNNEL_STAGES.map((k, i) => ({
+          key: k,
+          label: STAGE_LABEL[k],
+          color: STAGE_COLOR[k],
+          display_order: i,
+          parent_stage_key: i > 0 ? FUNNEL_STAGES[i - 1] : null,
+          is_predefined: true,
+          is_funnel_stage: true,
+        }));
 
   // -------------- Trend (single-series via DualLineChart with second series transparent) --------------
   type Pt = { x: string; a: number; b: number };
@@ -276,13 +307,15 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
   }));
 
   // -------------- Stage-to-stage conversion grid --------------
-  const fc = (stg: string): number => summary.funnel.find((s) => s.stage === stg)?.count || 0;
-  const convSteps = [
-    { from: 'New', to: 'P. VOB', rate: safeDiv(fc('pending_vob') * 100, fc('new')) },
-    { from: 'P. VOB', to: 'V. VOB', rate: safeDiv(fc('viable_vob') * 100, fc('pending_vob')) },
-    { from: 'V. VOB', to: 'Pitched', rate: safeDiv(fc('pitched') * 100, fc('viable_vob')) },
-    { from: 'Pitched', to: 'Admitted', rate: safeDiv(fc('admitted') * 100, fc('pitched')) },
-  ];
+  // Backend emits one row per parent → child edge in the org's funnel
+  // tree, already keyed/labeled and pre-computed as a 0..100 percent.
+  // For legacy responses without the field we render nothing rather than
+  // fall back to hardcoded 5-stage assumptions.
+  const convSteps = (data.stage_to_stage_rates ?? []).map((r) => ({
+    from: r.from_label,
+    to: r.to_label,
+    rate: r.rate,
+  }));
 
   const convTone = (rate: number): 'good' | 'warn' | 'bad' => {
     if (rate >= 50) return 'good';
@@ -315,12 +348,12 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
       render: (r) => formatNumber(r.stale_opps),
       toneFor: (r) => (r.stale_opps > 0 ? 'warn' : 'mute'),
     },
-    ...FUNNEL_STAGES.map((s) => ({
-      key: `stage_${s}`,
-      label: STAGE_LABEL[s],
+    ...stageColumns.map((stage) => ({
+      key: `stage_${stage.key}`,
+      label: stage.label,
       align: 'right' as const,
       defaultTone: 'mute' as const,
-      render: (r: OwnerRow) => formatNumber(r.stages[s]?.count || 0),
+      render: (r: OwnerRow) => formatNumber(r.stages[stage.key]?.count || 0),
     })),
   ];
 
@@ -483,23 +516,31 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
         </Slab>
       )}
 
-      {/* Pipeline Funnel + Won by Source attribution */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16 }}>
-        <Slab eyebrow="PIPELINE" title="Opps by stage" meta="count · amount per stage">
-          <FunnelViz stages={funnelStages} onStageClick={(key) => {
+      {/* Pipeline Funnel — full-width row of stage cards */}
+      <Slab
+        eyebrow="PIPELINE"
+        title="OPPS BY STAGE"
+        meta="click any stage to see status breakdown"
+      >
+        <StageCards
+          stages={funnelStages}
+          nonFunnelStages={standaloneStages.length > 0 ? standaloneStages : undefined}
+          onStageClick={(key) => {
             const found = summary.funnel.find((s) => s.stage === key);
             if (found) setDrawerStage(found);
-          }} />
-        </Slab>
-        <Slab eyebrow="ATTRIBUTION" title="Source admit performance" meta="closed-won by source">
-          <DataTable
-            columns={wonSourceColumns}
-            rows={source_performance}
-            rowKey={(r) => r.group_name}
-            emptyMessage="No source performance data"
-          />
-        </Slab>
-      </div>
+          }}
+        />
+      </Slab>
+
+      {/* Won-by-Source attribution */}
+      <Slab eyebrow="ATTRIBUTION" title="Source admit performance" meta="closed-won by source">
+        <DataTable
+          columns={wonSourceColumns}
+          rows={source_performance}
+          rowKey={(r) => r.group_name}
+          emptyMessage="No source performance data"
+        />
+      </Slab>
 
       {/* Stage-to-stage conversion grid */}
       <Slab eyebrow="CONVERSION" title="Stage-to-stage rates" meta="prior step → next step">
@@ -532,6 +573,7 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
         <Slab eyebrow="SOURCES" title="Source breakdown" meta="click any row to expand sub-sources · use View detail for the full breakdown page">
           <SourceBreakdownTable
             rows={source_breakdown}
+            stageColumns={stageColumns}
             expanded={expandedSources}
             onToggle={toggleSourceExpand}
             onDrillDown={(g) => setDetailGroup(g)}
@@ -708,14 +750,15 @@ function VelocityRow(props: {
 
 function SourceBreakdownTable(props: {
   rows: SFOppsBatchResponse['source_breakdown'];
+  stageColumns: StageDefinition[];
   expanded: Set<string>;
   onToggle: (g: string) => void;
   onDrillDown: (g: string) => void;
 }): React.JSX.Element {
-  const { rows, expanded, onToggle, onDrillDown } = props;
+  const { rows, stageColumns, expanded, onToggle, onDrillDown } = props;
   const hasSpend = rows.some((r) => r.spend && r.spend > 0);
 
-  const totalCols = 1 + 1 + 1 + FUNNEL_STAGES.length + (hasSpend ? 3 : 0) + 1;
+  const totalCols = 1 + 1 + 1 + stageColumns.length + (hasSpend ? 3 : 0) + 1;
 
   return (
     <div className="syn-table-wrap">
@@ -725,9 +768,9 @@ function SourceBreakdownTable(props: {
             <th style={{ width: 28 }} />
             <th>Source</th>
             <th className="syn-th-num">Count</th>
-            {FUNNEL_STAGES.map((s) => (
-              <th key={s} className="syn-th-num">
-                {STAGE_LABEL[s]}
+            {stageColumns.map((stage) => (
+              <th key={stage.key} className="syn-th-num">
+                {stage.label}
               </th>
             ))}
             {hasSpend && (
@@ -776,9 +819,9 @@ function SourceBreakdownTable(props: {
                     </td>
                     <td className="syn-table-name">{row.group_label}</td>
                     <td className="syn-table-num">{formatNumber(row.total_count)}</td>
-                    {FUNNEL_STAGES.map((s) => (
-                      <td key={s} className="syn-table-num syn-table-num-mute">
-                        {formatNumber(row.stages[s]?.count || 0)}
+                    {stageColumns.map((stage) => (
+                      <td key={stage.key} className="syn-table-num syn-table-num-mute">
+                        {formatNumber(row.stages[stage.key]?.count || 0)}
                       </td>
                     ))}
                     {hasSpend && (
@@ -820,9 +863,9 @@ function SourceBreakdownTable(props: {
                             {sv.source_value}
                           </td>
                           <td className="syn-table-num syn-table-num-mute">{formatNumber(sv.total_count)}</td>
-                          {FUNNEL_STAGES.map((s) => (
-                            <td key={s} className="syn-table-num syn-table-num-mute">
-                              {formatNumber(sv.stages[s]?.count || 0)}
+                          {stageColumns.map((stage) => (
+                            <td key={stage.key} className="syn-table-num syn-table-num-mute">
+                              {formatNumber(sv.stages[stage.key]?.count || 0)}
                             </td>
                           ))}
                           {hasSpend && (
@@ -882,12 +925,20 @@ function StageDetailDrawer(props: { stage: SFFunnelStage; onClose: () => void })
   const breakdown = stage.status_breakdown || [];
   const stageColor = STAGE_COLOR[stage.stage as FunnelKey] || stage.color || '#7B8694';
 
-  // Group items by funnel stage (some statuses may be ambiguous).
-  const grouped = new Map<string, StatusBreakdownItem[]>();
+  // Group statuses by the BUCKET the user mapped them to (bucket_key/label).
+  // When the API doesn't supply bucket info (older clients / unmapped values),
+  // fall back to the legacy funnel_stage grouping. The fallback keeps the
+  // drawer working even when a server endpoint hasn't been migrated yet.
+  type GroupedItem = { items: StatusBreakdownItem[]; label: string; key: string }
+  const grouped = new Map<string, GroupedItem>();
   for (const item of breakdown) {
-    const key = item.funnel_stage || '_unmapped';
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key)!.push(item);
+    const key = item.bucket_key || item.funnel_stage || '_unmapped';
+    const label =
+      item.bucket_label ||
+      STAGE_LABEL[(item.funnel_stage || '') as FunnelKey] ||
+      (key === '_unmapped' ? 'Unmapped' : key);
+    if (!grouped.has(key)) grouped.set(key, { items: [], label, key });
+    grouped.get(key)!.items.push(item);
   }
 
   const maxCount = Math.max(...breakdown.map((b) => b.count), 1);
@@ -960,10 +1011,15 @@ function StageDetailDrawer(props: { stage: SFFunnelStage; onClose: () => void })
           ) : (
             <>
               <span className="syn-eyebrow">Current Status Distribution</span>
-              {Array.from(grouped.entries()).map(([fs, items]) => {
-                const sectionColor = STAGE_COLOR[fs as FunnelKey] || '#7B8694';
-                const sectionLabel =
-                  STAGE_LABEL[fs as FunnelKey] || (fs === '_unmapped' ? 'Unmapped' : fs);
+              {Array.from(grouped.values()).map(({ items, label: sectionLabel, key: fs }) => {
+                // Section color: prefer the predefined stage color when the
+                // bucket is one of the 5 standard stages, otherwise use the
+                // first item's funnel_stage to derive a color, fall back to
+                // a neutral grey for non-funnel buckets.
+                const sectionColor =
+                  STAGE_COLOR[fs as FunnelKey] ||
+                  STAGE_COLOR[(items[0]?.funnel_stage || '') as FunnelKey] ||
+                  '#7B8694';
                 const sectionTotal = items.reduce((s, i) => s + i.count, 0);
                 return (
                   <div key={fs} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -10,6 +10,10 @@ interface Props {
   accountId?: string
   days: number
   campaign: MetaCampaign | null
+  /** Placement filter — passed through to API calls when present. */
+  placement?: string
+  /** Device filter — passed through to API calls when present. */
+  device?: string
   refreshNonce?: number
 }
 
@@ -115,7 +119,7 @@ const CampaignTimeline = ({
           <h3>Daily spend &amp; CPL</h3>
           <p>{campaign ? campaign.campaign_name : 'Select a campaign above'}</p>
         </div>
-        <div style={{ display: 'flex', gap: 14, fontSize: 11, color: '#b8c1cc' }}>
+        <div style={{ display: 'flex', gap: 14, fontSize: 11, color: 'var(--ink-soft)' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span
               style={{
@@ -137,12 +141,12 @@ const CampaignTimeline = ({
       </div>
 
       {!campaign && (
-        <div style={{ height: H, display: 'grid', placeItems: 'center', color: '#8b95a5' }}>
+        <div style={{ height: H, display: 'grid', placeItems: 'center', color: 'var(--ink-mute)' }}>
           Pick a campaign from the table.
         </div>
       )}
       {campaign && loading && (
-        <div style={{ height: H, display: 'grid', placeItems: 'center', color: '#8b95a5' }}>
+        <div style={{ height: H, display: 'grid', placeItems: 'center', color: 'var(--ink-mute)' }}>
           Loading…
         </div>
       )}
@@ -152,7 +156,7 @@ const CampaignTimeline = ({
         </div>
       )}
       {campaign && !loading && !error && !chart && (
-        <div style={{ height: H, display: 'grid', placeItems: 'center', color: '#8b95a5' }}>
+        <div style={{ height: H, display: 'grid', placeItems: 'center', color: 'var(--ink-mute)' }}>
           No spend in this window.
         </div>
       )}
@@ -267,10 +271,10 @@ const PlatformSplitPanel = ({
         </div>
       </div>
       {loading && (
-        <div style={{ padding: '16px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '16px 0', color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       )}
       {!loading && sorted.length === 0 && (
-        <div style={{ padding: '16px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '16px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No platform breakdown for this scope.
         </div>
       )}
@@ -288,10 +292,10 @@ const PlatformSplitPanel = ({
                 marginBottom: 4,
               }}
             >
-              <span style={{ color: '#fff', textTransform: 'capitalize' }}>
+              <span style={{ color: 'var(--ink)', textTransform: 'capitalize' }}>
                 {p.segment.replace(/_/g, ' ')}
               </span>
-              <span className="ma-mono" style={{ color: '#8b95a5' }}>
+              <span className="ma-mono" style={{ color: 'var(--ink-mute)' }}>
                 {p.cpl > 0 ? `$${p.cpl.toFixed(0)} cpl` : '— cpl'}
               </span>
             </div>
@@ -321,7 +325,11 @@ const PlatformSplitPanel = ({
 export const CampaignDeepDive = (props: Props) => {
   return (
     <>
-      <div className="ma-sec-head" style={{ marginTop: 28 }}>
+      {/* `id` anchor used by CampaignsManagerTable.focus() to scrollIntoView
+          when the user clicks a campaign row. Without this, clicking a row
+          felt like nothing happened — the deep-dive lives below the table
+          and was easy to miss on a long page. */}
+      <div id="meta-campaign-deep-dive" className="ma-sec-head" style={{ marginTop: 28 }}>
         <h2>Campaign deep-dive</h2>
         <div className="ma-sec-rule" />
         <p>

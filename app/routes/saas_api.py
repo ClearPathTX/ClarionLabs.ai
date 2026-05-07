@@ -4258,6 +4258,7 @@ _SF_AUTO_MAP_RULES = {
     ("Lead", "Phone"):               ("caller_phone", 0.6),
     ("Contact", "Phone"):            ("caller_phone", 0.6),
     ("Opportunity", "StageName"):    ("opp_stage", 0.95),
+    ("Opportunity", "LeadSource"):   ("opp_lead_source", 0.95),
 }
 
 

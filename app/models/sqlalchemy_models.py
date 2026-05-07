@@ -199,6 +199,15 @@ class CRMEnhancement(Base):
     lead_source = Column(String)
     notes = Column(Text)
 
+    # VOB workflow fields (Salesforce-parity)
+    rx_bin = Column(String(50))
+    rx_pcn = Column(String(50))
+    rx_group = Column(String(50))
+    vob_pulled_by_user_id = Column(Integer)  # References users.id in app_db (cross-db)
+    vob_priority = Column(String(50))
+    vob_working = Column(Boolean)
+    vob_pulled_date = Column(DateTime)
+
     # Legacy columns from Salesforce import — encrypted at rest
     name = Column(EncryptedString)  # Legacy: Use contact_name instead
     phone = Column(EncryptedString)  # Legacy: Use contact_phone instead
@@ -256,6 +265,7 @@ class CRMEnhancement(Base):
     # Lead Scoring (Feature 1.5)
     lead_score = Column(Integer, default=0, index=True)
     score_breakdown = Column(JSONB, default=dict)  # {"vob_verified": 40, "has_call": 20, ...}
+    probability = Column(Numeric(5, 2))  # 0–100 percent likelihood
 
     # Salesforce-like Fields (Feature 1.7 Extension)
     closer_user_id = Column(Integer, index=True)  # User who closes the deal
@@ -323,6 +333,7 @@ class CRMEnhancement(Base):
     sec_subscriber_dob = Column(String(20))
     sec_plan_type = Column(String(100))
     sec_provider_phone = Column(String(50))
+    sec_subscriber_relationship = Column(String(100))
 
     # VOB flags — stored in facility_vob_flags JSONB (boolean columns retired, still in DB)
     facility_vob_flags = Column(JSONB, default=dict, server_default='{}')
@@ -370,6 +381,16 @@ class CRMEnhancement(Base):
     flight_confirmation = Column(String(100))
     arrival_city_state = Column(String(255))
     departure_city_state = Column(String(255))
+    guest_phone = Column(String(50))
+    travel_description = Column(Text)
+    website_booked_on = Column(String(255))
+    travel_close_date = Column(DateTime)
+    confirmation_number = Column(String(100))
+    ct_paid_for_travel = Column(Boolean)
+    booked_date = Column(DateTime)
+    travel_cost = Column(Numeric(12, 2))
+    promissory_note = Column(Text)
+    travel_admit_alert = Column(Boolean)
 
     # Admit Alert
     first_name_last_initial = Column(String(100))
@@ -1412,6 +1433,7 @@ class ChatRoom(Base):
     description = Column(Text, nullable=True)
     created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     is_private = Column(Boolean, default=True)  # Private = invite only
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True)  # Links room to a CRM lead
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -1422,6 +1444,7 @@ class ChatRoom(Base):
 
     __table_args__ = (
         Index('ix_chat_rooms_updated_at', 'updated_at'),
+        Index('ix_chat_rooms_lead_id', 'lead_id'),
     )
 
 
@@ -2079,6 +2102,11 @@ class MetaAdsAdSet(Base):
     billing_event = Column(String(100), nullable=True)
     destination_type = Column(String(100), nullable=True)
     targeting = Column(JSONB, nullable=True)  # Contains geo_locations, interests, etc.
+    # ABO budgets — Meta's default. Stored in cents to match Campaign budgets.
+    # The Meta Ads Pipeline (separate repo) populates these; until ABO sync
+    # ships there, the columns stay NULL for everyone. See ClickUp 86e17zmb2.
+    daily_budget = Column(BigInteger, nullable=True)
+    lifetime_budget = Column(BigInteger, nullable=True)
     meta_created_time = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -2100,6 +2128,13 @@ class MetaAdsCreative(Base):
     image_hash = Column(String(100), nullable=True, index=True)
     video_id = Column(String(50), nullable=True, index=True)
     thumbnail_url = Column(Text, nullable=True)
+    # Permanent S3 mirror of the Meta-CDN `thumbnail_url` above. The CDN URL
+    # expires (signed token); the S3 path persists. Pipeline-side worker
+    # downloads the thumbnail and writes both columns. See alembic 166.
+    thumbnail_s3_path = Column(String(500), nullable=True)
+    thumbnail_download_status = Column(
+        String(20), nullable=False, server_default='pending', index=True
+    )
     creative_type = Column(String(50), nullable=True)
     object_story_spec = Column(JSONB, nullable=True)
     asset_feed_spec = Column(JSONB, nullable=True)
@@ -3803,6 +3838,7 @@ class Organization(Base):
     salesforce_objects = relationship("OrganizationSalesforceObject", back_populates="organization", cascade="all, delete-orphan")
     salesforce_fields = relationship("OrganizationSalesforceField", back_populates="organization", cascade="all, delete-orphan")
     stage_mappings = relationship("OrganizationStageMapping", back_populates="organization", cascade="all, delete-orphan")
+    pipeline_stages = relationship("OrganizationPipelineStage", back_populates="organization", cascade="all, delete-orphan")
     lead_source_mappings = relationship("OrganizationLeadSourceMapping", back_populates="organization", cascade="all, delete-orphan")
     lead_source_campaign_mappings = relationship("OrganizationLeadSourceCampaignMapping", back_populates="organization", cascade="all, delete-orphan")
     report_saved_views = relationship("ReportSavedView", back_populates="organization", cascade="all, delete-orphan")
@@ -4346,9 +4382,13 @@ class OrganizationSalesforceLead(Base):
     name_hash = Column(String(64), nullable=True)
 
     # Address — encrypted at rest
+    # NOTE: `state` is encrypted because CPTS-backend (the writer for this table)
+    # stores it via EncryptedString. Aggregations must decrypt then group in
+    # Python — SQL GROUP BY on a Fernet-encrypted column produces gibberish
+    # buckets (each row encrypts to a unique ciphertext).
     street = Column(EncryptedString)
     city = Column(EncryptedString)
-    state = Column(String(100))  # NOT encrypted (geo queries)
+    state = Column(EncryptedString)
     postal_code = Column(EncryptedString)
     country = Column(String(100))
 
@@ -4447,16 +4487,17 @@ class OrganizationSalesforceContact(Base):
     name_hash = Column(String(64), nullable=True)
 
     # Mailing address — encrypted at rest
+    # See note on OrganizationSalesforceLead.state about CPTS-side encryption.
     mailing_street = Column(EncryptedString)
     mailing_city = Column(EncryptedString)
-    mailing_state = Column(String(100))  # NOT encrypted (geo queries)
+    mailing_state = Column(EncryptedString)
     mailing_postal_code = Column(EncryptedString)
     mailing_country = Column(String(100))
 
     # Other address — encrypted at rest
     other_street = Column(EncryptedString)
     other_city = Column(EncryptedString)
-    other_state = Column(String(100))  # NOT encrypted
+    other_state = Column(EncryptedString)
     other_postal_code = Column(EncryptedString)
     other_country = Column(String(100))
 
@@ -4941,6 +4982,61 @@ class OrganizationStageMapping(Base):
         UniqueConstraint('organization_id', 'source_field_id', 'source_value', name='uq_org_stage_mapping'),
         Index('ix_org_stage_mappings_stage', 'organization_id', 'standard_stage'),
         Index('ix_org_stage_mappings_field', 'source_field_id'),
+    )
+
+
+class OrganizationPipelineStage(Base):
+    """Per-org, per-object pipeline bucket definitions.
+
+    Each row is one bucket the org uses for funnel reporting on either the
+    Lead or Opportunity object. The 5 predefined stages (new, pending_vob,
+    viable_vob, pitched, admitted) seed automatically per org+scope as a
+    linear chain via parent_stage_key. Orgs can disable predefined stages
+    and add custom buckets.
+
+    Funnel topology is a tree: each funnel stage names its parent_stage_key.
+    Cumulative counts walk the subtree rooted at a stage. Sibling stages
+    (same parent) are mutually exclusive branches and do NOT roll into each
+    other. Non-funnel buckets (is_funnel_stage=False) sit outside the tree
+    and render in a separate row of the synth report.
+    """
+    __tablename__ = "organization_pipeline_stages"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    # 'Lead' or 'Opportunity'
+    object_scope = Column(String(50), nullable=False)
+
+    # Stable machine slug — predefined uses constants from STANDARD_STAGES;
+    # custom is auto-generated from the user's label.
+    stage_key = Column(String(100), nullable=False)
+
+    # Display
+    label = Column(String(255), nullable=False)
+    color = Column(String(20), nullable=False)
+    description = Column(Text)
+
+    # Bucket type
+    is_predefined = Column(Boolean, nullable=False, default=False)
+    is_enabled = Column(Boolean, nullable=False, default=True)
+    display_order = Column(Integer, nullable=False, default=0)
+
+    # Funnel topology
+    is_funnel_stage = Column(Boolean, nullable=False, default=True)
+    # NULL for non-funnel buckets and for the funnel root. Otherwise must
+    # reference another row's stage_key in the same (org, object_scope).
+    parent_stage_key = Column(String(100))
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    organization = relationship("Organization", back_populates="pipeline_stages")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'object_scope', 'stage_key', name='uq_org_pipeline_stage'),
+        Index('ix_org_pipeline_stages_scope', 'organization_id', 'object_scope', 'is_enabled'),
+        Index('ix_org_pipeline_stages_parent', 'organization_id', 'object_scope', 'parent_stage_key'),
     )
 
 
@@ -5488,6 +5584,9 @@ class OrganizationMetaLead(Base):
     promoted_to_dialer_at = Column(DateTime, nullable=True)
     promoted_lead_id = Column(Integer, nullable=True)  # ID in power_dialer_leads if promoted
 
+    # CRM prospect link
+    crm_lead_id = Column(Integer, nullable=True, index=True)  # ID in crm_enhancement if prospect created
+
     # Timestamps
     # NOTE: created_at is a naive DateTime (not DateTime(timezone=True)) but
     # the column is implicitly UTC — the default=datetime.utcnow contract
@@ -5910,9 +6009,17 @@ class LeadStageTransition(Base):
     salesforce_id = Column(String(18))
 
     from_stage_status = Column(String(100))
-    to_stage_status = Column(String(100), nullable=False)
+    # Now nullable: trigger fires on either stage_status OR custom_fields
+    # changes; transitions driven by custom_fields-only updates have no
+    # standard-column "to" value to record.
+    to_stage_status = Column(String(100))
     from_status = Column(String(100))
     to_status = Column(String(100))
+    # Snapshots of `custom_fields` JSONB from before/after the update so the
+    # synth report can resolve user-mapped lead_status fields that live in
+    # custom SF fields rather than the standard Status column.
+    from_custom_fields = Column(JSONB)
+    to_custom_fields = Column(JSONB)
 
     transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -5932,7 +6039,14 @@ class OppStageTransition(Base):
     salesforce_id = Column(String(18))
 
     from_stage_name = Column(String(100))
-    to_stage_name = Column(String(100), nullable=False)
+    # Now nullable: trigger fires on either stage_name OR custom_fields
+    # changes; transitions driven by custom_fields-only updates have no
+    # standard-column "to" value to record.
+    to_stage_name = Column(String(100))
+    # Snapshots of `custom_fields` JSONB so synth-report queries can resolve
+    # user-mapped opp_stage fields that point at custom SF fields.
+    from_custom_fields = Column(JSONB)
+    to_custom_fields = Column(JSONB)
 
     transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -5993,6 +6107,28 @@ class CRMNotificationPref(Base):
         UniqueConstraint('user_id', 'event_type', name='uq_crm_notif_pref_user_event'),
         Index('ix_crm_notif_prefs_user', 'user_id'),
         Index('ix_crm_notif_prefs_org', 'organization_id'),
+    )
+
+
+# =============================================================================
+# CRM LEAD FOLLOWERS — users subscribed to lead changes
+# =============================================================================
+
+class CRMLeadFollower(Base):
+    """Tracks which users follow (subscribe to) a lead for change notifications."""
+    __tablename__ = "crm_lead_followers"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('lead_id', 'user_id', name='uq_crm_follower_lead_user'),
+        Index('ix_crm_followers_lead', 'lead_id'),
+        Index('ix_crm_followers_user', 'user_id'),
+        Index('ix_crm_followers_org', 'organization_id'),
     )
 
 
@@ -6155,6 +6291,113 @@ class CRMPreScreenRecord(Base):
     prior_treatment = Column(Text, nullable=True)
     suicide_risk_level = Column(String(30), nullable=True)  # none, low, moderate, high
     clinical_notes = Column(Text, nullable=True)
+
+    # --- Expanded Salesforce-parity fields (migration 162) ---
+
+    # Section 1: Identity / Header
+    pre_screen_name = Column(String(255), nullable=True)
+    first_name_last_initial = Column(String(100), nullable=True)
+    age = Column(Integer, nullable=True)
+    bmi = Column(Numeric(5, 2), nullable=True)
+    ps_insurance_provider = Column(String(255), nullable=True)
+    created_date_custom = Column(DateTime, nullable=True)
+
+    # Section 2: Consequences
+    consequences_contributing_factors = Column(Text, nullable=True)
+
+    # Section 3: Alcohol
+    alcohol_use = Column(Boolean, nullable=True)
+    alcohol_last_use = Column(String(100), nullable=True)
+    alcohol_amount = Column(String(100), nullable=True)
+    alcohol_frequency = Column(String(100), nullable=True)
+    alcohol_length_of_use = Column(String(100), nullable=True)
+
+    # Section 4: Substances (3 slots)
+    substance_1_name = Column(String(255), nullable=True)
+    substance_1_dolu = Column(String(100), nullable=True)
+    substance_1_amount = Column(String(100), nullable=True)
+    substance_1_frequency = Column(String(100), nullable=True)
+    substance_1_length_of_use = Column(String(100), nullable=True)
+    substance_2_name = Column(String(255), nullable=True)
+    substance_2_dolu = Column(String(100), nullable=True)
+    substance_2_amount = Column(String(100), nullable=True)
+    substance_2_frequency = Column(String(100), nullable=True)
+    substance_2_length_of_use = Column(String(100), nullable=True)
+    substance_3_name = Column(String(255), nullable=True)
+    substance_3_dolu = Column(String(100), nullable=True)
+    substance_3_amount = Column(String(100), nullable=True)
+    substance_3_frequency = Column(String(100), nullable=True)
+    substance_3_length_of_use = Column(String(100), nullable=True)
+    other_substances = Column(Text, nullable=True)
+
+    # Section 5: Overdose / Withdrawal
+    ever_overdosed = Column(Text, nullable=True)
+    seizures_blackouts_dts = Column(Text, nullable=True)
+    current_past_withdrawal = Column(Text, nullable=True)
+    other_addictions = Column(Text, nullable=True)
+    withdrawal_symptoms_checklist = Column(JSONB, default=dict, server_default='{}')
+
+    # Section 6: Treatment History
+    been_to_treatment = Column(Text, nullable=True)
+    treatment_times = Column(Integer, nullable=True)
+    last_3_treatment_centers = Column(Text, nullable=True)
+    loc_length_of_stay = Column(Text, nullable=True)
+    twelve_step_involvement = Column(Text, nullable=True)
+    longest_sobriety = Column(String(100), nullable=True)
+
+    # Section 7: Mental Health conditions checklist
+    mh_conditions_checklist = Column(JSONB, default=dict, server_default='{}')
+
+    # Section 8: Risk Assessment
+    suicide_risk_assessment = Column(Text, nullable=True)
+    helplessness_hopelessness = Column(Text, nullable=True)
+    abuse_history = Column(Text, nullable=True)
+    paranoia_hallucinations = Column(Text, nullable=True)
+    traumatic_events = Column(Text, nullable=True)
+    self_harm_history = Column(Text, nullable=True)
+    eating_disorder = Column(Text, nullable=True)
+    sex_offender_registry = Column(Text, nullable=True)
+    fire_history = Column(Text, nullable=True)
+
+    # Section 9: ADLs / Social
+    adl_impact = Column(Text, nullable=True)
+    marital_problems = Column(Text, nullable=True)
+    currently_employed = Column(Text, nullable=True)
+    occupation_jeopardy = Column(Text, nullable=True)
+    short_term_disability_fmla = Column(Text, nullable=True)
+    living_situation = Column(Text, nullable=True)
+    children = Column(Text, nullable=True)
+    family_support = Column(Text, nullable=True)
+    family_addiction_mh_history = Column(Text, nullable=True)
+
+    # Section 10: Legal
+    legal_history = Column(Text, nullable=True)
+    pending_court_cases = Column(Text, nullable=True)
+
+    # Section 11: Pregnancy / Hospitalization
+    is_pregnant = Column(Text, nullable=True)
+    recent_hospitalizations = Column(Text, nullable=True)
+    nicotine_use = Column(Text, nullable=True)
+    when_why_hospitalized = Column(Text, nullable=True)
+
+    # Section 12: Physical
+    pt_height = Column(String(20), nullable=True)
+    pt_weight = Column(String(20), nullable=True)
+    physical_conditions_checklist = Column(JSONB, default=dict, server_default='{}')
+    physical_other_details = Column(Text, nullable=True)
+    prescription_medications_detail = Column(Text, nullable=True)
+    known_allergies = Column(Text, nullable=True)
+    prescribed_medication_history = Column(Text, nullable=True)
+    dietary_restrictions = Column(Text, nullable=True)
+    willing_to_change_medications = Column(Text, nullable=True)
+
+    # Section 13: Completion / Approval
+    pre_screen_complete = Column(Boolean, nullable=True)
+    ps_program = Column(String(255), nullable=True)
+    ps_approval_status = Column(String(100), nullable=True)
+    clinical_info_needed = Column(Text, nullable=True)
+    pa_reviewed_by_name = Column(String(255), nullable=True)
+    medical_info_needed = Column(Text, nullable=True)
 
     # Clearance tracking
     cleared_at = Column(DateTime, nullable=True)

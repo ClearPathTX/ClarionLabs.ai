@@ -8,12 +8,12 @@ import {
   Slab,
   SynthSubtabs,
   KpiGrid,
-  FunnelViz,
+  StageCards,
   Donut,
   DataTable,
   StatusPill,
   type DataTableColumn,
-  type FunnelStage,
+  type StageCard,
   type KpiItem,
 } from '../shared'
 import {
@@ -23,6 +23,7 @@ import {
   type SFLeadRow,
   type SourceBreakdownRow,
   type OwnerPerfRow,
+  type StageDefinition,
   type UTMBreakdownRow,
 } from '../../../services/synthReportApi'
 import { formatCurrency, formatNumber } from '../../../lib/utils'
@@ -39,7 +40,6 @@ import {
   STAGE_COLORS,
   STAGE_LABELS,
   FUNNEL_STAGES,
-  safeDiv,
 } from './sf-leads/components'
 
 export interface SFLeadsTabProps {
@@ -202,15 +202,25 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
   const admittedCount = summary.funnel.find((f) => f.stage === 'admitted')?.count || 0
   const pendingVobCount = summary.funnel.find((f) => f.stage === 'pending_vob')?.count || 0
 
+  // Conversion-metric tiles are skipped when their predefined funnel stage
+  // isn't enabled for the org (backend returns null for that rate).
   const kpis: KpiItem[] = [
     { label: 'Total Leads', value: formatNumber(summary.total_leads) },
-    { label: 'VOB Rate', value: `${cm.vob_rate.toFixed(1)}%` },
-    { label: 'Viable Rate', value: `${cm.viable_rate.toFixed(1)}%` },
-    {
-      label: 'Admit Rate',
-      value: `${cm.admit_rate.toFixed(1)}%`,
-      tone: cm.admit_rate >= 15 ? 'good' : cm.admit_rate >= 5 ? 'warn' : 'bad',
-    },
+    ...(cm.vob_rate != null
+      ? [{ label: 'VOB Rate', value: `${cm.vob_rate.toFixed(1)}%` } as KpiItem]
+      : []),
+    ...(cm.viable_rate != null
+      ? [{ label: 'Viable Rate', value: `${cm.viable_rate.toFixed(1)}%` } as KpiItem]
+      : []),
+    ...(cm.admit_rate != null
+      ? [
+          {
+            label: 'Admit Rate',
+            value: `${cm.admit_rate.toFixed(1)}%`,
+            tone: cm.admit_rate >= 15 ? 'good' : cm.admit_rate >= 5 ? 'warn' : 'bad',
+          } as KpiItem,
+        ]
+      : []),
     { label: 'Admitted', value: formatNumber(admittedCount), tone: 'good' },
     {
       label: 'Converted',
@@ -224,40 +234,58 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
   ]
 
   // ----- Funnel viz -----
-  const funnelStages: FunnelStage[] = summary.funnel.map((s, i, arr) => {
-    const prev = i > 0 ? arr[i - 1] : null
-    const rateFromPrev =
-      prev && prev.count > 0 ? (s.count / prev.count) * 100 : i === 0 ? 100 : 0
-    return {
-      key: s.stage,
-      label: s.label,
-      count: s.count,
-      color: STAGE_COLORS[s.stage] || s.color || '#6b7280',
-      rateFromPrev: i === 0 ? undefined : rateFromPrev,
-    }
-  })
+  // Custom funnel-stage buckets (e.g. "Referred Out") render inline with
+  // the predefined cascade. Standalone buckets where is_funnel_stage===false
+  // (e.g. "Not Viable") render as a separate row below — they aren't part
+  // of the cumulative cascade and shouldn't draw connecting arrows.
+  const funnelStageItems = summary.funnel.filter((s) => s.is_funnel_stage !== false)
+  const standaloneStageItems = summary.funnel.filter((s) => s.is_funnel_stage === false)
+
+  // Server is authoritative for label/color. We DO NOT pre-compute
+  // rateFromPrev — when parentStageKey is set, StageCards computes the
+  // rate against the tree parent's count internally. Computing it against
+  // the layout neighbor here breaks branching trees (e.g. would render
+  // "Viable VOB: 121% of Pending VOB" when both share the same parent).
+  const funnelStages: StageCard[] = funnelStageItems.map((s) => ({
+    key: s.stage,
+    label: s.label,
+    count: s.count,
+    color: s.color,
+    parentStageKey: s.parent_stage_key ?? null,
+  }))
+  const standaloneStages: StageCard[] = standaloneStageItems.map((s) => ({
+    key: s.stage,
+    label: s.label,
+    count: s.count,
+    color: s.color,
+  }))
 
   // ----- Stage→Stage conversion grid -----
-  const getCount = (stg: string): number =>
-    summary.funnel.find((s) => s.stage === stg)?.count || 0
-  const conversionSteps = [
-    { from: 'New', to: 'P. VOB', rate: safeDiv(getCount('pending_vob') * 100, getCount('new')) },
-    {
-      from: 'P. VOB',
-      to: 'V. VOB',
-      rate: safeDiv(getCount('viable_vob') * 100, getCount('pending_vob')),
-    },
-    {
-      from: 'V. VOB',
-      to: 'Pitched',
-      rate: safeDiv(getCount('pitched') * 100, getCount('viable_vob')),
-    },
-    {
-      from: 'Pitched',
-      to: 'Admitted',
-      rate: safeDiv(getCount('admitted') * 100, getCount('pitched')),
-    },
-  ]
+  // Backend emits one row per parent → child edge in the org's funnel
+  // tree, already keyed/labeled and pre-computed as a 0..100 percent.
+  // Legacy responses without the field render an empty grid.
+  const conversionSteps = (data.stage_to_stage_rates ?? []).map((r) => ({
+    from: r.from_label,
+    to: r.to_label,
+    rate: r.rate,
+  }))
+
+  // ----- Dynamic stage columns for source/owner tables -----
+  // Honours per-org pipeline layout from the SF mapping wizard via
+  // display_order. Legacy responses without stage_definitions fall back
+  // to the predefined 5-stage list so older tenants keep rendering.
+  const stageColumns: StageDefinition[] =
+    data.stage_definitions && data.stage_definitions.funnel.length > 0
+      ? [...data.stage_definitions.funnel].sort((a, b) => a.display_order - b.display_order)
+      : FUNNEL_STAGES.map((k, i) => ({
+          key: k,
+          label: STAGE_LABELS[k],
+          color: STAGE_COLORS[k],
+          display_order: i,
+          parent_stage_key: i > 0 ? FUNNEL_STAGES[i - 1] : null,
+          is_predefined: true,
+          is_funnel_stage: true,
+        }))
 
   // ----- Source breakdown table columns -----
   const hasSpend = source_breakdown.some((r) => r.spend != null && r.spend > 0)
@@ -301,13 +329,13 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
       sortable: false,
       render: (r) => formatNumber(r.total),
     },
-    ...FUNNEL_STAGES.map((s) => ({
-      key: s,
-      label: STAGE_LABELS[s],
+    ...stageColumns.map((stage) => ({
+      key: stage.key,
+      label: stage.label,
       align: 'right' as const,
       defaultTone: 'mute' as const,
       render: (r: SourceBreakdownRow) =>
-        formatNumber((r as unknown as Record<string, number>)[s] || 0),
+        formatNumber((r as unknown as Record<string, number>)[stage.key] || 0),
     })),
     ...(hasSpend
       ? ([
@@ -376,13 +404,13 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
       render: (r) => formatNumber(r.stale_leads),
       toneFor: (r) => (r.stale_leads > 0 ? 'warn' : 'mute'),
     },
-    ...FUNNEL_STAGES.map((s) => ({
-      key: s,
-      label: STAGE_LABELS[s],
+    ...stageColumns.map((stage) => ({
+      key: stage.key,
+      label: stage.label,
       align: 'right' as const,
       defaultTone: 'mute' as const,
       render: (r: OwnerPerfRow) =>
-        formatNumber((r as unknown as Record<string, number>)[s] || 0),
+        formatNumber((r as unknown as Record<string, number>)[stage.key] || 0),
     })),
   ]
 
@@ -518,25 +546,26 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
         </Slab>
       )}
 
-      {/* Funnel + Stage→Stage */}
-      <div style={twoColLayout}>
-        <Slab
-          eyebrow="LEAD FUNNEL"
-          title="STAGE → STAGE FLOW"
-          meta="click a stage for status detail"
-        >
-          <FunnelViz
-            stages={funnelStages}
-            onStageClick={(key) => {
-              const s = summary.funnel.find((x) => x.stage === key)
-              if (s) setDrawerStage(s)
-            }}
-          />
-        </Slab>
-        <Slab eyebrow="STAGE → STAGE" title="CONVERSION RATES" meta="leads only">
-          <StageConversionGrid steps={conversionSteps} />
-        </Slab>
-      </div>
+      {/* Funnel */}
+      <Slab
+        eyebrow="LEAD FUNNEL"
+        title="STAGE → STAGE FLOW"
+        meta="click any stage to see status breakdown"
+      >
+        <StageCards
+          stages={funnelStages}
+          nonFunnelStages={standaloneStages.length > 0 ? standaloneStages : undefined}
+          onStageClick={(key) => {
+            const s = summary.funnel.find((x) => x.stage === key)
+            if (s) setDrawerStage(s)
+          }}
+        />
+      </Slab>
+
+      {/* Stage→Stage rates */}
+      <Slab eyebrow="STAGE → STAGE" title="CONVERSION RATES" meta="leads only">
+        <StageConversionGrid steps={conversionSteps} />
+      </Slab>
 
       <StageDetailDrawer stage={drawerStage} onClose={() => setDrawerStage(null)} />
 
@@ -637,9 +666,9 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
                       <tr>
                         <th>Source Value</th>
                         <th className="syn-th-num">Total</th>
-                        {FUNNEL_STAGES.map((s) => (
-                          <th key={s} className="syn-th-num">
-                            {STAGE_LABELS[s]}
+                        {stageColumns.map((stage) => (
+                          <th key={stage.key} className="syn-th-num">
+                            {stage.label}
                           </th>
                         ))}
                         {hasSpend && (
@@ -657,9 +686,9 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
                           <tr>
                             <td className="syn-table-name">{sv.source_value}</td>
                             <td className="syn-table-num">{formatNumber(sv.total)}</td>
-                            {FUNNEL_STAGES.map((s) => (
-                              <td key={s} className="syn-table-num-mute">
-                                {(sv as unknown as Record<string, number>)[s] || 0}
+                            {stageColumns.map((stage) => (
+                              <td key={stage.key} className="syn-table-num-mute">
+                                {(sv as unknown as Record<string, number>)[stage.key] || 0}
                               </td>
                             ))}
                             {hasSpend && (
@@ -679,7 +708,7 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
                           {sv.campaigns && sv.campaigns.length > 0 && (
                             <tr>
                               <td
-                                colSpan={2 + FUNNEL_STAGES.length + (hasSpend ? 3 : 0)}
+                                colSpan={2 + stageColumns.length + (hasSpend ? 3 : 0)}
                                 style={{ paddingTop: 4, paddingBottom: 8 }}
                               >
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>

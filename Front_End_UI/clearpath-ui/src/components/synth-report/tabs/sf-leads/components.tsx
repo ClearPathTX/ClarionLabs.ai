@@ -10,6 +10,10 @@ import { formatNumber } from '../../../../lib/utils'
 // Stage colors & labels (also used by SourceGroupDetailLeads)
 // ---------------------------------------------------------------------------
 
+// Default stage colors/labels for orgs that haven't customized their pipeline.
+// When per-org stage_definitions are available (from /synth-report/stage-definitions
+// or /synth-report/kpis.stage_definitions), prefer those — see resolveStageColor /
+// resolveStageLabel below.
 export const STAGE_COLORS: Record<string, string> = {
   new: '#00c3b4',
   pending_vob: '#f59e0b',
@@ -25,6 +29,44 @@ export const STAGE_LABELS: Record<string, string> = {
   admitted: 'Admitted',
 }
 export const FUNNEL_STAGES = ['new', 'pending_vob', 'viable_vob', 'pitched', 'admitted'] as const
+
+/**
+ * Per-org stage definition shape — matches the synth_report API
+ * `stage_definitions.lead` / `stage_definitions.opp` payload.
+ */
+export interface StageDef {
+  key: string
+  label: string
+  color: string
+  display_order: number
+  is_funnel_stage: boolean
+  parent_stage_key: string | null
+  is_predefined: boolean
+}
+
+/**
+ * Resolve a stage's display color: prefer per-org definition, fall back to
+ * predefined defaults, fall back to neutral grey.
+ */
+export function resolveStageColor(key: string, defs?: StageDef[] | null): string {
+  if (defs) {
+    const hit = defs.find(d => d.key === key)
+    if (hit) return hit.color
+  }
+  return STAGE_COLORS[key] ?? '#6b7280'
+}
+
+/**
+ * Resolve a stage's display label: prefer per-org definition, fall back to
+ * abbreviated predefined labels, fall back to the raw slug.
+ */
+export function resolveStageLabel(key: string, defs?: StageDef[] | null): string {
+  if (defs) {
+    const hit = defs.find(d => d.key === key)
+    if (hit) return hit.label
+  }
+  return STAGE_LABELS[key] ?? key
+}
 
 export const STALENESS_COLORS: Record<string, string> = {
   active: '#10b981',
@@ -327,12 +369,18 @@ export function StageDetailDrawer({ stage, onClose }: StageDetailDrawerProps): J
   const breakdown: StatusBreakdownItem[] = stage.status_breakdown || []
   const stageColor = STAGE_COLORS[stage.stage] || '#6b7280'
 
-  // Group statuses by their funnel_stage for visual sections
-  const grouped = new Map<string, StatusBreakdownItem[]>()
+  // Group statuses by the BUCKET the user mapped them to (bucket_key/label).
+  // Falls back to legacy funnel_stage when bucket info isn't supplied.
+  type GroupedItem = { items: StatusBreakdownItem[]; label: string; key: string }
+  const grouped = new Map<string, GroupedItem>()
   for (const item of breakdown) {
-    const key = item.funnel_stage || '_unmapped'
-    if (!grouped.has(key)) grouped.set(key, [])
-    grouped.get(key)!.push(item)
+    const key = item.bucket_key || item.funnel_stage || '_unmapped'
+    const label =
+      item.bucket_label ||
+      STAGE_LABELS[item.funnel_stage || ''] ||
+      (key === '_unmapped' ? 'Unmapped' : key)
+    if (!grouped.has(key)) grouped.set(key, { items: [], label, key })
+    grouped.get(key)!.items.push(item)
   }
   const maxCount = Math.max(...breakdown.map((b) => b.count), 1)
 
@@ -435,10 +483,15 @@ export function StageDetailDrawer({ stage, onClose }: StageDetailDrawerProps): J
                 Current Status Distribution
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {Array.from(grouped.entries()).map(([fs, items]) => {
-                  const sectionColor = STAGE_COLORS[fs] || '#6b7280'
-                  const sectionLabel =
-                    STAGE_LABELS[fs] || (fs === '_unmapped' ? 'Unmapped' : fs)
+                {Array.from(grouped.values()).map(({ items, label: sectionLabel, key: fs }) => {
+                  // Section color: prefer the predefined stage color when
+                  // the bucket is one of the 5 standard stages, otherwise
+                  // derive from the first item's funnel_stage (legacy
+                  // fallback), otherwise neutral grey.
+                  const sectionColor =
+                    STAGE_COLORS[fs] ||
+                    STAGE_COLORS[items[0]?.funnel_stage || ''] ||
+                    '#6b7280'
                   const sectionTotal = items.reduce((s, i) => s + i.count, 0)
                   return (
                     <div key={fs} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

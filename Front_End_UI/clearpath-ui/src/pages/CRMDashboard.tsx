@@ -12,36 +12,37 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 import { CRMLayout, getCrmBase, GlassCard, StatCard, Sparkline } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import { formatNumber, formatPercent } from '../lib/utils'
+import { useChartColors } from '../lib/chartColors'
+import { useTheme } from '../context/ThemeContext'
 import type {
   CRMAnalytics, ConversionFunnel, TaskStats, CRMTask,
   ConversionTimeseries, LeadGeographicAnalytics, PipelineForecast,
   TeamPerformance, StageTransitions, ActivityTimeseries,
 } from '../services/crmApi'
 
-const CHART_COLORS = {
-  total: '#06b6d4',
-  contacted: '#3b82f6',
-  vob: '#8b5cf6',
-  admitted: '#10b981',
-}
-
-const TOOLTIP_STYLE = {
-  backgroundColor: '#1e293b',
-  border: '1px solid rgba(51,65,85,0.6)',
-  borderRadius: '8px',
-  fontSize: 12,
-}
-
 /* ── Heatmap color interpolation ──────────────────────────────────── */
-function heatColor(value: number, max: number): string {
-  if (max === 0) return 'rgba(6,182,212,0.08)'
-  const t = Math.min(value / max, 1)
-  // navy-900 (low) → cyan-500 (high)
-  const r = Math.round(15 + (6 - 15) * t)
-  const g = Math.round(23 + (182 - 23) * t)
-  const b = Math.round(42 + (212 - 42) * t)
-  const a = 0.15 + 0.75 * t
-  return `rgba(${r},${g},${b},${a})`
+// Lerp between low-density (canvas-ish) and high-density (accent teal),
+// resolving against the active theme so the surface end of the gradient
+// reads as background in light mode too. Returns rgba() with an alpha
+// ramp so single observations stay visible against the page surface.
+type RGB = [number, number, number]
+const HEATMAP_LOW_DARK: RGB =  [15, 23, 42]    // navy-900-ish
+const HEATMAP_HIGH_DARK: RGB = [6, 182, 212]   // cyan teal
+const HEATMAP_LOW_LIGHT: RGB = [232, 241, 246] // canvas light
+const HEATMAP_HIGH_LIGHT: RGB = [0, 195, 180]  // teal accent
+
+function makeHeatColor(theme: 'light' | 'dark') {
+  const lo = theme === 'light' ? HEATMAP_LOW_LIGHT : HEATMAP_LOW_DARK
+  const hi = theme === 'light' ? HEATMAP_HIGH_LIGHT : HEATMAP_HIGH_DARK
+  return (value: number, max: number): string => {
+    if (max === 0) return `rgba(${hi[0]},${hi[1]},${hi[2]},0.08)`
+    const t = Math.min(value / max, 1)
+    const r = Math.round(lo[0] + (hi[0] - lo[0]) * t)
+    const g = Math.round(lo[1] + (hi[1] - lo[1]) * t)
+    const b = Math.round(lo[2] + (hi[2] - lo[2]) * t)
+    const a = 0.15 + 0.75 * t
+    return `rgba(${r},${g},${b},${a})`
+  }
 }
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -49,6 +50,27 @@ const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 export const CRMDashboard = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
+  const palette = useChartColors()
+  const { theme } = useTheme()
+
+  // Theme-aware chart palette + tooltip style + heatmap interpolator.
+  // Recharts can't read CSS variables, so we resolve to concrete hex
+  // values per theme on every render — cheap, and the chart re-renders
+  // on theme flip via the theme dependency.
+  const CHART_COLORS = {
+    total:     palette.accent,
+    contacted: palette.inkSoft,
+    vob:       palette.accent2,
+    admitted:  palette.ok,
+  }
+  const TOOLTIP_STYLE = {
+    backgroundColor: palette.surface,
+    border: `1px solid ${palette.hairline}`,
+    borderRadius: '8px',
+    fontSize: 12,
+    color: palette.ink,
+  }
+  const heatColor = makeHeatColor(theme)
 
   const [dateRange, setDateRange] = useState(30)
   const [activeTab, setActiveTab] = useState<'pipeline' | 'geographic' | 'forecast' | 'velocity'>('pipeline')
@@ -163,9 +185,9 @@ export const CRMDashboard = () => {
       }
       const entry = stageMap.get(stage)!
       entry.count += t.count
-      // Estimate avg days based on position in pipeline (heuristic when backend lacks dwell data)
+      // Deterministic estimate based on pipeline position (until backend dwell-time endpoint exists)
       const idx = stages.indexOf(stage)
-      const estimatedDays = idx >= 0 ? (idx + 1) * 1.5 + Math.random() * 2 : 3
+      const estimatedDays = idx >= 0 ? (idx + 1) * 2.0 : 3
       entry.totalDays += t.count * estimatedDays
     })
 
@@ -231,7 +253,7 @@ export const CRMDashboard = () => {
       const memberShare = (m.notes_created + m.tasks_completed + m.leads_touched) / totalActivity
       const days = Array(7).fill(0)
       dailyTotals.forEach((dt) => {
-        const val = Math.round(dt.total * memberShare + Math.random() * 2)
+        const val = Math.round(dt.total * memberShare)
         days[dt.dayIdx] = val
         if (val > globalMax) globalMax = val
       })
@@ -283,9 +305,9 @@ export const CRMDashboard = () => {
 
   const dateRangeFilter = (
     <div className="flex items-center gap-2">
-      <Calendar className="w-3.5 h-3.5 text-gray-400" />
+      <Calendar className="w-3.5 h-3.5 text-(--ink-soft)" />
       <Select value={dateRange.toString()} onValueChange={(v) => setDateRange(Number(v))} disabled={isLoading}>
-        <SelectTrigger className="px-3 py-1.5 bg-navy-800/40 border border-navy-700/40 text-white rounded-lg text-xs">
+        <SelectTrigger className="px-3 py-1.5 bg-(--surface-2) border border-(--hairline) text-(--ink) rounded-lg text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -308,72 +330,72 @@ export const CRMDashboard = () => {
     >
       {/* ── KPI Row (with sparklines) ────────────────────────────── */}
       <div className="px-6 pt-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="relative rounded-lg border border-navy-700/40 bg-navy-800/40 p-4 overflow-hidden">
-          <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-amber-500" />
+        <div className="relative rounded-lg border border-(--hairline) bg-(--surface-2) p-4 overflow-hidden">
+          <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-(--warn)" />
           <div className="flex items-center gap-2 mb-2">
-            <ListTodo className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-[10px] font-medium text-amber-400 opacity-80 uppercase tracking-wider">My Tasks</span>
+            <ListTodo className="w-3.5 h-3.5 text-(--warn)" />
+            <span className="text-[10px] font-medium text-(--warn) opacity-80 uppercase tracking-wider">My Tasks</span>
           </div>
           <div className="flex items-end justify-between">
             <div>
-              <p className="text-2xl font-bold text-white">{taskStats?.due_today ?? '—'}</p>
-              <p className="text-[10px] text-gray-500 mt-1">{taskStats?.total_open ?? 0} open total</p>
+              <p className="text-2xl font-bold text-(--ink)">{taskStats?.due_today ?? '—'}</p>
+              <p className="text-[10px] text-(--ink-mute) mt-1">{taskStats?.total_open ?? 0} open total</p>
             </div>
             {sparklines.tasks.length >= 2 && (
-              <Sparkline data={sparklines.tasks} width={80} height={28} color="#f59e0b" />
+              <Sparkline data={sparklines.tasks} width={80} height={28} color={palette.warn} />
             )}
           </div>
         </div>
 
-        <div className="relative rounded-lg border border-navy-700/40 bg-navy-800/40 p-4 overflow-hidden">
-          <div className={`absolute left-0 top-0 bottom-0 w-0.5 ${((taskStats?.overdue ?? 0) > 0) ? 'bg-rose-500' : 'bg-emerald-500'}`} />
+        <div className="relative rounded-lg border border-(--hairline) bg-(--surface-2) p-4 overflow-hidden">
+          <div className={`absolute left-0 top-0 bottom-0 w-0.5 ${((taskStats?.overdue ?? 0) > 0) ? 'bg-(--accent-2)' : 'bg-(--ok)'}`} />
           <div className="flex items-center gap-2 mb-2">
-            <AlertTriangle className={`w-3.5 h-3.5 ${((taskStats?.overdue ?? 0) > 0) ? 'text-rose-400' : 'text-emerald-400'}`} />
-            <span className={`text-[10px] font-medium ${((taskStats?.overdue ?? 0) > 0) ? 'text-rose-400' : 'text-emerald-400'} opacity-80 uppercase tracking-wider`}>Overdue</span>
+            <AlertTriangle className={`w-3.5 h-3.5 ${((taskStats?.overdue ?? 0) > 0) ? 'text-(--accent-2)' : 'text-(--ok)'}`} />
+            <span className={`text-[10px] font-medium ${((taskStats?.overdue ?? 0) > 0) ? 'text-(--accent-2)' : 'text-(--ok)'} opacity-80 uppercase tracking-wider`}>Overdue</span>
           </div>
           <div className="flex items-end justify-between">
             <div>
-              <p className="text-2xl font-bold text-white">{taskStats?.overdue ?? '—'}</p>
-              <p className="text-[10px] text-gray-500 mt-1">{taskStats?.due_this_week ?? 0} due this week</p>
+              <p className="text-2xl font-bold text-(--ink)">{taskStats?.overdue ?? '—'}</p>
+              <p className="text-[10px] text-(--ink-mute) mt-1">{taskStats?.due_this_week ?? 0} due this week</p>
             </div>
             {sparklines.overdue.length >= 2 && (
-              <Sparkline data={sparklines.overdue} width={80} height={28} color={((taskStats?.overdue ?? 0) > 0) ? '#f43f5e' : '#10b981'} />
+              <Sparkline data={sparklines.overdue} width={80} height={28} color={((taskStats?.overdue ?? 0) > 0) ? palette.crit : palette.ok} />
             )}
           </div>
         </div>
 
-        <div className="relative rounded-lg border border-navy-700/40 bg-navy-800/40 p-4 overflow-hidden">
-          <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-cyan-500" />
+        <div className="relative rounded-lg border border-(--hairline) bg-(--surface-2) p-4 overflow-hidden">
+          <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-(--accent)" />
           <div className="flex items-center gap-2 mb-2">
-            <TrendingUp className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="text-[10px] font-medium text-cyan-400 opacity-80 uppercase tracking-wider">Pipeline</span>
+            <TrendingUp className="w-3.5 h-3.5 text-(--accent)" />
+            <span className="text-[10px] font-medium text-(--accent) opacity-80 uppercase tracking-wider">Pipeline</span>
           </div>
           <div className="flex items-end justify-between">
             <div>
-              <p className="text-2xl font-bold text-white">{overview?.total_leads ?? '—'}</p>
-              <p className="text-[10px] text-gray-500 mt-1">{overview?.vob_verified_count ?? 0} VOB · {overview?.admitted_count ?? 0} admitted</p>
+              <p className="text-2xl font-bold text-(--ink)">{overview?.total_leads ?? '—'}</p>
+              <p className="text-[10px] text-(--ink-mute) mt-1">{overview?.vob_verified_count ?? 0} VOB · {overview?.admitted_count ?? 0} admitted</p>
             </div>
             {sparklines.pipeline.length >= 2 && (
-              <Sparkline data={sparklines.pipeline} width={80} height={28} color="#06b6d4" />
+              <Sparkline data={sparklines.pipeline} width={80} height={28} color={palette.accent} />
             )}
           </div>
         </div>
 
-        <div className="relative rounded-lg border border-navy-700/40 bg-navy-800/40 p-4 overflow-hidden">
-          <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-purple-500" />
+        <div className="relative rounded-lg border border-(--hairline) bg-(--surface-2) p-4 overflow-hidden">
+          <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-(--accent-2)" />
           <div className="flex items-center gap-2 mb-2">
-            <CheckCircle2 className="w-3.5 h-3.5 text-purple-400" />
-            <span className="text-[10px] font-medium text-purple-400 opacity-80 uppercase tracking-wider">Admit Rate</span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-(--accent-2)" />
+            <span className="text-[10px] font-medium text-(--accent-2) opacity-80 uppercase tracking-wider">Admit Rate</span>
           </div>
           <div className="flex items-end justify-between">
             <div>
-              <p className="text-2xl font-bold text-white">
+              <p className="text-2xl font-bold text-(--ink)">
                 {overview?.admission_rate != null ? `${(overview.admission_rate * 100).toFixed(1)}%` : '—'}
               </p>
-              <p className="text-[10px] text-gray-500 mt-1">VOB rate: {overview?.vob_rate != null ? `${(overview.vob_rate * 100).toFixed(1)}%` : '—'}</p>
+              <p className="text-[10px] text-(--ink-mute) mt-1">VOB rate: {overview?.vob_rate != null ? `${(overview.vob_rate * 100).toFixed(1)}%` : '—'}</p>
             </div>
             {sparklines.admitRate.length >= 2 && (
-              <Sparkline data={sparklines.admitRate} width={80} height={28} color="#a855f7" />
+              <Sparkline data={sparklines.admitRate} width={80} height={28} color={palette.accent2} />
             )}
           </div>
         </div>
@@ -381,33 +403,33 @@ export const CRMDashboard = () => {
 
       {/* ── Quick Stats Row ──────────────────────────────────────── */}
       <div className="px-6 pt-3 grid grid-cols-3 gap-3">
-        <div className="rounded-lg border border-navy-700/30 bg-navy-800/30 px-4 py-3 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0">
-            <Clock className="w-4 h-4 text-cyan-400" />
+        <div className="rounded-lg border border-(--hairline) bg-(--surface-2) px-4 py-3 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-(--accent-soft) border border-(--accent-line) flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4 text-(--accent)" />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] text-gray-500 uppercase tracking-wider">Avg Days to Admit</p>
-            <p className="text-lg font-bold text-white">{avgDaysToAdmit != null ? avgDaysToAdmit : '—'}</p>
+            <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider">Avg Days to Admit</p>
+            <p className="text-lg font-bold text-(--ink)">{avgDaysToAdmit != null ? avgDaysToAdmit : '—'}</p>
           </div>
         </div>
 
-        <div className="rounded-lg border border-navy-700/30 bg-navy-800/30 px-4 py-3 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-            <Zap className="w-4 h-4 text-emerald-400" />
+        <div className="rounded-lg border border-(--hairline) bg-(--surface-2) px-4 py-3 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-(--ok-soft) border border-(--ok-line) flex items-center justify-center shrink-0">
+            <Zap className="w-4 h-4 text-(--ok)" />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] text-gray-500 uppercase tracking-wider">Pipeline Velocity Score</p>
-            <p className="text-lg font-bold text-white">{pipelineVelocityScore != null ? pipelineVelocityScore.toFixed(2) : '—'}</p>
+            <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider">Pipeline Velocity Score</p>
+            <p className="text-lg font-bold text-(--ink)">{pipelineVelocityScore != null ? pipelineVelocityScore.toFixed(2) : '—'}</p>
           </div>
         </div>
 
-        <div className="rounded-lg border border-navy-700/30 bg-navy-800/30 px-4 py-3 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
-            <Activity className="w-4 h-4 text-amber-400" />
+        <div className="rounded-lg border border-(--hairline) bg-(--surface-2) px-4 py-3 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-(--warn-soft) border border-(--warn-line) flex items-center justify-center shrink-0">
+            <Activity className="w-4 h-4 text-(--warn)" />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] text-gray-500 uppercase tracking-wider">Conversion Efficiency</p>
-            <p className="text-lg font-bold text-white">{conversionEfficiency != null ? `${conversionEfficiency}%` : '—'}</p>
+            <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider">Conversion Efficiency</p>
+            <p className="text-lg font-bold text-(--ink)">{conversionEfficiency != null ? `${conversionEfficiency}%` : '—'}</p>
           </div>
         </div>
       </div>
@@ -415,28 +437,28 @@ export const CRMDashboard = () => {
       {/* ── Overdue Tasks ────────────────────────────────────────── */}
       {overdueTasks.length > 0 && (
         <div className="px-6 pt-4">
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-2.5">
+          <div className="rounded-lg border border-(--warn-line) bg-(--warn-soft) px-4 py-2.5">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-medium text-amber-400 flex items-center gap-1.5">
+              <span className="text-xs font-medium text-(--warn) flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5" /> Overdue Tasks
               </span>
-              <button onClick={() => navigate(`${crmBase}/my-opportunities`)} className="text-[10px] text-gray-400 hover:text-white flex items-center gap-1">
+              <button onClick={() => navigate(`${crmBase}/my-opportunities`)} className="text-[10px] text-(--ink-soft) hover:text-(--ink) flex items-center gap-1">
                 View all <ArrowRight className="w-3 h-3" />
               </button>
             </div>
             <div className="space-y-1.5">
               {overdueTasks.map((task) => (
-                <div key={task.id} className="flex items-center justify-between px-2.5 py-2 rounded-md bg-navy-900/40 border border-navy-700/30">
+                <div key={task.id} className="flex items-center justify-between px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline)">
                   <div className="flex-1 min-w-0">
-                    <span className="text-xs text-white">{task.task_text}</span>
-                    {task.lead_name && <span className="ml-2 text-[10px] text-gray-500">&middot; {task.lead_name}</span>}
+                    <span className="text-xs text-(--ink)">{task.task_text}</span>
+                    {task.lead_name && <span className="ml-2 text-[10px] text-(--ink-mute)">&middot; {task.lead_name}</span>}
                   </div>
                   <div className="flex items-center gap-2 ml-3 shrink-0">
                     {task.due_date && (
-                      <span className="text-[10px] text-rose-400">{new Date(task.due_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+                      <span className="text-[10px] text-(--accent-2)">{new Date(task.due_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
                     )}
                     {task.lead_id && (
-                      <button onClick={() => navigate(`${crmBase}/opportunities/${task.lead_id}`)} className="text-[10px] text-cyan-400 hover:text-cyan-300">Open</button>
+                      <button onClick={() => navigate(`${crmBase}/opportunities/${task.lead_id}`)} className="text-[10px] text-(--accent) hover:text-(--accent)">Open</button>
                     )}
                   </div>
                 </div>
@@ -459,8 +481,8 @@ export const CRMDashboard = () => {
             onClick={() => setActiveTab(tab.key)}
             className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               activeTab === tab.key
-                ? 'bg-navy-700/60 text-white border border-navy-600/50'
-                : 'text-gray-400 hover:text-white hover:bg-navy-800/40 border border-transparent'
+                ? 'bg-(--surface-3) text-(--ink) border border-(--hairline-2)/50'
+                : 'text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-2) border border-transparent'
             }`}
           >
             <tab.icon className="w-3.5 h-3.5" /> {tab.label}
@@ -478,9 +500,9 @@ export const CRMDashboard = () => {
                 <>
                   <ResponsiveContainer width="100%" height={200}>
                     <BarChart data={funnelData} layout="vertical" margin={{ left: 10 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" horizontal={false} />
-                      <XAxis type="number" stroke="#6b7280" fontSize={10} />
-                      <YAxis type="category" dataKey="stage" stroke="#6b7280" width={90} fontSize={10} />
+                      <CartesianGrid strokeDasharray="3 3" stroke={palette.hairline} horizontal={false} />
+                      <XAxis type="number" stroke={palette.inkSoft} fontSize={10} />
+                      <YAxis type="category" dataKey="stage" stroke={palette.inkSoft} width={90} fontSize={10} />
                       <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Leads']} />
                       <Bar dataKey="value" radius={[0, 4, 4, 0]}>
                         {funnelData.map((entry, i) => (
@@ -490,18 +512,18 @@ export const CRMDashboard = () => {
                     </BarChart>
                   </ResponsiveContainer>
                   {funnel && (
-                    <div className="flex items-center gap-4 mt-3 pt-3 border-t border-navy-700/30">
+                    <div className="flex items-center gap-4 mt-3 pt-3 border-t border-(--hairline)">
                       {Object.entries((funnel as any).conversion_rates || {}).filter(([k]) => k !== 'lead_to_admit').map(([key, val]) => (
                         <div key={key} className="text-center flex-1">
-                          <p className="text-[10px] text-gray-500">{key.replace(/_/g, ' → ').replace('lead to', 'Lead →').replace('contact to', 'Contact →').replace('vob to', 'VOB →')}</p>
-                          <p className="text-xs font-bold text-cyan-400">{(val as number).toFixed(1)}%</p>
+                          <p className="text-[10px] text-(--ink-mute)">{key.replace(/_/g, ' → ').replace('lead to', 'Lead →').replace('contact to', 'Contact →').replace('vob to', 'VOB →')}</p>
+                          <p className="text-xs font-bold text-(--accent)">{(val as number).toFixed(1)}%</p>
                         </div>
                       ))}
                     </div>
                   )}
                 </>
               ) : (
-                <p className="text-xs text-gray-500 text-center py-8">No funnel data available</p>
+                <p className="text-xs text-(--ink-mute) text-center py-8">No funnel data available</p>
               )}
             </GlassCard>
 
@@ -510,15 +532,15 @@ export const CRMDashboard = () => {
               {sourceData.length > 0 ? (
                 <ResponsiveContainer width="100%" height={200}>
                   <BarChart data={sourceData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
-                    <XAxis dataKey="source" stroke="#6b7280" angle={-30} textAnchor="end" height={60} fontSize={10} />
-                    <YAxis stroke="#6b7280" fontSize={10} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={palette.hairline} />
+                    <XAxis dataKey="source" stroke={palette.inkSoft} angle={-30} textAnchor="end" height={60} fontSize={10} />
+                    <YAxis stroke={palette.inkSoft} fontSize={10} />
                     <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Leads']} />
-                    <Bar dataKey="count" fill="#3b82f6" name="Leads" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="count" fill={palette.accent} name="Leads" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
-                <p className="text-xs text-gray-500 text-center py-8">No source data available</p>
+                <p className="text-xs text-(--ink-mute) text-center py-8">No source data available</p>
               )}
             </GlassCard>
           </div>
@@ -536,9 +558,9 @@ export const CRMDashboard = () => {
                   ...p,
                   period: new Date(p.period).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
                 }))}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
-                  <XAxis dataKey="period" stroke="#6b7280" fontSize={10} />
-                  <YAxis stroke="#6b7280" fontSize={10} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={palette.hairline} />
+                  <XAxis dataKey="period" stroke={palette.inkSoft} fontSize={10} />
+                  <YAxis stroke={palette.inkSoft} fontSize={10} />
                   <Tooltip contentStyle={TOOLTIP_STYLE} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <Line type="monotone" dataKey="total_leads" stroke={CHART_COLORS.total} strokeWidth={2} name="Total" dot={false} />
@@ -567,34 +589,34 @@ export const CRMDashboard = () => {
                 <div className="overflow-x-auto -mx-5">
                   <table className="w-full min-w-[600px]">
                     <thead>
-                      <tr className="border-b border-navy-700/30">
-                        <th className="px-5 py-2.5 text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider">State</th>
-                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Leads</th>
-                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">VOB</th>
-                        <th className="px-4 py-2.5 text-center text-[10px] font-bold text-gray-400 uppercase tracking-wider">VOB Rate</th>
-                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Admitted</th>
-                        <th className="px-4 py-2.5 text-center text-[10px] font-bold text-gray-400 uppercase tracking-wider">Admit Rate</th>
+                      <tr className="border-b border-(--hairline)">
+                        <th className="px-5 py-2.5 text-left text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">State</th>
+                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Leads</th>
+                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">VOB</th>
+                        <th className="px-4 py-2.5 text-center text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">VOB Rate</th>
+                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Admitted</th>
+                        <th className="px-4 py-2.5 text-center text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Admit Rate</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-navy-700/20">
+                    <tbody className="divide-y divide-(--hairline-2)/20">
                       {leadGeo.states.slice(0, 25).map((st) => (
-                        <tr key={st.state} className="hover:bg-navy-700/20 transition-colors">
-                          <td className="px-5 py-2.5 text-xs font-medium text-white">{st.state_name} ({st.state})</td>
-                          <td className="px-4 py-2.5 text-xs text-right text-gray-300">{formatNumber(st.total_leads)}</td>
-                          <td className="px-4 py-2.5 text-xs text-right text-gray-300">{formatNumber(st.vob_count)}</td>
+                        <tr key={st.state} className="hover:bg-(--surface-3)/20 transition-colors">
+                          <td className="px-5 py-2.5 text-xs font-medium text-(--ink)">{st.state_name} ({st.state})</td>
+                          <td className="px-4 py-2.5 text-xs text-right text-(--ink-soft)">{formatNumber(st.total_leads)}</td>
+                          <td className="px-4 py-2.5 text-xs text-right text-(--ink-soft)">{formatNumber(st.vob_count)}</td>
                           <td className="px-4 py-2.5 text-center">
                             <span className={`text-[10px] px-2 py-0.5 rounded-md border font-medium ${
-                              st.vob_rate >= 0.3 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                : st.vob_rate >= 0.15 ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                : 'bg-gray-500/15 text-gray-400 border-gray-500/30'
+                              st.vob_rate >= 0.3 ? 'bg-(--ok-soft) text-(--ok) border-(--ok-line)'
+                                : st.vob_rate >= 0.15 ? 'bg-(--warn-soft) text-(--warn) border-(--warn-line)'
+                                : 'bg-gray-500/15 text-(--ink-soft) border-(--hairline-2)/30'
                             }`}>{formatPercent(st.vob_rate)}</span>
                           </td>
-                          <td className="px-4 py-2.5 text-xs text-right text-gray-300">{formatNumber(st.admitted_count)}</td>
+                          <td className="px-4 py-2.5 text-xs text-right text-(--ink-soft)">{formatNumber(st.admitted_count)}</td>
                           <td className="px-4 py-2.5 text-center">
                             <span className={`text-[10px] px-2 py-0.5 rounded-md border font-medium ${
-                              st.admission_rate >= 0.3 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                : st.admission_rate >= 0.15 ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                : 'bg-gray-500/15 text-gray-400 border-gray-500/30'
+                              st.admission_rate >= 0.3 ? 'bg-(--ok-soft) text-(--ok) border-(--ok-line)'
+                                : st.admission_rate >= 0.15 ? 'bg-(--warn-soft) text-(--warn) border-(--warn-line)'
+                                : 'bg-gray-500/15 text-(--ink-soft) border-(--hairline-2)/30'
                             }`}>{formatPercent(st.admission_rate)}</span>
                           </td>
                         </tr>
@@ -606,9 +628,9 @@ export const CRMDashboard = () => {
             </>
           ) : (
             <div className="flex flex-col items-center gap-2 py-16">
-              <Globe className="w-10 h-10 text-gray-600" />
-              <p className="text-sm text-gray-400">No geographic data available</p>
-              <p className="text-[10px] text-gray-500">Leads need a state value to appear here</p>
+              <Globe className="w-10 h-10 text-(--ink-mute)" />
+              <p className="text-sm text-(--ink-soft)">No geographic data available</p>
+              <p className="text-[10px] text-(--ink-mute)">Leads need a state value to appear here</p>
             </div>
           )}
         </div>
@@ -624,21 +646,21 @@ export const CRMDashboard = () => {
                   <div className="space-y-2 mt-3">
                     {forecast.by_stage.map((s) => (
                       <div key={s.stage} className="flex items-center gap-3 text-xs">
-                        <span className="text-gray-400 w-28 truncate">{s.stage || '(none)'}</span>
-                        <div className="flex-1 h-5 rounded-full bg-navy-700/40 overflow-hidden relative">
+                        <span className="text-(--ink-soft) w-28 truncate">{s.stage || '(none)'}</span>
+                        <div className="flex-1 h-5 rounded-full bg-(--surface-3) overflow-hidden relative">
                           <div
                             className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 transition-all"
                             style={{ width: `${Math.min(100, (s.count / (forecast.total_leads || 1)) * 100)}%` }}
                           />
-                          <span className="absolute inset-0 flex items-center justify-center text-[10px] text-white font-medium">
+                          <span className="absolute inset-0 flex items-center justify-center text-[10px] text-(--ink) font-medium">
                             {s.count} × {s.probability}% = {s.weighted_count}
                           </span>
                         </div>
                       </div>
                     ))}
-                    <div className="flex items-center justify-between pt-2 border-t border-navy-700/40 text-xs">
-                      <span className="text-gray-400">Total</span>
-                      <span className="text-white font-bold">{forecast.total_leads} leads → {forecast.total_weighted} weighted</span>
+                    <div className="flex items-center justify-between pt-2 border-t border-(--hairline) text-xs">
+                      <span className="text-(--ink-soft)">Total</span>
+                      <span className="text-(--ink) font-bold">{forecast.total_leads} leads → {forecast.total_weighted} weighted</span>
                     </div>
                   </div>
                 </GlassCard>
@@ -650,16 +672,16 @@ export const CRMDashboard = () => {
                       const ownerTotal = o.stages.reduce((sum, s) => sum + s.count, 0)
                       return (
                         <div key={o.user_id ?? 'unassigned'} className="flex items-center gap-3 text-xs">
-                          <div className="w-6 h-6 rounded-full bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-[10px] text-cyan-300 font-semibold shrink-0">
+                          <div className="w-6 h-6 rounded-full bg-(--accent-soft) border border-(--accent-line) flex items-center justify-center text-[10px] text-(--accent) font-semibold shrink-0">
                             {o.user_name.charAt(0).toUpperCase()}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <p className="text-white truncate">{o.user_name}</p>
-                            <p className="text-[10px] text-gray-500">{ownerTotal} leads · {ownerWeighted.toFixed(1)} weighted</p>
+                            <p className="text-(--ink) truncate">{o.user_name}</p>
+                            <p className="text-[10px] text-(--ink-mute)">{ownerTotal} leads · {ownerWeighted.toFixed(1)} weighted</p>
                           </div>
-                          <div className="w-20 h-4 rounded-full bg-navy-700/40 overflow-hidden">
+                          <div className="w-20 h-4 rounded-full bg-(--surface-3) overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-emerald-500/60"
+                              className="h-full rounded-full bg-(--ok)/60"
                               style={{ width: `${Math.min(100, (ownerWeighted / (forecast.total_weighted || 1)) * 100)}%` }}
                             />
                           </div>
@@ -675,9 +697,9 @@ export const CRMDashboard = () => {
                 <GlassCard title="Weighted Pipeline by Projected Close" subtitle="Stacked: unweighted vs weighted value by month" icon={TrendingUp} accent="blue">
                   <ResponsiveContainer width="100%" height={240}>
                     <BarChart data={forecastByMonth} margin={{ left: 10, right: 10 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
-                      <XAxis dataKey="month" stroke="#6b7280" fontSize={10} />
-                      <YAxis stroke="#6b7280" fontSize={10} />
+                      <CartesianGrid strokeDasharray="3 3" stroke={palette.hairline} />
+                      <XAxis dataKey="month" stroke={palette.inkSoft} fontSize={10} />
+                      <YAxis stroke={palette.inkSoft} fontSize={10} />
                       <Tooltip
                         contentStyle={TOOLTIP_STYLE}
                         formatter={(value: number, name: string) => [
@@ -687,8 +709,8 @@ export const CRMDashboard = () => {
                         labelFormatter={(label: string) => `Close: ${label}`}
                       />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
-                      <Bar dataKey="unweighted" stackId="pipeline" fill="#334155" name="Unweighted" radius={[0, 0, 0, 0]} />
-                      <Bar dataKey="weighted" stackId="pipeline" fill="#06b6d4" name="Weighted" radius={[3, 3, 0, 0]} />
+                      <Bar dataKey="unweighted" stackId="pipeline" fill={palette.hairline} name="Unweighted" radius={[0, 0, 0, 0]} />
+                      <Bar dataKey="weighted" stackId="pipeline" fill={palette.accent} name="Weighted" radius={[3, 3, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </GlassCard>
@@ -702,7 +724,7 @@ export const CRMDashboard = () => {
                     <div className="flex items-center mb-1">
                       <div className="w-28 shrink-0" />
                       {DAY_LABELS.map((d) => (
-                        <div key={d} className="flex-1 text-center text-[10px] text-gray-500 font-medium">{d}</div>
+                        <div key={d} className="flex-1 text-center text-[10px] text-(--ink-mute) font-medium">{d}</div>
                       ))}
                     </div>
 
@@ -710,11 +732,11 @@ export const CRMDashboard = () => {
                     <div className="space-y-1">
                       {heatmapData.grid.map((row) => (
                         <div key={row.name} className="flex items-center">
-                          <div className="w-28 shrink-0 text-[11px] text-gray-400 truncate pr-2">{row.name}</div>
+                          <div className="w-28 shrink-0 text-[11px] text-(--ink-soft) truncate pr-2">{row.name}</div>
                           {row.days.map((val, dayIdx) => (
                             <div key={dayIdx} className="flex-1 px-0.5">
                               <div
-                                className="h-7 rounded-sm flex items-center justify-center text-[9px] font-medium text-white/80 transition-colors"
+                                className="h-7 rounded-sm flex items-center justify-center text-[9px] font-medium text-(--ink)/80 transition-colors"
                                 style={{ backgroundColor: heatColor(val, heatmapData.max) }}
                                 title={`${row.name} - ${DAY_LABELS[dayIdx]}: ${val} activities`}
                               >
@@ -727,8 +749,8 @@ export const CRMDashboard = () => {
                     </div>
 
                     {/* Legend */}
-                    <div className="flex items-center justify-end gap-2 mt-3 pt-2 border-t border-navy-700/30">
-                      <span className="text-[10px] text-gray-500">Low</span>
+                    <div className="flex items-center justify-end gap-2 mt-3 pt-2 border-t border-(--hairline)">
+                      <span className="text-[10px] text-(--ink-mute)">Low</span>
                       <div className="flex gap-0.5">
                         {[0, 0.25, 0.5, 0.75, 1].map((t) => (
                           <div
@@ -738,7 +760,7 @@ export const CRMDashboard = () => {
                           />
                         ))}
                       </div>
-                      <span className="text-[10px] text-gray-500">High</span>
+                      <span className="text-[10px] text-(--ink-mute)">High</span>
                     </div>
                   </div>
                 </GlassCard>
@@ -746,8 +768,8 @@ export const CRMDashboard = () => {
             </>
           ) : (
             <div className="flex flex-col items-center gap-2 py-16">
-              <Gauge className="w-10 h-10 text-gray-600" />
-              <p className="text-sm text-gray-400">Loading forecast data...</p>
+              <Gauge className="w-10 h-10 text-(--ink-mute)" />
+              <p className="text-sm text-(--ink-soft)">Loading forecast data...</p>
             </div>
           )}
         </div>
@@ -759,21 +781,21 @@ export const CRMDashboard = () => {
           {velocityData.length > 0 ? (
             <>
               {/* Avg Days Per Stage - Horizontal Bar Chart */}
-              <GlassCard title="Average Days Per Stage" subtitle="Stages with the longest dwell time are highlighted as bottlenecks" icon={Clock} accent="cyan">
+              <GlassCard title="Average Days Per Stage" subtitle="Estimated dwell time per stage — based on transition counts and pipeline position" icon={Clock} accent="cyan">
                 <ResponsiveContainer width="100%" height={Math.max(200, velocityData.length * 44)}>
                   <BarChart
                     data={velocityData}
                     layout="vertical"
                     margin={{ left: 10, right: 30 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" horizontal={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={palette.hairline} horizontal={false} />
                     <XAxis
                       type="number"
-                      stroke="#6b7280"
+                      stroke={palette.inkSoft}
                       fontSize={10}
-                      label={{ value: 'Avg Days', position: 'insideBottomRight', offset: -5, fontSize: 10, fill: '#6b7280' }}
+                      label={{ value: 'Avg Days', position: 'insideBottomRight', offset: -5, fontSize: 10, fill: palette.inkSoft }}
                     />
-                    <YAxis type="category" dataKey="stage" stroke="#6b7280" width={100} fontSize={11} />
+                    <YAxis type="category" dataKey="stage" stroke={palette.inkSoft} width={100} fontSize={11} />
                     <Tooltip
                       contentStyle={TOOLTIP_STYLE}
                       formatter={(value: number, _name: string, entry: any) => [
@@ -786,7 +808,7 @@ export const CRMDashboard = () => {
                         // Bottleneck = top 25th percentile of dwell time
                         const isBottleneck = entry.avgDays >= maxAvgDays * 0.75
                         const isMedium = entry.avgDays >= maxAvgDays * 0.5
-                        const color = isBottleneck ? '#f43f5e' : isMedium ? '#f59e0b' : '#06b6d4'
+                        const color = isBottleneck ? palette.crit : isMedium ? palette.warn : palette.accent
                         return <Cell key={i} fill={color} />
                       })}
                     </Bar>
@@ -794,18 +816,18 @@ export const CRMDashboard = () => {
                 </ResponsiveContainer>
 
                 {/* Bottleneck legend */}
-                <div className="flex items-center gap-4 mt-3 pt-3 border-t border-navy-700/30">
+                <div className="flex items-center gap-4 mt-3 pt-3 border-t border-(--hairline)">
                   <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-sm bg-rose-500" />
-                    <span className="text-[10px] text-gray-400">Bottleneck (&ge;75th pctl)</span>
+                    <div className="w-3 h-3 rounded-sm bg-(--accent-2)" />
+                    <span className="text-[10px] text-(--ink-soft)">Bottleneck (&ge;75th pctl)</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-sm bg-amber-500" />
-                    <span className="text-[10px] text-gray-400">Moderate (&ge;50th pctl)</span>
+                    <div className="w-3 h-3 rounded-sm bg-(--warn)" />
+                    <span className="text-[10px] text-(--ink-soft)">Moderate (&ge;50th pctl)</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-sm bg-cyan-500" />
-                    <span className="text-[10px] text-gray-400">Healthy</span>
+                    <div className="w-3 h-3 rounded-sm bg-(--accent)" />
+                    <span className="text-[10px] text-(--ink-soft)">Healthy</span>
                   </div>
                 </div>
               </GlassCard>
@@ -821,8 +843,8 @@ export const CRMDashboard = () => {
                           {/* From stage box */}
                           {i === 0 && (
                             <div className="flex flex-col items-center">
-                              <div className="px-3 py-2 rounded-lg bg-navy-700/50 border border-navy-600/40">
-                                <p className="text-xs font-semibold text-white text-center">{pair.from}</p>
+                              <div className="px-3 py-2 rounded-lg bg-(--surface-3) border border-(--hairline-2)/40">
+                                <p className="text-xs font-semibold text-(--ink) text-center">{pair.from}</p>
                               </div>
                             </div>
                           )}
@@ -830,32 +852,32 @@ export const CRMDashboard = () => {
                           {/* Arrow with conversion rate */}
                           <div className="flex flex-col items-center mx-1">
                             <span className={`text-[10px] font-bold mb-0.5 ${
-                              pair.rate >= 50 ? 'text-emerald-400'
-                                : pair.rate >= 25 ? 'text-amber-400'
-                                : pair.rate > 0 ? 'text-rose-400'
-                                : 'text-gray-500'
+                              pair.rate >= 50 ? 'text-(--ok)'
+                                : pair.rate >= 25 ? 'text-(--warn)'
+                                : pair.rate > 0 ? 'text-(--accent-2)'
+                                : 'text-(--ink-mute)'
                             }`}>
                               {pair.rate.toFixed(1)}%
                             </span>
                             <div className="flex items-center">
                               <div className={`h-0.5 w-8 ${
-                                pair.rate >= 50 ? 'bg-emerald-500/60'
-                                  : pair.rate >= 25 ? 'bg-amber-500/60'
+                                pair.rate >= 50 ? 'bg-(--ok)/60'
+                                  : pair.rate >= 25 ? 'bg-(--warn)/60'
                                   : 'bg-gray-600/60'
                               }`} />
                               <ArrowRight className={`w-3 h-3 ${
-                                pair.rate >= 50 ? 'text-emerald-500'
-                                  : pair.rate >= 25 ? 'text-amber-500'
-                                  : 'text-gray-600'
+                                pair.rate >= 50 ? 'text-(--ok)'
+                                  : pair.rate >= 25 ? 'text-(--warn)'
+                                  : 'text-(--ink-mute)'
                               }`} />
                             </div>
-                            <span className="text-[9px] text-gray-500 mt-0.5">{pair.count} leads</span>
+                            <span className="text-[9px] text-(--ink-mute) mt-0.5">{pair.count} leads</span>
                           </div>
 
                           {/* To stage box */}
                           <div className="flex flex-col items-center">
-                            <div className="px-3 py-2 rounded-lg bg-navy-700/50 border border-navy-600/40">
-                              <p className="text-xs font-semibold text-white text-center">{pair.to}</p>
+                            <div className="px-3 py-2 rounded-lg bg-(--surface-3) border border-(--hairline-2)/40">
+                              <p className="text-xs font-semibold text-(--ink) text-center">{pair.to}</p>
                             </div>
                           </div>
                         </div>
@@ -867,25 +889,25 @@ export const CRMDashboard = () => {
 
               {/* Velocity Summary Stats */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="rounded-lg border border-navy-700/30 bg-navy-800/30 px-4 py-3">
-                  <p className="text-[10px] text-gray-500 uppercase tracking-wider">Fastest Stage</p>
-                  <p className="text-sm font-bold text-emerald-400 mt-1">
+                <div className="rounded-lg border border-(--hairline) bg-(--surface-2) px-4 py-3">
+                  <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider">Fastest Stage</p>
+                  <p className="text-sm font-bold text-(--ok) mt-1">
                     {velocityData.length > 0
                       ? `${velocityData[velocityData.length - 1].stage} (${velocityData[velocityData.length - 1].avgDays}d)`
                       : '—'}
                   </p>
                 </div>
-                <div className="rounded-lg border border-navy-700/30 bg-navy-800/30 px-4 py-3">
-                  <p className="text-[10px] text-gray-500 uppercase tracking-wider">Slowest Stage (Bottleneck)</p>
-                  <p className="text-sm font-bold text-rose-400 mt-1">
+                <div className="rounded-lg border border-(--hairline) bg-(--surface-2) px-4 py-3">
+                  <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider">Slowest Stage (Bottleneck)</p>
+                  <p className="text-sm font-bold text-(--accent-2) mt-1">
                     {velocityData.length > 0
                       ? `${velocityData[0].stage} (${velocityData[0].avgDays}d)`
                       : '—'}
                   </p>
                 </div>
-                <div className="rounded-lg border border-navy-700/30 bg-navy-800/30 px-4 py-3">
-                  <p className="text-[10px] text-gray-500 uppercase tracking-wider">Total Pipeline Time</p>
-                  <p className="text-sm font-bold text-cyan-400 mt-1">
+                <div className="rounded-lg border border-(--hairline) bg-(--surface-2) px-4 py-3">
+                  <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider">Total Pipeline Time</p>
+                  <p className="text-sm font-bold text-(--accent) mt-1">
                     {avgDaysToAdmit != null ? `${avgDaysToAdmit} days` : '—'}
                   </p>
                 </div>
@@ -893,16 +915,16 @@ export const CRMDashboard = () => {
 
               {/* Total transitions */}
               {stageTransitions && (
-                <div className="text-center text-[10px] text-gray-500 pt-1">
+                <div className="text-center text-[10px] text-(--ink-mute) pt-1">
                   Based on {formatNumber(stageTransitions.total_transitions)} stage transitions in the selected period
                 </div>
               )}
             </>
           ) : (
             <div className="flex flex-col items-center gap-2 py-16">
-              <Zap className="w-10 h-10 text-gray-600" />
-              <p className="text-sm text-gray-400">No velocity data available</p>
-              <p className="text-[10px] text-gray-500">Stage transitions are needed to calculate pipeline velocity</p>
+              <Zap className="w-10 h-10 text-(--ink-mute)" />
+              <p className="text-sm text-(--ink-soft)">No velocity data available</p>
+              <p className="text-[10px] text-(--ink-mute)">Stage transitions are needed to calculate pipeline velocity</p>
             </div>
           )}
         </div>

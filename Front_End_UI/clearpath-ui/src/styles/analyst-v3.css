@@ -1441,6 +1441,119 @@
 }
 
 /* --------------------------------------------------------------------------
+   16b. Per-message action row (Copy / Regenerate / Pin)
+   Hover-revealed below assistant message bodies. On touch devices (no
+   hover), the row stays visible at all times — controls aren't reachable
+   any other way.
+   -------------------------------------------------------------------------- */
+.cla .cla-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 150ms ease, transform 150ms ease;
+  pointer-events: none;
+}
+.cla .cla-msg:hover .cla-msg-actions,
+.cla .cla-msg-actions:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .cla .cla-msg-actions {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   16c. Follow-up chip row — appears below the assistant body + action row
+   so the user has something to grab at the end of every turn.
+   Reuses .cla-chip styling for visual consistency with the empty-state
+   suggestion chips in the composer.
+   -------------------------------------------------------------------------- */
+.cla .cla-msg-followups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+/* --------------------------------------------------------------------------
+   16d. Stream-error banner — a one-line strip above the composer that
+   surfaces network/server failures with a Retry. Aborts are silent.
+   Two tones: amber (network) + rose (server). Tokens fall back to
+   --syn-amber / --syn-red which exist project-wide; if a future design
+   token --syn-warn / --syn-error lands, swap these in then.
+   -------------------------------------------------------------------------- */
+.cla .cla-stream-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  margin: 0 24px 0;
+  border-radius: 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  border: 1px solid;
+}
+.cla .cla-stream-banner-warn {
+  background: var(--syn-amber-soft);
+  color: var(--syn-amber);
+  border-color: var(--syn-amber-line);
+}
+.cla .cla-stream-banner-error {
+  background: var(--syn-red-soft);
+  color: var(--syn-red);
+  border-color: var(--syn-red-line);
+}
+.cla .cla-stream-banner-ic { flex-shrink: 0; }
+.cla .cla-stream-banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla .cla-stream-banner-retry {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid currentColor;
+  color: inherit;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.cla .cla-stream-banner-retry:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.cla .cla-stream-banner-x {
+  width: 22px; height: 22px;
+  border-radius: 5px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+.cla .cla-stream-banner-x:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* --------------------------------------------------------------------------
    17. Chart container
    -------------------------------------------------------------------------- */
 .cla .cla-chart-wrap {

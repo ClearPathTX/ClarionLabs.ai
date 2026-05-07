@@ -35,6 +35,10 @@ CRM_EVENT_TYPES = [
     "clinical_cleared",
     # Workflow actions (catch-all for workflow engine notifications)
     "workflow_action",
+    # Follow — notifies followers when a lead they follow is changed
+    "lead_followed_update",
+    # Internal Messenger — new message in a lead chat room
+    "messenger_message",
 ]
 
 # Default preferences when no explicit pref row exists
@@ -49,11 +53,13 @@ DEFAULT_PREFS = {
     "vob_complete": {"in_app": True, "email": True},
     "vob_denied": {"in_app": True, "email": True},
     "vob_assigned": {"in_app": True, "email": True},
-    "mention": {"in_app": True, "email": False},
+    "mention": {"in_app": True, "email": True},
     "admit_pending": {"in_app": True, "email": True},
     "clinical_review": {"in_app": True, "email": True},
     "clinical_cleared": {"in_app": True, "email": True},
     "workflow_action": {"in_app": True, "email": False},
+    "lead_followed_update": {"in_app": True, "email": False},
+    "messenger_message": {"in_app": True, "email": True},
 }
 
 

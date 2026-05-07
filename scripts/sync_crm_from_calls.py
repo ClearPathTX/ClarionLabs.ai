@@ -2,237 +2,185 @@
 """
 Sync CRM Enhancement data from Call Level Data
 
-This script populates crm_enhancement table from call_level_data
-WITHOUT modifying the database schema - works with existing columns only.
+Populates crm_enhancement from call_level_data via the universal intake
+service (create_prospect_from_source), which handles cross-source phone
+dedup, GCLID dedup, PII encryption, workflow rules, and audit logging.
+
+All new leads enter as status='prospect' so reps can manually qualify
+and convert them to opportunities.
 
 Usage:
-    python3 scripts/sync_crm_from_calls.py [--backfill] [--dry-run]
+    python3 scripts/sync_crm_from_calls.py --org-id <ORG_ID> [--backfill] [--dry-run]
 
 Options:
+    --org-id      Organization ID (required for multi-tenant isolation)
     --backfill    Sync all historical calls (default: only new calls)
     --dry-run     Show what would be synced without making changes
 """
 
 import os
 import sys
-from datetime import datetime
-from dotenv import load_dotenv
-import psycopg2
-from psycopg2.extras import RealDictCursor
+from typing import Optional
+
 from loguru import logger
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-# Load environment variables
-load_dotenv()
 
-# Database connection
-DB_CONFIG = {
-    'host': os.getenv('POSTGRES_SERVER'),
-    'port': int(os.getenv('POSTGRES_PORT', '5432')),
-    'database': os.getenv('POSTGRES_DB'),
-    'user': os.getenv('POSTGRES_USER'),
-    'password': os.getenv('POSTGRES_PASSWORD')
-}
-
-
-def get_db_connection():
-    """Get database connection"""
-    return psycopg2.connect(**DB_CONFIG)
-
-
-def get_campaign_name(campaign_id, cursor):
-    """Get campaign name from campaign_performance table"""
+def _get_campaign_name(db: Session, campaign_id: Optional[str]) -> str:
+    """Get campaign name from campaign_performance table."""
     if not campaign_id:
         return "Unknown Campaign"
-
     try:
-        cursor.execute("""
-            SELECT campaign_name
-            FROM campaign_performance
-            WHERE campaign_id = %s
-            LIMIT 1
-        """, (campaign_id,))
-
-        result = cursor.fetchone()
+        result = db.execute(
+            text("SELECT campaign_name FROM campaign_performance WHERE campaign_id = :cid LIMIT 1"),
+            {"cid": campaign_id},
+        ).fetchone()
         return result[0] if result else f"Campaign {campaign_id}"
     except Exception as e:
         logger.warning(f"Could not fetch campaign name for {campaign_id}: {e}")
         return f"Campaign {campaign_id}"
 
 
-def sync_calls_to_crm(backfill=False, dry_run=False):
+def sync_calls_to_crm(
+    org_id: str,
+    *,
+    backfill: bool = False,
+    dry_run: bool = False,
+    db: Optional[Session] = None,
+) -> int:
     """
-    Sync calls from call_level_data to crm_enhancement
+    Sync calls from call_level_data to crm_enhancement as prospects.
+
+    Routes every call through create_prospect_from_source() so Google Ads
+    prospects get the same treatment as CTM and Meta: cross-source phone
+    dedup, PII encryption, workflow rules, and audit logging.
 
     Args:
-        backfill: If True, sync all calls. If False, only sync new calls not in CRM.
-        dry_run: If True, don't make any changes, just report what would be done.
+        org_id: Organization ID (required for multi-tenant isolation).
+        backfill: If True, sync all calls. If False, only last 30 days.
+        dry_run: If True, report what would be synced without changes.
+        db: SQLAlchemy session. If None, creates one (for CLI usage).
+
+    Returns:
+        Number of new prospects created (excludes deduped).
     """
-    conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=RealDictCursor)
+    from app.services.crm_prospect_intake import create_prospect_from_source
+
+    owns_session = db is None
+    if owns_session:
+        from app.db.session import SessionLocal
+        db = SessionLocal()
 
     try:
-        logger.info("Starting CRM sync from call_level_data...")
-        logger.info(f"Mode: {'BACKFILL ALL' if backfill else 'NEW ONLY'} | {'DRY RUN' if dry_run else 'LIVE'}")
+        logger.info(
+            f"[GOOGLE-ADS-SYNC] Starting for org {org_id} | "
+            f"{'BACKFILL ALL' if backfill else 'NEW ONLY'} | "
+            f"{'DRY RUN' if dry_run else 'LIVE'}"
+        )
 
-        # Find calls that are not in CRM (by GCLID)
-        if backfill:
-            # Sync all calls
-            query = """
-                SELECT
-                    cld.gclid,
-                    cld.call_id,
-                    cld.caller_phone,
-                    cld.call_datetime,
-                    cld.call_duration_seconds,
-                    cld.campaign_id,
-                    cld.ad_group_id,
-                    cld.city,
-                    cld.state,
-                    cld.keyword
-                FROM call_level_data cld
-                LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid
-                WHERE cld.gclid IS NOT NULL
-                AND crm.gclid IS NULL
-                ORDER BY cld.call_datetime ASC
-            """
-        else:
-            # Only sync recent calls (last 30 days)
-            query = """
-                SELECT
-                    cld.gclid,
-                    cld.call_id,
-                    cld.caller_phone,
-                    cld.call_datetime,
-                    cld.call_duration_seconds,
-                    cld.campaign_id,
-                    cld.ad_group_id,
-                    cld.city,
-                    cld.state,
-                    cld.keyword
-                FROM call_level_data cld
-                LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid
-                WHERE cld.gclid IS NOT NULL
-                AND crm.gclid IS NULL
-                AND cld.call_datetime >= NOW() - INTERVAL '30 days'
-                ORDER BY cld.call_datetime ASC
-            """
+        # Find calls not yet in CRM (by GCLID)
+        time_filter = "" if backfill else "AND cld.call_datetime >= NOW() - INTERVAL '30 days'"
+        query = text(f"""
+            SELECT
+                cld.gclid,
+                cld.call_id,
+                cld.caller_phone,
+                cld.call_datetime,
+                cld.call_duration_seconds,
+                cld.campaign_id,
+                cld.ad_group_id,
+                cld.city,
+                cld.state,
+                cld.keyword
+            FROM call_level_data cld
+            LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid
+            WHERE cld.gclid IS NOT NULL
+            AND crm.gclid IS NULL
+            {time_filter}
+            ORDER BY cld.call_datetime ASC
+        """)
 
-        cursor.execute(query)
-        calls_to_sync = cursor.fetchall()
+        rows = db.execute(query).fetchall()
+        logger.info(f"[GOOGLE-ADS-SYNC] Found {len(rows)} calls to sync")
 
-        logger.info(f"Found {len(calls_to_sync)} calls to sync to CRM")
-
-        if len(calls_to_sync) == 0:
-            logger.success("✅ CRM is up to date! No calls to sync.")
+        if not rows:
             return 0
 
-        # Show sample of what will be synced
-        logger.info(f"\nSample of calls to sync (first 5):")
-        for i, call in enumerate(calls_to_sync[:5], 1):
-            logger.info(f"  {i}. {call['call_datetime']} | {call['caller_phone']} | {call['keyword']}")
+        for i, row in enumerate(rows[:5], 1):
+            logger.info(f"  {i}. {row.call_datetime} | {row.caller_phone} | {row.keyword}")
 
         if dry_run:
-            logger.info(f"\n🔍 DRY RUN: Would sync {len(calls_to_sync)} calls (no changes made)")
-            return len(calls_to_sync)
+            logger.info(f"[GOOGLE-ADS-SYNC] DRY RUN: would sync {len(rows)} calls")
+            return len(rows)
 
-        # Insert records into CRM
-        synced_count = 0
+        synced = 0
+        deduped = 0
         errors = 0
 
-        for call in calls_to_sync:
+        for row in rows:
             try:
-                # Generate lead ID (format: L-{call_id})
-                lead_id = f"L-{call['call_id']}"
+                campaign_name = _get_campaign_name(db, row.campaign_id)
 
-                # Get campaign name
-                campaign_name = get_campaign_name(call['campaign_id'], cursor)
-
-                # Determine lead source based on available data
-                if call['city'] and call['state']:
-                    lead_source = f"Google Ads - {call['city']}, {call['state']}"
+                if row.city and row.state:
+                    lead_source = f"Google Ads - {row.city}, {row.state}"
                 else:
                     lead_source = "Google Ads"
 
-                # Determine initial status based on call duration
-                # Short calls (<30 sec) = "Not Interested", longer = "New Lead"
-                if call['call_duration_seconds'] and call['call_duration_seconds'] < 30:
-                    status = "Not Interested"
-                elif call['call_duration_seconds'] and call['call_duration_seconds'] >= 180:
-                    status = "Contacted"
+                lead, action = create_prospect_from_source(
+                    db=db,
+                    org_id=org_id,
+                    contact_phone=row.caller_phone,
+                    contact_city=row.city,
+                    contact_state=row.state,
+                    lead_source=lead_source,
+                    attribution_channel="google_ads",
+                    match_method="gclid",
+                    gclid=row.gclid,
+                    campaign_id=str(row.campaign_id) if row.campaign_id else None,
+                    campaign_name=campaign_name,
+                    ad_group_id=str(row.ad_group_id) if row.ad_group_id else None,
+                )
+                db.commit()
+
+                if action == "created":
+                    synced += 1
                 else:
-                    status = "New Lead"
+                    deduped += 1
 
-                # Insert into crm_enhancement (without ON CONFLICT since there's no unique constraint)
-                insert_query = """
-                    INSERT INTO crm_enhancement (
-                        lead_id,
-                        gclid,
-                        campaign_id,
-                        campaign_name,
-                        ad_group_id,
-                        status,
-                        lead_created_at,
-                        vob_verified,
-                        admitted,
-                        lead_source,
-                        created_at
-                    ) VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                if (synced + deduped) % 50 == 0:
+                    logger.info(
+                        f"[GOOGLE-ADS-SYNC] Progress: {synced} created, "
+                        f"{deduped} deduped / {len(rows)} total"
                     )
-                """
-
-                cursor.execute(insert_query, (
-                    lead_id,
-                    call['gclid'],
-                    call['campaign_id'],
-                    campaign_name,
-                    call['ad_group_id'],
-                    status,
-                    call['call_datetime'],  # Use call_datetime as lead_created_at
-                    False,  # vob_verified default to False
-                    False,  # admitted default to False
-                    lead_source,
-                    datetime.now()
-                ))
-
-                conn.commit()  # Commit each record individually
-                synced_count += 1
-
-                if synced_count % 50 == 0:
-                    logger.info(f"Synced {synced_count}/{len(calls_to_sync)} records...")
 
             except Exception as e:
-                import traceback
-                logger.error(f"Error syncing call {call['call_id']}: {e}")
-                if '--debug' in sys.argv:
-                    logger.debug(traceback.format_exc())
+                logger.error(f"[GOOGLE-ADS-SYNC] Error syncing call {row.call_id}: {e}")
                 errors += 1
-                conn.rollback()  # Rollback failed transaction
-                continue
+                db.rollback()
 
-        logger.success(f"\n✅ Sync complete!")
-        logger.info(f"   Synced: {synced_count} records")
-        if errors > 0:
-            logger.warning(f"   Errors: {errors} records failed")
-
-        return synced_count
+        logger.info(
+            f"[GOOGLE-ADS-SYNC] Complete: {synced} created, {deduped} deduped, {errors} errors"
+        )
+        return synced
 
     except Exception as e:
-        logger.error(f"Fatal error during sync: {e}")
-        conn.rollback()
+        logger.error(f"[GOOGLE-ADS-SYNC] Fatal error: {e}")
+        db.rollback()
         raise
-
     finally:
-        cursor.close()
-        conn.close()
+        if owns_session:
+            db.close()
 
 
 def main():
-    """Main entry point"""
+    """CLI entry point."""
     import argparse
+    from dotenv import load_dotenv
+    load_dotenv()
 
     parser = argparse.ArgumentParser(
         description='Sync CRM data from call_level_data',
@@ -240,42 +188,31 @@ def main():
         epilog="""
 Examples:
   # Sync only new calls (last 30 days)
-  python3 scripts/sync_crm_from_calls.py
+  python3 scripts/sync_crm_from_calls.py --org-id <ORG_ID>
 
   # Backfill all historical calls
-  python3 scripts/sync_crm_from_calls.py --backfill
+  python3 scripts/sync_crm_from_calls.py --org-id <ORG_ID> --backfill
 
   # Test what would be synced without making changes
-  python3 scripts/sync_crm_from_calls.py --backfill --dry-run
+  python3 scripts/sync_crm_from_calls.py --org-id <ORG_ID> --backfill --dry-run
         """
     )
 
-    parser.add_argument(
-        '--backfill',
-        action='store_true',
-        help='Sync all historical calls (default: only new calls from last 30 days)'
-    )
-
-    parser.add_argument(
-        '--dry-run',
-        action='store_true',
-        help='Show what would be synced without making changes'
-    )
+    parser.add_argument('--org-id', required=True, help='Organization ID')
+    parser.add_argument('--backfill', action='store_true', help='Sync all historical calls')
+    parser.add_argument('--dry-run', action='store_true', help='Show without making changes')
 
     args = parser.parse_args()
 
     try:
-        synced = sync_calls_to_crm(backfill=args.backfill, dry_run=args.dry_run)
-
+        synced = sync_calls_to_crm(org_id=args.org_id, backfill=args.backfill, dry_run=args.dry_run)
         if args.dry_run:
-            logger.info(f"\n💡 Run without --dry-run to actually sync {synced} records")
+            logger.info(f"Run without --dry-run to actually sync {synced} records")
         else:
-            logger.success(f"\n🎉 Successfully synced {synced} calls to CRM!")
-
+            logger.success(f"Successfully synced {synced} calls to CRM!")
         sys.exit(0)
-
     except Exception as e:
-        logger.error(f"❌ Sync failed: {e}")
+        logger.error(f"Sync failed: {e}")
         sys.exit(1)
 
 

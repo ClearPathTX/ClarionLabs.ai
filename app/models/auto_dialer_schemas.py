@@ -159,8 +159,15 @@ class DialerCall(BaseModel):
     attempt_number: Optional[int] = None  # Which attempt this was (1-7 for Agent 1, etc.)
     retry_step: Optional[str] = None  # What step in cadence (e.g., "Attempt 2: IMMEDIATE")
     was_transferred: bool = False  # Track if call was actually transferred to rep (for contacted detection)
-    rep_connected: bool = False  # Track if rep actually answered the transfer (not just iPhone screening)
-    rep_connected_at: Optional[datetime] = None  # When rep answered the transfer
+    rep_connected: bool = False  # rep_was_connected — set after dial leg COMPLETES (post-call)
+    rep_connected_at: Optional[datetime] = None  # When rep answered the transfer (post-completion)
+    # rep_picked_up_at: set the moment the rep's softphone answers (CallStatus=in-progress
+    # on the rep-dial-status webhook). Unlike rep_connected/rep_connected_at — which only
+    # land after the dial leg completes — this fires DURING the live conversation, so it
+    # can be used to identify in-progress calls (e.g., the watchdog uses it to avoid
+    # hanging up active conversations when a rep's heartbeat goes stale because their
+    # browser tab is backgrounded).
+    rep_picked_up_at: Optional[datetime] = None
     rep_call_sid: Optional[str] = None  # Twilio SID of the rep's call (so we can cancel if AMD detects voicemail)
     organization_id: Optional[str] = None  # Org ID for multi-tenant analytics (used by cross-instance webhooks)
 

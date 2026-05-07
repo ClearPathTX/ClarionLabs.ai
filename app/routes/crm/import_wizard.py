@@ -59,6 +59,7 @@ _SESSION_TTL = 3600        # 1 hour for session metadata
 _PROGRESS_TTL = 7200       # 2 hours for progress data
 _RESULT_TTL = 7200         # 2 hours for completed results
 _ANALYZE_TTL = 3600        # 1 hour for analyze results
+_ZOMBIE_HEARTBEAT_MAX = 600  # 10 min — if no heartbeat for this long, job is dead
 
 # Chunk size for streaming file writes (10MB)
 _UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024
@@ -188,6 +189,8 @@ class ImportJobStartResponse(BaseModel):
 
 class ImportJobProgress(BaseModel):
     """Returned by the status polling endpoint."""
+    model_config = {"extra": "ignore"}
+
     status: str  # queued | running | completed | failed
     current_object: Optional[str] = None
     rows_processed: int = 0
@@ -378,6 +381,17 @@ def _get_progress(job_id: str) -> Optional[dict]:
         return None
     except Exception:
         return None
+
+
+def _store_progress(job_id: str, progress: dict):
+    """Write progress back to Redis (used by zombie detection to persist 'failed' state)."""
+    r = get_redis_client()
+    if not r:
+        return
+    try:
+        r.setex(f"{_PROGRESS_PREFIX}{job_id}", _RESULT_TTL, json.dumps(progress))
+    except Exception as e:
+        logger.debug(f"Failed to store progress: {e}")
 
 
 def _store_analyze_status(session_id: str, data: dict):
@@ -777,6 +791,7 @@ async def execute_import(
                 configs=configs,
                 source_crm=session.get("source_crm", "unknown"),
                 original_filename=session.get("original_filename", "upload"),
+                total_rows=total_rows,
             )
             celery_dispatched = True
         except Exception as e:
@@ -794,6 +809,7 @@ async def execute_import(
                     session.get("zip_entries", {}), configs,
                     session.get("source_crm", "unknown"),
                     session.get("original_filename", "upload"),
+                    total_rows,
                 ),
                 daemon=True,
             )
@@ -812,6 +828,7 @@ async def execute_import(
                 session.get("zip_entries", {}), configs,
                 session.get("source_crm", "unknown"),
                 session.get("original_filename", "upload"),
+                total_rows,
             ),
             daemon=True,
         )
@@ -825,6 +842,7 @@ async def execute_import(
 def _run_import_sync(
     job_id, session_id, org_id, user_id, s3_key, is_zip,
     zip_entries, configs, source_crm, original_filename,
+    total_rows=0,
     _db=None, _app_db=None, _request=None, _user=None,
 ):
     """Synchronous import fallback for dev when Celery is not running.
@@ -843,7 +861,7 @@ def _run_import_sync(
         "status": "running",
         "current_object": None,
         "rows_processed": 0,
-        "rows_total": 0,
+        "rows_total": total_rows,
         "objects_completed": [],
         "started_at": started_at,
         "error_message": None,
@@ -924,6 +942,7 @@ def _run_import_sync(
             org_id=org_id,
             user_id=user_id,
             progress_callback=progress_callback,
+            total_rows=total_rows,
         )
 
         raw_results = orchestrator.execute_from_file(local_file, is_zip, zip_entries, configs)
@@ -1021,7 +1040,14 @@ async def get_import_status(
 
     Returns current status, rows processed, and final results when complete.
     Falls back to DB when Redis TTL has expired (large imports can take hours).
+
+    Zombie detection: if the job claims to be "running" but its last_heartbeat
+    is older than _ZOMBIE_HEARTBEAT_MAX (10 min), the worker is dead. We mark
+    the job failed, release the org lock, and return the failure immediately
+    so the user isn't stuck staring at a spinner.
     """
+    from datetime import timedelta
+
     progress = _get_progress(job_id)
     if not progress:
         # Redis TTL expired — fall back to DB record
@@ -1043,6 +1069,75 @@ async def get_import_status(
 
     if not progress:
         raise HTTPException(status_code=404, detail="Import job not found or expired")
+
+    # --- Zombie detection ---
+    # If status is "running" but the worker hasn't sent a heartbeat in 10 min,
+    # the worker is dead (OOM, deploy, crash). Mark it failed right now.
+    if progress.get("status") in ("running", "queued"):
+        last_hb = progress.get("last_heartbeat")
+        is_zombie = False
+
+        if last_hb:
+            try:
+                hb_time = datetime.fromisoformat(last_hb)
+                if datetime.utcnow() - hb_time > timedelta(seconds=_ZOMBIE_HEARTBEAT_MAX):
+                    is_zombie = True
+            except (ValueError, TypeError):
+                pass
+        else:
+            # No heartbeat field at all — check started_at as fallback
+            started = progress.get("started_at")
+            if started:
+                try:
+                    st_time = datetime.fromisoformat(started)
+                    if datetime.utcnow() - st_time > timedelta(seconds=_ZOMBIE_HEARTBEAT_MAX):
+                        is_zombie = True
+                except (ValueError, TypeError):
+                    pass
+
+        if is_zombie:
+            logger.warning(f"Zombie import detected: job_id={job_id}, last_heartbeat={last_hb}")
+            err = "Import timed out — worker was killed or restarted. Please re-run."
+
+            progress["status"] = "failed"
+            progress["error_message"] = err
+
+            # Update Redis so subsequent polls also see "failed"
+            _store_progress(job_id, progress)
+
+            # Update DB record
+            try:
+                app_db.query(CRMImportJob).filter(
+                    CRMImportJob.id == job_id,
+                    CRMImportJob.status.in_(["running", "queued"]),
+                ).update(
+                    {
+                        "status": "failed",
+                        "error_message": err,
+                        "completed_at": datetime.utcnow(),
+                    },
+                    synchronize_session=False,
+                )
+                app_db.commit()
+            except Exception as e:
+                logger.warning(f"DB zombie update failed for job {job_id}: {e}")
+                try:
+                    app_db.rollback()
+                except Exception:
+                    pass
+
+            # Release the org lock so a new import can start immediately
+            r = get_redis_client()
+            if r:
+                try:
+                    # Derive org_id from the DB job record
+                    job = app_db.query(CRMImportJob).filter(CRMImportJob.id == job_id).first()
+                    if job:
+                        lock_key = f"crm_import_lock:{job.organization_id}"
+                        r.delete(lock_key)
+                        logger.info(f"Released zombie import lock for org {job.organization_id}")
+                except Exception as e:
+                    logger.warning(f"Failed to release zombie lock: {e}")
 
     return ImportJobProgress(**progress)
 
@@ -1070,8 +1165,8 @@ async def list_import_jobs(
     if not org_id:
         return {"jobs": [], "total": 0, "page": page, "page_size": page_size, "total_pages": 0}
 
-    # Mark zombie jobs (running/queued for > 4 hours) as failed before returning
-    zombie_cutoff = datetime.utcnow() - timedelta(hours=4)
+    # Mark zombie jobs (running/queued for > 30 min with no progress) as failed
+    zombie_cutoff = datetime.utcnow() - timedelta(minutes=30)
     try:
         zombie_count = (
             app_db.query(CRMImportJob)
@@ -1092,6 +1187,15 @@ async def list_import_jobs(
         if zombie_count:
             app_db.commit()
             logger.info(f"Marked {zombie_count} zombie import job(s) as failed for org {org_id}")
+            # Release the Redis import lock so the next import can run
+            r = get_redis_client()
+            if r:
+                lock_key = f"crm_import_lock:{org_id}"
+                try:
+                    r.delete(lock_key)
+                    logger.info(f"Released stale import lock for org {org_id}")
+                except Exception as re:
+                    logger.warning(f"Failed to release import lock: {re}")
     except Exception as e:
         logger.warning(f"Zombie import job cleanup failed: {e}")
         try:

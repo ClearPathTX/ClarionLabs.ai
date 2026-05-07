@@ -36,11 +36,11 @@ import { API_URL } from '../config'
 /* ── Stage colours ────────────────────────────────────────────── */
 
 const STAGE_PILL: Record<NurtureStage, string> = {
-  cold: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
-  warm: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
-  engaged: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  re_engagement: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
-  do_not_contact: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  cold: 'bg-(--surface-2)0/15 text-(--ink-soft) border-(--hairline-2)',
+  warm: 'bg-(--accent-soft) text-(--accent) border-(--accent-line)',
+  engaged: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)',
+  re_engagement: 'bg-(--accent-soft) text-(--accent) border-(--accent-line)',
+  do_not_contact: 'bg-(--accent-2-soft) text-(--accent-2) border-(--accent-2-line)',
 }
 
 const STAGE_LABEL: Record<NurtureStage, string> = {
@@ -493,26 +493,26 @@ export const Contacts = () => {
     <>
       <button
         onClick={() => setShowCreate(true)}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--accent-line) bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft)"
       >
         <Plus className="w-4 h-4" /> New
       </button>
       <button
         onClick={() => navigate(`${crmBase}/contacts/import`)}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3)"
       >
         <Upload className="w-4 h-4" /> Import
       </button>
       <button
         disabled={selected.size === 0}
         onClick={() => setShowLabel(true)}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50 disabled:opacity-40"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3) disabled:opacity-40"
       >
         <Tag className="w-4 h-4" /> Assign Label
       </button>
       <button
         disabled={selected.size === 0}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50 disabled:opacity-40"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3) disabled:opacity-40"
         onClick={async () => {
           const subject = prompt('Email subject?')
           if (!subject) return
@@ -535,12 +535,12 @@ export const Contacts = () => {
     <CRMLayout title="Nurture Prospects" subtitle={view.label} headerActions={headerActions}>
       <div className="max-w-[1600px] mx-auto px-4 py-4 space-y-3">
         {/* Top filter bar */}
-        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-(--ink-soft)">
           <span>Created</span>
           <select
             value={dateRange}
             onChange={(e) => setDateRange(e.target.value as DateRangeKey)}
-            className="px-2 py-1 rounded-md bg-navy-800/60 border border-navy-700/50 text-xs text-gray-200"
+            className="px-2 py-1 rounded-md bg-(--surface-2) border border-(--hairline-2) text-xs text-(--ink)"
           >
             {DATE_RANGES.map((d) => (
               <option key={d.key} value={d.key}>
@@ -555,7 +555,7 @@ export const Contacts = () => {
               const next = DEFAULT_VIEWS.find((v) => v.key === e.target.value)
               if (next) setView(next)
             }}
-            className="px-2 py-1 rounded-md bg-navy-800/60 border border-navy-700/50 text-xs text-gray-200"
+            className="px-2 py-1 rounded-md bg-(--surface-2) border border-(--hairline-2) text-xs text-(--ink)"
           >
             <option value="my_contacts">Me</option>
             <option value="all_contacts">Anyone</option>
@@ -574,12 +574,12 @@ export const Contacts = () => {
                 onClick={() => setActiveWidget(w.key)}
                 className={`flex-shrink-0 px-3 py-2 rounded-lg border text-left transition ${
                   active
-                    ? 'border-cyan-400/50 bg-cyan-500/10 shadow-cyan-500/5 shadow-lg'
-                    : 'border-navy-700/50 bg-navy-800/50 hover:bg-navy-700/50'
+                    ? 'border-(--accent)/50 bg-(--accent-soft) shadow-cyan-500/5 shadow-lg'
+                    : 'border-(--hairline-2) bg-(--surface-2) hover:bg-(--surface-3)'
                 }`}
               >
-                <div className="text-lg font-semibold text-white leading-tight">{count}</div>
-                <div className="text-[10px] uppercase tracking-wide text-gray-400 whitespace-nowrap">{w.label}</div>
+                <div className="text-lg font-semibold text-(--ink) leading-tight">{count}</div>
+                <div className="text-[10px] uppercase tracking-wide text-(--ink-soft) whitespace-nowrap">{w.label}</div>
               </button>
             )
           })}
@@ -588,7 +588,7 @@ export const Contacts = () => {
         {/* Search + stage filter row */}
         <div className="flex items-center gap-2">
           <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-(--ink-mute)" />
             <input
               ref={searchRef}
               value={search}
@@ -602,13 +602,13 @@ export const Contacts = () => {
                 }
               }}
               placeholder="Search this list..."
-              className="w-full pl-9 pr-3 py-2 rounded-md bg-navy-800/60 border border-navy-700/50 text-sm focus:outline-none focus:border-cyan-500/50"
+              className="w-full pl-9 pr-3 py-2 rounded-md bg-(--surface-2) border border-(--hairline-2) text-sm focus:outline-none focus:border-(--accent)/50"
             />
           </div>
           <select
             value={stageFilter}
             onChange={(e) => setStageFilter(e.target.value as NurtureStage | '')}
-            className="px-3 py-2 rounded-md bg-navy-800/60 border border-navy-700/50 text-sm"
+            className="px-3 py-2 rounded-md bg-(--surface-2) border border-(--hairline-2) text-sm"
           >
             <option value="">All Stages</option>
             {(Object.keys(STAGE_LABEL) as NurtureStage[]).map((s) => (
@@ -619,7 +619,7 @@ export const Contacts = () => {
           </select>
           <button
             onClick={loadContacts}
-            className="p-2 rounded-md border border-navy-700/50 text-gray-300 hover:bg-navy-700/50"
+            className="p-2 rounded-md border border-(--hairline-2) text-(--ink-soft) hover:bg-(--surface-3)"
             aria-label="Refresh"
           >
             <RefreshCw className="w-4 h-4" />
@@ -633,10 +633,10 @@ export const Contacts = () => {
             ref={listRef}
             tabIndex={0}
             onKeyDown={handleListKeyDown}
-            className="w-[40%] min-w-[320px] flex-shrink-0 rounded-xl border border-navy-700/50 bg-navy-800/30 overflow-hidden flex flex-col focus:outline-none"
+            className="w-[40%] min-w-[320px] flex-shrink-0 rounded-xl border border-(--hairline-2) bg-(--surface-2) overflow-hidden flex flex-col focus:outline-none"
           >
             {/* Select-all header */}
-            <div className="flex items-center gap-2 px-3 py-2 bg-navy-900/60 border-b border-navy-700/30 text-xs text-gray-400">
+            <div className="flex items-center gap-2 px-3 py-2 bg-(--surface) border-b border-(--hairline) text-xs text-(--ink-soft)">
               <input
                 type="checkbox"
                 checked={selected.size === contacts.length && contacts.length > 0}
@@ -649,11 +649,11 @@ export const Contacts = () => {
             {/* List body */}
             <div className="flex-1 overflow-y-auto">
               {loading ? (
-                <div className="p-12 text-center text-gray-400">Loading...</div>
+                <div className="p-12 text-center text-(--ink-soft)">Loading...</div>
               ) : contacts.length === 0 ? (
                 <div className="p-12 text-center">
-                  <div className="text-sm text-gray-300">No contacts found</div>
-                  <p className="text-xs text-gray-500 mt-1">
+                  <div className="text-sm text-(--ink-soft)">No contacts found</div>
+                  <p className="text-xs text-(--ink-mute) mt-1">
                     Try adjusting filters or adding a new record.
                   </p>
                 </div>
@@ -665,10 +665,10 @@ export const Contacts = () => {
                       key={c.id}
                       data-contact-row
                       onClick={() => selectContact(idx)}
-                      className={`relative flex items-center gap-3 px-3 py-2.5 cursor-pointer border-b border-navy-700/20 transition-colors ${
+                      className={`relative flex items-center gap-3 px-3 py-2.5 cursor-pointer border-b border-(--hairline-2)/20 transition-colors ${
                         isActive
-                          ? 'bg-cyan-500/10 border-l-[3px] border-l-cyan-400'
-                          : 'hover:bg-navy-700/30 border-l-[3px] border-l-transparent'
+                          ? 'bg-(--accent-soft) border-l-[3px] border-l-cyan-400'
+                          : 'hover:bg-(--surface-3) border-l-[3px] border-l-transparent'
                       }`}
                     >
                       {/* Checkbox */}
@@ -684,21 +684,21 @@ export const Contacts = () => {
                       />
 
                       {/* Avatar */}
-                      <div className="w-9 h-9 rounded-full bg-navy-700/80 flex items-center justify-center text-xs font-semibold text-cyan-300 flex-shrink-0">
+                      <div className="w-9 h-9 rounded-full bg-(--surface-3)/80 flex items-center justify-center text-xs font-semibold text-(--accent) flex-shrink-0">
                         {getInitials(c.full_name)}
                       </div>
 
                       {/* Name + meta */}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-white truncate">{c.full_name}</span>
+                          <span className="text-sm font-medium text-(--ink) truncate">{c.full_name}</span>
                           <span
                             className={`text-[10px] px-1.5 py-0.5 rounded-full border flex-shrink-0 ${STAGE_PILL[c.nurture_stage]}`}
                           >
                             {STAGE_LABEL[c.nurture_stage]}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 text-[11px] text-gray-500 mt-0.5">
+                        <div className="flex items-center gap-2 text-[11px] text-(--ink-mute) mt-0.5">
                           {c.account_name && (
                             <span className="truncate">{c.account_name}</span>
                           )}
@@ -713,7 +713,7 @@ export const Contacts = () => {
 
                       {/* Chevron for active */}
                       {isActive && (
-                        <ChevronRight className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                        <ChevronRight className="w-4 h-4 text-(--accent) flex-shrink-0" />
                       )}
                     </div>
                   )
@@ -723,25 +723,25 @@ export const Contacts = () => {
           </div>
 
           {/* ── RIGHT: Preview Panel (~60%) ────────────────────── */}
-          <div className="flex-1 min-w-0 rounded-xl border border-navy-700/50 bg-navy-800/30 overflow-hidden">
+          <div className="flex-1 min-w-0 rounded-xl border border-(--hairline-2) bg-(--surface-2) overflow-hidden">
             {loadingPreview ? (
-              <div className="h-full flex items-center justify-center text-gray-400">
+              <div className="h-full flex items-center justify-center text-(--ink-soft)">
                 <RefreshCw className="w-5 h-5 animate-spin mr-2" />
                 Loading...
               </div>
             ) : preview ? (
               <div className="h-full overflow-y-auto">
                 {/* Header */}
-                <div className="px-5 py-4 border-b border-navy-700/30 bg-navy-900/40">
+                <div className="px-5 py-4 border-b border-(--hairline) bg-(--surface)">
                   <div className="flex items-start gap-4">
                     {/* Large avatar */}
-                    <div className="w-14 h-14 rounded-full bg-navy-700/80 flex items-center justify-center text-lg font-semibold text-cyan-300 flex-shrink-0">
+                    <div className="w-14 h-14 rounded-full bg-(--surface-3)/80 flex items-center justify-center text-lg font-semibold text-(--accent) flex-shrink-0">
                       {getInitials(preview.full_name)}
                     </div>
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-3">
-                        <h2 className="text-xl font-semibold text-white truncate">{preview.full_name}</h2>
+                        <h2 className="text-xl font-semibold text-(--ink) truncate">{preview.full_name}</h2>
                         {/* Stage badge / editor */}
                         {editingStage ? (
                           <select
@@ -749,7 +749,7 @@ export const Contacts = () => {
                             value={preview.nurture_stage}
                             onChange={(e) => handleStageChange(e.target.value as NurtureStage)}
                             onBlur={() => setEditingStage(false)}
-                            className="text-xs px-2 py-1 rounded-full bg-navy-900/60 border border-navy-700/50 text-gray-200 focus:outline-none focus:border-cyan-500/50"
+                            className="text-xs px-2 py-1 rounded-full bg-(--surface) border border-(--hairline-2) text-(--ink) focus:outline-none focus:border-(--accent)/50"
                           >
                             {(Object.keys(STAGE_LABEL) as NurtureStage[]).map((s) => (
                               <option key={s} value={s}>
@@ -769,10 +769,10 @@ export const Contacts = () => {
                       </div>
 
                       {preview.title && (
-                        <p className="text-sm text-gray-400 mt-0.5">{preview.title}</p>
+                        <p className="text-sm text-(--ink-soft) mt-0.5">{preview.title}</p>
                       )}
                       {preview.account_name && (
-                        <p className="text-xs text-gray-500 mt-0.5 flex items-center gap-1">
+                        <p className="text-xs text-(--ink-mute) mt-0.5 flex items-center gap-1">
                           <Building2 className="w-3 h-3" />
                           {preview.account_name}
                         </p>
@@ -782,7 +782,7 @@ export const Contacts = () => {
                     {/* Open full detail */}
                     <button
                       onClick={() => navigate(`${crmBase}/contacts/${preview.id}`)}
-                      className="p-2 rounded-md border border-navy-700/50 text-gray-400 hover:text-white hover:bg-navy-700/50 flex-shrink-0"
+                      className="p-2 rounded-md border border-(--hairline-2) text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) flex-shrink-0"
                       title="Open full detail"
                     >
                       <ExternalLink className="w-4 h-4" />
@@ -799,7 +799,7 @@ export const Contacts = () => {
                           alert('No phone number on file')
                         }
                       }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50 hover:text-white transition"
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3) hover:text-(--ink) transition"
                     >
                       <Phone className="w-3.5 h-3.5" /> Call
                     </button>
@@ -811,14 +811,14 @@ export const Contacts = () => {
                           alert('No email on file')
                         }
                       }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50 hover:text-white transition"
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3) hover:text-(--ink) transition"
                     >
                       <Mail className="w-3.5 h-3.5" /> Email
                     </button>
                     <button
                       onClick={handleConvertToLead}
                       disabled={!!preview.converted_to_lead_id}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-(--ok-line) text-(--ok) hover:bg-(--ok-soft) disabled:opacity-40 disabled:cursor-not-allowed transition"
                     >
                       <ArrowRightLeft className="w-3.5 h-3.5" />
                       {preview.converted_to_lead_id ? 'Already Converted' : 'Convert to Opportunity'}
@@ -830,7 +830,7 @@ export const Contacts = () => {
                 <div className="px-5 py-4 space-y-5">
                   {/* Contact Info */}
                   <div>
-                    <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2.5">Contact Information</h3>
+                    <h3 className="text-xs uppercase tracking-wide text-(--ink-soft) mb-2.5">Contact Information</h3>
                     <div className="grid grid-cols-2 gap-x-6 gap-y-2">
                       <DetailRow icon={<Mail className="w-3.5 h-3.5" />} label="Email" value={preview.email} />
                       <DetailRow icon={<Phone className="w-3.5 h-3.5" />} label="Phone" value={preview.phone} />
@@ -844,12 +844,12 @@ export const Contacts = () => {
                   {/* Tags */}
                   {preview.tags && preview.tags.length > 0 && (
                     <div>
-                      <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2">Tags</h3>
+                      <h3 className="text-xs uppercase tracking-wide text-(--ink-soft) mb-2">Tags</h3>
                       <div className="flex flex-wrap gap-1.5">
                         {preview.tags.map((tag) => (
                           <span
                             key={tag}
-                            className="text-[11px] px-2 py-0.5 rounded-full bg-navy-700/60 border border-navy-600/40 text-gray-300"
+                            className="text-[11px] px-2 py-0.5 rounded-full bg-(--surface-3) border border-(--hairline-2)/40 text-(--ink-soft)"
                           >
                             {tag}
                           </span>
@@ -860,25 +860,25 @@ export const Contacts = () => {
 
                   {/* Activity summary */}
                   <div>
-                    <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2.5">Activity</h3>
+                    <h3 className="text-xs uppercase tracking-wide text-(--ink-soft) mb-2.5">Activity</h3>
                     <div className="grid grid-cols-3 gap-3">
-                      <div className="px-3 py-2.5 rounded-lg bg-navy-900/40 border border-navy-700/30">
-                        <div className="text-lg font-semibold text-white">{preview.activity_count}</div>
-                        <div className="text-[10px] uppercase tracking-wide text-gray-500">Total Activities</div>
+                      <div className="px-3 py-2.5 rounded-lg bg-(--surface) border border-(--hairline)">
+                        <div className="text-lg font-semibold text-(--ink)">{preview.activity_count}</div>
+                        <div className="text-[10px] uppercase tracking-wide text-(--ink-mute)">Total Activities</div>
                       </div>
-                      <div className="px-3 py-2.5 rounded-lg bg-navy-900/40 border border-navy-700/30">
+                      <div className="px-3 py-2.5 rounded-lg bg-(--surface) border border-(--hairline)">
                         <div className="flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-gray-500" />
-                          <span className="text-sm text-white">{relativeDate(preview.last_activity_at)}</span>
+                          <Clock className="w-3.5 h-3.5 text-(--ink-mute)" />
+                          <span className="text-sm text-(--ink)">{relativeDate(preview.last_activity_at)}</span>
                         </div>
-                        <div className="text-[10px] uppercase tracking-wide text-gray-500 mt-1">Last Activity</div>
+                        <div className="text-[10px] uppercase tracking-wide text-(--ink-mute) mt-1">Last Activity</div>
                       </div>
-                      <div className="px-3 py-2.5 rounded-lg bg-navy-900/40 border border-navy-700/30">
+                      <div className="px-3 py-2.5 rounded-lg bg-(--surface) border border-(--hairline)">
                         <div className="flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-gray-500" />
-                          <span className="text-sm text-white">{formatDateShort(preview.next_activity_at)}</span>
+                          <Calendar className="w-3.5 h-3.5 text-(--ink-mute)" />
+                          <span className="text-sm text-(--ink)">{formatDateShort(preview.next_activity_at)}</span>
                         </div>
-                        <div className="text-[10px] uppercase tracking-wide text-gray-500 mt-1">Next Activity</div>
+                        <div className="text-[10px] uppercase tracking-wide text-(--ink-mute) mt-1">Next Activity</div>
                       </div>
                     </div>
                   </div>
@@ -886,8 +886,8 @@ export const Contacts = () => {
                   {/* Address */}
                   {(preview.mailing_street || preview.mailing_city || preview.mailing_state) && (
                     <div>
-                      <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2">Address</h3>
-                      <p className="text-sm text-gray-300">
+                      <h3 className="text-xs uppercase tracking-wide text-(--ink-soft) mb-2">Address</h3>
+                      <p className="text-sm text-(--ink-soft)">
                         {[
                           preview.mailing_street,
                           [preview.mailing_city, preview.mailing_state].filter(Boolean).join(', '),
@@ -902,24 +902,24 @@ export const Contacts = () => {
 
                   {/* Mini Activity Timeline (last 5 notes) */}
                   <div>
-                    <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2.5">Recent Notes</h3>
+                    <h3 className="text-xs uppercase tracking-wide text-(--ink-soft) mb-2.5">Recent Notes</h3>
                     {previewNotes.length === 0 ? (
-                      <p className="text-xs text-gray-500 italic">No notes yet.</p>
+                      <p className="text-xs text-(--ink-mute) italic">No notes yet.</p>
                     ) : (
                       <div className="space-y-0">
                         {previewNotes.map((note, i) => (
                           <div key={note.id} className="flex gap-3 relative">
                             {/* Timeline connector */}
                             <div className="flex flex-col items-center">
-                              <div className="w-2 h-2 rounded-full bg-cyan-500/60 mt-1.5 flex-shrink-0" />
+                              <div className="w-2 h-2 rounded-full bg-(--accent)/60 mt-1.5 flex-shrink-0" />
                               {i < previewNotes.length - 1 && (
-                                <div className="w-px flex-1 bg-navy-700/50" />
+                                <div className="w-px flex-1 bg-(--surface-3)" />
                               )}
                             </div>
                             {/* Note content */}
                             <div className="pb-3 flex-1 min-w-0">
-                              <div className="flex items-center gap-2 text-[11px] text-gray-500">
-                                <span className="font-medium text-gray-400">
+                              <div className="flex items-center gap-2 text-[11px] text-(--ink-mute)">
+                                <span className="font-medium text-(--ink-soft)">
                                   {note.user_name || note.user_email || 'System'}
                                 </span>
                                 <span>·</span>
@@ -927,11 +927,11 @@ export const Contacts = () => {
                                 {note.note_type && note.note_type !== 'general' && (
                                   <>
                                     <span>·</span>
-                                    <span className="text-cyan-400/70">{note.note_type}</span>
+                                    <span className="text-(--accent)/70">{note.note_type}</span>
                                   </>
                                 )}
                               </div>
-                              <p className="text-xs text-gray-300 mt-0.5 line-clamp-2">
+                              <p className="text-xs text-(--ink-soft) mt-0.5 line-clamp-2">
                                 {note.content}
                               </p>
                             </div>
@@ -940,7 +940,7 @@ export const Contacts = () => {
                         {preview.activity_count > 5 && (
                           <button
                             onClick={() => navigate(`${crmBase}/contacts/${preview.id}`)}
-                            className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 ml-5"
+                            className="text-xs text-(--accent) hover:text-(--accent) flex items-center gap-1 ml-5"
                           >
                             View all activity <ChevronRight className="w-3 h-3" />
                           </button>
@@ -952,18 +952,18 @@ export const Contacts = () => {
                   {/* Description */}
                   {preview.description && (
                     <div>
-                      <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2">Description</h3>
-                      <p className="text-sm text-gray-300 whitespace-pre-wrap">{preview.description}</p>
+                      <h3 className="text-xs uppercase tracking-wide text-(--ink-soft) mb-2">Description</h3>
+                      <p className="text-sm text-(--ink-soft) whitespace-pre-wrap">{preview.description}</p>
                     </div>
                   )}
 
                   {/* Metadata row */}
-                  <div className="flex items-center gap-4 text-[11px] text-gray-500 pt-2 border-t border-navy-700/30">
+                  <div className="flex items-center gap-4 text-[11px] text-(--ink-mute) pt-2 border-t border-(--hairline)">
                     <span>Created {formatDate(preview.created_at)}</span>
                     {preview.updated_at && <span>Updated {formatDate(preview.updated_at)}</span>}
                     {preview.source && <span>Source: {preview.source}</span>}
                     {preview.converted_to_lead_id && (
-                      <span className="text-emerald-400">
+                      <span className="text-(--ok)">
                         Converted to Lead #{preview.converted_to_lead_id}
                       </span>
                     )}
@@ -972,12 +972,12 @@ export const Contacts = () => {
               </div>
             ) : (
               /* Empty selection state */
-              <div className="h-full flex flex-col items-center justify-center text-gray-500">
-                <div className="w-16 h-16 rounded-full bg-navy-700/40 flex items-center justify-center mb-4">
-                  <User className="w-8 h-8 text-gray-600" />
+              <div className="h-full flex flex-col items-center justify-center text-(--ink-mute)">
+                <div className="w-16 h-16 rounded-full bg-(--surface-3) flex items-center justify-center mb-4">
+                  <User className="w-8 h-8 text-(--ink-mute)" />
                 </div>
-                <p className="text-sm text-gray-400">Select a contact to view details</p>
-                <p className="text-xs text-gray-600 mt-1">
+                <p className="text-sm text-(--ink-soft)">Select a contact to view details</p>
+                <p className="text-xs text-(--ink-mute) mt-1">
                   Use arrow keys to navigate, Enter to open full detail
                 </p>
               </div>
@@ -986,7 +986,7 @@ export const Contacts = () => {
         </div>
 
         {/* Footer stats */}
-        <div className="text-xs text-gray-500">
+        <div className="text-xs text-(--ink-mute)">
           {total} item{total === 1 ? '' : 's'} · Filtered by{' '}
           {WIDGETS.find((w) => w.key === activeWidget)?.label}
           {stageFilter ? ` · ${STAGE_LABEL[stageFilter]}` : ''}
@@ -998,15 +998,15 @@ export const Contacts = () => {
       {/* ═══════════ Create Modal ═══════════ */}
       {showCreate && (
         <div className="fixed inset-0 z-30 bg-black/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-3xl max-h-[92vh] flex flex-col rounded-xl bg-navy-800/50 border border-navy-700/50 shadow-2xl">
-            <div className="px-5 py-3 border-b border-navy-700/50 flex items-center justify-between shrink-0">
+          <div className="w-full max-w-3xl max-h-[92vh] flex flex-col rounded-xl bg-(--surface-2) border border-(--hairline-2) shadow-2xl">
+            <div className="px-5 py-3 border-b border-(--hairline-2) flex items-center justify-between shrink-0">
               <div>
                 <h2 className="text-lg font-semibold">New Contact</h2>
-                <p className="text-xs text-gray-400">* = Required</p>
+                <p className="text-xs text-(--ink-soft)">* = Required</p>
               </div>
               <button
                 onClick={() => setShowCreate(false)}
-                className="text-gray-400 hover:text-white"
+                className="text-(--ink-soft) hover:text-(--ink)"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -1194,25 +1194,25 @@ export const Contacts = () => {
                 </Field>
               </FieldGroup>
             </div>
-            {createError && <div className="px-5 pb-2 text-sm text-rose-300">{createError}</div>}
-            <div className="px-5 py-3 border-t border-navy-700/50 flex justify-end gap-2 shrink-0">
+            {createError && <div className="px-5 pb-2 text-sm text-(--accent-2)">{createError}</div>}
+            <div className="px-5 py-3 border-t border-(--hairline-2) flex justify-end gap-2 shrink-0">
               <button
                 onClick={() => setShowCreate(false)}
-                className="px-4 py-1.5 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50"
+                className="px-4 py-1.5 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3)"
               >
                 Cancel
               </button>
               <button
                 disabled={creating}
                 onClick={() => submitCreate(true)}
-                className="px-4 py-1.5 text-sm rounded-md border border-cyan-500/40 text-cyan-100 hover:bg-cyan-500/20 disabled:opacity-50"
+                className="px-4 py-1.5 text-sm rounded-md border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft) disabled:opacity-50"
               >
                 {creating ? '...' : 'Save & New'}
               </button>
               <button
                 disabled={creating}
                 onClick={() => submitCreate(false)}
-                className="px-4 py-1.5 text-sm rounded-md bg-cyan-500/20 border border-cyan-400/50 text-cyan-100 hover:bg-cyan-500/20 disabled:opacity-50"
+                className="px-4 py-1.5 text-sm rounded-md bg-(--accent-soft) border border-(--accent)/50 text-(--accent) hover:bg-(--accent-soft) disabled:opacity-50"
               >
                 {creating ? 'Saving...' : 'Save'}
               </button>
@@ -1224,9 +1224,9 @@ export const Contacts = () => {
       {/* ═══════════ Bulk-label Modal ═══════════ */}
       {showLabel && (
         <div className="fixed inset-0 z-30 bg-black/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-xl bg-navy-800/50 border border-navy-700/50 shadow-2xl p-5">
+          <div className="w-full max-w-sm rounded-xl bg-(--surface-2) border border-(--hairline-2) shadow-2xl p-5">
             <h2 className="text-base font-semibold mb-2">Assign Label</h2>
-            <p className="text-xs text-gray-400 mb-3">
+            <p className="text-xs text-(--ink-soft) mb-3">
               Tag {selected.size} contact{selected.size === 1 ? '' : 's'} with a label.
             </p>
             <input
@@ -1239,14 +1239,14 @@ export const Contacts = () => {
             <div className="flex justify-end gap-2 mt-4">
               <button
                 onClick={() => setShowLabel(false)}
-                className="px-3 py-1.5 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50"
+                className="px-3 py-1.5 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3)"
               >
                 Cancel
               </button>
               <button
                 onClick={submitLabel}
                 disabled={!labelText.trim()}
-                className="px-3 py-1.5 text-sm rounded-md bg-cyan-500/20 border border-cyan-400/50 text-cyan-100 hover:bg-cyan-500/20 disabled:opacity-50"
+                className="px-3 py-1.5 text-sm rounded-md bg-(--accent-soft) border border-(--accent)/50 text-(--accent) hover:bg-(--accent-soft) disabled:opacity-50"
               >
                 Apply
               </button>
@@ -1263,7 +1263,7 @@ export const Contacts = () => {
    ══════════════════════════════════════════════════════════════════ */
 
 const inputCls =
-  'w-full px-3 py-1.5 rounded-md bg-navy-900/60 border border-navy-700/50 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50'
+  'w-full px-3 py-1.5 rounded-md bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)/50'
 
 /* ── Detail row for preview panel ─────────────────────────────── */
 
@@ -1277,10 +1277,10 @@ const DetailRow = ({
   value: string | null | undefined
 }) => (
   <div className="flex items-start gap-2 py-1">
-    <span className="text-gray-500 mt-0.5 flex-shrink-0">{icon}</span>
+    <span className="text-(--ink-mute) mt-0.5 flex-shrink-0">{icon}</span>
     <div className="min-w-0">
-      <div className="text-[10px] uppercase tracking-wide text-gray-500">{label}</div>
-      <div className="text-sm text-gray-300 truncate">{value || '—'}</div>
+      <div className="text-[10px] uppercase tracking-wide text-(--ink-mute)">{label}</div>
+      <div className="text-sm text-(--ink-soft) truncate">{value || '—'}</div>
     </div>
   </div>
 )
@@ -1299,7 +1299,7 @@ const Field = ({
   children: React.ReactNode
 }) => (
   <label className={`block text-xs ${colSpan === 2 ? 'md:col-span-2' : ''}`}>
-    <span className={required ? 'text-cyan-300' : 'text-gray-400'}>
+    <span className={required ? 'text-(--accent)' : 'text-(--ink-soft)'}>
       {required ? '* ' : ''}
       {label}
     </span>
@@ -1309,7 +1309,7 @@ const Field = ({
 
 const FieldGroup = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <div>
-    <div className="text-xs uppercase tracking-wide text-gray-400 border-b border-navy-700/50 pb-2 mb-3">
+    <div className="text-xs uppercase tracking-wide text-(--ink-soft) border-b border-(--hairline-2) pb-2 mb-3">
       {title}
     </div>
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{children}</div>
@@ -1380,16 +1380,16 @@ const AccountPicker = ({
         <button
           type="button"
           onClick={() => onChange('')}
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-(--ink-mute) hover:text-(--ink)"
           aria-label="Clear"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       )}
       {open && (
-        <div className="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-md bg-navy-900 border border-navy-700/50 shadow-xl">
+        <div className="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-md bg-(--surface) border border-(--hairline-2) shadow-xl">
           {matches.length === 0 ? (
-            <div className="px-3 py-2 text-xs text-gray-500">No matches.</div>
+            <div className="px-3 py-2 text-xs text-(--ink-mute)">No matches.</div>
           ) : (
             matches.map((a) => (
               <button
@@ -1400,11 +1400,11 @@ const AccountPicker = ({
                   setQuery('')
                   setOpen(false)
                 }}
-                className="w-full text-left px-3 py-1.5 text-xs text-gray-200 hover:bg-navy-700"
+                className="w-full text-left px-3 py-1.5 text-xs text-(--ink) hover:bg-(--surface-3)"
               >
                 {a.name}
                 {a.contact_count > 0 && (
-                  <span className="text-gray-500 ml-2">· {a.contact_count}</span>
+                  <span className="text-(--ink-mute) ml-2">· {a.contact_count}</span>
                 )}
               </button>
             ))
@@ -1414,7 +1414,7 @@ const AccountPicker = ({
               type="button"
               disabled={creating}
               onClick={createNew}
-              className="w-full text-left px-3 py-2 text-xs text-cyan-300 border-t border-navy-700/50 hover:bg-navy-700"
+              className="w-full text-left px-3 py-2 text-xs text-(--accent) border-t border-(--hairline-2) hover:bg-(--surface-3)"
             >
               + Create "{query.trim()}"
             </button>
@@ -1507,16 +1507,16 @@ const ContactPicker = ({
             setSelected(null)
             onChange('')
           }}
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-(--ink-mute) hover:text-(--ink)"
           aria-label="Clear"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       )}
       {open && query && (
-        <div className="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-md bg-navy-900 border border-navy-700/50 shadow-xl">
+        <div className="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-md bg-(--surface) border border-(--hairline-2) shadow-xl">
           {results.length === 0 ? (
-            <div className="px-3 py-2 text-xs text-gray-500">No matches.</div>
+            <div className="px-3 py-2 text-xs text-(--ink-mute)">No matches.</div>
           ) : (
             results.map((c) => (
               <button
@@ -1528,10 +1528,10 @@ const ContactPicker = ({
                   setQuery('')
                   setOpen(false)
                 }}
-                className="w-full text-left px-3 py-1.5 text-xs text-gray-200 hover:bg-navy-700"
+                className="w-full text-left px-3 py-1.5 text-xs text-(--ink) hover:bg-(--surface-3)"
               >
-                <div className="text-gray-100">{c.full_name}</div>
-                <div className="text-gray-500">{c.title || c.email || c.account_name || ''}</div>
+                <div className="text-(--ink)">{c.full_name}</div>
+                <div className="text-(--ink-mute)">{c.title || c.email || c.account_name || ''}</div>
               </button>
             ))
           )}

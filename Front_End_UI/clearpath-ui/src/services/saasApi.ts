@@ -2107,10 +2107,13 @@ class SaaSApiService {
     return response.json()
   }
 
-  async getLeadSourceValues(): Promise<{ values: LeadSourceValue[] }> {
-    const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/salesforce-mapping/lead-source-values`
-    )
+  async getLeadSourceValues(
+    concept?: 'lead_source' | 'opp_lead_source',
+  ): Promise<{ values: LeadSourceValue[]; source_field_id?: number | null }> {
+    const url = concept
+      ? `${SAAS_BASE_URL}/salesforce-mapping/lead-source-values?concept=${concept}`
+      : `${SAAS_BASE_URL}/salesforce-mapping/lead-source-values`
+    const response = await this.authenticatedFetch(url)
     if (!response.ok) throw new Error('Failed to fetch lead source values')
     return response.json()
   }
@@ -2152,6 +2155,82 @@ class SaaSApiService {
       { method: 'DELETE' }
     )
     if (!response.ok) throw new Error('Failed to delete lead source group')
+    return response.json()
+  }
+
+  // ----- Pipeline stages (custom funnel buckets) -----
+
+  async getPipelineStages(scope: PipelineStageScope): Promise<PipelineStage[]> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages?object_scope=${scope}`
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch pipeline stages' }))
+      throw new Error(error.detail || 'Failed to fetch pipeline stages')
+    }
+    return response.json()
+  }
+
+  async createPipelineStage(input: CreatePipelineStageInput): Promise<PipelineStage> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create pipeline stage' }))
+      throw new Error(error.detail || 'Failed to create pipeline stage')
+    }
+    return response.json()
+  }
+
+  async updatePipelineStage(stageId: number, input: UpdatePipelineStageInput): Promise<PipelineStage> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages/${stageId}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update pipeline stage' }))
+      throw new Error(error.detail || 'Failed to update pipeline stage')
+    }
+    return response.json()
+  }
+
+  async reorderPipelineStages(
+    scope: PipelineStageScope,
+    items: ReorderPipelineStagesItem[],
+  ): Promise<PipelineStage[]> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages-reorder`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ object_scope: scope, items }),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to reorder pipeline stages' }))
+      throw new Error(error.detail || 'Failed to reorder pipeline stages')
+    }
+    return response.json()
+  }
+
+  async deletePipelineStage(stageId: number): Promise<{ status: string; deleted_id: number; children_reparented: number }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/pipeline-stages/${stageId}`,
+      { method: 'DELETE' }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to delete pipeline stage' }))
+      throw new Error(error.detail || 'Failed to delete pipeline stage')
+    }
     return response.json()
   }
 
@@ -2240,6 +2319,7 @@ export interface SalesforceFieldOut {
   mapped_to_standard: string | null
   is_auto_mapped: boolean
   mapping_confidence: number | null
+  object_api_name: string | null
 }
 
 export interface StandardConcept {
@@ -2249,6 +2329,7 @@ export interface StandardConcept {
   required: boolean
   expected_field_types: string[]
   category: string
+  object_scope: string | null
 }
 
 export interface CurrentMapping {
@@ -2317,6 +2398,53 @@ export interface LeadSourceGroup {
 export interface LeadSourceValue {
   value: string
   mapped_to: { group_name: string; group_label: string } | null
+}
+
+export type PipelineStageScope = 'Lead' | 'Opportunity'
+
+export interface PipelineStage {
+  id: number
+  object_scope: PipelineStageScope
+  stage_key: string
+  label: string
+  color: string
+  description: string | null
+  is_predefined: boolean
+  is_enabled: boolean
+  display_order: number
+  is_funnel_stage: boolean
+  parent_stage_key: string | null
+}
+
+export interface CreatePipelineStageInput {
+  object_scope: PipelineStageScope
+  label: string
+  color?: string
+  description?: string | null
+  is_funnel_stage?: boolean
+  parent_stage_key?: string | null
+  // When true and parent_stage_key has existing children, server re-parents
+  // those children to the new stage (linear insert). When false, the new
+  // stage joins as a sibling branch.
+  repoint_existing_children?: boolean
+}
+
+export interface UpdatePipelineStageInput {
+  label?: string
+  color?: string
+  description?: string | null
+  is_enabled?: boolean
+  is_funnel_stage?: boolean
+  parent_stage_key?: string | null
+  // Set true to explicitly clear parent_stage_key (distinguishes from "field omitted")
+  clear_parent?: boolean
+}
+
+export interface ReorderPipelineStagesItem {
+  id: number
+  display_order: number
+  parent_stage_key?: string | null
+  clear_parent?: boolean
 }
 
 // Export singleton instance

@@ -215,7 +215,7 @@ class CRMImportOrchestrator:
     }
 
     def __init__(self, db: Session, org_id: str, user_id: Optional[int],
-                 progress_callback=None):
+                 progress_callback=None, total_rows: int = 0):
         self.db = db
         self.org_id = org_id
         self.user_id = user_id
@@ -227,8 +227,10 @@ class CRMImportOrchestrator:
         self._sf_maps_loaded = False
         self.progress_callback = progress_callback
         self._total_rows_processed = 0
-        self._total_rows = 0
+        self._total_rows = total_rows
         self._completed_objects: List[dict] = []
+
+    _PROGRESS_INTERVAL = 1000  # report to frontend every N rows (lightweight, no DB commit)
 
     def _report_progress(self, current_object: str, batch_rows: int = 0):
         """Report progress to the callback (if any)."""
@@ -237,6 +239,18 @@ class CRMImportOrchestrator:
             self.progress_callback(
                 current_object,
                 self._total_rows_processed,
+                self._total_rows,
+                self._completed_objects,
+            )
+
+    def _maybe_report_rows(self, current_object: str, rows_in_object: int):
+        """Lightweight progress tick — fires every _PROGRESS_INTERVAL rows without
+        touching the DB or committing. Keeps the frontend counter moving between
+        batch commit boundaries."""
+        if rows_in_object % self._PROGRESS_INTERVAL == 0 and self.progress_callback:
+            self.progress_callback(
+                current_object,
+                self._total_rows_processed + rows_in_object,
                 self._total_rows,
                 self._completed_objects,
             )
@@ -395,8 +409,7 @@ class CRMImportOrchestrator:
         ordered = sorted(configs, key=lambda c: self.IMPORT_ORDER.get(c["object_type"], 99))
         results = []
 
-        # Calculate total rows for progress
-        self._total_rows = 0
+        # Reset per-run counters (preserve _total_rows if pre-set by caller)
         self._total_rows_processed = 0
         self._completed_objects = []
 
@@ -434,7 +447,9 @@ class CRMImportOrchestrator:
             sample = list(itertools.islice(rows_iter, 100))
             rows_iter = itertools.chain(sample, rows_iter)
 
-            self._total_rows += row_count
+            if not self._total_rows:
+                # No pre-calculated total — accumulate from per-CSV row counts
+                self._total_rows += row_count
             self._ensure_rls()
             logger.info(f"Starting {config['object_type']} import: {row_count:,} rows")
             result = self._import_object(rows_iter, config, sample)
@@ -536,8 +551,11 @@ class CRMImportOrchestrator:
         errors = []
         now = datetime.utcnow()
         bulk_batch: List[dict] = []
+        rows_in_obj = 0
 
         for i, row in enumerate(rows, start=2):
+            rows_in_obj += 1
+            self._maybe_report_rows("account", rows_in_obj)
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
                 name = mapped.get("name", "").strip()
@@ -650,20 +668,38 @@ class CRMImportOrchestrator:
         errors = []
         now = datetime.utcnow()
         bulk_batch: List[dict] = []
+        rows_in_obj = 0
 
-        # Pre-load existing contact hashes for dedup
-        existing_email_hashes = set(
-            h[0] for h in self.db.query(CRMContact.email_hash)
-            .filter(CRMContact.organization_id == self.org_id, CRMContact.email_hash.isnot(None))
-            .all()
+        # Pre-load existing contact hashes for dedup (capped to avoid OOM on
+        # large tables — previous failed imports can leave millions of rows).
+        existing_email_hashes: set = set()
+        existing_phone_hashes: set = set()
+        contact_count = (
+            self.db.query(CRMContact.id)
+            .filter(CRMContact.organization_id == self.org_id)
+            .count()
         )
-        existing_phone_hashes = set(
-            h[0] for h in self.db.query(CRMContact.phone_hash)
-            .filter(CRMContact.organization_id == self.org_id, CRMContact.phone_hash.isnot(None))
-            .all()
-        )
+        if contact_count <= 100_000:
+            existing_email_hashes = set(
+                h[0] for h in self.db.query(CRMContact.email_hash)
+                .filter(CRMContact.organization_id == self.org_id, CRMContact.email_hash.isnot(None))
+                .all()
+            )
+            existing_phone_hashes = set(
+                h[0] for h in self.db.query(CRMContact.phone_hash)
+                .filter(CRMContact.organization_id == self.org_id, CRMContact.phone_hash.isnot(None))
+                .all()
+            )
+            logger.info(f"Contact dedup: pre-loaded {len(existing_email_hashes)} email + {len(existing_phone_hashes)} phone hashes")
+        else:
+            logger.warning(
+                f"Contact dedup: skipping pre-load ({contact_count:,} rows > 100K). "
+                f"Within-import dedup only."
+            )
 
         for i, row in enumerate(rows, start=2):
+            rows_in_obj += 1
+            self._maybe_report_rows("contact", rows_in_obj)
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
 
@@ -783,23 +819,38 @@ class CRMImportOrchestrator:
         created, updated, skipped = 0, 0, 0
         batch_pending = 0
         errors = []
+        rows_in_obj = 0
 
-        # Pre-load existing lead hashes for dedup
+        # Pre-load existing lead hashes for dedup (capped to avoid OOM)
         existing_hashes: set = set()
-        for h in (
-            self.db.query(CRMLead.contact_phone_hash, CRMLead.contact_email_hash)
+        lead_count = (
+            self.db.query(CRMLead.id)
             .filter(CRMLead.organization_id == self.org_id)
-            .all()
-        ):
-            if h[0]:
-                existing_hashes.add(("phone", h[0]))
-            if h[1]:
-                existing_hashes.add(("email", h[1]))
+            .count()
+        )
+        if lead_count <= 200_000:
+            for h in (
+                self.db.query(CRMLead.contact_phone_hash, CRMLead.contact_email_hash)
+                .filter(CRMLead.organization_id == self.org_id)
+                .all()
+            ):
+                if h[0]:
+                    existing_hashes.add(("phone", h[0]))
+                if h[1]:
+                    existing_hashes.add(("email", h[1]))
+            logger.info(f"Lead dedup: pre-loaded {len(existing_hashes)} hashes")
+        else:
+            logger.warning(
+                f"Lead dedup: skipping pre-load ({lead_count:,} rows > 200K). "
+                f"Within-import dedup only."
+            )
 
         now = datetime.utcnow()
         bulk_batch: List[dict] = []
 
         for i, row in enumerate(rows, start=2):
+            rows_in_obj += 1
+            self._maybe_report_rows("lead", rows_in_obj)
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
 
@@ -940,6 +991,7 @@ class CRMImportOrchestrator:
         created, updated, skipped = 0, 0, 0
         batch_pending = 0
         errors = []
+        rows_in_obj = 0
 
         # Pre-load existing salesforce_ids for dedup
         existing_sf_ids: set = set()
@@ -954,6 +1006,8 @@ class CRMImportOrchestrator:
             existing_sf_ids.add(sf_id)
 
         for i, row in enumerate(rows, start=2):
+            rows_in_obj += 1
+            self._maybe_report_rows("opportunity", rows_in_obj)
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
 
