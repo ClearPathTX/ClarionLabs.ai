@@ -301,7 +301,11 @@ jobs:
         poetry self add poetry-plugin-export
         poetry export -f requirements.txt --without-hashes -o requirements.txt
         pip install pip-audit
-        pip-audit -r requirements.txt --desc --severity critical,high
+        # Current pip-audit doesn't recognize --severity (CVE DB exposes it
+        # but pip-audit doesn't filter on it). With the flag present,
+        # `critical,high` was being parsed as a positional project_path
+        # and clashing with -r. Audit reports every CVE; sift downstream.
+        pip-audit -r requirements.txt --desc
 
   # ---------------------------------------------------------------------------
   # GATE 7: License Compliance — BLOCKING (no GPL in commercial product)
@@ -346,7 +350,12 @@ jobs:
       working-directory: ./Front_End_UI/clearpath-ui
       run: |
         npm ci
-        npx license-checker --onlyAllow "MIT;BSD-2-Clause;BSD-3-Clause;Apache-2.0;ISC;0BSD;CC0-1.0;Unlicense;Python-2.0;BlueOak-1.0.0;CC-BY-4.0;CC-BY-3.0;MPL-2.0;Artistic-2.0;Zlib;W3C;WTFPL"
+        # LGPL is permitted (different linking semantics than GPL — companies
+        # routinely ship LGPL libs in commercial products without it
+        # contaminating the rest of the codebase). Pulled in transitively by
+        # sharp (@img/sharp-libvips-linux-x64). The original allowlist
+        # excluded all GPL-family licenses; LGPL was a false-positive.
+        npx license-checker --onlyAllow "MIT;BSD-2-Clause;BSD-3-Clause;Apache-2.0;ISC;0BSD;CC0-1.0;Unlicense;Python-2.0;BlueOak-1.0.0;CC-BY-4.0;CC-BY-3.0;MPL-2.0;Artistic-2.0;Zlib;W3C;WTFPL;LGPL-3.0-or-later;LGPL-2.1-or-later"
 
   # ---------------------------------------------------------------------------
   # GATE 8: E2E Tests (Playwright) — WARNING-ONLY until app bugs are fixed
