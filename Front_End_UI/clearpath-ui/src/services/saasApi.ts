@@ -9,6 +9,30 @@ import { apiFetch } from './apiFetch'
 
 const SAAS_BASE_URL = `${API_URL}/saas`
 
+/**
+ * Thrown when a write hits a `require_access` gate and the org is below the
+ * required tier (read_only or locked). Carries the structured 402 body so
+ * UI can surface the upgrade CTA + tier-specific copy instead of a generic
+ * "request failed" toast.
+ *
+ * Also fires `saas:subscription-inactive` on `window` so any global handler
+ * (toast, modal) can react without each call site needing its own branch.
+ */
+export class SubscriptionInactiveError extends Error {
+  status = 402
+  tier: string
+  required: string
+  upgradeUrl: string
+
+  constructor(detail: { tier?: string; required?: string; upgrade_url?: string; message?: string }) {
+    super(detail.message || 'Your subscription is inactive. Add billing to continue.')
+    this.name = 'SubscriptionInactiveError'
+    this.tier = detail.tier || 'locked'
+    this.required = detail.required || 'banner_only'
+    this.upgradeUrl = detail.upgrade_url || '/saas/settings?tab=billing'
+  }
+}
+
 // =============================================================================
 // Types
 // =============================================================================
@@ -30,10 +54,24 @@ export interface SaaSUser {
   deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
   deletion_scheduled_for?: string | null
   subscription_tier: 'free' | 'standard' | 'internal'
-  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
+  subscription_status:
+    | 'trialing'
+    | 'active'
+    | 'grace_period'
+    | 'canceled'
+    | 'past_due'
+    | 'trial_expired'
   trial_ends_at?: string
+  /** Set while the org is in the post-trial grace window. */
+  grace_ends_at?: string | null
   trial_days_remaining?: number | null
   is_trial_expired?: boolean
+  /** Resolved subscription access tier — drives `SubscriptionStatusBanner`
+   *  and matches the gate the API enforces via `require_access`. */
+  access_level?: 'full' | 'banner_only' | 'read_only' | 'locked'
+  /** Days until the next state transition (trial end or grace end). */
+  days_until_next_deadline?: number | null
+  next_deadline_at?: string | null
   created_at: string
 }
 
@@ -1941,6 +1979,26 @@ class SaaSApiService {
       // Refresh failed, redirect to login
       window.location.href = '/saas/login'
       throw new Error('Session expired')
+    }
+
+    // Subscription tier gate (read_only / locked). Backend's `require_access`
+    // dependency returns a structured 402 with `{error, tier, required,
+    // upgrade_url, message}`. Surface it as a typed error so callers can
+    // branch instead of the generic "request failed" path, and fire a global
+    // event so a listener can show an upgrade toast / modal without each
+    // call site wiring its own UI.
+    if (response.status === 402) {
+      const body = await response.clone().json().catch(() => null)
+      const detail = body && typeof body === 'object' && 'detail' in body
+        ? (body as { detail: unknown }).detail
+        : body
+      if (detail && typeof detail === 'object' && (detail as { error?: string }).error === 'subscription_inactive') {
+        const err = new SubscriptionInactiveError(detail as { tier?: string; required?: string; upgrade_url?: string; message?: string })
+        try {
+          window.dispatchEvent(new CustomEvent('saas:subscription-inactive', { detail: err }))
+        } catch { /* SSR / non-DOM env */ }
+        throw err
+      }
     }
 
     // Sliding window: pick up renewed token from server

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { MissionControl } from '../../components/mission-control/MissionControl'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { TrialBanner } from '../../components/saas/TrialBanner'
+import { SubscriptionStatusBanner } from '../../components/saas/SubscriptionStatusBanner'
 import { OnboardingWizard } from '../../components/saas/OnboardingWizard'
 import { OnboardingChecklist } from '../../components/saas/OnboardingChecklist'
 import {
@@ -86,10 +87,14 @@ export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = 
         <>
           {user && (
             <TrialBanner
-              daysRemaining={user.trial_days_remaining ?? null}
-              isExpired={user.is_trial_expired ?? false}
+              daysRemaining={
+                user.subscription_status === 'trialing'
+                  ? (user.trial_days_remaining ?? null)
+                  : null
+              }
             />
           )}
+          {user && <SubscriptionStatusBanner user={user} />}
           {showChecklist && !showOnboarding && (
             <OnboardingChecklist
               onDismiss={() => setShowChecklist(false)}

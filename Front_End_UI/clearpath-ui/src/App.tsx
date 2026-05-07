@@ -130,6 +130,7 @@ import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
 import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
+import { SaaSGlobalBanners } from './components/saas/SaaSGlobalBanners'
 
 const SaaSRegister = lazyNamed(() => import('./pages/saas/SaaSRegister'), 'SaaSRegister')
 const SaaSDashboard = lazyNamed(() => import('./pages/saas/SaaSDashboard'), 'SaaSDashboard')
@@ -158,6 +159,34 @@ const PhoneWidgetGlobal = () => {
     return null
   }
   return <CtmPhoneWidget />
+}
+
+/** SaaSGlobalBanners renders the trial / dunning / lockout banner stack on
+ *  every non-shell SaaS page. The MissionControl-wrapped routes
+ *  (/saas/dashboard, /saas/synth-report, /saas/pulse) already mount the same
+ *  banners via their `topBanners` slot, so we suppress here to avoid double
+ *  rendering. Anonymous + billing-callback routes also skip — there's no
+ *  authenticated profile to read, and the banner would be useless. */
+const SAAS_GLOBAL_BANNERS_SKIP_PREFIXES = [
+  '/saas/dashboard',
+  '/saas/synth-report',
+  '/saas/pulse',
+  '/saas/login',
+  '/saas/register',
+  '/saas/verify-email',
+  '/saas/invite',
+  '/saas/billing',
+  '/saas/salesforce-mapping',
+  '/saas/meta-accounts',
+  '/saas/meta-pages',
+]
+const SaaSGlobalBannersMount = () => {
+  const location = useLocation()
+  if (!location.pathname.startsWith('/saas/')) return null
+  if (SAAS_GLOBAL_BANNERS_SKIP_PREFIXES.some((p) => location.pathname.startsWith(p))) {
+    return null
+  }
+  return <SaaSGlobalBanners />
 }
 
 /** HelpWidget renders ONLY on the Mission Control dashboards. Inner
@@ -425,6 +454,7 @@ function App() {
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
           </Suspense>
+          <SaaSGlobalBannersMount />
           <PendingDeletionBannerGlobal />
           <PhoneWidgetGlobal />
           <HelpWidgetGlobal />
