@@ -203,6 +203,39 @@ async def get_tenant_context(
                 detail="Your account has view-only permissions. Contact your admin for write access.",
             )
 
+    # --- Rep role route restriction ---
+    # Reps can only access CRM, B.E.N., and Messages features.
+    if membership.role == 'rep' and request:
+        path = request.url.path
+        # Prefix segments: path must start with one of these (with or without trailing slash)
+        rep_allowed_segments = (
+            # CRM
+            "/crm", "/saas/crm",
+            # B.E.N. (insurance eligibility)
+            "/ben", "/saas/ben",
+            # Messages / SMS / Messenger
+            "/messages", "/messenger", "/sms",
+            "/saas/messages", "/saas/messenger", "/saas/sms",
+        )
+        rep_allowed_suffixes = (
+            # Auth, profile, onboarding, invitation basics
+            "/profile", "/logout", "/refresh", "/me",
+            "/invitations/accept",
+            "/onboarding/dismiss", "/onboarding/dismiss-dashboard",
+            "/onboarding/tour-completed",
+            # Allow landing on dashboard (frontend redirects to CRM)
+            "/dashboard",
+        )
+        is_allowed = (
+            any(path == seg or path.startswith(seg + "/") for seg in rep_allowed_segments)
+            or any(path.endswith(p) for p in rep_allowed_suffixes)
+        )
+        if not is_allowed:
+            raise HTTPException(
+                status_code=403,
+                detail="Your account has Rep access — limited to CRM, B.E.N., and Messages.",
+            )
+
     return TenantContext(
         organization=org,
         membership=membership,

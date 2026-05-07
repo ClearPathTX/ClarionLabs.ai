@@ -326,7 +326,7 @@ async def update_member_role(
     Change a member's role. Requires admin or owner role.
     Cannot change your own role or the last owner's role.
     """
-    if request.role not in ('admin', 'member', 'viewer'):
+    if request.role not in ('admin', 'member', 'viewer', 'rep'):
         raise HTTPException(status_code=400, detail=f"Invalid role: {request.role}")
 
     member = db.query(OrganizationMember).filter(

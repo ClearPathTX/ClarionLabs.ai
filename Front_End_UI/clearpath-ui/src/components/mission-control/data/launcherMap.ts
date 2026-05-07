@@ -297,6 +297,7 @@ export const SAAS_LAUNCHER_MAP: Record<string, LauncherIdentity> = {
   'saas-synth':     INTERNAL_LAUNCHER_MAP['synth-report'],
   'saas-pulse':     INTERNAL_LAUNCHER_MAP['pulse'],
   'saas-sync':      INTERNAL_LAUNCHER_MAP['sync-monitor'],
+  'saas-messages':  INTERNAL_LAUNCHER_MAP['messages'],
 };
 
 /**
