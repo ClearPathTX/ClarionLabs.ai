@@ -3819,6 +3819,12 @@ class Organization(Base):
     # this with `trial_ends_at + 7 days`). NULL for orgs that never entered
     # the grace period (pre-2026-05-04 rows, or active subscriptions).
     grace_ends_at = Column(DateTime, nullable=True)
+    # Dunning-email idempotency: timestamp of the last `send_dunning_reminders`
+    # send for each pinch-point email. The worker filters orgs whose timestamp
+    # is within the last 20 hours so a manual run + scheduled tick on the same
+    # UTC day cannot double-send. NULL = never sent.
+    trial_ending_tomorrow_email_at = Column(DateTime, nullable=True)
+    grace_final_warning_email_at = Column(DateTime, nullable=True)
     subscription_current_period_end = Column(DateTime, nullable=True)
     subscription_cancel_at_period_end = Column(Boolean, default=False)
 
