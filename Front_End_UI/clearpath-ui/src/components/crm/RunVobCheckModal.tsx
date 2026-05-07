@@ -569,7 +569,7 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                           : 'bg-(--surface-2) border-(--hairline-2)/30'
                       }`}>
                         <div className="flex items-start gap-2">
-                          {mismatch && <AlertCircle className="w-4 h-4 text-(--warn) flex-shrink-0 mt-0.5" />}
+                          {mismatch && <AlertCircle className="w-4 h-4 text-(--warn) shrink-0 mt-0.5" />}
                           <div className="text-sm">
                             <p className="text-(--ink-soft)">
                               <span className="text-(--ink-mute)">Policy subscriber:</span>{' '}
