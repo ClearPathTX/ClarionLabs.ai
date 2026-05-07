@@ -16,6 +16,7 @@ Data sources:
 
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -6592,13 +6593,11 @@ async def get_sf_leads_admits(
     """Leads admitted within the date range, grouped by actual admit date."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
-    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
-    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
-    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
-    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
-    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
-    start_dt = datetime.combine(start, datetime.min.time())
-    end_dt = datetime.combine(end, datetime.max.time())
+    # All filters and groupings here run against UTC-stored timestamptz columns
+    # (transitioned_at, created_date, last_modified_date). Use start_utc/end_utc
+    # for SQL bounds, and convert each row timestamp through the org TZ before
+    # calling .date() so admit-day buckets line up with the user's local calendar.
+    tz = ZoneInfo(tz_name)
 
     ctx = _OrgSFContext(db, org_id)
     lead_source_expr = ctx.lead_source_col()
@@ -6634,8 +6633,8 @@ async def get_sf_leads_admits(
             LeadStageTransition.organization_id == org_id,
             transition_to_expr.in_(admitted_values),
             transition_from_expr.isnot(None),  # exclude backfill
-            LeadStageTransition.transitioned_at >= start_dt,
-            LeadStageTransition.transitioned_at <= end_dt,
+            LeadStageTransition.transitioned_at >= start_utc,
+            LeadStageTransition.transitioned_at < end_utc,
         )
         .order_by(LeadStageTransition.transitioned_at.desc())
         .all()
@@ -6654,9 +6653,11 @@ async def get_sf_leads_admits(
             continue
         seen_leads.add(row.id)
         admit_date = row.transitioned_at
-        admit_day = str(admit_date.date()) if admit_date else None
+        admit_local = admit_date.astimezone(tz).date() if admit_date else None
+        created_local = row.created_date.astimezone(tz).date() if row.created_date else None
+        admit_day = str(admit_local) if admit_local else None
         group = ctx.source_value_to_group.get(row.lead_source, "other")
-        days_to_admit = (admit_date.date() - row.created_date.date()).days if admit_date and row.created_date else None
+        days_to_admit = (admit_local - created_local).days if admit_local and created_local else None
 
         if admit_day:
             daily_counts[admit_day] += 1
@@ -6672,8 +6673,8 @@ async def get_sf_leads_admits(
             "source_group": group,
             "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
             "owner_name": row.owner_name,
-            "admit_date": str(admit_date.date()) if admit_date else None,
-            "created_date": str(row.created_date.date()) if row.created_date else None,
+            "admit_date": admit_day,
+            "created_date": str(created_local) if created_local else None,
             "days_to_admit": days_to_admit,
             "state": row.state,
         })
@@ -6696,8 +6697,8 @@ async def get_sf_leads_admits(
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
             lead_status_expr.in_(admitted_values),
-            OrganizationSalesforceLead.last_modified_date >= start_dt,
-            OrganizationSalesforceLead.last_modified_date <= end_dt,
+            OrganizationSalesforceLead.last_modified_date >= start_utc,
+            OrganizationSalesforceLead.last_modified_date < end_utc,
         )
         .all()
     )
@@ -6707,11 +6708,13 @@ async def get_sf_leads_admits(
             continue
         seen_leads.add(row.id)
         admit_date = row.last_modified_date
-        admit_day = str(admit_date.date()) if admit_date else None
+        admit_local = admit_date.astimezone(tz).date() if admit_date else None
+        created_local = row.created_date.astimezone(tz).date() if row.created_date else None
+        admit_day = str(admit_local) if admit_local else None
         group = ctx.source_value_to_group.get(row.lead_source, "other")
         days_to_admit = (
-            (admit_date.date() - row.created_date.date()).days
-            if admit_date and row.created_date
+            (admit_local - created_local).days
+            if admit_local and created_local
             else None
         )
 
@@ -6729,8 +6732,8 @@ async def get_sf_leads_admits(
             "source_group": group,
             "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
             "owner_name": row.owner_name,
-            "admit_date": str(admit_date.date()) if admit_date else None,
-            "created_date": str(row.created_date.date()) if row.created_date else None,
+            "admit_date": admit_day,
+            "created_date": str(created_local) if created_local else None,
             "days_to_admit": days_to_admit,
             "state": row.state,
         })
@@ -6763,13 +6766,12 @@ async def get_sf_opps_admits(
     """Opps admitted within the date range, grouped by actual admit date."""
     org_id = tenant.org_id
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
-    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
-    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
-    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
-    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
-    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
-    start_dt = datetime.combine(start, datetime.min.time())
-    end_dt = datetime.combine(end, datetime.max.time())
+    # All filters and groupings here run against UTC-stored timestamptz columns
+    # (transitioned_at, created_date, last_stage_change_date, last_modified_date).
+    # Use start_utc/end_utc for SQL bounds, and convert each row timestamp through
+    # the org TZ before calling .date() so admit-day buckets line up with the
+    # user's local calendar.
+    tz = ZoneInfo(tz_name)
 
     ctx = _OrgSFContext(db, org_id)
     opp_lead_source_expr = ctx.opp_lead_source_col()
@@ -6806,8 +6808,8 @@ async def get_sf_opps_admits(
             # have a populated "from" value on whichever column matters
             # for this org's mapping.
             transition_from_expr.isnot(None),
-            OppStageTransition.transitioned_at >= start_dt,
-            OppStageTransition.transitioned_at <= end_dt,
+            OppStageTransition.transitioned_at >= start_utc,
+            OppStageTransition.transitioned_at < end_utc,
         )
         .order_by(OppStageTransition.transitioned_at.desc())
         .all()
@@ -6826,9 +6828,11 @@ async def get_sf_opps_admits(
             continue
         seen_opps.add(row.id)
         admit_date = row.transitioned_at
-        admit_day = str(admit_date.date()) if admit_date else None
+        admit_local = admit_date.astimezone(tz).date() if admit_date else None
+        created_local = row.created_date.astimezone(tz).date() if row.created_date else None
+        admit_day = str(admit_local) if admit_local else None
         group = ctx.source_value_to_group.get(row.lead_source, "other")
-        days_to_admit = (admit_date.date() - row.created_date.date()).days if admit_date and row.created_date else None
+        days_to_admit = (admit_local - created_local).days if admit_local and created_local else None
         amt = float(row.amount) if row.amount else 0.0
 
         if admit_day:
@@ -6846,8 +6850,8 @@ async def get_sf_opps_admits(
             "source_group": group,
             "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
             "owner_name": row.owner_name,
-            "admit_date": str(admit_date.date()) if admit_date else None,
-            "created_date": str(row.created_date.date()) if row.created_date else None,
+            "admit_date": admit_day,
+            "created_date": str(created_local) if created_local else None,
             "days_to_admit": days_to_admit,
             "amount": round(amt, 2),
         })
@@ -6878,11 +6882,11 @@ async def get_sf_opps_admits(
             func.coalesce(
                 OrganizationSalesforceOpportunity.last_stage_change_date,
                 OrganizationSalesforceOpportunity.last_modified_date,
-            ) >= start_dt,
+            ) >= start_utc,
             func.coalesce(
                 OrganizationSalesforceOpportunity.last_stage_change_date,
                 OrganizationSalesforceOpportunity.last_modified_date,
-            ) <= end_dt,
+            ) < end_utc,
         )
         .all()
     )
@@ -6892,11 +6896,13 @@ async def get_sf_opps_admits(
             continue
         seen_opps.add(row.id)
         admit_date = row.last_stage_change_date
-        admit_day = str(admit_date.date()) if admit_date else None
+        admit_local = admit_date.astimezone(tz).date() if admit_date else None
+        created_local = row.created_date.astimezone(tz).date() if row.created_date else None
+        admit_day = str(admit_local) if admit_local else None
         group = ctx.source_value_to_group.get(row.lead_source, "other")
         days_to_admit = (
-            (admit_date.date() - row.created_date.date()).days
-            if admit_date and row.created_date
+            (admit_local - created_local).days
+            if admit_local and created_local
             else None
         )
         amt = float(row.amount) if row.amount else 0.0
@@ -6916,8 +6922,8 @@ async def get_sf_opps_admits(
             "source_group": group,
             "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
             "owner_name": row.owner_name,
-            "admit_date": str(admit_date.date()) if admit_date else None,
-            "created_date": str(row.created_date.date()) if row.created_date else None,
+            "admit_date": admit_day,
+            "created_date": str(created_local) if created_local else None,
             "days_to_admit": days_to_admit,
             "amount": round(amt, 2),
         })
