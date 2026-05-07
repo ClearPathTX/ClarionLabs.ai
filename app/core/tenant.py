@@ -213,10 +213,8 @@ async def get_tenant_context(
             "/crm", "/saas/crm",
             # B.E.N. (insurance eligibility)
             "/ben", "/saas/ben",
-            # Messages — team DMs (/messaging), SMS/iMessage (/messenger),
-            # Facebook Messenger (/fb-messenger), templates, conversations
-            "/messaging", "/messenger", "/fb-messenger",
-            "/message-templates", "/conversations",
+            # Messages — team DMs only
+            "/messaging",
         )
         rep_allowed_suffixes = (
             # Auth, profile, onboarding, invitation basics
