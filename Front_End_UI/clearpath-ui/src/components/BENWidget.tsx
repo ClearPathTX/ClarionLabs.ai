@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { X, Shield, Search, ChevronRight, ArrowLeft, CheckCircle, XCircle, AlertTriangle, Clock, Phone, Brain, Pill, Building2, Calendar, Users, History, RefreshCw } from 'lucide-react'
 import { BENMark } from './brand/BENMark'
 import { useBENWidget, type BENFormData } from '../contexts/BENWidgetContext'
@@ -287,8 +287,8 @@ function FormView({ formData, setFormData, onResult, onViewCheck, onOpenHistory 
         state: formData.state || undefined,
         payer_stedi_id: formData.payer_stedi_id || undefined,
         payer_name: formData.payer_name || undefined,
-        provider_npi: user?.facility_npi || undefined,
-        provider_name: user?.facility_name || undefined,
+        provider_npi: (user as Record<string, unknown>)?.facility_npi as string || undefined,
+        provider_name: (user as Record<string, unknown>)?.facility_name as string || undefined,
       }
 
       const r = await apiFetch(`${API_URL}/ben/smart-verify`, {
