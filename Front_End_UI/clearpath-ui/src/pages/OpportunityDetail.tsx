@@ -37,8 +37,8 @@ import {
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
-import { crmApi } from '../services/crmApi'
-import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PicklistValue, PreScreenRecord, FollowStatusResponse } from '../services/crmApi'
+import { crmApi, contactApi } from '../services/crmApi'
+import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PicklistValue, PreScreenRecord, FollowStatusResponse, ContactRoleItem } from '../services/crmApi'
 import { usePicklists } from '../hooks/usePicklists'
 
 // ---------------------------------------------------------------------------
@@ -1130,6 +1130,14 @@ export const OpportunityDetail = () => {
   const [showVobModal, setShowVobModal] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
 
+  // Contact Roles
+  const [contactRoles, setContactRoles] = useState<ContactRoleItem[]>([])
+  const [showAddContactRole, setShowAddContactRole] = useState(false)
+  const [contactRoleForm, setContactRoleForm] = useState({ contact_id: '', relationship: 'mother', is_primary: false, notes: '' })
+  const [contactRoleSaving, setContactRoleSaving] = useState(false)
+  const [contactSearchResults, setContactSearchResults] = useState<{ id: string; full_name: string; phone: string | null; email: string | null }[]>([])
+  const [contactSearchQuery, setContactSearchQuery] = useState('')
+
   const oppId = id || ''
 
   useEffect(() => {
@@ -1139,13 +1147,15 @@ export const OpportunityDetail = () => {
       setLoading(true)
       setLoadError(null)
       try {
-        const [o, team] = await Promise.all([
+        const [o, team, roles] = await Promise.all([
           crmApi.getOpportunity(oppId),
           crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
+          crmApi.getContactRoles(oppId).catch(() => [] as ContactRoleItem[]),
         ])
         if (cancelled) return
         setOpp(o)
         setTeamMembers(team)
+        setContactRoles(roles)
         // Load notes + tasks + pre-screens + follow status if linked to a lead
         if (o.lead_id) {
           const [n, t, ps, fs] = await Promise.all([
@@ -1933,6 +1943,196 @@ export const OpportunityDetail = () => {
               <Field label="Phone" value={opp.contact_phone} fieldKey="contact_phone" onSave={handleFieldSave} />
               <Field label="Email" value={opp.contact_email} fieldKey="contact_email" onSave={handleFieldSave} />
             </Section>
+
+            {/* Related Contacts (Contact Roles) */}
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-pink-500">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-(--hairline) bg-pink-500/5">
+                <div className="flex items-center gap-2">
+                  <Heart className="w-3.5 h-3.5 text-pink-400" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Related Contacts</span>
+                  {contactRoles.length > 0 && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/10 text-pink-300 font-medium">{contactRoles.length}</span>
+                  )}
+                </div>
+                <button
+                  onClick={() => { setShowAddContactRole(true); setContactSearchQuery(''); setContactSearchResults([]); setContactRoleForm({ contact_id: '', relationship: 'mother', is_primary: false, notes: '' }) }}
+                  className="text-pink-400 hover:text-pink-300 transition-colors" title="Add Related Contact"
+                >
+                  <UserPlus className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3 space-y-2">
+                {contactRoles.length === 0 && !showAddContactRole && (
+                  <p className="text-xs text-(--ink-mute) text-center py-4">No related contacts yet</p>
+                )}
+
+                {contactRoles.map((role) => (
+                  <div key={role.id} className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-(--surface-2) border border-(--hairline) group">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-pink-500/10 flex items-center justify-center flex-shrink-0">
+                        <span className="text-xs font-bold text-pink-400 uppercase">
+                          {role.contact_name?.charAt(0) || '?'}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-(--ink) truncate">{role.contact_name || 'Unknown'}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/10 text-pink-300 font-medium capitalize">{role.relationship}</span>
+                          {role.is_primary && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) font-medium">Primary</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 text-[11px] text-(--ink-mute) mt-0.5">
+                          {role.contact_phone && <span>{role.contact_phone}</span>}
+                          {role.contact_email && <span>{role.contact_email}</span>}
+                        </div>
+                        {role.notes && <p className="text-[11px] text-(--ink-soft) mt-0.5">{role.notes}</p>}
+                      </div>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        if (!confirm('Remove this contact from this opportunity?')) return
+                        try {
+                          await crmApi.removeContactRole(oppId, role.id)
+                          setContactRoles(contactRoles.filter(r => r.id !== role.id))
+                        } catch (e) { console.error(e) }
+                      }}
+                      className="opacity-0 group-hover:opacity-100 p-1.5 rounded hover:bg-(--surface-3) text-(--ink-mute) hover:text-(--crit) transition-all"
+                      title="Remove"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+
+                {/* Add Contact Role Form */}
+                {showAddContactRole && (
+                  <div className="rounded-lg border border-pink-500/30 bg-pink-500/5 p-3 space-y-3">
+                    {/* Contact search */}
+                    <div>
+                      <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1 block">Search Contact</label>
+                      <input
+                        type="text"
+                        value={contactSearchQuery}
+                        onChange={async (e) => {
+                          const q = e.target.value
+                          setContactSearchQuery(q)
+                          if (q.length < 2) { setContactSearchResults([]); return }
+                          try {
+                            const res = await contactApi.list({ search: q, page_size: 10 })
+                            setContactSearchResults((res.contacts || []).map((c: any) => ({
+                              id: c.id, full_name: c.full_name, phone: c.phone, email: c.email,
+                            })))
+                          } catch { setContactSearchResults([]) }
+                        }}
+                        placeholder="Type a name or phone..."
+                        className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) focus:outline-none focus:border-pink-400"
+                      />
+                      {contactSearchResults.length > 0 && !contactRoleForm.contact_id && (
+                        <div className="mt-1 rounded-lg border border-(--hairline) bg-(--surface) max-h-40 overflow-y-auto">
+                          {contactSearchResults.map((c) => (
+                            <button
+                              key={c.id}
+                              onClick={() => {
+                                setContactRoleForm({ ...contactRoleForm, contact_id: c.id })
+                                setContactSearchQuery(c.full_name)
+                                setContactSearchResults([])
+                              }}
+                              className="w-full text-left px-3 py-2 hover:bg-(--surface-2) text-sm text-(--ink) border-b border-(--hairline) last:border-0"
+                            >
+                              <span className="font-medium">{c.full_name}</span>
+                              {c.phone && <span className="text-(--ink-mute) ml-2 text-xs">{c.phone}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {contactRoleForm.contact_id && (
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="text-xs text-pink-300">Selected: {contactSearchQuery}</span>
+                          <button onClick={() => { setContactRoleForm({ ...contactRoleForm, contact_id: '' }); setContactSearchQuery('') }} className="text-xs text-(--ink-mute) hover:text-(--crit)">Clear</button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Relationship select */}
+                    <div>
+                      <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1 block">Relationship</label>
+                      <select
+                        value={contactRoleForm.relationship}
+                        onChange={(e) => setContactRoleForm({ ...contactRoleForm, relationship: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) focus:outline-none focus:border-pink-400"
+                      >
+                        <option value="self">Self (Patient)</option>
+                        <option value="mother">Mother</option>
+                        <option value="father">Father</option>
+                        <option value="spouse">Spouse</option>
+                        <option value="sibling">Sibling</option>
+                        <option value="child">Child</option>
+                        <option value="friend">Friend</option>
+                        <option value="guardian">Legal Guardian</option>
+                        <option value="counselor">Counselor / Therapist</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+
+                    {/* Primary + Notes */}
+                    <div className="flex items-center gap-4">
+                      <label className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={contactRoleForm.is_primary}
+                          onChange={(e) => setContactRoleForm({ ...contactRoleForm, is_primary: e.target.checked })}
+                          className="rounded border-(--hairline-2)"
+                        />
+                        Primary Contact
+                      </label>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={contactRoleForm.notes}
+                      onChange={(e) => setContactRoleForm({ ...contactRoleForm, notes: e.target.value })}
+                      placeholder="Notes (optional)"
+                      className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) focus:outline-none focus:border-pink-400"
+                    />
+
+                    {/* Actions */}
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        onClick={() => setShowAddContactRole(false)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium text-(--ink-soft) hover:text-(--ink)"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        disabled={!contactRoleForm.contact_id || contactRoleSaving}
+                        onClick={async () => {
+                          setContactRoleSaving(true)
+                          try {
+                            const role = await crmApi.addContactRole(oppId, {
+                              contact_id: contactRoleForm.contact_id,
+                              relationship: contactRoleForm.relationship,
+                              is_primary: contactRoleForm.is_primary,
+                              notes: contactRoleForm.notes || undefined,
+                            })
+                            setContactRoles([...contactRoles, role])
+                            setShowAddContactRole(false)
+                          } catch (e: any) {
+                            alert(e.message || 'Failed to add contact role')
+                          } finally {
+                            setContactRoleSaving(false)
+                          }
+                        }}
+                        className="px-4 py-1.5 rounded-lg bg-pink-500 text-white text-xs font-semibold hover:bg-pink-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      >
+                        {contactRoleSaving ? 'Adding...' : 'Add'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
 
             {/* ---- Lead-specific sections (only for lead-backed records) ---- */}
             {isLead && leadData && (

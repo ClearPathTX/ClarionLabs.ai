@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session, load_only
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
 from app.db.session import get_db
-from app.models.crm_models import CRMOpportunity, CRMPicklistValue
+from app.models.crm_models import CRMContact, CRMOpportunity, CRMPicklistValue, OpportunityContactRole
 from app.models.sqlalchemy_models import CRMEnhancement
 from app.services.audit_service import (
     log_audit, get_client_ip,
@@ -844,3 +844,246 @@ async def restore_opportunity(
             return _lead_to_opp_dict(lead, status_to_label)
 
     raise HTTPException(status_code=404, detail="Deleted opportunity not found")
+
+
+# =============================================================================
+# CONTACT ROLES — link contacts to opportunities with a relationship
+# =============================================================================
+
+VALID_RELATIONSHIPS = (
+    "self", "mother", "father", "spouse", "sibling", "child",
+    "friend", "guardian", "counselor", "other",
+)
+RELATIONSHIP_PATTERN = "^(" + "|".join(VALID_RELATIONSHIPS) + ")$"
+
+
+class ContactRoleCreate(BaseModel):
+    contact_id: str
+    relationship: str = Field(..., pattern=RELATIONSHIP_PATTERN)
+    is_primary: bool = False
+    notes: Optional[str] = None
+
+
+class ContactRoleUpdate(BaseModel):
+    relationship: Optional[str] = Field(None, pattern=RELATIONSHIP_PATTERN)
+    is_primary: Optional[bool] = None
+    notes: Optional[str] = None
+
+
+class ContactRoleResponse(BaseModel):
+    id: str
+    opportunity_id: str
+    contact_id: str
+    relationship: str
+    is_primary: bool
+    notes: Optional[str] = None
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    created_at: datetime
+
+
+def _role_to_dict(role: OpportunityContactRole) -> dict:
+    contact = role.contact
+    parts = [p for p in (
+        getattr(contact, 'salutation', None),
+        getattr(contact, 'first_name', None),
+        getattr(contact, 'middle_name', None),
+        getattr(contact, 'last_name', None),
+        getattr(contact, 'suffix', None),
+    ) if p] if contact else []
+    return {
+        "id": role.id,
+        "opportunity_id": role.opportunity_id,
+        "contact_id": role.contact_id,
+        "relationship": role.relationship,
+        "is_primary": role.is_primary,
+        "notes": role.notes,
+        "contact_name": " ".join(parts) if parts else None,
+        "contact_phone": contact.phone if contact else None,
+        "contact_email": contact.email if contact else None,
+        "created_at": role.created_at.isoformat() if role.created_at else None,
+    }
+
+
+def _resolve_opp_id(opp_id: str, org_id: str, db: Session) -> str:
+    """Resolve an opportunity identifier to an opportunity_id string.
+
+    Opportunities can be either native CRMOpportunity (UUID id) or
+    lead-backed (integer lead PK used as the opp id). This helper returns
+    the canonical string id that should be stored on the role row.
+    """
+    # Native CRMOpportunity?
+    try:
+        exists = db.query(CRMOpportunity.id).filter(
+            CRMOpportunity.id == opp_id,
+            CRMOpportunity.organization_id == org_id,
+        ).first()
+        if exists:
+            return opp_id
+    except Exception:
+        db.rollback()
+
+    # Lead-backed: validate the lead exists
+    if opp_id.isdigit():
+        lead = db.query(CRMEnhancement.id).filter(
+            CRMEnhancement.id == int(opp_id),
+            CRMEnhancement.organization_id == org_id,
+        ).first()
+        if lead:
+            return opp_id
+
+    raise HTTPException(status_code=404, detail="Opportunity not found")
+
+
+@router.get("/opportunities/{opp_id}/contact-roles")
+async def list_contact_roles(
+    opp_id: str = Path(...),
+    db: Session = Depends(get_db),
+    auth=Depends(get_user_or_api_key),
+):
+    """List all contacts linked to this opportunity."""
+    org_id = get_org_id_for_user(auth, db)
+    resolved_id = _resolve_opp_id(opp_id, org_id, db)
+
+    roles = (
+        db.query(OpportunityContactRole)
+        .filter(
+            OpportunityContactRole.opportunity_id == resolved_id,
+            OpportunityContactRole.organization_id == org_id,
+        )
+        .order_by(OpportunityContactRole.is_primary.desc(), OpportunityContactRole.created_at)
+        .all()
+    )
+    return {"contact_roles": [_role_to_dict(r) for r in roles]}
+
+
+@router.post("/opportunities/{opp_id}/contact-roles", status_code=201)
+async def add_contact_role(
+    request: Request,
+    body: ContactRoleCreate,
+    opp_id: str = Path(...),
+    db: Session = Depends(get_db),
+    auth=Depends(get_user_or_api_key),
+):
+    """Link a contact to this opportunity with a relationship type."""
+    org_id = get_org_id_for_user(auth, db)
+    user_id = auth.id if hasattr(auth, "id") else None
+    resolved_id = _resolve_opp_id(opp_id, org_id, db)
+
+    # Validate contact belongs to same org
+    contact = db.query(CRMContact).filter(
+        CRMContact.id == body.contact_id,
+        CRMContact.organization_id == org_id,
+    ).first()
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found in this organization")
+
+    # Check for duplicate
+    existing = db.query(OpportunityContactRole).filter(
+        OpportunityContactRole.opportunity_id == resolved_id,
+        OpportunityContactRole.contact_id == body.contact_id,
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="Contact is already linked to this opportunity")
+
+    # If marking as primary, unset any existing primary
+    if body.is_primary:
+        db.query(OpportunityContactRole).filter(
+            OpportunityContactRole.opportunity_id == resolved_id,
+            OpportunityContactRole.is_primary == True,
+        ).update({"is_primary": False})
+
+    role = OpportunityContactRole(
+        id=str(uuid.uuid4()),
+        organization_id=org_id,
+        opportunity_id=resolved_id,
+        contact_id=body.contact_id,
+        relationship=body.relationship,
+        is_primary=body.is_primary,
+        notes=body.notes,
+        created_by_user_id=user_id,
+    )
+    db.add(role)
+    db.commit()
+    db.refresh(role)
+
+    log_audit(
+        db, org_id, user_id, ACTION_CREATE, "opportunity_contact_role",
+        resource_id=role.id, ip_address=get_client_ip(request),
+        changes={"opportunity_id": resolved_id, "contact_id": body.contact_id, "relationship": body.relationship},
+    )
+    logger.info("Linked contact {} to opportunity {} as {}", body.contact_id, resolved_id, body.relationship)
+    return _role_to_dict(role)
+
+
+@router.patch("/opportunities/{opp_id}/contact-roles/{role_id}")
+async def update_contact_role(
+    request: Request,
+    body: ContactRoleUpdate,
+    opp_id: str = Path(...),
+    role_id: str = Path(...),
+    db: Session = Depends(get_db),
+    auth=Depends(get_user_or_api_key),
+):
+    """Update relationship type, primary flag, or notes on a contact role."""
+    org_id = get_org_id_for_user(auth, db)
+    user_id = auth.id if hasattr(auth, "id") else None
+
+    role = db.query(OpportunityContactRole).filter(
+        OpportunityContactRole.id == role_id,
+        OpportunityContactRole.organization_id == org_id,
+    ).first()
+    if not role:
+        raise HTTPException(status_code=404, detail="Contact role not found")
+
+    changes = body.model_dump(exclude_unset=True)
+
+    # If promoting to primary, demote others
+    if changes.get("is_primary"):
+        db.query(OpportunityContactRole).filter(
+            OpportunityContactRole.opportunity_id == role.opportunity_id,
+            OpportunityContactRole.is_primary == True,
+            OpportunityContactRole.id != role_id,
+        ).update({"is_primary": False})
+
+    for field, value in changes.items():
+        setattr(role, field, value)
+
+    db.commit()
+    db.refresh(role)
+
+    log_audit(
+        db, org_id, user_id, ACTION_UPDATE, "opportunity_contact_role",
+        resource_id=role.id, ip_address=get_client_ip(request),
+        changes={"changed_fields": list(changes.keys())},
+    )
+    return _role_to_dict(role)
+
+
+@router.delete("/opportunities/{opp_id}/contact-roles/{role_id}", status_code=204)
+async def remove_contact_role(
+    request: Request,
+    opp_id: str = Path(...),
+    role_id: str = Path(...),
+    db: Session = Depends(get_db),
+    auth=Depends(get_user_or_api_key),
+):
+    """Unlink a contact from this opportunity."""
+    org_id = get_org_id_for_user(auth, db)
+    user_id = auth.id if hasattr(auth, "id") else None
+
+    role = db.query(OpportunityContactRole).filter(
+        OpportunityContactRole.id == role_id,
+        OpportunityContactRole.organization_id == org_id,
+    ).first()
+    if not role:
+        raise HTTPException(status_code=404, detail="Contact role not found")
+
+    db.delete(role)
+    db.commit()
+
+    log_audit(
+        db, org_id, user_id, ACTION_DELETE, "opportunity_contact_role",
+        resource_id=role_id, ip_address=get_client_ip(request),
+    )

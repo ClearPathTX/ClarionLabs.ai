@@ -113,6 +113,19 @@ export interface OpportunitiesListResponse {
   total_pages: number
 }
 
+export interface ContactRoleItem {
+  id: string
+  opportunity_id: string
+  contact_id: string
+  relationship: string
+  is_primary: boolean
+  notes: string | null
+  contact_name: string | null
+  contact_phone: string | null
+  contact_email: string | null
+  created_at: string
+}
+
 // Prospects (same shape as opportunities but no pipeline stages)
 export interface ProspectsListResponse {
   prospects: OpportunityItem[]
@@ -1603,6 +1616,50 @@ class CRMApiService {
     })
     if (!response.ok) throw new Error(`Failed to restore opportunity: ${response.status}`)
     return response.json()
+  }
+
+  // =========================================================================
+  // OPPORTUNITY CONTACT ROLES
+  // =========================================================================
+
+  async getContactRoles(oppId: string): Promise<ContactRoleItem[]> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
+    const data = await response.json()
+    return data.contact_roles || []
+  }
+
+  async addContactRole(oppId: string, body: { contact_id: string; relationship: string; is_primary?: boolean; notes?: string }): Promise<ContactRoleItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error(err.detail || `Failed to add contact role: ${response.status}`)
+    }
+    return response.json()
+  }
+
+  async updateContactRole(oppId: string, roleId: string, body: { relationship?: string; is_primary?: boolean; notes?: string }): Promise<ContactRoleItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles/${roleId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`Failed to update contact role: ${response.status}`)
+    return response.json()
+  }
+
+  async removeContactRole(oppId: string, roleId: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles/${roleId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to remove contact role: ${response.status}`)
   }
 
   async getOpportunitiesByStage(): Promise<OppStageStats[]> {
