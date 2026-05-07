@@ -1522,9 +1522,15 @@ async def smart_verify(
                 ).first()
 
             if not policy:
+                # `patient.id` is already org-scoped from the lookup above,
+                # so transitively the policy join is too — but we add the
+                # explicit `organization_id` filter to match every other
+                # policy/patient/check query in this file. Defense-in-depth
+                # against a future bug that miswrites `policy.organization_id`.
                 policy = db.query(BenInsurancePolicy).filter(
                     BenInsurancePolicy.patient_id == patient.id,
                     BenInsurancePolicy.member_id == member_id_clean,
+                    BenInsurancePolicy.organization_id == ctx.org_id,
                 ).first()
 
             if not policy:

@@ -43,8 +43,13 @@ _PLAN_NAME_MIN_TOKENS = 2
 # so DEBUG-level logs that include the full request/response don't ship subscriber
 # names, DOBs, member IDs, or addresses to CloudWatch — which is not necessarily a
 # HIPAA-scoped data store. Add to this set if Stedi adds new identifying fields.
+#
+# Note: bare "name" intentionally is NOT here. The 270/271 spec uses `firstName`
+# / `lastName` / `middleName` for personal names; bare `name` is reserved for
+# organizational entities (`payer.name`, `provider.name`,
+# `tradingPartnerServiceId.name`) which are non-PHI and useful in debug logs.
 _PHI_KEYS = frozenset({
-    "firstName", "lastName", "middleName", "name",
+    "firstName", "lastName", "middleName",
     "dateOfBirth", "dob",
     "memberId", "subscriberMemberId",
     "address", "address1", "address2",
@@ -54,22 +59,34 @@ _PHI_KEYS = frozenset({
     "referenceIdentification",  # individual trace IDs include member identifiers
 })
 
+# Container keys whose nested `name` field IS a personal name and should be
+# redacted (e.g. `subscriber.name`, `dependent.name`, `patient.name`). When
+# walking the payload we also redact any `name` directly under one of these.
+_NAME_PHI_PARENTS = frozenset({"subscriber", "dependent", "patient", "member"})
 
-def _redact_payload_for_log(payload: Any) -> Any:
+
+def _redact_payload_for_log(payload: Any, _parent_key: Optional[str] = None) -> Any:
     """Return a copy of `payload` with PHI-bearing keys masked as "***".
 
     Walks dicts/lists recursively. Non-PHI structural fields (controlNumber,
-    tradingPartnerServiceId, payer.name, planStatus, benefitsInformation, etc.)
-    are preserved so the log line is still useful for debugging. Only keys in
-    `_PHI_KEYS` are replaced.
+    tradingPartnerServiceId, payer.name, provider.name, planStatus,
+    benefitsInformation, etc.) are preserved so the log line stays useful for
+    debugging. PHI keys in `_PHI_KEYS` are always masked; bare `name` is masked
+    only when it sits directly under a person-bearing parent
+    (`subscriber.name`, `dependent.name`, …).
     """
     if isinstance(payload, dict):
-        return {
-            k: "***" if k in _PHI_KEYS else _redact_payload_for_log(v)
-            for k, v in payload.items()
-        }
+        out = {}
+        for k, v in payload.items():
+            if k in _PHI_KEYS:
+                out[k] = "***"
+            elif k == "name" and _parent_key in _NAME_PHI_PARENTS:
+                out[k] = "***"
+            else:
+                out[k] = _redact_payload_for_log(v, _parent_key=k)
+        return out
     if isinstance(payload, list):
-        return [_redact_payload_for_log(item) for item in payload]
+        return [_redact_payload_for_log(item, _parent_key=_parent_key) for item in payload]
     return payload
 
 

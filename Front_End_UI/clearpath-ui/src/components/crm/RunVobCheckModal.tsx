@@ -554,8 +554,24 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                     plan.
                   */}
                   {result.subscriber_name && (() => {
-                    const subscriberLast = result.subscriber_name
-                      .replace(/,/g, ' ')
+                    // 271 NM103/NM104 segments arrive in two common shapes:
+                    //   "LAST, FIRST [MIDDLE]"  (Aetna, BCBS often)
+                    //   "FIRST [MIDDLE] LAST [SUFFIX]"
+                    // Comma-form: take the part before the comma, then its last
+                    // token (handles unusual "LAST FIRST, JR" too). Otherwise
+                    // strip a known suffix off the tail before taking the last
+                    // token. Without these, "SMITH, JOHN" yields "JOHN" and
+                    // "JOHN SMITH JR" yields "JR" — both false-positive mismatches.
+                    const SUFFIX_RE = /^(JR|SR|II|III|IV|V|MD|DO|PHD|ESQ)\.?$/i
+                    const raw = result.subscriber_name.trim()
+                    let surnamePart: string
+                    if (raw.includes(',')) {
+                      surnamePart = raw.split(',')[0]
+                    } else {
+                      const tokens = raw.split(/\s+/).filter(t => !SUFFIX_RE.test(t))
+                      surnamePart = tokens.length ? tokens.join(' ') : raw
+                    }
+                    const subscriberLast = surnamePart
                       .trim()
                       .split(/\s+/)
                       .pop()
