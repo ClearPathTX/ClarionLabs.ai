@@ -1895,7 +1895,13 @@ class SaaSApiService {
   // ===========================================================================
 
   getToken(): string | null {
-    return localStorage.getItem(this.tokenKey)
+    // Primary: SaaS token (set during /saas/login flow).
+    // Fallback: internal auth_token (set during the legacy /auth/login flow).
+    // Backend's /saas/* endpoints use get_tenant_context, which validates
+    // either token via the unified get_current_user. Internal admins on the
+    // /settings page need this fallback so saasApi-backed panels (TeamPanel,
+    // MyGroupsPanel) work without requiring a separate /saas/login.
+    return localStorage.getItem(this.tokenKey) || localStorage.getItem('auth_token')
   }
 
   setToken(token: string): void {
