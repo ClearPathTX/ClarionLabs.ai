@@ -1133,7 +1133,7 @@ export const OpportunityDetail = () => {
   // Contact Roles
   const [contactRoles, setContactRoles] = useState<ContactRoleItem[]>([])
   const [showAddContactRole, setShowAddContactRole] = useState(false)
-  const [contactRoleForm, setContactRoleForm] = useState({ contact_id: '', relationship: 'mother', is_primary: false, notes: '' })
+  const [contactRoleForm, setContactRoleForm] = useState({ contact_id: '', relationship_type: 'mother', is_primary: false, notes: '' })
   const [contactRoleSaving, setContactRoleSaving] = useState(false)
   const [contactSearchResults, setContactSearchResults] = useState<{ id: string; full_name: string; phone: string | null; email: string | null }[]>([])
   const [contactSearchQuery, setContactSearchQuery] = useState('')
@@ -1955,7 +1955,7 @@ export const OpportunityDetail = () => {
                   )}
                 </div>
                 <button
-                  onClick={() => { setShowAddContactRole(true); setContactSearchQuery(''); setContactSearchResults([]); setContactRoleForm({ contact_id: '', relationship: 'mother', is_primary: false, notes: '' }) }}
+                  onClick={() => { setShowAddContactRole(true); setContactSearchQuery(''); setContactSearchResults([]); setContactRoleForm({ contact_id: '', relationship_type: 'mother', is_primary: false, notes: '' }) }}
                   className="text-pink-400 hover:text-pink-300 transition-colors" title="Add Related Contact"
                 >
                   <UserPlus className="w-4 h-4" />
@@ -1978,7 +1978,7 @@ export const OpportunityDetail = () => {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-(--ink) truncate">{role.contact_name || 'Unknown'}</span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/10 text-pink-300 font-medium capitalize">{role.relationship}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/10 text-pink-300 font-medium capitalize">{role.relationship_type}</span>
                           {role.is_primary && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) font-medium">Primary</span>
                           )}
@@ -2059,8 +2059,8 @@ export const OpportunityDetail = () => {
                     <div>
                       <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1 block">Relationship</label>
                       <select
-                        value={contactRoleForm.relationship}
-                        onChange={(e) => setContactRoleForm({ ...contactRoleForm, relationship: e.target.value })}
+                        value={contactRoleForm.relationship_type}
+                        onChange={(e) => setContactRoleForm({ ...contactRoleForm, relationship_type: e.target.value })}
                         className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) focus:outline-none focus:border-pink-400"
                       >
                         <option value="self">Self (Patient)</option>
@@ -2112,7 +2112,7 @@ export const OpportunityDetail = () => {
                           try {
                             const role = await crmApi.addContactRole(oppId, {
                               contact_id: contactRoleForm.contact_id,
-                              relationship: contactRoleForm.relationship,
+                              relationship_type: contactRoleForm.relationship_type,
                               is_primary: contactRoleForm.is_primary,
                               notes: contactRoleForm.notes || undefined,
                             })

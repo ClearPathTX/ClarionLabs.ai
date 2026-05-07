@@ -36,7 +36,7 @@ def upgrade():
             sa.Column("organization_id", sa.String(36), sa.ForeignKey("organizations.id"), nullable=False, index=True),
             sa.Column("opportunity_id", sa.String(36), nullable=False, index=True),
             sa.Column("contact_id", sa.String(36), sa.ForeignKey("crm_contacts.id", ondelete="CASCADE"), nullable=False, index=True),
-            sa.Column("relationship", sa.String(50), nullable=False),
+            sa.Column("relationship_type", sa.String(50), nullable=False),
             sa.Column("is_primary", sa.Boolean(), nullable=False, server_default=sa.text("false")),
             sa.Column("notes", sa.Text(), nullable=True),
             sa.Column("created_by_user_id", sa.Integer(), nullable=True),

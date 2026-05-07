@@ -6524,8 +6524,8 @@ class OpportunityContactRole(Base):
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
     opportunity_id = Column(String(36), nullable=False, index=True)
     contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='CASCADE'), nullable=False, index=True)
-    relationship = Column(String(50), nullable=False)
-    # relationship: self, mother, father, spouse, sibling, child, friend, guardian, counselor, other
+    relationship_type = Column(String(50), nullable=False)
+    # relationship_type: self, mother, father, spouse, sibling, child, friend, guardian, counselor, other
     is_primary = Column(Boolean, default=False, nullable=False)
     notes = Column(Text, nullable=True)
     created_by_user_id = Column(Integer, nullable=True)
