@@ -110,7 +110,7 @@ jobs:
         ANTHROPIC_API_KEY: test-key
         ALLOWED_ORIGINS: http://localhost:3000
       run: |
-        poetry run pytest Test/ -v \
+        poetry run pytest tests/ -v \
           --cov=app \
           --cov-report=xml \
           --cov-report=term \
@@ -297,6 +297,8 @@ jobs:
 
     - name: Export requirements and audit
       run: |
+        # Poetry 2.x removed `export` from core; it's now a plugin.
+        poetry self add poetry-plugin-export
         poetry export -f requirements.txt --without-hashes -o requirements.txt
         pip install pip-audit
         pip-audit -r requirements.txt --desc --severity critical,high
@@ -334,7 +336,8 @@ jobs:
         poetry install --only main
         pip install pip-licenses
         echo "== Python License Report =="
-        pip-licenses --format=table --with-license-file --no-license-path
+        # pip-licenses 5.x renamed `--format=table` → `plain` (table is no longer a valid choice).
+        pip-licenses --format=plain --with-license-file --no-license-path
         echo ""
         echo "== Checking for GPL/AGPL licenses =="
         pip-licenses --allow-only="MIT License;BSD License;BSD-2-Clause;BSD-3-Clause;Apache Software License;Apache-2.0;ISC License;ISC;PSF License;Python Software Foundation License;Mozilla Public License 2.0;MPL-2.0;Artistic License;Public Domain;The Unlicense;CC0 1.0 Universal;Historical Permission Notice and Disclaimer;HPND"
