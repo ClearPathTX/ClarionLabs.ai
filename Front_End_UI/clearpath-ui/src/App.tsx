@@ -350,12 +350,12 @@ function App() {
         {/* SynthReport - inline tab on the Mission Control shell. Same
             component as /home, just mounted with initialView="synth" so
             deep-links and the McHeader tab share one mount. */}
-        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><Home initialView="synth" /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Home initialView="synth" /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Pulse - inline tab on the Mission Control shell. Same component
             as /home, just mounted with initialView="pulse" so deep-links
             land on the Pulse view. Tab switching inside MC is state-only. */}
-        <Route path="/pulse" element={<ProtectedRoute><MediaGeneratorGuard><Home initialView="pulse" /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/pulse" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Home initialView="pulse" /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* SMS Inbox - SendBlue messaging for Meta leads (accessible to all reps) */}
         <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><SMSInbox /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -417,8 +417,8 @@ function App() {
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
-        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SaaSDashboard initialView="synth" /></SaaSProtectedRoute>} />
-        <Route path="/saas/pulse" element={<SaaSProtectedRoute><SaaSDashboard initialView="pulse" /></SaaSProtectedRoute>} />
+        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="synth" /></RepGuard></SaaSProtectedRoute>} />
+        <Route path="/saas/pulse" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="pulse" /></RepGuard></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/prospects" element={<SaaSProtectedRoute><Prospects /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/prospects/:id" element={<SaaSProtectedRoute><ProspectDetail /></SaaSProtectedRoute>} />

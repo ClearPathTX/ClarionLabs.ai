@@ -31,7 +31,7 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
+from app.core.security import block_reps, get_current_user
 from app.core.tenant import TenantContext, get_tenant_context
 from app.db.session import deactivate_rls_for_internal_user, get_db
 from app.models.sqlalchemy_models import User
@@ -45,7 +45,7 @@ router = APIRouter()
 # State of Business (ribbon + starters bundled together)
 # ---------------------------------------------------------------------------
 
-@router.get("/state-of-business")
+@router.get("/state-of-business", dependencies=[Depends(block_reps)])
 async def state_of_business(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -220,7 +220,7 @@ _ADS_REPORT_TYPES = ("combined", "google_ads", "meta_ads")
 _INSIGHTS_FRESHNESS_DAYS = 30
 
 
-@router.get("/ads-insights")
+@router.get("/ads-insights", dependencies=[Depends(block_reps)])
 async def ads_insights(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
