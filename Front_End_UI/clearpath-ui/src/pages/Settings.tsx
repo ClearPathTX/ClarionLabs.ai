@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, UserCog } from 'lucide-react'
+import { User, Lock, Save, AlertCircle, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, Users, Globe, Loader2, AlertTriangle, Settings as SettingsIcon } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -7,20 +7,24 @@ import { Input } from '../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { GlobalNav } from '../components/navigation/GlobalNav'
 import { authApi } from '../services/authApi'
+import { saasApi } from '../services/saasApi'
 import { PasswordStrengthMeter } from '../components/ui/PasswordStrengthMeter'
 import { validatePassword } from '../lib/passwordValidation'
-import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../services/notificationApi'
 import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
-import { MyGroupsPanel } from './saas/SaaSUserGroups'
+import { TeamPanel } from './saas/SaaSTeamManagement'
+import { SalesforceMappingPanel } from './saas/SalesforceMappingWizard'
 import { API_URL } from '../config'
 import { DataExportButton } from '../components/settings/DataExportButton'
 import { TimezoneSelect } from '../components/settings/TimezoneSelect'
 import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
-import { DEFAULT_TIMEZONE } from '../constants/timezones'
-import { usePreferences } from '../hooks/usePreferences'
+import { DEFAULT_TIMEZONE, TIMEZONES } from '../constants/timezones'
 
-type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'my-groups' | 'lead-transfer'
+type TabType = 'account' | 'facility' | 'mappings' | 'usage' | 'team' | 'lead-transfer' | 'organization'
+
+interface OrgSettings {
+  timezone: string
+}
 
 interface FacilitySettings {
   facility_name: string | null
@@ -88,28 +92,16 @@ export const Settings = () => {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
 
-  // Preferences are now server-synced via usePreferences (Phase 2).
-  // localStorage is no longer the source of truth — opening this page from a
-  // different browser will load the user's saved values.
-  const { prefs: userPrefs, update: updatePrefs } = usePreferences()
-
-  // Email Management State
-  const [emailPreferences, setEmailPreferences] = useState<EmailPreference[]>([])
-  const [newEmailAddress, setNewEmailAddress] = useState('')
-  const [isAddingEmail, setIsAddingEmail] = useState(false)
-
-  // Campaign Alerts State
-  const [campaignAlerts, setCampaignAlerts] = useState<CampaignAlert[]>([])
-  const [availableCampaigns, setAvailableCampaigns] = useState<CampaignOption[]>([])
-  const [showAlertForm, setShowAlertForm] = useState(false)
-  const [newAlert, setNewAlert] = useState({
-    campaign_id: 0,
-    campaign_name: '',
-    alert_type: 'cost',
-    threshold_value: 0,
-    comparison_operator: '>',
-    notification_method: 'both'
-  })
+  // Organization Settings State (admin-only) — mirrors /saas/settings org tab.
+  // Reads/writes via saasApi.getOrgSettings/updateOrgSettings, which back onto
+  // the same /saas/* endpoints used by the SaaS settings page. Internal admins
+  // edit the same org-scoped settings as SaaS admins; the only difference is
+  // which auth token the request carries.
+  const [orgSettings, setOrgSettings] = useState<OrgSettings | null>(null)
+  const [settingsLoading, setSettingsLoading] = useState(false)
+  const [settingsSaving, setSettingsSaving] = useState(false)
+  const [settingsSaved, setSettingsSaved] = useState(false)
+  const [settingsError, setSettingsError] = useState<string | null>(null)
 
   // Facility Settings State
   const [facilitySettings, setFacilitySettings] = useState<FacilitySettings>({
@@ -149,8 +141,10 @@ export const Settings = () => {
   const [showAddTransferForm, setShowAddTransferForm] = useState(false)
   const [newTransferOrgId, setNewTransferOrgId] = useState('')
   const [newTransferSources, setNewTransferSources] = useState<string[]>([])
+  const [newTransferKeywords, setNewTransferKeywords] = useState('')
   const [editingTransferOrgId, setEditingTransferOrgId] = useState<string | null>(null)
   const [editingTransferSources, setEditingTransferSources] = useState<string[]>([])
+  const [editingTransferKeywords, setEditingTransferKeywords] = useState('')
   const [triggeringOrgId, setTriggeringOrgId] = useState<string | null>(null)
 
   // Refresh user fields that aren't in the cached login payload
@@ -170,21 +164,19 @@ export const Settings = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Fetch email preferences, campaign alerts, facility settings, and token usage
+  // Lazy-load tab-specific data on activation.
   useEffect(() => {
-    if (activeTab === 'emails') {
-      fetchEmailPreferences()
-    } else if (activeTab === 'alerts') {
-      fetchCampaignAlerts()
-      fetchAvailableCampaigns()
-    } else if (activeTab === 'facility') {
+    if (activeTab === 'facility') {
       fetchFacilitySettings()
       fetchServiceRates()
     } else if (activeTab === 'usage') {
       fetchTokenUsage()
     } else if (activeTab === 'lead-transfer') {
       fetchTransferData()
+    } else if (activeTab === 'organization' && !orgSettings && !settingsLoading) {
+      loadOrgSettings()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, usageDays])
 
   const fetchTokenUsage = async () => {
@@ -244,6 +236,9 @@ export const Settings = () => {
     }
   }
 
+  const parseKeywordList = (raw: string): string[] =>
+    raw.split(',').map(s => s.trim()).filter(s => s.length > 0)
+
   const handleCreateTransferConfig = async () => {
     if (!newTransferOrgId || newTransferSources.length === 0) {
       setErrorMessage('Select a target org and at least one lead source')
@@ -254,13 +249,18 @@ export const Settings = () => {
       const response = await fetch(`${API_URL}/admin/sf-lead-transfer/configs`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target_org_id: newTransferOrgId, source_lead_sources: newTransferSources }),
+        body: JSON.stringify({
+          target_org_id: newTransferOrgId,
+          source_lead_sources: newTransferSources,
+          lead_source_filter_keywords: parseKeywordList(newTransferKeywords),
+        }),
       })
       if (response.ok) {
         setSuccessMessage('Transfer configuration created')
         setShowAddTransferForm(false)
         setNewTransferOrgId('')
         setNewTransferSources([])
+        setNewTransferKeywords('')
         fetchTransferData()
       } else {
         const err = await response.json()
@@ -271,12 +271,18 @@ export const Settings = () => {
     }
   }
 
-  const handleUpdateTransferConfig = async (orgId: string, sources: string[], enabled?: boolean) => {
+  const handleUpdateTransferConfig = async (
+    orgId: string,
+    sources: string[],
+    enabled?: boolean,
+    keywords?: string[],
+  ) => {
     try {
       const token = authApi.getToken()
       const body: any = {}
       if (sources) body.source_lead_sources = sources
       if (enabled !== undefined) body.enabled = enabled
+      if (keywords !== undefined) body.lead_source_filter_keywords = keywords
       const response = await fetch(`${API_URL}/admin/sf-lead-transfer/configs/${orgId}`, {
         method: 'PUT',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -464,31 +470,33 @@ export const Settings = () => {
     }
   }
 
-  const fetchEmailPreferences = async () => {
+  const loadOrgSettings = async () => {
+    setSettingsLoading(true)
+    setSettingsError(null)
     try {
-      const prefs = await notificationApi.getEmailPreferences()
-      setEmailPreferences(prefs)
-    } catch (error) {
-      console.error('Failed to fetch email preferences:', error)
+      const data = await saasApi.getOrgSettings()
+      const raw = (data as { settings?: { timezone?: string }; timezone?: string }).settings || data
+      setOrgSettings({ timezone: (raw as { timezone?: string }).timezone || 'America/New_York' })
+    } catch {
+      setSettingsError('Failed to load organization settings. Showing defaults.')
+      setOrgSettings({ timezone: 'America/New_York' })
+    } finally {
+      setSettingsLoading(false)
     }
   }
 
-  const fetchCampaignAlerts = async () => {
+  const handleSaveOrgSettings = async () => {
+    if (!orgSettings) return
+    setSettingsSaving(true)
+    setSettingsSaved(false)
     try {
-      const alerts = await notificationApi.getCampaignAlerts()
-      setCampaignAlerts(alerts)
-    } catch (error) {
-      console.error('Failed to fetch campaign alerts:', error)
-    }
-  }
-
-  const fetchAvailableCampaigns = async () => {
-    try {
-      const campaigns = await notificationApi.getAvailableCampaigns()
-      setAvailableCampaigns(campaigns)
-    } catch (error) {
-      console.error('Failed to fetch campaigns:', error)
-      setErrorMessage('Failed to load campaigns')
+      await saasApi.updateOrgSettings({ settings: { timezone: orgSettings.timezone } })
+      setSettingsSaved(true)
+      setTimeout(() => setSettingsSaved(false), 3000)
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to save settings')
+    } finally {
+      setSettingsSaving(false)
     }
   }
 
@@ -551,120 +559,6 @@ export const Settings = () => {
     }
   }
 
-  // Preferences auto-save via usePreferences.update() — no separate handler needed.
-
-  const handleAddEmail = async () => {
-    clearMessages()
-
-    if (!newEmailAddress || !newEmailAddress.includes('@')) {
-      setErrorMessage('Please enter a valid email address')
-      return
-    }
-
-    setIsAddingEmail(true)
-    try {
-      await notificationApi.addEmailPreference(newEmailAddress, false)
-      setSuccessMessage('Email added! Please check your inbox for verification link.')
-      setNewEmailAddress('')
-      await fetchEmailPreferences()
-      setTimeout(() => setSuccessMessage(null), 5000)
-    } catch (error: any) {
-      setErrorMessage(error.message || 'Failed to add email')
-    } finally {
-      setIsAddingEmail(false)
-    }
-  }
-
-  const handleDeleteEmail = async (emailId: number) => {
-    clearMessages()
-
-    try {
-      await notificationApi.deleteEmailPreference(emailId)
-      setSuccessMessage('Email removed successfully!')
-      await fetchEmailPreferences()
-      setTimeout(() => setSuccessMessage(null), 3000)
-    } catch (error: any) {
-      setErrorMessage(error.message || 'Failed to delete email')
-    }
-  }
-
-  const handleToggleEmailPref = async (emailId: number, field: string, value: boolean) => {
-    try {
-      await notificationApi.updateEmailPreference(emailId, { [field]: value })
-      setEmailPreferences(prev =>
-        prev.map(e => e.id === emailId ? { ...e, [field]: value } : e)
-      )
-    } catch (error) {
-      setErrorMessage('Failed to update preference')
-    }
-  }
-
-  const handleCreateAlert = async () => {
-    clearMessages()
-
-    if (!newAlert.campaign_id || newAlert.campaign_id === 0) {
-      setErrorMessage('Please select a campaign')
-      return
-    }
-
-    if (!newAlert.threshold_value || newAlert.threshold_value <= 0) {
-      setErrorMessage('Please enter a valid threshold value')
-      return
-    }
-
-    setIsLoading(true)
-    try {
-      await notificationApi.createCampaignAlert({
-        campaign_id: newAlert.campaign_id,
-        campaign_name: newAlert.campaign_name,
-        alert_type: newAlert.alert_type,
-        threshold_value: newAlert.threshold_value,
-        comparison_operator: newAlert.comparison_operator,
-        notification_method: newAlert.notification_method
-      })
-
-      setSuccessMessage('Campaign alert created successfully!')
-      setShowAlertForm(false)
-      setNewAlert({
-        campaign_id: 0,
-        campaign_name: '',
-        alert_type: 'cost',
-        threshold_value: 0,
-        comparison_operator: '>',
-        notification_method: 'both'
-      })
-      await fetchCampaignAlerts()
-      setTimeout(() => setSuccessMessage(null), 3000)
-    } catch (error: any) {
-      setErrorMessage(error.message || 'Failed to create alert')
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const handleDeleteAlert = async (alertId: number) => {
-    clearMessages()
-
-    try {
-      await notificationApi.deleteCampaignAlert(alertId)
-      setSuccessMessage('Alert deleted successfully!')
-      await fetchCampaignAlerts()
-      setTimeout(() => setSuccessMessage(null), 3000)
-    } catch (error: any) {
-      setErrorMessage(error.message || 'Failed to delete alert')
-    }
-  }
-
-  const handleToggleAlert = async (alertId: number, isActive: boolean) => {
-    try {
-      await notificationApi.updateCampaignAlert(alertId, { is_active: !isActive })
-      setCampaignAlerts(prev =>
-        prev.map(a => a.id === alertId ? { ...a, is_active: !isActive } : a)
-      )
-    } catch (error) {
-      setErrorMessage('Failed to update alert')
-    }
-  }
 
   const handleSaveFacilitySettings = async () => {
     clearMessages()
@@ -713,12 +607,13 @@ export const Settings = () => {
 
   const tabs = [
     { id: 'account' as TabType, label: 'Account', icon: User },
-    { id: 'preferences' as TabType, label: 'Preferences', icon: Database },
-    { id: 'emails' as TabType, label: 'Email Management', icon: Mail },
-    { id: 'alerts' as TabType, label: 'Campaign Alerts', icon: Bell },
     { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
-    { id: 'my-groups' as TabType, label: 'My Groups', icon: UserCog },
-    ...(authApi.isAdmin() ? [{ id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft }] : []),
+    ...(authApi.isAdmin() ? [
+      { id: 'mappings' as TabType, label: 'Salesforce Mapping', icon: ArrowRightLeft },
+      { id: 'team' as TabType, label: 'Team', icon: Users },
+      { id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft },
+      { id: 'organization' as TabType, label: 'Organization', icon: SettingsIcon },
+    ] : []),
   ]
 
   return (
@@ -1248,426 +1143,8 @@ export const Settings = () => {
               </>
             )}
 
-            {/* Preferences */}
-            {activeTab === 'preferences' && (
-              <div className="space-y-4">
-                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
-                <div className="flex items-center gap-3 mb-6">
-                  <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
-                    <Database className="w-6 h-6 text-(--ink)" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold text-(--ink)">Dashboard Preferences</h3>
-                    <p className="text-sm text-(--ink-mute)">Customize your dashboard experience</p>
-                  </div>
-                </div>
-                <div className="space-y-6">
-                  <div>
-                    <label className="block text-sm font-medium text-(--ink-soft) mb-2">
-                      Default Date Range
-                    </label>
-                    <Select
-                      value={userPrefs?.default_date_range ?? '30'}
-                      onValueChange={(v) => updatePrefs({ default_date_range: v })}
-                    >
-                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                        <SelectValue placeholder="Select date range" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="7">Last 7 days</SelectItem>
-                        <SelectItem value="30">Last 30 days</SelectItem>
-                        <SelectItem value="90">Last 90 days</SelectItem>
-                        <SelectItem value="365">Last year</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-(--ink-soft) mb-2">
-                      Export Format
-                    </label>
-                    <Select
-                      value={userPrefs?.export_format ?? 'csv'}
-                      onValueChange={(v) => updatePrefs({ export_format: v })}
-                    >
-                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                        <SelectValue placeholder="Select format" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="csv">CSV</SelectItem>
-                        <SelectItem value="excel">Excel</SelectItem>
-                        <SelectItem value="json">JSON</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-(--ink-soft) mb-2">
-                      Language
-                    </label>
-                    <Select value={userPrefs?.locale ?? 'en-US'} disabled>
-                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="en-US">English (United States)</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-(--ink-mute) mt-2">More languages coming soon.</p>
-                  </div>
-
-                  <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
-                    <div>
-                      <div className="text-sm font-medium text-(--ink)">Auto-refresh Data</div>
-                      <div className="text-xs text-(--ink-mute)">Automatically refresh dashboard data every 5 minutes</div>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={userPrefs?.auto_refresh ?? false}
-                        onChange={(e) => updatePrefs({ auto_refresh: e.target.checked })}
-                          className="sr-only peer"
-                      />
-                      <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
-                    </label>
-                  </div>
-
-                  <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
-                    <div>
-                      <div className="text-sm font-medium text-(--ink)">Reduce motion</div>
-                      <div className="text-xs text-(--ink-mute)">Minimize animations and transitions app-wide</div>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={userPrefs?.reduced_motion ?? false}
-                        onChange={(e) => updatePrefs({ reduced_motion: e.target.checked })}
-                          className="sr-only peer"
-                      />
-                      <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
-                    </label>
-                  </div>
-
-                  <p className="text-xs text-(--ink-mute)">Preferences save automatically and follow you to other devices.</p>
-                </div>
-                </div>
-              </div>
-            )}
-
-            {/* Email Management */}
-            {activeTab === 'emails' && (
-              <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
-                <div className="flex items-center gap-3 mb-6">
-                  <div className="w-12 h-12 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
-                    <Mail className="w-6 h-6 text-(--ink)" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold text-(--ink)">Email Management</h3>
-                    <p className="text-sm text-(--ink-mute)">Add and manage email addresses for receiving notifications</p>
-                  </div>
-                </div>
-                <div className="space-y-6">
-                  {/* Add New Email */}
-                  <div className="p-4 bg-(--ink)/5 rounded-2xl">
-                    <div className="flex gap-2">
-                      <Input
-                        placeholder="Enter email address"
-                        type="email"
-                        value={newEmailAddress}
-                        onChange={(e) => setNewEmailAddress(e.target.value)}
-                        className="flex-1"
-                      />
-                      <Button
-                        onClick={handleAddEmail}
-                        isLoading={isAddingEmail}
-                        className="flex-shrink-0"
-                      >
-                        <Plus className="w-4 h-4 mr-2" />
-                        Add Email
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Email List */}
-                  <div className="space-y-3">
-                    {emailPreferences.length === 0 ? (
-                      <div className="text-center py-8 text-(--ink-mute)">
-                        <Mail className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                        <p>No email addresses added yet</p>
-                        <p className="text-sm mt-1">Add an email address above to receive notifications</p>
-                      </div>
-                    ) : (
-                      emailPreferences.map((emailPref) => (
-                        <div
-                          key={emailPref.id}
-                          className="p-4 bg-(--ink)/5 rounded-2xl"
-                        >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <div className="flex items-center gap-2 mb-2">
-                                <Mail className="w-4 h-4 text-(--accent-2)" />
-                                <span className="font-medium text-(--ink)">{emailPref.email}</span>
-                                {emailPref.is_primary && (
-                                  <span className="px-2 py-0.5 text-xs bg-(--accent-2-soft) text-(--accent-2) rounded">
-                                    Primary
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="space-y-2 ml-6">
-                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={emailPref.email_notifications_enabled}
-                                      onChange={(e) => handleToggleEmailPref(emailPref.id, 'email_notifications_enabled', e.target.checked)}
-                                      className="rounded text-(--accent) focus:ring-(--accent)"
-                                    />
-                                    Email Notifications
-                                  </label>
-                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={emailPref.campaign_alerts_enabled}
-                                      onChange={(e) => handleToggleEmailPref(emailPref.id, 'campaign_alerts_enabled', e.target.checked)}
-                                      className="rounded text-(--accent) focus:ring-(--accent)"
-                                    />
-                                    Campaign Alerts
-                                  </label>
-                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={emailPref.weekly_digest_enabled}
-                                      onChange={(e) => handleToggleEmailPref(emailPref.id, 'weekly_digest_enabled', e.target.checked)}
-                                      className="rounded text-(--accent) focus:ring-(--accent)"
-                                    />
-                                    Weekly Digest
-                                  </label>
-                                </div>
-                            </div>
-
-                            <button
-                              onClick={() => handleDeleteEmail(emailPref.id)}
-                              className="text-(--ink-mute) hover:text-(--crit) transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Campaign Alerts */}
-            {activeTab === 'alerts' && (
-              <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
-                <div className="flex items-center justify-between mb-6">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-(--warn) flex items-center justify-center shadow-(--shadow-md)">
-                      <Bell className="w-6 h-6 text-(--ink)" />
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-semibold text-(--ink)">Campaign Alerts</h3>
-                      <p className="text-sm text-(--ink-mute)">Set up alerts for campaign performance thresholds</p>
-                    </div>
-                  </div>
-                  <Button
-                    onClick={() => setShowAlertForm(!showAlertForm)}
-                    size="sm"
-                  >
-                    <Plus className="w-4 h-4 mr-2" />
-                    New Alert
-                  </Button>
-                </div>
-                <div className="space-y-6">
-                  {/* Alert Creation Form */}
-                  {showAlertForm && (
-                    <div className="p-5 bg-(--ink)/5 rounded-2xl space-y-4">
-                      <h4 className="font-medium text-(--ink)">Create New Alert</h4>
-
-                      <div>
-                        <label className="block text-sm font-medium text-(--ink-soft) mb-2">
-                          Campaign <span className="text-(--crit)">*</span>
-                        </label>
-                        <Select
-                          value={newAlert.campaign_id === 0 ? '__none__' : newAlert.campaign_id.toString()}
-                          onValueChange={(val) => {
-                            const campaignId = val === '__none__' ? 0 : parseInt(val)
-                            const campaign = availableCampaigns.find(c => c.campaign_id === campaignId)
-                            setNewAlert({
-                              ...newAlert,
-                              campaign_id: campaignId,
-                              campaign_name: campaign?.campaign_name || ''
-                            })
-                          }}
-                        >
-                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                            <SelectValue placeholder="Select a campaign" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="__none__">Select a campaign</SelectItem>
-                            {availableCampaigns.map((campaign) => (
-                              <SelectItem key={campaign.campaign_id} value={campaign.campaign_id.toString()}>
-                                {campaign.campaign_name} ({campaign.total_records} records)
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-(--ink-mute) mt-1">
-                          Select the campaign you want to monitor
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-4">
-                        <div>
-                          <label className="block text-sm font-medium text-(--ink-soft) mb-2">
-                            Metric
-                          </label>
-                          <Select value={newAlert.alert_type} onValueChange={(val) => setNewAlert({ ...newAlert, alert_type: val })}>
-                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                              <SelectValue placeholder="Select metric" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="cost">Cost</SelectItem>
-                              <SelectItem value="conversions">Conversions</SelectItem>
-                              <SelectItem value="ctr">CTR</SelectItem>
-                              <SelectItem value="roas">ROAS</SelectItem>
-                              <SelectItem value="clicks">Clicks</SelectItem>
-                              <SelectItem value="impressions">Impressions</SelectItem>
-                              <SelectItem value="cpc">CPC</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        <div>
-                          <label className="block text-sm font-medium text-(--ink-soft) mb-2">
-                            Condition
-                          </label>
-                          <Select value={newAlert.comparison_operator} onValueChange={(val) => setNewAlert({ ...newAlert, comparison_operator: val })}>
-                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                              <SelectValue placeholder="Select condition" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value=">">Greater than</SelectItem>
-                              <SelectItem value="<">Less than</SelectItem>
-                              <SelectItem value=">=">Greater than or equal</SelectItem>
-                              <SelectItem value="<=">Less than or equal</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-
-                      <Input
-                        label="Threshold Value"
-                        type="number"
-                        placeholder="Enter threshold value"
-                        value={newAlert.threshold_value}
-                        onChange={(e) => setNewAlert({ ...newAlert, threshold_value: parseFloat(e.target.value) })}
-                      />
-
-                      <div>
-                        <label className="block text-sm font-medium text-(--ink-soft) mb-2">
-                          Notification Method
-                        </label>
-                        <Select value={newAlert.notification_method} onValueChange={(val) => setNewAlert({ ...newAlert, notification_method: val })}>
-                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
-                            <SelectValue placeholder="Select method" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="both">Email & In-App</SelectItem>
-                            <SelectItem value="email">Email Only</SelectItem>
-                            <SelectItem value="in_app">In-App Only</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="flex gap-2">
-                        <Button onClick={handleCreateAlert} isLoading={isLoading}>
-                          <Check className="w-4 h-4 mr-2" />
-                          Create Alert
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          onClick={() => setShowAlertForm(false)}
-                        >
-                          <X className="w-4 h-4 mr-2" />
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Alerts List */}
-                  <div className="space-y-3">
-                    {campaignAlerts.length === 0 ? (
-                      <div className="text-center py-8 text-(--ink-mute)">
-                        <Bell className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                        <p>No campaign alerts configured</p>
-                        <p className="text-sm mt-1">Create an alert to get notified about campaign performance</p>
-                      </div>
-                    ) : (
-                      campaignAlerts.map((alert) => (
-                        <div
-                          key={alert.id}
-                          className={`p-4 rounded-lg border transition-all ${
-                            alert.is_active
-                              ? 'bg-(--surface-2) border-(--hairline)'
-                              : 'bg-(--surface-2) border-(--hairline) opacity-60'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <div className="flex items-center gap-2 mb-2">
-                                <TrendingUp className="w-4 h-4 text-(--accent)" />
-                                <span className="font-medium text-(--ink)">
-                                  {alert.campaign_name || 'All Campaigns'}
-                                </span>
-                                <span className="px-2 py-0.5 text-xs bg-(--accent-soft) text-(--accent) rounded">
-                                  {alert.alert_type.toUpperCase()}
-                                </span>
-                              </div>
-
-                              <p className="text-sm text-(--ink-soft) ml-6">
-                                Alert when {alert.alert_type} is {alert.comparison_operator} {alert.threshold_value}
-                              </p>
-
-                              <div className="flex items-center gap-4 ml-6 mt-2">
-                                <span className="text-xs text-(--ink-mute)">
-                                  Method: {alert.notification_method}
-                                </span>
-                                <span className="text-xs text-(--ink-mute)">
-                                  Created: {new Date(alert.created_at).toLocaleDateString()}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <label className="relative inline-flex items-center cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={alert.is_active}
-                                  onChange={() => handleToggleAlert(alert.id, alert.is_active)}
-                                  className="sr-only peer"
-                                />
-                                <div className="w-9 h-5 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-(--accent)"></div>
-                              </label>
-                              <button
-                                onClick={() => handleDeleteAlert(alert.id)}
-                                className="text-(--ink-mute) hover:text-(--crit) transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* Salesforce Mapping (Admin Only) — embeds the same wizard used by /saas/settings */}
+            {activeTab === 'mappings' && <SalesforceMappingPanel />}
 
             {/* Token Usage */}
             {activeTab === 'usage' && (
@@ -1880,8 +1357,8 @@ export const Settings = () => {
               </>
             )}
 
-            {/* My Groups Tab */}
-            {activeTab === 'my-groups' && <MyGroupsPanel />}
+            {/* Team Tab (Admin Only) — shares the same TeamPanel used by /saas/settings */}
+            {activeTab === 'team' && <TeamPanel />}
 
             {/* Lead Transfer Tab (Admin Only) */}
             {activeTab === 'lead-transfer' && (
@@ -1916,7 +1393,7 @@ export const Settings = () => {
                         {triggeringOrgId === 'all' ? 'Running...' : 'Run All Now'}
                       </button>
                       <button
-                        onClick={() => { setShowAddTransferForm(true); setNewTransferOrgId(''); setNewTransferSources([]) }}
+                        onClick={() => { setShowAddTransferForm(true); setNewTransferOrgId(''); setNewTransferSources([]); setNewTransferKeywords('') }}
                         className="px-4 py-2 rounded-xl text-sm bg-(--ok) text-white hover:brightness-110 transition-all flex items-center gap-2"
                       >
                         <Plus className="w-4 h-4" />
@@ -1952,35 +1429,71 @@ export const Settings = () => {
                                   </span>
                                 </div>
                                 {!isEditing && (
-                                  <div className="mt-2 flex flex-wrap gap-1.5">
-                                    {config.source_lead_sources?.map((src: string) => (
-                                      <span key={src} className="px-2 py-1 rounded-lg text-xs bg-(--warn-soft) text-(--warn) border border-(--warn-line)">
-                                        {src}
-                                      </span>
-                                    ))}
-                                  </div>
+                                  <>
+                                    <div className="mt-2 flex flex-wrap gap-1.5">
+                                      {config.source_lead_sources?.map((src: string) => (
+                                        <span key={src} className="px-2 py-1 rounded-lg text-xs bg-(--warn-soft) text-(--warn) border border-(--warn-line)">
+                                          {src}
+                                        </span>
+                                      ))}
+                                    </div>
+                                    {config.lead_source_filter_keywords?.length > 0 && (
+                                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[10px] uppercase tracking-wide text-(--ink-mute)">Picklist filter</span>
+                                        {config.lead_source_filter_keywords.map((kw: string) => (
+                                          <span key={kw} className="px-2 py-0.5 rounded-lg text-xs bg-(--accent-soft) text-(--accent) border border-(--accent-soft)">
+                                            {kw}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </>
                                 )}
                                 {isEditing && (
-                                  <div className="mt-3 space-y-2">
-                                    <p className="text-xs text-(--ink-mute)">Select lead sources:</p>
-                                    <div className="flex flex-wrap gap-1.5">
-                                      {availableLeadSources.map(source => (
-                                        <button
-                                          key={source}
-                                          onClick={() => toggleLeadSource(source, editingTransferSources, setEditingTransferSources)}
-                                          className={`px-2 py-1 rounded-lg text-xs border transition-all ${
-                                            editingTransferSources.includes(source)
-                                              ? 'bg-(--warn-soft) text-(--warn) border-(--warn-line)'
-                                              : 'bg-(--surface-3) text-(--ink-mute) border-(--hairline) hover:border-(--hairline-2)/50'
-                                          }`}
-                                        >
-                                          {source}
-                                        </button>
-                                      ))}
+                                  <div className="mt-3 space-y-3">
+                                    <div className="space-y-2">
+                                      <p className="text-xs text-(--ink-mute)">Select lead sources:</p>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {availableLeadSources.map(source => (
+                                          <button
+                                            key={source}
+                                            onClick={() => toggleLeadSource(source, editingTransferSources, setEditingTransferSources)}
+                                            className={`px-2 py-1 rounded-lg text-xs border transition-all ${
+                                              editingTransferSources.includes(source)
+                                                ? 'bg-(--warn-soft) text-(--warn) border-(--warn-line)'
+                                                : 'bg-(--surface-3) text-(--ink-mute) border-(--hairline) hover:border-(--hairline-2)/50'
+                                            }`}
+                                          >
+                                            {source}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                      <p className="text-xs text-(--ink-mute)">
+                                        Picklist filter keywords (comma-separated):
+                                      </p>
+                                      <input
+                                        type="text"
+                                        value={editingTransferKeywords}
+                                        onChange={(e) => setEditingTransferKeywords(e.target.value)}
+                                        placeholder="e.g. Flagler, Peak Path"
+                                        className="w-full bg-(--surface-3) border border-(--hairline) rounded-lg px-3 py-1.5 text-(--ink) text-xs focus:outline-none focus:border-(--accent)"
+                                      />
+                                      <p className="text-[11px] text-(--ink-mute)">
+                                        Lead Source values seen only on transferred leads will be hidden from the tenant's mapping wizard unless they contain one of these keywords. Leave blank to disable the filter.
+                                      </p>
                                     </div>
                                     <div className="flex gap-2 mt-2">
                                       <button
-                                        onClick={() => { handleUpdateTransferConfig(config.org_id, editingTransferSources); }}
+                                        onClick={() => {
+                                          handleUpdateTransferConfig(
+                                            config.org_id,
+                                            editingTransferSources,
+                                            undefined,
+                                            parseKeywordList(editingTransferKeywords),
+                                          )
+                                        }}
                                         className="px-3 py-1.5 rounded-lg text-xs bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft)"
                                       >
                                         Save
@@ -2015,9 +1528,13 @@ export const Settings = () => {
                                   <Power className="w-4 h-4" />
                                 </button>
                                 <button
-                                  onClick={() => { setEditingTransferOrgId(config.org_id); setEditingTransferSources(config.source_lead_sources || []) }}
+                                  onClick={() => {
+                                    setEditingTransferOrgId(config.org_id)
+                                    setEditingTransferSources(config.source_lead_sources || [])
+                                    setEditingTransferKeywords((config.lead_source_filter_keywords || []).join(', '))
+                                  }}
                                   className="p-2 rounded-xl text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5 transition-all"
-                                  title="Edit lead sources"
+                                  title="Edit lead sources & filter"
                                 >
                                   <Edit2 className="w-4 h-4" />
                                 </button>
@@ -2100,6 +1617,23 @@ export const Settings = () => {
                         )}
                       </div>
 
+                      {/* Picklist Filter Keywords */}
+                      <div>
+                        <label className="block text-sm text-(--ink-mute) mb-2">
+                          Picklist Filter Keywords <span className="text-(--ink-mute)">(optional, comma-separated)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={newTransferKeywords}
+                          onChange={(e) => setNewTransferKeywords(e.target.value)}
+                          placeholder="e.g. Flagler, Peak Path"
+                          className="w-full bg-(--surface-3) border border-(--hairline) rounded-xl px-4 py-2.5 text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
+                        />
+                        <p className="mt-1.5 text-xs text-(--ink-mute)">
+                          In the tenant's Salesforce mapping wizard, hide Lead Source values that exist only on transferred leads unless the value contains one of these keywords. Tenant-native Lead Source values are never filtered.
+                        </p>
+                      </div>
+
                       {/* Actions */}
                       <div className="flex gap-3 pt-2">
                         <button
@@ -2120,6 +1654,65 @@ export const Settings = () => {
                   </div>
                 )}
               </>
+            )}
+
+            {/* Organization Tab (Admin Only) — org-scoped settings (timezone). */}
+            {activeTab === 'organization' && (
+              <div className="space-y-6">
+                {settingsLoading ? (
+                  <div className="flex items-center justify-center py-16">
+                    <Loader2 className="w-8 h-8 text-(--ink-mute) animate-spin" />
+                  </div>
+                ) : orgSettings && (
+                  <>
+                    {settingsError && (
+                      <div className="mb-4 flex items-center gap-2 p-3 bg-(--warn-soft) border border-(--warn-line) rounded-lg">
+                        <AlertTriangle className="w-4 h-4 text-(--warn) shrink-0" />
+                        <span className="text-sm text-(--warn)">{settingsError}</span>
+                        <button
+                          onClick={() => { setSettingsError(null); loadOrgSettings() }}
+                          className="ml-auto text-xs text-(--accent) hover:text-(--accent)"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Timezone */}
+                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                      <h3 className="text-sm font-semibold text-(--ink) mb-4 flex items-center gap-2">
+                        <Globe className="w-4 h-4 text-(--accent)" />
+                        Timezone
+                      </h3>
+                      <select
+                        value={orgSettings.timezone}
+                        onChange={(e) => setOrgSettings({ ...orgSettings, timezone: e.target.value })}
+                        className="w-full max-w-xs px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none"
+                      >
+                        {TIMEZONES.map(tz => (
+                          <option key={tz.value} value={tz.value}>{tz.label}</option>
+                        ))}
+                      </select>
+                      <p className="text-xs text-(--ink-mute) mt-2">
+                        Used for report scheduling and data display
+                      </p>
+                    </div>
+
+                    {/* Save */}
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={handleSaveOrgSettings}
+                        disabled={settingsSaving}
+                        className="px-6 py-2.5 bg-(--accent) hover:brightness-110 text-(--accent-ink) text-sm font-semibold rounded-lg transition-all disabled:opacity-50 flex items-center gap-2"
+                      >
+                        {settingsSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : settingsSaved ? <Check className="w-4 h-4" /> : null}
+                        {settingsSaving ? 'Saving...' : settingsSaved ? 'Saved!' : 'Save Settings'}
+                      </button>
+                      {settingsSaved && <span className="text-sm text-(--ok)">Settings saved successfully</span>}
+                    </div>
+                  </>
+                )}
+              </div>
             )}
 
           </div>

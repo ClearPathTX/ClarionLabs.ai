@@ -1,14 +1,21 @@
 """Add CTM webhook integration tables (config, tracking numbers, routing rules).
 
-Revision ID: 166_ctm_webhook_integration
-Revises: 165_meta_lead_crm_link
+Revision ID: 171_ctm_webhook_integration
+Revises: 170_organization_grace_period
+
+Originally numbered 166 and chained off `165_meta_lead_crm_link`, but that
+collided with `166_adset_budget_columns` (also chained off 165) which led
+the main chain through 167-170. Renumbered + re-pointed to slot after the
+main chain so `alembic upgrade head` resolves to a single head. Tables
+added here are independent of the grace-period column added in 170, so
+the order swap is purely structural.
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = "166_ctm_webhook_integration"
-down_revision = "165_meta_lead_crm_link"
+revision = "171_ctm_webhook_integration"
+down_revision = "170_organization_grace_period"
 branch_labels = None
 depends_on = None
 

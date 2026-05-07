@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, case, cast, Date, func, or_, text
 from sqlalchemy.orm import Session
 
+from app.core.security import block_reps
 from app.core.tenant import TenantContext, get_tenant_context
 from app.db.session import get_db
 from app.services.timezone_service import (
@@ -140,7 +141,11 @@ from app.services.sf_mapping_context import (
     stage_to_stage_rates_payload as _stage_to_stage_rates_payload,
 )
 
-router = APIRouter(prefix="/synth-report", tags=["SynthReport"])
+router = APIRouter(
+    prefix="/synth-report",
+    tags=["SynthReport"],
+    dependencies=[Depends(block_reps)],
+)
 
 # ---------------------------------------------------------------------------
 # Salesforce stage_status sets for funnel attribution

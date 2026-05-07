@@ -1,17 +1,24 @@
 """Opportunity contact roles — many-to-many between opportunities and contacts with relationship type.
 
-Revision ID: 171_opportunity_contact_roles
-Revises: 170_organization_grace_period
+Revision ID: 172_opportunity_contact_roles
+Revises: 171_ctm_webhook_integration
 
 Creates the ``opportunity_contact_roles`` table so that contacts (mom, spouse,
 friend, etc.) can be linked to opportunities with an explicit relationship label.
+
+Originally numbered 171 and chained off ``170_organization_grace_period``,
+which collided with ``171_ctm_webhook_integration`` (same parent). The
+collision was caught by ``scripts/check_alembic_heads.py`` on the first
+green CI run after re-enabling Quality Gates — re-chained on top of the
+ctm-webhook migration. Tables here are independent of either prior
+migration so the order is purely structural.
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = "171_opportunity_contact_roles"
-down_revision = "170_organization_grace_period"
+revision = "172_opportunity_contact_roles"
+down_revision = "171_ctm_webhook_integration"
 branch_labels = None
 depends_on = None
 
