@@ -4,7 +4,6 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 // Card components removed - using styled divs for new UI
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { GlobalNav } from '../components/navigation/GlobalNav'
 import { authApi } from '../services/authApi'
 import { saasApi } from '../services/saasApi'
