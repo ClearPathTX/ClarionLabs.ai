@@ -87,17 +87,17 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-navy-900/95 backdrop-blur-xl rounded-lg border border-cyan-500/30 shadow-2xl shadow-cyan-500/20 w-full max-w-lg">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div className="bg-(--surface) rounded-lg border border-(--accent-line) shadow-2xl shadow-(--shadow-md) w-full max-w-lg">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-navy-700/50">
+        <div className="flex items-center justify-between p-6 border-b border-(--hairline-2)">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-cyan-500/20 rounded-lg">
-              <Edit className="h-5 w-5 text-cyan-400" />
+            <div className="p-2 bg-(--accent-soft) rounded-lg">
+              <Edit className="h-5 w-5 text-(--accent)" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-white">Bulk Edit Leads</h2>
-              <p className="text-sm text-gray-400">
+              <h2 className="text-xl font-bold text-(--ink)">Bulk Edit Leads</h2>
+              <p className="text-sm text-(--ink-soft)">
                 Updating {selectedLeadIds.length} lead{selectedLeadIds.length !== 1 ? 's' : ''}
               </p>
             </div>
@@ -107,9 +107,9 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               resetForm()
               onClose()
             }}
-            className="p-2 hover:bg-navy-700/50 rounded-lg transition-colors"
+            className="p-2 hover:bg-(--surface-3) rounded-lg transition-colors"
           >
-            <X className="h-5 w-5 text-gray-400" />
+            <X className="h-5 w-5 text-(--ink-soft)" />
           </button>
         </div>
 
@@ -117,13 +117,13 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {/* Error display */}
           {error && (
-            <div className="p-4 bg-red-500/20 border border-red-500/50 rounded-lg flex items-start gap-3">
-              <AlertCircle className="h-5 w-5 text-red-400 flex-shrink-0 mt-0.5" />
-              <p className="text-red-400 text-sm">{error}</p>
+            <div className="p-4 bg-(--crit-soft) border border-(--crit)/50 rounded-lg flex items-start gap-3">
+              <AlertCircle className="h-5 w-5 text-(--crit) flex-shrink-0 mt-0.5" />
+              <p className="text-(--crit) text-sm">{error}</p>
             </div>
           )}
 
-          <p className="text-sm text-gray-400 mb-4">
+          <p className="text-sm text-(--ink-soft) mb-4">
             Enable the fields you want to update. Only enabled fields will be changed.
           </p>
 
@@ -134,10 +134,10 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               id="enableStatus"
               checked={enableStatus}
               onChange={(e) => setEnableStatus(e.target.checked)}
-              className="mt-3 h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+              className="mt-3 h-4 w-4 rounded border-(--hairline-2) text-(--accent) focus:ring-(--accent)"
             />
             <div className="flex-1">
-              <label htmlFor="enableStatus" className="block text-sm font-medium text-gray-300 mb-2">
+              <label htmlFor="enableStatus" className="block text-sm font-medium text-(--ink-soft) mb-2">
                 Status
               </label>
               <Select
@@ -145,7 +145,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                 onValueChange={(val) => setStatus(val)}
                 disabled={!enableStatus}
               >
-                <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 disabled:opacity-50 disabled:cursor-not-allowed">
+                <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-4 py-2.5 text-(--ink) focus:outline-none focus:ring-2 focus:ring-(--accent)/50 disabled:opacity-50 disabled:cursor-not-allowed">
                   <SelectValue placeholder="Select status" />
                 </SelectTrigger>
                 <SelectContent>
@@ -167,10 +167,10 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               id="enableVob"
               checked={enableVobVerified}
               onChange={(e) => setEnableVobVerified(e.target.checked)}
-              className="mt-3 h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+              className="mt-3 h-4 w-4 rounded border-(--hairline-2) text-(--accent) focus:ring-(--accent)"
             />
             <div className="flex-1">
-              <label htmlFor="enableVob" className="block text-sm font-medium text-gray-300 mb-2">
+              <label htmlFor="enableVob" className="block text-sm font-medium text-(--ink-soft) mb-2">
                 VOB Verified
               </label>
               <div className="flex items-center gap-4">
@@ -181,9 +181,9 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     checked={vobVerified === true}
                     onChange={() => setVobVerified(true)}
                     disabled={!enableVobVerified}
-                    className="text-cyan-500 focus:ring-cyan-500 disabled:opacity-50"
+                    className="text-(--accent) focus:ring-(--accent) disabled:opacity-50"
                   />
-                  <span className={enableVobVerified ? 'text-white' : 'text-gray-500'}>Yes</span>
+                  <span className={enableVobVerified ? 'text-(--ink)' : 'text-(--ink-mute)'}>Yes</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -192,9 +192,9 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     checked={vobVerified === false}
                     onChange={() => setVobVerified(false)}
                     disabled={!enableVobVerified}
-                    className="text-cyan-500 focus:ring-cyan-500 disabled:opacity-50"
+                    className="text-(--accent) focus:ring-(--accent) disabled:opacity-50"
                   />
-                  <span className={enableVobVerified ? 'text-white' : 'text-gray-500'}>No</span>
+                  <span className={enableVobVerified ? 'text-(--ink)' : 'text-(--ink-mute)'}>No</span>
                 </label>
               </div>
             </div>
@@ -207,10 +207,10 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               id="enableAdmitted"
               checked={enableAdmitted}
               onChange={(e) => setEnableAdmitted(e.target.checked)}
-              className="mt-3 h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+              className="mt-3 h-4 w-4 rounded border-(--hairline-2) text-(--accent) focus:ring-(--accent)"
             />
             <div className="flex-1">
-              <label htmlFor="enableAdmitted" className="block text-sm font-medium text-gray-300 mb-2">
+              <label htmlFor="enableAdmitted" className="block text-sm font-medium text-(--ink-soft) mb-2">
                 Admitted
               </label>
               <div className="flex items-center gap-4">
@@ -221,9 +221,9 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     checked={admitted === true}
                     onChange={() => setAdmitted(true)}
                     disabled={!enableAdmitted}
-                    className="text-cyan-500 focus:ring-cyan-500 disabled:opacity-50"
+                    className="text-(--accent) focus:ring-(--accent) disabled:opacity-50"
                   />
-                  <span className={enableAdmitted ? 'text-white' : 'text-gray-500'}>Yes</span>
+                  <span className={enableAdmitted ? 'text-(--ink)' : 'text-(--ink-mute)'}>Yes</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -232,9 +232,9 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     checked={admitted === false}
                     onChange={() => setAdmitted(false)}
                     disabled={!enableAdmitted}
-                    className="text-cyan-500 focus:ring-cyan-500 disabled:opacity-50"
+                    className="text-(--accent) focus:ring-(--accent) disabled:opacity-50"
                   />
-                  <span className={enableAdmitted ? 'text-white' : 'text-gray-500'}>No</span>
+                  <span className={enableAdmitted ? 'text-(--ink)' : 'text-(--ink-mute)'}>No</span>
                 </label>
               </div>
             </div>
@@ -247,10 +247,10 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               id="enableRate"
               checked={enableRate}
               onChange={(e) => setEnableRate(e.target.checked)}
-              className="mt-3 h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+              className="mt-3 h-4 w-4 rounded border-(--hairline-2) text-(--accent) focus:ring-(--accent)"
             />
             <div className="flex-1">
-              <label htmlFor="enableRate" className="block text-sm font-medium text-gray-300 mb-2">
+              <label htmlFor="enableRate" className="block text-sm font-medium text-(--ink-soft) mb-2">
                 Rate ($)
               </label>
               <input
@@ -261,7 +261,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                 placeholder="Enter rate"
                 step="0.01"
                 min="0"
-                className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-4 py-2.5 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-4 py-2.5 text-(--ink) placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50 disabled:opacity-50 disabled:cursor-not-allowed"
               />
             </div>
           </div>
@@ -273,10 +273,10 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               id="enableNote"
               checked={enableNote}
               onChange={(e) => setEnableNote(e.target.checked)}
-              className="mt-3 h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+              className="mt-3 h-4 w-4 rounded border-(--hairline-2) text-(--accent) focus:ring-(--accent)"
             />
             <div className="flex-1">
-              <label htmlFor="enableNote" className="block text-sm font-medium text-gray-300 mb-2">
+              <label htmlFor="enableNote" className="block text-sm font-medium text-(--ink-soft) mb-2">
                 Add Note (appended to existing notes)
               </label>
               <textarea
@@ -285,13 +285,13 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                 disabled={!enableNote}
                 placeholder="Enter note to add..."
                 rows={2}
-                className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-4 py-2.5 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
+                className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-4 py-2.5 text-(--ink) placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
               />
             </div>
           </div>
 
           {/* Actions */}
-          <div className="flex justify-end gap-3 pt-4 border-t border-navy-700/50">
+          <div className="flex justify-end gap-3 pt-4 border-t border-(--hairline-2)">
             <button
               type="button"
               onClick={() => {
@@ -299,14 +299,14 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                 onClose()
               }}
               disabled={loading}
-              className="px-5 py-2.5 text-gray-300 hover:text-white hover:bg-navy-700/50 rounded-lg transition-colors"
+              className="px-5 py-2.5 text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) rounded-lg transition-colors"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-white font-medium rounded-lg transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="px-5 py-2.5 bg-(--accent) hover:from-cyan-400 hover:to-blue-400 text-(--ink) font-medium rounded-lg transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? (
                 <>

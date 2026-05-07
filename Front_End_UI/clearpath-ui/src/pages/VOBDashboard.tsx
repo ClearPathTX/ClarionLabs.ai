@@ -9,18 +9,18 @@ import { crmApi } from '../services/crmApi'
 import type { VOBQueueItem, VOBQueueMetrics } from '../services/crmApi'
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; icon: typeof ClipboardCheck }> = {
-  working: { label: 'Working', color: 'text-amber-400', bg: 'bg-amber-500/10 border-amber-500/30', icon: Clock },
-  pending_approval: { label: 'Pending Approval', color: 'text-orange-400', bg: 'bg-orange-500/10 border-orange-500/30', icon: AlertTriangle },
-  complete: { label: 'Complete', color: 'text-emerald-400', bg: 'bg-emerald-500/10 border-emerald-500/30', icon: CheckCircle2 },
-  denied: { label: 'Denied', color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/30', icon: XCircle },
-  expired: { label: 'Expired', color: 'text-slate-400', bg: 'bg-slate-500/10 border-slate-500/30', icon: XCircle },
+  working: { label: 'Working', color: 'text-(--warn)', bg: 'bg-(--warn-soft) border-(--warn-line)', icon: Clock },
+  pending_approval: { label: 'Pending Approval', color: 'text-(--warn)', bg: 'bg-(--warn-soft) border-(--warn-line)', icon: AlertTriangle },
+  complete: { label: 'Complete', color: 'text-(--ok)', bg: 'bg-(--ok-soft) border-(--ok-line)', icon: CheckCircle2 },
+  denied: { label: 'Denied', color: 'text-(--crit)', bg: 'bg-(--crit-soft) border-(--crit-line)', icon: XCircle },
+  expired: { label: 'Expired', color: 'text-(--ink-soft)', bg: 'bg-(--surface-2)0/10 border-(--hairline-2)', icon: XCircle },
 }
 
 const PRIORITY_COLORS: Record<string, string> = {
-  urgent: 'bg-red-500/20 text-red-300 border-red-500/30',
-  high: 'bg-orange-500/20 text-orange-300 border-orange-500/30',
-  medium: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-  low: 'bg-slate-500/20 text-slate-300 border-slate-500/30',
+  urgent: 'bg-(--crit-soft) text-(--crit) border-(--crit-line)',
+  high: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)',
+  medium: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)',
+  low: 'bg-(--surface-2)0/20 text-(--ink-soft) border-(--hairline-2)',
 }
 
 function timeAgo(dateStr: string | null): string {
@@ -80,18 +80,18 @@ export const VOBDashboard = () => {
     <CRMLayout title="VOB Queue" subtitle="Verification of Benefits pipeline">
       {/* ── Metrics Bar ───────────────────────────────────────── */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
-        <div className="bg-navy-800/60 border border-navy-700/50 rounded-xl p-4 text-center">
-          <p className="text-2xl font-bold text-white">{metrics?.total ?? '-'}</p>
-          <p className="text-xs text-slate-400 mt-1">Total VOBs</p>
+        <div className="bg-(--surface-2) border border-(--hairline-2) rounded-xl p-4 text-center">
+          <p className="text-2xl font-bold text-(--ink)">{metrics?.total ?? '-'}</p>
+          <p className="text-xs text-(--ink-soft) mt-1">Total VOBs</p>
         </div>
         {kanbanStatuses.map(s => {
           const cfg = STATUS_CONFIG[s]
           return (
-            <div key={s} className="bg-navy-800/60 border border-navy-700/50 rounded-xl p-4 text-center">
-              <p className={`text-2xl font-bold ${cfg?.color || 'text-white'}`}>
+            <div key={s} className="bg-(--surface-2) border border-(--hairline-2) rounded-xl p-4 text-center">
+              <p className={`text-2xl font-bold ${cfg?.color || 'text-(--ink)'}`}>
                 {metrics?.by_status?.[s] ?? 0}
               </p>
-              <p className="text-xs text-slate-400 mt-1">{cfg?.label || s}</p>
+              <p className="text-xs text-(--ink-soft) mt-1">{cfg?.label || s}</p>
             </div>
           )
         })}
@@ -100,11 +100,11 @@ export const VOBDashboard = () => {
       {/* ── Filters Row ───────────────────────────────────────── */}
       <div className="flex items-center gap-3 mb-4 flex-wrap">
         <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-slate-400" />
+          <Filter className="w-4 h-4 text-(--ink-soft)" />
           <select
             value={statusFilter}
             onChange={e => { setStatusFilter(e.target.value); setPage(1) }}
-            className="bg-navy-800 border border-navy-700 rounded-lg px-3 py-1.5 text-sm text-white"
+            className="bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-1.5 text-sm text-(--ink)"
           >
             <option value="">All Statuses</option>
             {Object.entries(STATUS_CONFIG).map(([k, v]) => (
@@ -118,13 +118,13 @@ export const VOBDashboard = () => {
           placeholder="Filter by facility..."
           value={facilityFilter}
           onChange={e => { setFacilityFilter(e.target.value); setPage(1) }}
-          className="bg-navy-800 border border-navy-700 rounded-lg px-3 py-1.5 text-sm text-white placeholder-slate-500 w-48"
+          className="bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-1.5 text-sm text-(--ink) placeholder-slate-500 w-48"
         />
 
         <select
           value={priorityFilter}
           onChange={e => { setPriorityFilter(e.target.value); setPage(1) }}
-          className="bg-navy-800 border border-navy-700 rounded-lg px-3 py-1.5 text-sm text-white"
+          className="bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-1.5 text-sm text-(--ink)"
         >
           <option value="">All Priorities</option>
           <option value="urgent">Urgent</option>
@@ -136,13 +136,13 @@ export const VOBDashboard = () => {
         <div className="ml-auto flex items-center gap-2">
           <button
             onClick={() => setViewMode(viewMode === 'kanban' ? 'table' : 'kanban')}
-            className="text-xs text-cyan-400 hover:text-cyan-300 px-3 py-1.5 border border-cyan-500/30 rounded-lg"
+            className="text-xs text-(--accent) hover:text-(--accent) px-3 py-1.5 border border-(--accent-line) rounded-lg"
           >
             {viewMode === 'kanban' ? 'Table View' : 'Kanban View'}
           </button>
           <button
             onClick={fetchData}
-            className="text-cyan-400 hover:text-cyan-300 p-1.5"
+            className="text-(--accent) hover:text-(--accent) p-1.5"
             title="Refresh"
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
@@ -152,14 +152,14 @@ export const VOBDashboard = () => {
 
       {/* ── Avg Completion Time ────────────────────────────────── */}
       {metrics?.avg_completion_hours != null && (
-        <div className="mb-4 text-xs text-slate-400">
-          Avg completion time: <span className="text-cyan-400 font-medium">{metrics.avg_completion_hours}h</span>
+        <div className="mb-4 text-xs text-(--ink-soft)">
+          Avg completion time: <span className="text-(--accent) font-medium">{metrics.avg_completion_hours}h</span>
         </div>
       )}
 
       {/* ── Error Banner ─────────────────────────────────────── */}
       {error && (
-        <div className="mb-4 px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-lg text-sm text-red-300">
+        <div className="mb-4 px-4 py-3 bg-(--crit-soft) border border-(--crit-line) rounded-lg text-sm text-(--crit)">
           {error}
         </div>
       )}
@@ -167,7 +167,7 @@ export const VOBDashboard = () => {
       {/* ── Content ───────────────────────────────────────────── */}
       {isLoading ? (
         <div className="flex items-center justify-center py-20">
-          <RefreshCw className="w-6 h-6 text-cyan-400 animate-spin" />
+          <RefreshCw className="w-6 h-6 text-(--accent) animate-spin" />
         </div>
       ) : viewMode === 'kanban' ? (
         /* ── Kanban View ──────────────────────────────────────── */
@@ -179,23 +179,23 @@ export const VOBDashboard = () => {
 
             return (
               <div key={status} className="flex flex-col">
-                <div className={`flex items-center gap-2 px-3 py-2 rounded-t-xl border ${cfg?.bg || 'bg-navy-800/60 border-navy-700/50'}`}>
-                  <StatusIcon className={`w-4 h-4 ${cfg?.color || 'text-white'}`} />
-                  <span className={`text-sm font-medium ${cfg?.color || 'text-white'}`}>{cfg?.label || status}</span>
-                  <span className="text-xs text-slate-500 ml-auto">{columnVobs.length}</span>
+                <div className={`flex items-center gap-2 px-3 py-2 rounded-t-xl border ${cfg?.bg || 'bg-(--surface-2) border-(--hairline-2)'}`}>
+                  <StatusIcon className={`w-4 h-4 ${cfg?.color || 'text-(--ink)'}`} />
+                  <span className={`text-sm font-medium ${cfg?.color || 'text-(--ink)'}`}>{cfg?.label || status}</span>
+                  <span className="text-xs text-(--ink-mute) ml-auto">{columnVobs.length}</span>
                 </div>
-                <div className="bg-navy-900/40 border border-t-0 border-navy-700/30 rounded-b-xl p-2 space-y-2 min-h-[200px]">
+                <div className="bg-(--surface) border border-t-0 border-(--hairline) rounded-b-xl p-2 space-y-2 min-h-[200px]">
                   {columnVobs.length === 0 ? (
-                    <p className="text-xs text-slate-600 text-center py-8">No VOBs</p>
+                    <p className="text-xs text-(--ink-mute) text-center py-8">No VOBs</p>
                   ) : (
                     columnVobs.map(vob => (
                       <div
                         key={vob.id}
                         onClick={() => navigate(`${crmBase}/opportunities/${vob.lead_id}`)}
-                        className="bg-navy-800/80 border border-navy-700/40 rounded-lg p-3 cursor-pointer hover:border-cyan-500/40 transition-colors"
+                        className="bg-(--surface-2)/80 border border-(--hairline) rounded-lg p-3 cursor-pointer hover:border-(--accent-line) transition-colors"
                       >
                         <div className="flex items-start justify-between mb-1.5">
-                          <p className="text-sm font-medium text-white truncate max-w-[160px]">
+                          <p className="text-sm font-medium text-(--ink) truncate max-w-[160px]">
                             {vob.lead_name || `Lead #${vob.lead_id}`}
                           </p>
                           {vob.file_priority && (
@@ -206,20 +206,20 @@ export const VOBDashboard = () => {
                         </div>
 
                         {vob.insurance_provider && (
-                          <div className="flex items-center gap-1 text-xs text-slate-400 mb-1">
+                          <div className="flex items-center gap-1 text-xs text-(--ink-soft) mb-1">
                             <FileText className="w-3 h-3" />
                             <span className="truncate">{vob.insurance_provider}</span>
                           </div>
                         )}
 
                         {vob.facility_name && (
-                          <div className="flex items-center gap-1 text-xs text-slate-400 mb-1">
+                          <div className="flex items-center gap-1 text-xs text-(--ink-soft) mb-1">
                             <Building2 className="w-3 h-3" />
                             <span className="truncate">{vob.facility_name}</span>
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between mt-2 text-[10px] text-slate-500">
+                        <div className="flex items-center justify-between mt-2 text-[10px] text-(--ink-mute)">
                           <span>{timeAgo(vob.pulled_at || vob.created_at)}</span>
                           {vob.program && <span className="truncate max-w-[80px]">{vob.program}</span>}
                         </div>
@@ -233,22 +233,22 @@ export const VOBDashboard = () => {
         </div>
       ) : (
         /* ── Table View ───────────────────────────────────────── */
-        <div className="bg-navy-800/40 border border-navy-700/40 rounded-xl overflow-hidden">
+        <div className="bg-(--surface-2) border border-(--hairline) rounded-xl overflow-hidden">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-navy-700/40 text-left">
-                <th className="px-4 py-3 text-xs font-medium text-slate-400">Lead</th>
-                <th className="px-4 py-3 text-xs font-medium text-slate-400">Insurance</th>
-                <th className="px-4 py-3 text-xs font-medium text-slate-400">Facility</th>
-                <th className="px-4 py-3 text-xs font-medium text-slate-400">Status</th>
-                <th className="px-4 py-3 text-xs font-medium text-slate-400">Priority</th>
-                <th className="px-4 py-3 text-xs font-medium text-slate-400">Pulled</th>
+              <tr className="border-b border-(--hairline) text-left">
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Lead</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Insurance</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Facility</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Status</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Priority</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Pulled</th>
               </tr>
             </thead>
             <tbody>
               {vobs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-slate-500">No VOB records found</td>
+                  <td colSpan={6} className="px-4 py-12 text-center text-(--ink-mute)">No VOB records found</td>
                 </tr>
               ) : (
                 vobs.map(vob => {
@@ -257,16 +257,16 @@ export const VOBDashboard = () => {
                     <tr
                       key={vob.id}
                       onClick={() => navigate(`${crmBase}/opportunities/${vob.lead_id}`)}
-                      className="border-b border-navy-700/20 hover:bg-navy-700/20 cursor-pointer"
+                      className="border-b border-(--hairline-2)/20 hover:bg-(--surface-3)/20 cursor-pointer"
                     >
                       <td className="px-4 py-3">
-                        <p className="text-white font-medium">{vob.lead_name || `Lead #${vob.lead_id}`}</p>
-                        {vob.lead_phone && <p className="text-xs text-slate-500">{vob.lead_phone}</p>}
+                        <p className="text-(--ink) font-medium">{vob.lead_name || `Lead #${vob.lead_id}`}</p>
+                        {vob.lead_phone && <p className="text-xs text-(--ink-mute)">{vob.lead_phone}</p>}
                       </td>
-                      <td className="px-4 py-3 text-slate-300">{vob.insurance_provider || '-'}</td>
-                      <td className="px-4 py-3 text-slate-300">{vob.facility_name || '-'}</td>
+                      <td className="px-4 py-3 text-(--ink-soft)">{vob.insurance_provider || '-'}</td>
+                      <td className="px-4 py-3 text-(--ink-soft)">{vob.facility_name || '-'}</td>
                       <td className="px-4 py-3">
-                        <span className={`text-xs px-2 py-1 rounded border ${cfg?.bg || ''} ${cfg?.color || 'text-white'}`}>
+                        <span className={`text-xs px-2 py-1 rounded border ${cfg?.bg || ''} ${cfg?.color || 'text-(--ink)'}`}>
                           {cfg?.label || vob.status}
                         </span>
                       </td>
@@ -277,7 +277,7 @@ export const VOBDashboard = () => {
                           </span>
                         ) : '-'}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-400">{timeAgo(vob.pulled_at)}</td>
+                      <td className="px-4 py-3 text-xs text-(--ink-soft)">{timeAgo(vob.pulled_at)}</td>
                     </tr>
                   )
                 })
@@ -293,15 +293,15 @@ export const VOBDashboard = () => {
           <button
             disabled={page <= 1}
             onClick={() => setPage(p => p - 1)}
-            className="px-3 py-1 text-sm text-slate-400 hover:text-white disabled:opacity-30"
+            className="px-3 py-1 text-sm text-(--ink-soft) hover:text-(--ink) disabled:opacity-30"
           >
             Previous
           </button>
-          <span className="text-sm text-slate-400 py-1">Page {page}</span>
+          <span className="text-sm text-(--ink-soft) py-1">Page {page}</span>
           <button
             disabled={page * 100 >= total}
             onClick={() => setPage(p => p + 1)}
-            className="px-3 py-1 text-sm text-slate-400 hover:text-white disabled:opacity-30"
+            className="px-3 py-1 text-sm text-(--ink-soft) hover:text-(--ink) disabled:opacity-30"
           >
             Next
           </button>

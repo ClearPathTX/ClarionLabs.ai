@@ -96,13 +96,13 @@ const daysSince = (dateStr: string | null | undefined): number | null => {
 const LeadSourceIcon = ({ source }: { source: string | null }) => {
   const cls = 'w-3 h-3'
   switch ((source || '').toLowerCase()) {
-    case 'google ads': return <Globe className={`${cls} text-blue-400`} />
-    case 'meta ads': return <Megaphone className={`${cls} text-indigo-400`} />
-    case 'referral': return <Users className={`${cls} text-amber-400`} />
-    case 'inbound call': return <Phone className={`${cls} text-emerald-400`} />
-    case 'website': case 'web form': return <Zap className={`${cls} text-cyan-400`} />
-    case 'sms': case 'text': return <MessageSquare className={`${cls} text-violet-400`} />
-    default: return <Plus className={`${cls} text-gray-500`} />
+    case 'google ads': return <Globe className={`${cls} text-(--accent)`} />
+    case 'meta ads': return <Megaphone className={`${cls} text-(--accent-2)`} />
+    case 'referral': return <Users className={`${cls} text-(--warn)`} />
+    case 'inbound call': return <Phone className={`${cls} text-(--ok)`} />
+    case 'website': case 'web form': return <Zap className={`${cls} text-(--accent)`} />
+    case 'sms': case 'text': return <MessageSquare className={`${cls} text-(--accent-2)`} />
+    default: return <Plus className={`${cls} text-(--ink-mute)`} />
   }
 }
 
@@ -123,7 +123,7 @@ const MiniAvatar = ({ name }: { name: string }) => {
 
   return (
     <div
-      className="w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold text-white shrink-0"
+      className="w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold text-(--ink) shrink-0"
       style={{ backgroundColor: `hsl(${hue}, 55%, 45%)` }}
       title={name}
     >
@@ -141,8 +141,8 @@ type QuickFilter = 'all' | 'mine' | 'overdue' | 'hotlist' | 'no_activity'
 // Stage Summary Bar
 // ---------------------------------------------------------------------------
 const STAGE_BAR_COLORS = [
-  'bg-cyan-500', 'bg-amber-500', 'bg-emerald-500', 'bg-violet-500',
-  'bg-rose-500', 'bg-blue-500', 'bg-orange-500',
+  'bg-(--accent)', 'bg-(--warn)', 'bg-(--ok)', 'bg-violet-500',
+  'bg-(--accent-2)', 'bg-(--accent)', 'bg-(--warn-soft)0',
 ]
 
 const StageSummaryBar = ({ stages, oppsByStage }: { stages: string[]; oppsByStage: Record<string, OpportunityItem[]> }) => {
@@ -150,13 +150,13 @@ const StageSummaryBar = ({ stages, oppsByStage }: { stages: string[]; oppsByStag
   if (totalOpps === 0) return null
 
   return (
-    <div className="mb-3 rounded-lg border border-navy-700/30 bg-navy-800/30 px-4 py-3">
+    <div className="mb-3 rounded-lg border border-(--hairline) bg-(--surface-2) px-4 py-3">
       <div className="flex items-center gap-3 mb-2">
-        <span className="text-[10px] uppercase tracking-wider text-gray-500 font-medium">Pipeline Distribution</span>
-        <span className="text-[10px] text-gray-500">{totalOpps} total</span>
+        <span className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Pipeline Distribution</span>
+        <span className="text-[10px] text-(--ink-mute)">{totalOpps} total</span>
       </div>
       {/* Stacked bar */}
-      <div className="flex h-3 rounded-full overflow-hidden bg-navy-900/60">
+      <div className="flex h-3 rounded-full overflow-hidden bg-(--surface)">
         {stages.map((stage, idx) => {
           const count = oppsByStage[stage]?.length || 0
           if (count === 0) return null
@@ -170,7 +170,7 @@ const StageSummaryBar = ({ stages, oppsByStage }: { stages: string[]; oppsByStag
             >
               {/* Tooltip on hover */}
               <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:block z-10">
-                <div className="bg-navy-800 border border-navy-700/60 rounded-md px-2 py-1 text-[10px] text-white whitespace-nowrap shadow-lg">
+                <div className="bg-(--surface-2) border border-(--hairline-2) rounded-md px-2 py-1 text-[10px] text-(--ink) whitespace-nowrap shadow-lg">
                   {stage}: {count} ({pct.toFixed(0)}%)
                 </div>
               </div>
@@ -186,8 +186,8 @@ const StageSummaryBar = ({ stages, oppsByStage }: { stages: string[]; oppsByStag
           return (
             <div key={stage} className="flex items-center gap-1.5">
               <div className={`w-2 h-2 rounded-full ${STAGE_BAR_COLORS[idx % STAGE_BAR_COLORS.length]}`} />
-              <span className="text-[10px] text-gray-400">{stage}</span>
-              <span className="text-[10px] text-gray-500 font-medium">{count}</span>
+              <span className="text-[10px] text-(--ink-soft)">{stage}</span>
+              <span className="text-[10px] text-(--ink-mute) font-medium">{count}</span>
             </div>
           )
         })}
@@ -219,15 +219,15 @@ const KanbanColumn = ({
   return (
     <div
       ref={setNodeRef}
-      className={`flex flex-col min-w-[240px] max-w-[290px] flex-1 rounded-lg border ${border} bg-navy-900/30 transition-colors ${isOver ? 'bg-cyan-500/5 border-cyan-500/40' : ''}`}
+      className={`flex flex-col min-w-[240px] max-w-[290px] flex-1 rounded-lg border ${border} bg-(--surface) transition-colors ${isOver ? 'bg-(--accent-soft) border-(--accent-line)' : ''}`}
     >
-      <div className="px-3 py-2.5 border-b border-navy-700/30">
+      <div className="px-3 py-2.5 border-b border-(--hairline)">
         <div className="flex items-center justify-between">
           <span className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${color}`}>{stage}</span>
-          <span className="text-[10px] text-gray-500 font-medium">{count}</span>
+          <span className="text-[10px] text-(--ink-mute) font-medium">{count}</span>
         </div>
         {totalValue && (
-          <div className="mt-1 text-[10px] text-gray-500">
+          <div className="mt-1 text-[10px] text-(--ink-mute)">
             {totalValue}
           </div>
         )}
@@ -267,15 +267,15 @@ const KanbanCard = ({
       ref={setNodeRef}
       {...listeners}
       {...attributes}
-      className={`group rounded-md border border-navy-700/30 bg-navy-800/40 p-2.5 cursor-grab active:cursor-grabbing hover:border-cyan-500/30 transition-all relative ${isDragging ? 'opacity-40' : ''}`}
+      className={`group rounded-md border border-(--hairline) bg-(--surface-2) p-2.5 cursor-grab active:cursor-grabbing hover:border-(--accent-line) transition-all relative ${isDragging ? 'opacity-40' : ''}`}
     >
       {/* Inline quick actions */}
-      <div className="absolute top-1.5 right-1.5 hidden group-hover:flex items-center gap-0.5 bg-navy-900/90 rounded-md border border-navy-700/40 px-1 py-0.5 shadow-lg z-10">
+      <div className="absolute top-1.5 right-1.5 hidden group-hover:flex items-center gap-0.5 bg-(--surface)/90 rounded-md border border-(--hairline) px-1 py-0.5 shadow-lg z-10">
         {opp.contact_phone && (
           <button
             onClick={(e) => { e.stopPropagation(); onCall() }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="p-1 rounded hover:bg-cyan-500/20 text-gray-400 hover:text-cyan-400 transition-colors"
+            className="p-1 rounded hover:bg-(--accent-soft) text-(--ink-soft) hover:text-(--accent) transition-colors"
             title="Call"
           >
             <Phone className="w-3 h-3" />
@@ -285,7 +285,7 @@ const KanbanCard = ({
           <button
             onClick={(e) => { e.stopPropagation(); onAdvance() }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="p-1 rounded hover:bg-amber-500/20 text-gray-400 hover:text-amber-400 transition-colors"
+            className="p-1 rounded hover:bg-(--warn-soft) text-(--ink-soft) hover:text-(--warn) transition-colors"
             title={`Advance to ${nextStageName}`}
           >
             <ChevronRight className="w-3 h-3" />
@@ -294,7 +294,7 @@ const KanbanCard = ({
         <button
           onClick={(e) => { e.stopPropagation(); onAssign() }}
           onPointerDown={(e) => e.stopPropagation()}
-          className="p-1 rounded hover:bg-violet-500/20 text-gray-400 hover:text-violet-400 transition-colors"
+          className="p-1 rounded hover:bg-(--accent-2-soft) text-(--ink-soft) hover:text-(--accent-2) transition-colors"
           title="Assign Owner"
         >
           <UserPlus className="w-3 h-3" />
@@ -303,27 +303,27 @@ const KanbanCard = ({
 
       {/* Card content */}
       <div className="flex items-start gap-2" onClick={onClick}>
-        <div className={`w-2 h-2 rounded-full mt-1 shrink-0 ${opp.is_won ? 'bg-emerald-400' : opp.is_closed ? 'bg-gray-500' : 'bg-cyan-400'}`} />
+        <div className={`w-2 h-2 rounded-full mt-1 shrink-0 ${opp.is_won ? 'bg-(--ok)' : opp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-medium text-cyan-400 truncate">{name}</p>
-          {opp.facility_name && <p className="text-[10px] text-gray-400 truncate mt-0.5">{opp.facility_name}</p>}
+          <p className="text-xs font-medium text-(--accent) truncate">{name}</p>
+          {opp.facility_name && <p className="text-[10px] text-(--ink-soft) truncate mt-0.5">{opp.facility_name}</p>}
 
           {amount && (
-            <p className="text-[10px] text-emerald-400 font-medium mt-0.5">{amount}</p>
+            <p className="text-[10px] text-(--ok) font-medium mt-0.5">{amount}</p>
           )}
 
           <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
             <LeadSourceIcon source={opp.lead_source} />
-            {opp.contact_phone && <span className="text-[9px] text-gray-500 truncate">{opp.contact_phone}</span>}
-            {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">Won</span>}
+            {opp.contact_phone && <span className="text-[9px] text-(--ink-mute) truncate">{opp.contact_phone}</span>}
+            {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--ok-soft) text-(--ok)">Won</span>}
             {opp.probability != null && !opp.is_closed && (
-              <span className="text-[9px] text-gray-500">{opp.probability}%</span>
+              <span className="text-[9px] text-(--ink-mute)">{opp.probability}%</span>
             )}
           </div>
 
           <div className="flex items-center justify-between mt-1.5">
             {daysInStage !== null && (
-              <span className={`text-[9px] flex items-center gap-0.5 ${daysInStage > 14 ? 'text-rose-400' : daysInStage > 7 ? 'text-amber-400' : 'text-gray-500'}`}>
+              <span className={`text-[9px] flex items-center gap-0.5 ${daysInStage > 14 ? 'text-(--accent-2)' : daysInStage > 7 ? 'text-(--warn)' : 'text-(--ink-mute)'}`}>
                 <Clock className="w-2.5 h-2.5" />
                 {daysInStage}d
               </span>
@@ -356,15 +356,15 @@ const AssignOwnerDropdown = ({
       onClick={onClose}
     >
       <div
-        className="absolute z-[91] w-56 rounded-lg border border-navy-700/50 bg-navy-800 shadow-xl shadow-black/40 py-1 max-h-60 overflow-y-auto"
+        className="absolute z-[91] w-56 rounded-lg border border-(--hairline-2) bg-(--surface-2) shadow-xl shadow-black/40 py-1 max-h-60 overflow-y-auto"
         style={{ top: position.y, left: position.x }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-500 font-medium border-b border-navy-700/30">
+        <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium border-b border-(--hairline)">
           Assign Owner
         </div>
         {teamMembers.length === 0 && (
-          <div className="px-3 py-2 text-xs text-gray-500">No team members found</div>
+          <div className="px-3 py-2 text-xs text-(--ink-mute)">No team members found</div>
         )}
         {teamMembers.map((m) => {
           const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
@@ -372,7 +372,7 @@ const AssignOwnerDropdown = ({
             <button
               key={m.user_id}
               onClick={() => onSelect(m.user_id)}
-              className="w-full px-3 py-1.5 text-left text-xs text-gray-300 hover:bg-navy-700/50 hover:text-white flex items-center gap-2 transition-colors"
+              className="w-full px-3 py-1.5 text-left text-xs text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) flex items-center gap-2 transition-colors"
             >
               <MiniAvatar name={name} />
               <span className="truncate">{name}</span>
@@ -595,20 +595,20 @@ export const Opportunities = () => {
     <CRMLayout>
       <div className="p-6">
         {/* List-view header card */}
-        <div className="rounded-t-lg border border-b-0 border-navy-700/40 bg-navy-800/50">
-          <div className="px-5 py-3.5 flex items-center justify-between border-b border-navy-700/30">
+        <div className="rounded-t-lg border border-b-0 border-(--hairline) bg-(--surface-2)">
+          <div className="px-5 py-3.5 flex items-center justify-between border-b border-(--hairline)">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                <Trophy className="w-4.5 h-4.5 text-emerald-400" />
+              <div className="w-9 h-9 rounded-lg bg-(--ok-soft) flex items-center justify-center">
+                <Trophy className="w-4.5 h-4.5 text-(--ok)" />
               </div>
               <div>
-                <p className="text-xs text-emerald-300 font-medium uppercase tracking-wider">Opportunities</p>
-                <button className="flex items-center gap-1.5 text-white font-medium text-sm hover:text-cyan-400 transition-colors">
+                <p className="text-xs text-(--ok) font-medium uppercase tracking-wider">Opportunities</p>
+                <button className="flex items-center gap-1.5 text-(--ink) font-medium text-sm hover:text-(--accent) transition-colors">
                   {viewName}
                   <ChevronDown className="w-4 h-4" />
                 </button>
               </div>
-              <button className="ml-2 text-gray-400 hover:text-cyan-400 transition-colors" title="Pin list">
+              <button className="ml-2 text-(--ink-soft) hover:text-(--accent) transition-colors" title="Pin list">
                 <Tag className="w-4 h-4" />
               </button>
             </div>
@@ -616,13 +616,13 @@ export const Opportunities = () => {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowCreate(true)}
-                className="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/25 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-1.5 rounded-full bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent)/25 text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" /> New
               </button>
               <button
                 disabled={selected.size === 0}
-                className="px-3.5 py-1.5 rounded-full bg-navy-700/40 border border-navy-700/40 text-gray-300 hover:bg-navy-700/60 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="px-3.5 py-1.5 rounded-full bg-(--surface-3) border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Bulk actions coming soon"
               >
                 <Tag className="w-4 h-4" /> Actions
@@ -631,8 +631,8 @@ export const Opportunities = () => {
           </div>
 
           {/* Quick filter pills */}
-          <div className="px-5 py-2 flex items-center gap-2 border-b border-navy-700/30 overflow-x-auto">
-            <span className="text-[10px] uppercase tracking-wider text-gray-500 font-medium mr-1">Quick Filters</span>
+          <div className="px-5 py-2 flex items-center gap-2 border-b border-(--hairline) overflow-x-auto">
+            <span className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium mr-1">Quick Filters</span>
             {([
               { key: 'all' as QuickFilter, label: 'All', icon: LayoutGrid, count: filterCounts.all },
               { key: 'mine' as QuickFilter, label: 'My Opps', icon: Users, count: filterCounts.mine },
@@ -645,14 +645,14 @@ export const Opportunities = () => {
                 onClick={() => setQuickFilter(key)}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium border transition-colors whitespace-nowrap ${
                   quickFilter === key
-                    ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
-                    : 'bg-navy-900/30 border-navy-700/30 text-gray-400 hover:text-white hover:border-navy-600/50'
+                    ? 'bg-(--accent-soft) border-(--accent-line) text-(--accent)'
+                    : 'bg-(--surface) border-(--hairline) text-(--ink-soft) hover:text-(--ink) hover:border-(--hairline-2)/50'
                 }`}
               >
                 <Icon className="w-3 h-3" />
                 {label}
                 {count > 0 && (
-                  <span className={`text-[10px] ${quickFilter === key ? 'text-cyan-400' : 'text-gray-500'}`}>
+                  <span className={`text-[10px] ${quickFilter === key ? 'text-(--accent)' : 'text-(--ink-mute)'}`}>
                     {count}
                   </span>
                 )}
@@ -661,45 +661,45 @@ export const Opportunities = () => {
           </div>
 
           {/* Toolbar: total count + search + view controls */}
-          <div className="px-5 py-2.5 flex items-center justify-between text-xs text-gray-400 border-b border-navy-700/30">
+          <div className="px-5 py-2.5 flex items-center justify-between text-xs text-(--ink-soft) border-b border-(--hairline)">
             <span>
               {total}+ items \u00b7 Updated a few seconds ago
               {selected.size > 0 && (
-                <span className="ml-3 text-cyan-400 font-medium">
+                <span className="ml-3 text-(--accent) font-medium">
                   {selected.size} selected
                 </span>
               )}
             </span>
             <div className="flex items-center gap-2">
               <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" />
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-(--ink-mute)" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search this list..."
-                  className="pl-8 pr-3 py-1.5 w-64 rounded-full bg-navy-900/40 border border-navy-700/40 text-white text-xs placeholder-gray-500 focus:outline-none focus:border-cyan-500/30 focus:ring-1 focus:ring-cyan-500/30 transition-all"
+                  className="pl-8 pr-3 py-1.5 w-64 rounded-full bg-(--surface) border border-(--hairline) text-(--ink) text-xs placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all"
                 />
               </div>
-              <div className="flex items-center rounded-full border border-navy-700/40 overflow-hidden">
+              <div className="flex items-center rounded-full border border-(--hairline) overflow-hidden">
                 <button
                   onClick={() => setViewMode('list')}
-                  className={`p-1.5 transition-colors ${viewMode === 'list' ? 'bg-cyan-500/20 text-cyan-400' : 'text-gray-400 hover:text-white hover:bg-navy-700/50'}`}
+                  className={`p-1.5 transition-colors ${viewMode === 'list' ? 'bg-(--accent-soft) text-(--accent)' : 'text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3)'}`}
                   title="List view"
                 >
                   <List className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => setViewMode('kanban')}
-                  className={`p-1.5 transition-colors ${viewMode === 'kanban' ? 'bg-cyan-500/20 text-cyan-400' : 'text-gray-400 hover:text-white hover:bg-navy-700/50'}`}
+                  className={`p-1.5 transition-colors ${viewMode === 'kanban' ? 'bg-(--accent-soft) text-(--accent)' : 'text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3)'}`}
                   title="Kanban view"
                 >
                   <LayoutGrid className="w-4 h-4" />
                 </button>
               </div>
-              <button className="p-1.5 rounded-lg hover:bg-navy-700/50 text-gray-400 hover:text-white transition-colors" title="Filter">
+              <button className="p-1.5 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Filter">
                 <Filter className="w-4 h-4" />
               </button>
-              <button onClick={() => fetchData()} className="p-1.5 rounded-lg hover:bg-navy-700/50 text-gray-400 hover:text-white transition-colors" title="Refresh">
+              <button onClick={() => fetchData()} className="p-1.5 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Refresh">
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
@@ -708,11 +708,11 @@ export const Opportunities = () => {
 
         {/* List View */}
         {viewMode === 'list' && (
-          <div className="rounded-b-lg border border-t-0 border-navy-700/40 bg-navy-900/30 overflow-hidden">
+          <div className="rounded-b-lg border border-t-0 border-(--hairline) bg-(--surface) overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="bg-navy-800/40 border-b border-navy-700/30 text-[10px] uppercase tracking-wider text-gray-500">
+                  <tr className="bg-(--surface-2) border-b border-(--hairline) text-[10px] uppercase tracking-wider text-(--ink-mute)">
                     <th className="px-3 py-2.5 w-10 text-center">
                       <input
                         type="checkbox"
@@ -735,14 +735,14 @@ export const Opportunities = () => {
                 <tbody>
                   {loading && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-12 text-center text-cyan-400 animate-pulse">
+                      <td colSpan={10} className="px-4 py-12 text-center text-(--accent) animate-pulse">
                         Loading opportunities...
                       </td>
                     </tr>
                   )}
                   {!loading && filtered.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-12 text-center text-gray-500">
+                      <td colSpan={10} className="px-4 py-12 text-center text-(--ink-mute)">
                         No opportunities match your search.
                       </td>
                     </tr>
@@ -750,7 +750,7 @@ export const Opportunities = () => {
                   {!loading &&
                     filtered.map((opp, i) => {
                       const stage = opp.stage_name || STAGES[0] || 'Pending VOB'
-                      const stageColor = STAGE_COLORS[stage] || 'bg-gray-500/15 text-gray-300 border-gray-500/30'
+                      const stageColor = STAGE_COLORS[stage] || 'bg-gray-500/15 text-(--ink-soft) border-(--hairline-2)/30'
                       const isSelected = selected.has(opp.id)
                       const isHovered = hoveredRow === opp.id
                       const lastActDays = daysSince(opp.updated_at)
@@ -760,13 +760,13 @@ export const Opportunities = () => {
                       return (
                         <tr
                           key={opp.id}
-                          className={`border-b border-navy-700/30 transition-colors ${
+                          className={`border-b border-(--hairline) transition-colors ${
                             isSelected
-                              ? 'bg-cyan-500/10'
+                              ? 'bg-(--accent-soft)'
                               : i % 2 === 0
                               ? 'bg-transparent'
-                              : 'bg-navy-800/15'
-                          } hover:bg-navy-700/30`}
+                              : 'bg-(--surface-2)/15'
+                          } hover:bg-(--surface-3)`}
                           onMouseEnter={() => setHoveredRow(opp.id)}
                           onMouseLeave={() => setHoveredRow(null)}
                         >
@@ -778,21 +778,21 @@ export const Opportunities = () => {
                               className="accent-cyan-500"
                             />
                           </td>
-                          <td className="px-3 py-2.5 text-gray-500 text-xs">{i + 1}</td>
+                          <td className="px-3 py-2.5 text-(--ink-mute) text-xs">{i + 1}</td>
                           <td className="px-4 py-2.5">
                             <div className="flex items-center gap-2">
-                              <div className={`w-2 h-2 rounded-full shrink-0 ${opp.is_won ? 'bg-emerald-400' : opp.is_closed ? 'bg-gray-500' : 'bg-cyan-400'}`} />
+                              <div className={`w-2 h-2 rounded-full shrink-0 ${opp.is_won ? 'bg-(--ok)' : opp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
                               <button
                                 onClick={() => navigate(`${crmBase}/opportunities/${opp.id}`)}
-                                className="text-cyan-400 hover:text-cyan-300 hover:underline font-medium text-left truncate"
+                                className="text-(--accent) hover:text-(--accent) hover:underline font-medium text-left truncate"
                               >
                                 {opportunityName(opp)}
                               </button>
-                              {opp.is_won && <Trophy className="w-3 h-3 text-emerald-400 shrink-0" />}
+                              {opp.is_won && <Trophy className="w-3 h-3 text-(--ok) shrink-0" />}
                             </div>
                             {/* Hover detail preview strip */}
                             {isHovered && (
-                              <div className="flex items-center gap-3 mt-1 text-[10px] text-gray-500 animate-in fade-in">
+                              <div className="flex items-center gap-3 mt-1 text-[10px] text-(--ink-mute) animate-in fade-in">
                                 {opp.contact_phone && (
                                   <span className="flex items-center gap-1">
                                     <Phone className="w-2.5 h-2.5" />
@@ -803,7 +803,7 @@ export const Opportunities = () => {
                                   <span className="italic truncate max-w-[120px]">{opp.description}</span>
                                 )}
                                 {lastActDays !== null && (
-                                  <span className={`flex items-center gap-0.5 ${lastActDays > 7 ? 'text-amber-400' : ''}`}>
+                                  <span className={`flex items-center gap-0.5 ${lastActDays > 7 ? 'text-(--warn)' : ''}`}>
                                     <Activity className="w-2.5 h-2.5" />
                                     {lastActDays === 0 ? 'Today' : `${lastActDays}d ago`}
                                   </span>
@@ -811,7 +811,7 @@ export const Opportunities = () => {
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-gray-300 truncate max-w-[160px]">
+                          <td className="px-4 py-2.5 text-(--ink-soft) truncate max-w-[160px]">
                             {opp.facility_name || '\u2014'}
                           </td>
                           <td className="px-4 py-2.5">
@@ -819,26 +819,26 @@ export const Opportunities = () => {
                               {stage}
                             </span>
                           </td>
-                          <td className="px-4 py-2.5 text-emerald-400 font-medium text-xs">
+                          <td className="px-4 py-2.5 text-(--ok) font-medium text-xs">
                             {amount || '\u2014'}
                           </td>
-                          <td className="px-4 py-2.5 text-gray-300">{closeDate(opp)}</td>
+                          <td className="px-4 py-2.5 text-(--ink-soft)">{closeDate(opp)}</td>
                           <td className="px-4 py-2.5">
                             <div className="flex items-center gap-1.5">
                               {ownerName !== '\u2014' && <MiniAvatar name={ownerName} />}
-                              <span className="text-cyan-400 text-xs">{ownerName}</span>
+                              <span className="text-(--accent) text-xs">{ownerName}</span>
                             </div>
                           </td>
                           <td className="px-4 py-2.5">
                             <div className="flex items-center gap-1.5">
                               <LeadSourceIcon source={opp.lead_source} />
-                              {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">Won</span>}
+                              {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--ok-soft) text-(--ok)">Won</span>}
                             </div>
                           </td>
                           <td className="px-3 py-2.5 text-center">
                             <button
                               onClick={() => navigate(`${crmBase}/opportunities/${opp.id}`)}
-                              className="text-gray-400 hover:text-white"
+                              className="text-(--ink-soft) hover:text-(--ink)"
                             >
                               <ChevronDown className="w-4 h-4" />
                             </button>
@@ -856,7 +856,7 @@ export const Opportunities = () => {
         {viewMode === 'kanban' && (
           <div className="mt-1">
             {loading ? (
-              <div className="text-center py-12 text-cyan-400 animate-pulse">Loading pipeline...</div>
+              <div className="text-center py-12 text-(--accent) animate-pulse">Loading pipeline...</div>
             ) : (
               <>
                 {/* Stage summary bar */}
@@ -872,8 +872,8 @@ export const Opportunities = () => {
                           stage={stage}
                           count={currentStageOpps.length}
                           totalValue={stageMetric(stage)}
-                          color={STAGE_COLORS[stage] || 'bg-gray-500/15 text-gray-300 border-gray-500/30'}
-                          border={STAGE_BG[stage] || 'border-navy-700/50'}
+                          color={STAGE_COLORS[stage] || 'bg-gray-500/15 text-(--ink-soft) border-(--hairline-2)/30'}
+                          border={STAGE_BG[stage] || 'border-(--hairline-2)'}
                         >
                           {currentStageOpps.slice(0, 50).map((opp) => {
                             const daysInStage = daysSince(opp.updated_at || opp.created_at)
@@ -895,7 +895,7 @@ export const Opportunities = () => {
                             )
                           })}
                           {currentStageOpps.length === 0 && (
-                            <p className="text-[10px] text-gray-600 text-center py-4">Drop here</p>
+                            <p className="text-[10px] text-(--ink-mute) text-center py-4">Drop here</p>
                           )}
                         </KanbanColumn>
                       )
@@ -903,12 +903,12 @@ export const Opportunities = () => {
                   </div>
                   <DragOverlay>
                     {draggedOpp && (
-                      <div className="rounded-md border border-cyan-500/40 bg-navy-800/50 p-2.5 shadow-xl shadow-cyan-500/15 w-[240px]">
+                      <div className="rounded-md border border-(--accent-line) bg-(--surface-2) p-2.5 shadow-xl shadow-cyan-500/15 w-[240px]">
                         <div className="flex items-center gap-2">
-                          <div className={`w-2 h-2 rounded-full shrink-0 ${draggedOpp.is_won ? 'bg-emerald-400' : draggedOpp.is_closed ? 'bg-gray-500' : 'bg-cyan-400'}`} />
-                          <p className="text-xs font-medium text-cyan-400 truncate">{opportunityName(draggedOpp)}</p>
+                          <div className={`w-2 h-2 rounded-full shrink-0 ${draggedOpp.is_won ? 'bg-(--ok)' : draggedOpp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
+                          <p className="text-xs font-medium text-(--accent) truncate">{opportunityName(draggedOpp)}</p>
                         </div>
-                        {draggedOpp.facility_name && <p className="text-[10px] text-gray-400 truncate mt-0.5 ml-4">{draggedOpp.facility_name}</p>}
+                        {draggedOpp.facility_name && <p className="text-[10px] text-(--ink-soft) truncate mt-0.5 ml-4">{draggedOpp.facility_name}</p>}
                       </div>
                     )}
                   </DragOverlay>

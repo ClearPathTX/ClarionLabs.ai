@@ -177,11 +177,11 @@ export default function MentionAutocomplete({
         placeholder={placeholder}
         rows={rows}
         disabled={disabled}
-        className={`w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all resize-none ${className}`}
+        className={`w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-2 focus:ring-(--accent)/50 transition-all resize-none ${className}`}
       />
 
       {showDropdown && options.length > 0 && (
-        <div className="absolute z-50 left-0 right-0 mt-1 max-h-64 rounded-lg border border-navy-700/60 bg-navy-800/95 backdrop-blur-sm shadow-xl overflow-y-auto">
+        <div className="absolute z-50 left-0 right-0 mt-1 max-h-64 rounded-lg border border-(--hairline-2) bg-(--surface-2)/95 shadow-xl overflow-y-auto">
           {options.map((opt, i) => (
             <button
               key={`${opt.type}-${opt.id}`}
@@ -191,27 +191,27 @@ export default function MentionAutocomplete({
               }}
               className={`w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors ${
                 i === selectedIndex
-                  ? 'bg-cyan-500/15 text-white'
-                  : 'text-gray-300 hover:bg-navy-700/50'
+                  ? 'bg-(--accent-soft) text-(--ink)'
+                  : 'text-(--ink-soft) hover:bg-(--surface-3)'
               }`}
             >
               <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
                 opt.type === 'group'
-                  ? 'bg-purple-500/20 border border-purple-500/30'
-                  : 'bg-cyan-500/20 border border-cyan-500/30'
+                  ? 'bg-(--accent-2-soft) border border-(--accent-2-line)'
+                  : 'bg-(--accent-soft) border border-(--accent-line)'
               }`}>
                 {opt.type === 'group'
-                  ? <Users className="w-3 h-3 text-purple-300" />
-                  : <User className="w-3 h-3 text-cyan-300" />
+                  ? <Users className="w-3 h-3 text-(--accent-2)" />
+                  : <User className="w-3 h-3 text-(--accent)" />
                 }
               </div>
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium text-[13px]">{opt.label}</div>
                 {opt.sublabel && (
-                  <div className="truncate text-[11px] text-gray-500">{opt.sublabel}</div>
+                  <div className="truncate text-[11px] text-(--ink-mute)">{opt.sublabel}</div>
                 )}
               </div>
-              <AtSign className="w-3 h-3 text-gray-600 shrink-0" />
+              <AtSign className="w-3 h-3 text-(--ink-mute) shrink-0" />
             </button>
           ))}
         </div>

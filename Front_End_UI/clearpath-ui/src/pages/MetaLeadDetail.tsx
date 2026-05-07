@@ -319,10 +319,10 @@ export const MetaLeadDetail = () => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
+      <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
         <div className="text-center">
-          <Loader2 className="w-12 h-12 text-purple-400 animate-spin mx-auto mb-4" />
-          <p className="text-gray-400">Loading lead details...</p>
+          <Loader2 className="w-12 h-12 text-(--accent-2) animate-spin mx-auto mb-4" />
+          <p className="text-(--ink-soft)">Loading lead details...</p>
         </div>
       </div>
     )
@@ -330,13 +330,13 @@ export const MetaLeadDetail = () => {
 
   if (error || !lead) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
+      <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
         <div className="text-center">
-          <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-4" />
-          <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
+          <AlertCircle className="w-12 h-12 text-(--crit) mx-auto mb-4" />
+          <p className="text-(--crit) mb-4">{error || 'Lead not found'}</p>
           <button
             onClick={() => navigate(`${crmBase}/leads`)}
-            className="px-4 py-2 bg-purple-500/20 text-purple-400 rounded-xl border border-purple-500/30 hover:bg-purple-500/30 transition-colors"
+            className="px-4 py-2 bg-(--accent-2-soft) text-(--accent-2) rounded-xl border border-(--accent-2-line) hover:bg-(--accent-2)/30 transition-colors"
           >
             Back to CRM
           </button>
@@ -346,14 +346,14 @@ export const MetaLeadDetail = () => {
   }
 
   const statusColors: Record<string, { bg: string; text: string; border: string }> = {
-    new: { bg: 'bg-blue-500/20', text: 'text-blue-300', border: 'border-blue-500/30' },
-    in_progress: { bg: 'bg-cyan-500/20', text: 'text-cyan-300', border: 'border-cyan-500/30' },
-    attempted: { bg: 'bg-amber-500/20', text: 'text-amber-300', border: 'border-amber-500/30' },
-    connected: { bg: 'bg-green-500/20', text: 'text-green-300', border: 'border-green-500/30' },
-    qualified: { bg: 'bg-emerald-500/20', text: 'text-emerald-300', border: 'border-emerald-500/30' },
-    not_qualified: { bg: 'bg-red-500/20', text: 'text-red-300', border: 'border-red-500/30' },
-    callback: { bg: 'bg-purple-500/20', text: 'text-purple-300', border: 'border-purple-500/30' },
-    do_not_call: { bg: 'bg-gray-500/20', text: 'text-gray-300', border: 'border-gray-500/30' },
+    new: { bg: 'bg-(--accent-soft)', text: 'text-(--accent)', border: 'border-(--accent-line)' },
+    in_progress: { bg: 'bg-(--accent-soft)', text: 'text-(--accent)', border: 'border-(--accent-line)' },
+    attempted: { bg: 'bg-(--warn-soft)', text: 'text-(--warn)', border: 'border-(--warn-line)' },
+    connected: { bg: 'bg-(--ok-soft)', text: 'text-(--ok)', border: 'border-(--ok-line)' },
+    qualified: { bg: 'bg-(--ok-soft)', text: 'text-(--ok)', border: 'border-(--ok-line)' },
+    not_qualified: { bg: 'bg-(--crit-soft)', text: 'text-(--crit)', border: 'border-(--crit-line)' },
+    callback: { bg: 'bg-(--accent-2-soft)', text: 'text-(--accent-2)', border: 'border-(--accent-2-line)' },
+    do_not_call: { bg: 'bg-gray-500/20', text: 'text-(--ink-soft)', border: 'border-(--hairline-2)/30' },
   }
   const statusStyle = statusColors[lead.dialer_status?.toLowerCase() || ''] || statusColors.new
 
@@ -374,33 +374,33 @@ export const MetaLeadDetail = () => {
   }))
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
+    <div className="min-h-screen bg-(--canvas)">
       {/* Header */}
-      <header className="bg-navy-900/80 border-b border-purple-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
+      <header className="bg-(--surface)/80 border-b border-(--accent-2-line) px-6 py-4 sticky top-0 z-40">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
             <button
               onClick={() => navigate('/home')}
-              className="flex items-center gap-3 p-2 -ml-2 hover:bg-navy-700/50 rounded-xl transition-colors group"
+              className="flex items-center gap-3 p-2 -ml-2 hover:bg-(--surface-3) rounded-xl transition-colors group"
               title="Back to Command Center"
             >
               <div className="relative">
                 <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-30 group-hover:opacity-60 blur transition duration-300" />
                 <span className="relative inline-flex"><ClarionMark size={36} /></span>
               </div>
-              <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-purple-400 transition-colors" />
+              <ArrowLeft className="w-4 h-4 text-(--ink-soft) group-hover:text-(--accent-2) transition-colors" />
             </button>
 
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/25">
-                <User className="w-5 h-5 text-white" />
+                <User className="w-5 h-5 text-(--ink)" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-400 uppercase font-medium">Meta Lead</span>
-                  {isQualified && <CheckCircle className="w-4 h-4 text-green-500" />}
+                  <span className="text-xs text-(--ink-soft) uppercase font-medium">Meta Lead</span>
+                  {isQualified && <CheckCircle className="w-4 h-4 text-(--ok)" />}
                 </div>
-                <h1 className="text-xl font-bold text-white">{lead.full_name || 'Unknown Lead'}</h1>
+                <h1 className="text-xl font-bold text-(--ink)">{lead.full_name || 'Unknown Lead'}</h1>
               </div>
             </div>
 
@@ -412,7 +412,7 @@ export const MetaLeadDetail = () => {
           <div className="flex items-center gap-2">
             <button
               onClick={() => navigate(`${crmBase}/leads`)}
-              className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
+              className="flex items-center gap-2 px-3 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink-soft) rounded-lg transition-colors border border-(--hairline-2)/50"
             >
               <span className="text-sm font-medium">Back to Leads</span>
             </button>
@@ -427,16 +427,16 @@ export const MetaLeadDetail = () => {
           {/* VOB Status */}
           <div className={`p-5 rounded-2xl border-2 transition-all ${
             lead.vob_verified
-              ? 'bg-gradient-to-br from-green-500/20 via-emerald-500/10 to-cyan-500/10 border-green-500/30 shadow-lg shadow-green-500/10'
-              : 'bg-gradient-to-br from-navy-800/80 to-navy-700/50 border-navy-500/30'
+              ? 'bg-gradient-to-br from-green-500/20 via-emerald-500/10 to-cyan-500/10 border-(--ok-line) shadow-lg shadow-(--shadow-sm)'
+              : 'bg-(--surface-2) border-(--hairline-2)/30'
           }`}>
             <div className="flex items-center gap-2 mb-3">
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${lead.vob_verified ? 'bg-green-500/30' : 'bg-gray-500/30'}`}>
-                {lead.vob_verified ? <CheckCircle className="w-4 h-4 text-green-400" /> : <XCircle className="w-4 h-4 text-gray-400" />}
+              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${lead.vob_verified ? 'bg-(--ok)/30' : 'bg-gray-500/30'}`}>
+                {lead.vob_verified ? <CheckCircle className="w-4 h-4 text-(--ok)" /> : <XCircle className="w-4 h-4 text-(--ink-soft)" />}
               </div>
-              <span className="text-xs text-gray-400 uppercase tracking-wider font-medium">VOB Status</span>
+              <span className="text-xs text-(--ink-soft) uppercase tracking-wider font-medium">VOB Status</span>
             </div>
-            <p className={`text-xl font-bold ${lead.vob_verified ? 'text-green-400' : 'text-gray-400'}`}>
+            <p className={`text-xl font-bold ${lead.vob_verified ? 'text-(--ok)' : 'text-(--ink-soft)'}`}>
               {lead.vob_verified ? 'Verified' : 'Not Verified'}
             </p>
           </div>
@@ -444,16 +444,16 @@ export const MetaLeadDetail = () => {
           {/* Admission Status */}
           <div className={`p-5 rounded-2xl border-2 transition-all ${
             lead.admitted
-              ? 'bg-gradient-to-br from-purple-500/20 via-pink-500/10 to-blue-500/10 border-purple-500/30 shadow-lg shadow-purple-500/10'
-              : 'bg-gradient-to-br from-navy-800/80 to-navy-700/50 border-navy-500/30'
+              ? 'bg-gradient-to-br from-purple-500/20 via-pink-500/10 to-blue-500/10 border-(--accent-2-line) shadow-lg shadow-(--shadow-sm)'
+              : 'bg-(--surface-2) border-(--hairline-2)/30'
           }`}>
             <div className="flex items-center gap-2 mb-3">
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${lead.admitted ? 'bg-purple-500/30' : 'bg-gray-500/30'}`}>
-                {lead.admitted ? <CheckCircle className="w-4 h-4 text-purple-400" /> : <XCircle className="w-4 h-4 text-gray-400" />}
+              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${lead.admitted ? 'bg-(--accent-2)/30' : 'bg-gray-500/30'}`}>
+                {lead.admitted ? <CheckCircle className="w-4 h-4 text-(--accent-2)" /> : <XCircle className="w-4 h-4 text-(--ink-soft)" />}
               </div>
-              <span className="text-xs text-gray-400 uppercase tracking-wider font-medium">Admission</span>
+              <span className="text-xs text-(--ink-soft) uppercase tracking-wider font-medium">Admission</span>
             </div>
-            <p className={`text-xl font-bold ${lead.admitted ? 'text-purple-400' : 'text-gray-400'}`}>
+            <p className={`text-xl font-bold ${lead.admitted ? 'text-(--accent-2)' : 'text-(--ink-soft)'}`}>
               {lead.admitted ? 'Admitted' : 'Not Admitted'}
             </p>
           </div>
@@ -461,16 +461,16 @@ export const MetaLeadDetail = () => {
           {/* Rate */}
           <div className={`p-5 rounded-2xl border-2 transition-all ${
             lead.rate
-              ? 'bg-gradient-to-br from-emerald-500/20 via-green-500/10 to-teal-500/10 border-emerald-500/30 shadow-lg shadow-emerald-500/10'
-              : 'bg-gradient-to-br from-navy-800/80 to-navy-700/50 border-navy-500/30'
+              ? 'bg-gradient-to-br from-emerald-500/20 via-green-500/10 to-teal-500/10 border-(--ok-line) shadow-lg shadow-(--shadow-sm)'
+              : 'bg-(--surface-2) border-(--hairline-2)/30'
           }`}>
             <div className="flex items-center gap-2 mb-3">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/30 flex items-center justify-center">
-                <DollarSign className="w-4 h-4 text-emerald-400" />
+              <div className="w-8 h-8 rounded-lg bg-(--ok)/30 flex items-center justify-center">
+                <DollarSign className="w-4 h-4 text-(--ok)" />
               </div>
-              <span className="text-xs text-gray-400 uppercase tracking-wider font-medium">Daily Rate</span>
+              <span className="text-xs text-(--ink-soft) uppercase tracking-wider font-medium">Daily Rate</span>
             </div>
-            <p className={`text-2xl font-bold ${lead.rate ? 'text-emerald-400' : 'text-gray-500'}`}>
+            <p className={`text-2xl font-bold ${lead.rate ? 'text-(--ok)' : 'text-(--ink-mute)'}`}>
               {lead.rate ? `$${lead.rate.toLocaleString()}` : '—'}
             </p>
           </div>
@@ -478,17 +478,17 @@ export const MetaLeadDetail = () => {
           {/* Status */}
           <div className={`p-5 rounded-2xl border-2 ${statusStyle.bg} ${statusStyle.border} shadow-lg`}>
             <div className="flex items-center gap-2 mb-3">
-              <div className="w-8 h-8 rounded-lg bg-purple-500/30 flex items-center justify-center">
-                <Tag className="w-4 h-4 text-purple-400" />
+              <div className="w-8 h-8 rounded-lg bg-(--accent-2)/30 flex items-center justify-center">
+                <Tag className="w-4 h-4 text-(--accent-2)" />
               </div>
-              <span className="text-xs text-gray-400 uppercase tracking-wider font-medium">Status</span>
+              <span className="text-xs text-(--ink-soft) uppercase tracking-wider font-medium">Status</span>
             </div>
-            <p className="text-xl font-bold text-white capitalize">{lead.dialer_status?.replace(/_/g, ' ') || 'New'}</p>
+            <p className="text-xl font-bold text-(--ink) capitalize">{lead.dialer_status?.replace(/_/g, ' ') || 'New'}</p>
           </div>
         </div>
 
         {/* Tabs */}
-        <div className="bg-navy-900/60 border-b border-navy-700/50 rounded-t-xl mb-6">
+        <div className="bg-(--surface) border-b border-(--hairline-2) rounded-t-xl mb-6">
           <div className="flex gap-1 px-2">
             {[
               { id: 'details' as const, label: 'Details', icon: FileText, color: 'cyan' },
@@ -497,13 +497,13 @@ export const MetaLeadDetail = () => {
             ].map((tab) => {
               const Icon = tab.icon
               const isActive = activeTab === tab.id
-              const colorMap: Record<string, string> = { cyan: 'text-cyan-400', blue: 'text-blue-400', purple: 'text-purple-400' }
-              const gradientMap: Record<string, string> = { cyan: 'from-cyan-500 to-blue-500', blue: 'from-blue-500 to-indigo-500', purple: 'from-purple-500 to-pink-500' }
+              const colorMap: Record<string, string> = { cyan: 'text-(--accent)', blue: 'text-(--accent)', purple: 'text-(--accent-2)' }
+              const gradientMap: Record<string, string> = { cyan: '', blue: 'from-blue-500 to-indigo-500', purple: 'from-purple-500 to-pink-500' }
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-6 py-3 font-medium text-sm transition-all relative ${isActive ? colorMap[tab.color] : 'text-gray-400 hover:text-white'}`}
+                  className={`px-6 py-3 font-medium text-sm transition-all relative ${isActive ? colorMap[tab.color] : 'text-(--ink-soft) hover:text-(--ink)'}`}
                 >
                   <div className="flex items-center gap-2">
                     <Icon className="w-4 h-4" />
@@ -560,14 +560,14 @@ export const MetaLeadDetail = () => {
             <CollapsibleSection title="Emergency Contacts" icon={<Phone className="w-5 h-5" />} accentColor="orange">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div className="space-y-4">
-                  <h4 className="font-semibold text-orange-400 border-b border-orange-500/30 pb-2">Emergency Contact 1</h4>
+                  <h4 className="font-semibold text-(--warn) border-b border-(--warn-line) pb-2">Emergency Contact 1</h4>
                   <EditableField label="Name" value={lead.ec1_name} fieldKey="ec1_name" onSave={handleFieldSave} />
                   <EditableField label="Phone" value={lead.ec1_phone} fieldKey="ec1_phone" onSave={handleFieldSave} type="phone" />
                   <EditableField label="Email" value={lead.ec1_email} fieldKey="ec1_email" onSave={handleFieldSave} type="email" />
                   <EditableField label="Relationship" value={lead.ec1_relationship} fieldKey="ec1_relationship" onSave={handleFieldSave} type="select" options={RELATIONSHIP_OPTIONS} />
                 </div>
                 <div className="space-y-4">
-                  <h4 className="font-semibold text-orange-400 border-b border-orange-500/30 pb-2">Emergency Contact 2</h4>
+                  <h4 className="font-semibold text-(--warn) border-b border-(--warn-line) pb-2">Emergency Contact 2</h4>
                   <EditableField label="Name" value={lead.ec2_name} fieldKey="ec2_name" onSave={handleFieldSave} />
                   <EditableField label="Phone" value={lead.ec2_phone} fieldKey="ec2_phone" onSave={handleFieldSave} type="phone" />
                   <EditableField label="Email" value={lead.ec2_email} fieldKey="ec2_email" onSave={handleFieldSave} type="email" />
@@ -603,12 +603,12 @@ export const MetaLeadDetail = () => {
             {/* B.E.N. Eligibility Verification */}
             <CollapsibleSection title="B.E.N. Eligibility Verification" icon={<Shield className="w-5 h-5" />} accentColor="green">
               <div className="text-center py-8">
-                <Shield className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-                <p className="text-gray-400 mb-2">No eligibility data available</p>
-                <p className="text-xs text-gray-500 mb-4">Run a VOB check to verify insurance eligibility</p>
+                <Shield className="w-12 h-12 text-(--ink-mute) mx-auto mb-3" />
+                <p className="text-(--ink-soft) mb-2">No eligibility data available</p>
+                <p className="text-xs text-(--ink-mute) mb-4">Run a VOB check to verify insurance eligibility</p>
                 <button
                   onClick={() => setShowVobModal(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white text-sm font-semibold rounded-xl shadow-lg shadow-green-500/25 transition-all"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) text-sm font-semibold rounded-xl shadow-lg shadow-green-500/25 transition-all"
                 >
                   <Shield className="w-4 h-4" />
                   Run VOB Check
@@ -666,7 +666,7 @@ export const MetaLeadDetail = () => {
                   })}
                 </div>
               ) : (
-                <div className="text-center py-8 text-gray-500">
+                <div className="text-center py-8 text-(--ink-mute)">
                   <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
                   <p>No form responses available</p>
                 </div>
@@ -702,18 +702,18 @@ export const MetaLeadDetail = () => {
         )}
 
         {activeTab === 'activity' && (
-          <div className="p-8 rounded-2xl border-2 border-blue-500/30 bg-gradient-to-br from-blue-500/20 via-indigo-500/10 to-purple-500/5 shadow-lg shadow-blue-500/10 text-center">
-            <Clock className="w-12 h-12 text-blue-400 mx-auto mb-4" />
-            <h3 className="text-lg font-bold text-white mb-2">Activity Timeline</h3>
-            <p className="text-gray-400">Activity tracking coming soon...</p>
+          <div className="p-8 rounded-2xl border-2 border-(--accent-line) bg-gradient-to-br from-blue-500/20 via-indigo-500/10 to-purple-500/5 shadow-lg shadow-(--shadow-sm) text-center">
+            <Clock className="w-12 h-12 text-(--accent) mx-auto mb-4" />
+            <h3 className="text-lg font-bold text-(--ink) mb-2">Activity Timeline</h3>
+            <p className="text-(--ink-soft)">Activity tracking coming soon...</p>
           </div>
         )}
 
         {activeTab === 'chatter' && (
-          <div className="p-8 rounded-2xl border-2 border-purple-500/30 bg-gradient-to-br from-purple-500/20 via-pink-500/10 to-blue-500/5 shadow-lg shadow-purple-500/10 text-center">
-            <Mail className="w-12 h-12 text-purple-400 mx-auto mb-4" />
-            <h3 className="text-lg font-bold text-white mb-2">Chatter</h3>
-            <p className="text-gray-400">Team collaboration coming soon...</p>
+          <div className="p-8 rounded-2xl border-2 border-(--accent-2-line) bg-gradient-to-br from-purple-500/20 via-pink-500/10 to-blue-500/5 shadow-lg shadow-(--shadow-sm) text-center">
+            <Mail className="w-12 h-12 text-(--accent-2) mx-auto mb-4" />
+            <h3 className="text-lg font-bold text-(--ink) mb-2">Chatter</h3>
+            <p className="text-(--ink-soft)">Team collaboration coming soon...</p>
           </div>
         )}
       </main>
