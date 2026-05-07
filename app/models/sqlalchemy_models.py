@@ -6597,3 +6597,73 @@ class EmailSuppression(Base):
     # events without breaking the suppression record.
     source_event_id = Column(String(36), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# CTM Webhook Integration — Per-org real-time lead capture config
+# ---------------------------------------------------------------------------
+
+class CTMWebhookConfig(Base):
+    """Per-org CTM webhook configuration for real-time lead capture.
+
+    One row per org. Stores the signing secret (encrypted) used to verify
+    HMAC-SHA1 signatures on inbound CTM webhooks, plus health/status metadata.
+    """
+    __tablename__ = "ctm_webhook_config"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, unique=True, index=True)
+    ctm_account_id = Column(String(64), nullable=False, index=True)
+    signing_secret_encrypted = Column(Text, nullable=False)
+    enabled = Column(Boolean, default=False, nullable=False)
+    last_webhook_at = Column(DateTime, nullable=True)
+    last_webhook_status = Column(String(32), nullable=True)  # ok | signature_failed | org_not_found | error
+    last_error_message = Column(Text, nullable=True)
+    webhooks_received_today = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class CTMTrackingNumberMapping(Base):
+    """Maps CTM tracking numbers to source/campaign/facility labels.
+
+    When a CTM webhook arrives with a tracking_number_id, we look up
+    this table to enrich the lead with attribution data.
+    """
+    __tablename__ = "ctm_tracking_number_mapping"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "ctm_tracking_number_id", name="uq_ctm_tracking_org_number"),
+    )
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, index=True)
+    ctm_tracking_number_id = Column(String(64), nullable=False)
+    phone_number = Column(String(20), nullable=False)  # Normalized E.164
+    source_label = Column(String(128), nullable=False)  # e.g. "Google Ads - Brand"
+    campaign_label = Column(String(128), nullable=True)
+    facility_id = Column(String(36), nullable=True)  # FK to crm_facilities if multi-facility
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class CTMLeadRoutingRule(Base):
+    """Per-org rules for assigning CTM-sourced leads to reps/queues.
+
+    Rules are evaluated in priority order (lower = first). The first
+    matching rule determines the assignment. A default catch-all rule
+    (priority 999, match_type='any') is seeded on first save.
+    """
+    __tablename__ = "ctm_lead_routing_rule"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, index=True)
+    priority = Column(Integer, nullable=False)  # Lower = evaluated first
+    name = Column(String(128), nullable=False)
+    match_type = Column(String(32), nullable=False)  # tracking_number | source | facility | time_of_day | any
+    match_value = Column(String(255), nullable=True)  # e.g. tracking_number_id or "Google Ads"
+    assignment_type = Column(String(32), nullable=False)  # round_robin | specific_user | queue | unassigned
+    assignment_target = Column(String(128), nullable=True)  # user_id or queue name
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

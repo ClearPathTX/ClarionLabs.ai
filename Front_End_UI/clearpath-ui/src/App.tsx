@@ -142,6 +142,7 @@ const SaaSSyncDashboard = lazyNamed(() => import('./pages/saas/SaaSSyncDashboard
 const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboard'), 'SaaSUsageDashboard')
 const SaaSUnifiedSettings = lazyNamed(() => import('./pages/saas/SaaSUnifiedSettings'), 'SaaSUnifiedSettings')
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
+const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
@@ -362,6 +363,7 @@ function App() {
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/settings" element={<SaaSProtectedRoute><SaaSUnifiedSettings /></SaaSProtectedRoute>} />
         <Route path="/saas/connections" element={<Navigate to="/saas/settings?tab=connections" replace />} />
+        <Route path="/saas/ctm-integration" element={<SaaSProtectedRoute><CTMIntegrationPage /></SaaSProtectedRoute>} />
         <Route path="/saas/salesforce-mapping" element={<SalesforceMappingLanding />} />
         <Route path="/saas/profile" element={<Navigate to="/saas/settings?tab=account" replace />} />
         <Route path="/saas/billing/success" element={<SaaSProtectedRoute><SaaSCheckoutSuccess /></SaaSProtectedRoute>} />

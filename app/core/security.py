@@ -759,6 +759,7 @@ async def verify_twilio_signature(request: Request) -> None:
 # CTM Webhook Authentication
 # =============================================================================
 
+# Legacy header-based auth (kept for backwards compat during migration)
 ctm_webhook_header = APIKeyHeader(name="X-CTM-Webhook-Secret", auto_error=False)
 
 
@@ -768,10 +769,8 @@ async def verify_ctm_webhook(
     x_api_key: Optional[str] = Security(x_api_key_header),
 ) -> str:
     """
-    Verify CTM webhook request.
-    Accepts ?secret= query param, X-CTM-Webhook-Secret header, or X-API-Key fallback.
-    Skips validation when CTM_WEBHOOK_VALIDATION_ENABLED is false,
-    or when CTM_WEBHOOK_SECRET is not configured.
+    Legacy CTM webhook verification (global secret).
+    Kept for backwards compat — new per-org path uses verify_ctm_webhook_hmac.
     """
     if not settings.CTM_WEBHOOK_VALIDATION_ENABLED:
         return "validation-disabled"
@@ -792,5 +791,144 @@ async def verify_ctm_webhook(
         status_code=403,
         detail="Invalid CTM webhook credentials.",
     )
+
+
+import hashlib
+import base64
+import time
+import json
+
+
+async def verify_ctm_webhook_hmac(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> str:
+    """
+    Per-org HMAC-SHA1 signature verification for CTM webhooks.
+
+    CTM signs webhooks with:
+        X-CTM-Signature = base64(hmac_sha1(signing_secret, x_ctm_time + raw_body))
+        X-CTM-Time = unix timestamp string
+
+    Resolves organization_id from the payload's account_id field via
+    ctm_webhook_config lookup. Returns the org_id on success.
+
+    Falls back to legacy global-secret auth if no HMAC headers are present
+    (allows gradual per-org migration).
+    """
+    from app.models.sqlalchemy_models import CTMWebhookConfig
+    from app.core.encryption import decrypt_token
+
+    signature = request.headers.get("X-CTM-Signature")
+    ctm_time = request.headers.get("X-CTM-Time")
+
+    # ── Fallback: no HMAC headers → try legacy auth ─────────────────────
+    if not signature or not ctm_time:
+        secret_param = request.query_params.get("secret")
+        org_id_param = request.query_params.get("org_id")
+        webhook_header = request.headers.get("X-CTM-Webhook-Secret")
+        api_key_header_val = request.headers.get("X-API-Key")
+
+        if not settings.CTM_WEBHOOK_VALIDATION_ENABLED:
+            return org_id_param or "validation-disabled"
+
+        # 1) Check global CTM_WEBHOOK_SECRET (old-style single secret)
+        expected = settings.CTM_WEBHOOK_SECRET
+        if expected and (
+            (secret_param and hmac.compare_digest(secret_param, expected)) or
+            (webhook_header and hmac.compare_digest(webhook_header, expected))
+        ):
+            return org_id_param or "legacy-auth"
+
+        # 2) Check X-API-Key fallback
+        if api_key_header_val and hmac.compare_digest(api_key_header_val, settings.API_KEY):
+            return org_id_param or "legacy-auth"
+
+        # 3) Check per-org signing secret (so ?secret=<per_org_secret>&org_id=<id> works)
+        if secret_param and org_id_param:
+            per_org_config = db.query(CTMWebhookConfig).filter(
+                CTMWebhookConfig.organization_id == org_id_param,
+                CTMWebhookConfig.enabled == True,
+            ).first()
+            if per_org_config:
+                decrypted = decrypt_token(per_org_config.signing_secret_encrypted)
+                if hmac.compare_digest(secret_param, decrypted):
+                    per_org_config.last_webhook_at = datetime.utcnow()
+                    per_org_config.last_webhook_status = "ok"
+                    per_org_config.webhooks_received_today += 1
+                    db.commit()
+                    return org_id_param
+
+        if not expected:
+            return org_id_param or "dev-mode-no-secret"
+
+        raise HTTPException(status_code=403, detail="Invalid CTM webhook credentials.")
+
+    # ── Replay protection: reject timestamps > 5 min old ────────────────
+    try:
+        ts = int(ctm_time)
+        if abs(time.time() - ts) > 300:
+            logger.warning(f"[CTM-HMAC] Rejected stale timestamp: {ctm_time}")
+            raise HTTPException(status_code=403, detail="CTM webhook timestamp too old (replay protection).")
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Invalid X-CTM-Time header.")
+
+    # ── Read raw body (needed for HMAC computation) ─────────────────────
+    raw_body = await request.body()
+
+    # ── Parse payload to extract account_id ─────────────────────────────
+    try:
+        content_type = request.headers.get("content-type", "")
+        if "json" in content_type:
+            payload = json.loads(raw_body)
+        else:
+            # Form-encoded: parse manually for account_id
+            from urllib.parse import parse_qs
+            parsed = parse_qs(raw_body.decode("utf-8", errors="replace"))
+            payload = {k: v[0] if len(v) == 1 else v for k, v in parsed.items()}
+        account_id = str(payload.get("account_id", ""))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Cannot parse CTM webhook payload.")
+
+    if not account_id:
+        raise HTTPException(status_code=400, detail="CTM payload missing account_id.")
+
+    # ── Look up per-org config by ctm_account_id ────────────────────────
+    config = db.query(CTMWebhookConfig).filter(
+        CTMWebhookConfig.ctm_account_id == account_id,
+        CTMWebhookConfig.enabled == True,
+    ).first()
+
+    if not config:
+        logger.warning(f"[CTM-HMAC] No config for account_id={account_id}")
+        raise HTTPException(status_code=403, detail="CTM account not configured.")
+
+    # ── Verify HMAC-SHA1 signature ──────────────────────────────────────
+    signing_secret = decrypt_token(config.signing_secret_encrypted)
+    expected_sig = base64.b64encode(
+        hmac.new(
+            signing_secret.encode("utf-8"),
+            (ctm_time + raw_body.decode("utf-8", errors="replace")).encode("utf-8"),
+            hashlib.sha1,
+        ).digest()
+    ).decode("utf-8")
+
+    if not hmac.compare_digest(signature, expected_sig):
+        # Record failure for UI health indicator
+        config.last_webhook_at = datetime.utcnow()
+        config.last_webhook_status = "signature_failed"
+        config.last_error_message = "HMAC signature mismatch"
+        db.commit()
+        logger.warning(f"[CTM-HMAC] Signature mismatch for account_id={account_id}")
+        raise HTTPException(status_code=403, detail="Invalid CTM webhook signature.")
+
+    # ── Success — update health metadata ────────────────────────────────
+    config.last_webhook_at = datetime.utcnow()
+    config.last_webhook_status = "ok"
+    config.last_error_message = None
+    config.webhooks_received_today += 1
+    db.commit()
+
+    return config.organization_id
 
 

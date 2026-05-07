@@ -98,12 +98,17 @@ async def get_crm_analytics(
             'closed_lost', 'disqualified', 'closed_won', 'inactive', 'deleted', 'lost',
             'prospect',
         )
+        # Whitelist CRM-native lead_id prefixes — Salesforce IDs (00Q...),
+        # CTM IDs (CTM-...), and SF-IMPORT-* are all external data.
+        _crm_native = or_(
+            func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
+            func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
+            func.coalesce(CRMLead.lead_id, '').like('IMPORT-%'),
+        )
         base_filters = [
             or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
             func.lower(func.coalesce(CRMLead.status, '')).notin_(_EXCLUDED_STATUSES),
-            # Exclude Salesforce bulk imports — only CRM-native records
-            # (MANUAL-*, PROSPECT-* converted, IMPORT-* csv) belong in analytics.
-            ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
+            _crm_native,
         ]
         if org_id:
             base_filters.append(CRMLead.organization_id == org_id)
@@ -211,7 +216,11 @@ async def get_conversion_funnel(
         query = db.query(CRMLead).filter(
             or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
             func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
-            ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
+            or_(
+                func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
+                func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
+                func.coalesce(CRMLead.lead_id, '').like('IMPORT-%'),
+            ),
         )
 
         if org_id:
@@ -789,7 +798,11 @@ async def get_conversion_timeseries(
         ).filter(
             CRMLead.is_deleted == False,
             func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
-            ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
+            or_(
+                func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
+                func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
+                func.coalesce(CRMLead.lead_id, '').like('IMPORT-%'),
+            ),
         )
 
         if org_id:
@@ -846,7 +859,11 @@ async def get_lead_geographic(
         ).filter(
             CRMLead.is_deleted == False,
             func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
-            ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
+            or_(
+                func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
+                func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
+                func.coalesce(CRMLead.lead_id, '').like('IMPORT-%'),
+            ),
             CRMLead.contact_state.isnot(None),
             CRMLead.contact_state != "",
         )

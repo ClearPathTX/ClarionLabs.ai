@@ -26,6 +26,7 @@ from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
 from app.routes.analyst_api import router as analyst_router
 from app.routes.command_center_api import router as command_center_router
+from app.routes import ctm_webhook_settings
 from app.routes import live_coach_api
 from app.routes import synth_report_api
 from app.routes import ctm_dashboard_api
@@ -214,6 +215,7 @@ app.include_router(saas_user_groups_api.router)  # SaaS User Groups - Org-scoped
 app.include_router(sso_api.router)  # SSO/SAML - Enterprise Single Sign-On authentication
 app.include_router(saas_support_api.router)  # SaaS Support - Contact form and feature requests
 app.include_router(audit_api.router, prefix="/saas/admin")  # Audit Trail - HIPAA-compliant audit log access
+app.include_router(ctm_webhook_settings.router)  # CTM Webhook Integration - Per-org webhook config, tracking numbers, routing rules
 app.include_router(admin_meta_transfer_api.router)  # Admin SF Lead Transfer - Cross-org Meta lead transfer config
 
 

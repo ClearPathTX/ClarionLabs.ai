@@ -2257,6 +2257,147 @@ class SaaSApiService {
     if (!response.ok) throw new Error('Failed to fetch available campaigns')
     return response.json()
   }
+
+  // ===========================================================================
+  // CTM Webhook Integration
+  // ===========================================================================
+
+  async getCTMWebhookConfig(): Promise<CTMWebhookConfig> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config`)
+    if (!response.ok) throw new Error('Failed to fetch CTM webhook config')
+    return response.json()
+  }
+
+  async enableCTMWebhook(ctmAccountId: string): Promise<CTMEnableWebhookResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config/enable`, {
+      method: 'POST',
+      body: JSON.stringify({ ctm_account_id: ctmAccountId })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to enable webhook' }))
+      throw new Error(error.detail || 'Failed to enable CTM webhook')
+    }
+    return response.json()
+  }
+
+  async regenerateCTMSecret(): Promise<CTMEnableWebhookResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config/regenerate-secret`, {
+      method: 'POST'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to regenerate secret' }))
+      throw new Error(error.detail || 'Failed to regenerate secret')
+    }
+    return response.json()
+  }
+
+  async testCTMWebhook(): Promise<{ status: string; response_code?: number; message?: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config/test`, {
+      method: 'POST'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Test failed' }))
+      throw new Error(error.detail || 'Webhook test failed')
+    }
+    return response.json()
+  }
+
+  async disableCTMWebhook(): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/webhook-config`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to disable webhook')
+  }
+
+  async getCTMTrackingNumbers(): Promise<CTMTrackingNumber[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers`)
+    if (!response.ok) throw new Error('Failed to fetch tracking numbers')
+    return response.json()
+  }
+
+  async saveCTMTrackingNumber(data: CTMTrackingNumberInput): Promise<CTMTrackingNumber> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to save tracking number')
+    return response.json()
+  }
+
+  async updateCTMTrackingNumber(id: string, data: CTMTrackingNumberInput): Promise<CTMTrackingNumber> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to update tracking number')
+    return response.json()
+  }
+
+  async deleteCTMTrackingNumber(id: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers/${id}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to delete tracking number')
+  }
+
+  async discoverCTMTrackingNumbers(): Promise<CTMDiscoveredNumber[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/tracking-numbers/discover`, {
+      method: 'POST'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Discovery failed' }))
+      throw new Error(error.detail || 'Failed to discover tracking numbers')
+    }
+    return response.json()
+  }
+
+  async getCTMRoutingRules(): Promise<CTMRoutingRule[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules`)
+    if (!response.ok) throw new Error('Failed to fetch routing rules')
+    return response.json()
+  }
+
+  async createCTMRoutingRule(data: CTMRoutingRuleInput): Promise<CTMRoutingRule> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to create routing rule')
+    return response.json()
+  }
+
+  async updateCTMRoutingRule(id: string, data: CTMRoutingRuleInput): Promise<CTMRoutingRule> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to update routing rule')
+    return response.json()
+  }
+
+  async deleteCTMRoutingRule(id: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules/${id}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to delete routing rule')
+  }
+
+  async reorderCTMRoutingRules(ruleIds: string[]): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify(ruleIds)
+    })
+    if (!response.ok) throw new Error('Failed to reorder routing rules')
+  }
+
+  async testCTMRoutingRule(data: { tracking_number_id?: string; source_label?: string; facility_id?: string }): Promise<{ matched_rule: string | null; assigned_to: string | null }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ctm/routing-rules/test`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) throw new Error('Failed to test routing rule')
+    return response.json()
+  }
 }
 
 // SSO Types
@@ -2445,6 +2586,74 @@ export interface ReorderPipelineStagesItem {
   display_order: number
   parent_stage_key?: string | null
   clear_parent?: boolean
+}
+
+// ===========================================================================
+// CTM Webhook Integration Types
+// ===========================================================================
+
+export interface CTMWebhookConfig {
+  enabled: boolean
+  ctm_account_id: string | null
+  last_webhook_at: string | null
+  last_webhook_status: string | null
+  last_error_message: string | null
+  webhooks_received_today: number
+  webhook_url: string
+  created_at: string | null
+}
+
+export interface CTMEnableWebhookResponse {
+  signing_secret: string
+  webhook_url: string
+  enabled: boolean
+}
+
+export interface CTMTrackingNumber {
+  id: string
+  ctm_tracking_number_id: string
+  phone_number: string
+  source_label: string
+  campaign_label: string | null
+  facility_id: string | null
+  is_active: boolean
+}
+
+export interface CTMTrackingNumberInput {
+  ctm_tracking_number_id: string
+  phone_number: string
+  source_label: string
+  campaign_label?: string | null
+  facility_id?: string | null
+  is_active?: boolean
+}
+
+export interface CTMDiscoveredNumber {
+  ctm_tracking_number_id: string
+  phone_number: string
+  name: string
+  source: string
+  already_mapped: boolean
+}
+
+export interface CTMRoutingRule {
+  id: string
+  priority: number
+  name: string
+  match_type: string
+  match_value: string | null
+  assignment_type: string
+  assignment_target: string | null
+  is_active: boolean
+}
+
+export interface CTMRoutingRuleInput {
+  name: string
+  match_type: string
+  match_value?: string | null
+  assignment_type: string
+  assignment_target?: string | null
+  is_active?: boolean
 }
 
 // Export singleton instance
