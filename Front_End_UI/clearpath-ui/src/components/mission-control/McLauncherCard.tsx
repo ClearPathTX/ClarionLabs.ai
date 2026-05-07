@@ -1,4 +1,5 @@
 import { McIcon } from './McIcon'
+import { BENMark } from '../brand/BENMark'
 import type { LauncherIdentity, LauncherMetric, LauncherStatus } from './data/launcherMap'
 import type { HeadlineMetric } from '../../services/commandCenterApi'
 
@@ -50,6 +51,21 @@ function LauncherGlyph({ identityColor, glyphSrc, glyphIcon, alt }: LauncherGlyp
         }}
       >
         <img src={glyphSrc} alt={alt} aria-hidden />
+      </div>
+    )
+  }
+  /* B.E.N. Shielded Aperture — renders as a brand mark (own colors),
+   * not a monochrome lucide icon. Sized to fill the glyph box. */
+  if (glyphIcon === 'ben-mark') {
+    return (
+      <div
+        className="mc-launcher-glyph mc-launcher-glyph-brand"
+        style={{
+          background: 'rgba(0,195,180,0.14)',
+          borderColor: 'rgba(0,195,180,0.25)',
+        }}
+      >
+        <BENMark size={30} />
       </div>
     )
   }
