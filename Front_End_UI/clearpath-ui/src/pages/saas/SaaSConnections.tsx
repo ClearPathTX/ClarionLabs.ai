@@ -31,7 +31,7 @@ const SERVICE_META: Record<string, {
   bgColor: string
   borderColor: string
   description: string
-  connectionType: 'oauth' | 'api_key' | 'token'
+  connectionType: 'oauth' | 'api_key' | 'token' | 'custom'
   oauthService?: 'google-ads' | 'ga4' | 'meta-ads' | 'salesforce'
 }> = {
   google_ads: {

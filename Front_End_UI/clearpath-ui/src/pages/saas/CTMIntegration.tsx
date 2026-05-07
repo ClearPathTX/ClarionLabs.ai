@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Phone, Copy, Check, RefreshCw, Plus, Trash2, GripVertical, Play,
-  AlertCircle, CheckCircle2, Clock, Loader2, ChevronDown, ChevronUp,
+  AlertCircle, CheckCircle2, Loader2, ChevronDown, ChevronUp,
   Search, X, Zap, ArrowRight, ArrowLeft, Shield,
 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
