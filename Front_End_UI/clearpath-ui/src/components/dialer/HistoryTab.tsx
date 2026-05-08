@@ -57,9 +57,15 @@ interface HistoryData {
   }
 }
 
+// Reads from <body> first because the design-system mode tokens
+// (--accent, --ok, --warn, --crit, etc.) live on .mode-dark / .mode-light
+// which ThemeContext applies to document.body — NOT documentElement.
 const resolveVar = (name: string): string => {
-  if (typeof window === 'undefined') return '#000'
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#000'
+  if (typeof window === 'undefined') return '#94a3b8'
+  const fromBody = getComputedStyle(document.body).getPropertyValue(name).trim()
+  if (fromBody) return fromBody
+  const fromRoot = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return fromRoot || '#94a3b8'
 }
 
 // Trend semantic: lower-is-better metrics (ring_time, wait_time) flip
