@@ -20,7 +20,10 @@ import {
   CheckCheck,
   X,
 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import { GlobalNav } from '../components/navigation/GlobalNav'
+import { SaaSProfileButton } from '../components/saas/SaaSProfileButton'
 import { messagingApi } from '../services/messagingApi'
 import type {
   DMConversation,
@@ -58,7 +61,8 @@ function formatMessageTime(dateString: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-export default function Messages() {
+export default function Messages({ saas = false }: { saas?: boolean }) {
+  const navigate = useNavigate()
 
   // State
   const [activeTab, setActiveTab] = useState<TabType>('dms')
@@ -299,7 +303,29 @@ export default function Messages() {
 
   return (
     <div className="h-screen flex flex-col bg-(--canvas)">
-      <GlobalNav module={{ title: 'Messages' }} />
+      {saas ? (
+        <header className="bg-(--surface) backdrop-blur-xl border-b border-(--accent-line) px-6 py-3 shrink-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <button onClick={() => navigate('/saas/dashboard')} className="p-2 rounded-lg hover:bg-(--surface-2) transition-colors">
+                <ArrowLeft className="w-5 h-5 text-(--ink-mute)" />
+              </button>
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center">
+                  <MessageSquare className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h1 className="text-lg font-bold text-(--ink)">Messages</h1>
+                  <p className="text-xs text-(--ink-mute)">Team chat & DMs</p>
+                </div>
+              </div>
+            </div>
+            <SaaSProfileButton />
+          </div>
+        </header>
+      ) : (
+        <GlobalNav module={{ title: 'Messages' }} />
+      )}
 
       <div className="flex flex-1 overflow-hidden">
       {/* Sidebar */}

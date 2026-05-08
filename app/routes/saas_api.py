@@ -2604,6 +2604,27 @@ def _cleanup_on_disconnect(
             *acct_filter
         ).update({"is_active": False}, synchronize_session="fetch")
 
+        page_filter = [OrganizationMetaPage.organization_id == org_id]
+        if connection_id:
+            page_filter.append(OrganizationMetaPage.oauth_connection_id == connection_id)
+        page_rows = db.query(OrganizationMetaPage).filter(*page_filter).all()
+        for p in page_rows:
+            if p.is_subscribed and p.page_access_token_encrypted:
+                try:
+                    page_token = p.get_page_access_token()
+                    with httpx.Client(timeout=15.0) as client:
+                        client.delete(
+                            f"https://graph.facebook.com/v21.0/{p.page_id}/subscribed_apps",
+                            params={"access_token": page_token},
+                        )
+                except Exception as unsub_err:
+                    logger.warning(
+                        f"Disconnect: failed to unsubscribe page {p.page_id} "
+                        f"for org {org_id}: {unsub_err}"
+                    )
+            db.delete(p)
+        pages_removed = len(page_rows)
+
     elif service == "ga4":
         acct_filter = [OrganizationGA4Account.organization_id == org_id]
         if connection_id:
@@ -2612,12 +2633,18 @@ def _cleanup_on_disconnect(
             *acct_filter
         ).update({"is_active": False}, synchronize_session="fetch")
 
+    pages_removed = locals().get("pages_removed", 0)
     logger.info(
         f"Disconnect cleanup for {service} org={org_id}: "
-        f"cancelled {jobs_cancelled} jobs, deactivated {accounts_deactivated} accounts"
+        f"cancelled {jobs_cancelled} jobs, deactivated {accounts_deactivated} accounts, "
+        f"removed {pages_removed} meta pages"
     )
 
-    return {"jobs_cancelled": jobs_cancelled, "accounts_deactivated": accounts_deactivated}
+    return {
+        "jobs_cancelled": jobs_cancelled,
+        "accounts_deactivated": accounts_deactivated,
+        "pages_removed": pages_removed,
+    }
 
 
 @router.delete(

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import BenEligibilityData, RunVobCheckRequest, RunVobCheckResponse
 from app.db.session import get_db  # BenPatient etc. stay in clarion_postgres
-from app.models.crm_models import CRMLead
+from app.models.crm_models import CRMLead, CRMVOBRecord
 from app.models.sqlalchemy_models import (
     User,
     BenPatient,
@@ -53,7 +53,7 @@ async def get_lead_ben_eligibility(
         BenEligibilityData containing eligibility information if available
 
     Raises:
-        HTTPException 404: If the lead is not found
+        HTTPException 404: If the prospect is not found
         HTTPException 500: If there's an error fetching eligibility data
     """
     try:
@@ -66,7 +66,7 @@ async def get_lead_ben_eligibility(
         lead = query.first()
 
         if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+            raise HTTPException(status_code=404, detail="Prospect not found")
 
         # Check if lead has linked B.E.N. patient
         if not lead.ben_patient_id:
@@ -182,7 +182,7 @@ async def run_vob_check_from_lead(
         RunVobCheckResponse containing the check results
 
     Raises:
-        HTTPException 404: If the lead is not found
+        HTTPException 404: If the prospect is not found
         HTTPException 400: If the date_of_birth format is invalid
         HTTPException 500: If there's an error running the VOB check
     """
@@ -197,7 +197,7 @@ async def run_vob_check_from_lead(
             query = query.filter(CRMLead.organization_id == org_id)
         lead = query.first()
         if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+            raise HTTPException(status_code=404, detail="Prospect not found")
 
         # Parse date of birth
         try:
@@ -547,6 +547,36 @@ async def run_vob_check_from_lead(
             lead.ben_prior_auth_required = db_check.prior_auth_required
             lead.ben_last_sync_at = datetime.utcnow()
 
+            # ── Auto-create CRMVOBRecord for biller queue ──────────────
+            vob_record_id = None
+            existing_vob = db.query(CRMVOBRecord).filter(
+                CRMVOBRecord.ben_eligibility_check_id == check_id
+            ).first()
+            if not existing_vob:
+                vob_record_id = str(uuid.uuid4())
+                vob_record = CRMVOBRecord(
+                    id=vob_record_id,
+                    organization_id=lead.organization_id,
+                    lead_id=lead_id,
+                    ben_eligibility_check_id=check_id,
+                    pulled_by_user_id=user.id if user else None,
+                    pulled_at=datetime.utcnow(),
+                    insurance_provider=db_check.payer_name_from_response or request.payer_name,
+                    member_id=request.member_id,
+                    plan_type=db_check.plan_type,
+                    status="working",
+                    deductible=float(db_check.ind_deductible_total) if db_check.ind_deductible_total else None,
+                    deductible_met=float(db_check.ind_deductible_met) if db_check.ind_deductible_met else None,
+                    out_of_pocket_max=float(db_check.ind_oop_max) if db_check.ind_oop_max else None,
+                    oop_met=float(db_check.ind_oop_met) if db_check.ind_oop_met else None,
+                    coinsurance_percent=int(db_check.coinsurance_percent) if db_check.coinsurance_percent else None,
+                    copay=float(db_check.copay_amount) if db_check.copay_amount else None,
+                    facility_name=lead.facility_name,
+                    notes=f"Auto-created from B.E.N. check. Coverage: {'Active' if db_check.is_active else 'Inactive'}.",
+                )
+                db.add(vob_record)
+                logger.info(f"Auto-created VOB record {vob_record_id} for lead {lead_id} from B.E.N. check {check_id[:8]}")
+
             db.commit()
 
             logger.info(f"VOB check complete for lead {lead_id}: active={db_check.is_active}")
@@ -579,6 +609,7 @@ async def run_vob_check_from_lead(
                 payer_error_user_message=aaa_user_message(
                     db_check.payer_error_code, db_check.payer_error_description
                 ) if db_check.payer_error_code else None,
+                vob_record_id=vob_record_id,
             )
 
         except Exception as stedi_error:

@@ -169,7 +169,7 @@ const StageSummaryBar = ({ stages, oppsByStage }: { stages: string[]; oppsByStag
               title={`${stage}: ${count}`}
             >
               {/* Tooltip on hover */}
-              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:block z-10">
+              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:block z-50 pointer-events-none">
                 <div className="bg-(--surface-2) border border-(--hairline-2) rounded-md px-2 py-1 text-[10px] text-(--ink) whitespace-nowrap shadow-lg">
                   {stage}: {count} ({pct.toFixed(0)}%)
                 </div>
@@ -232,7 +232,7 @@ const KanbanColumn = ({
           </div>
         )}
       </div>
-      <div className="flex-1 p-2 space-y-1.5 overflow-y-auto max-h-[calc(100vh-340px)]">
+      <div className="flex-1 p-2 space-y-1.5 overflow-y-auto min-h-0">
         {children}
       </div>
     </div>
@@ -270,7 +270,7 @@ const KanbanCard = ({
       className={`group rounded-md border border-(--hairline) bg-(--surface-2) p-2.5 cursor-grab active:cursor-grabbing hover:border-(--accent-line) transition-all relative ${isDragging ? 'opacity-40' : ''}`}
     >
       {/* Inline quick actions */}
-      <div className="absolute top-1.5 right-1.5 hidden group-hover:flex items-center gap-0.5 bg-(--surface)/90 rounded-md border border-(--hairline) px-1 py-0.5 shadow-lg z-10">
+      <div className="absolute top-1.5 right-1.5 flex sm:hidden sm:group-hover:flex items-center gap-0.5 bg-(--surface)/90 rounded-md border border-(--hairline) px-1 py-0.5 shadow-lg z-10">
         {opp.contact_phone && (
           <button
             onClick={(e) => { e.stopPropagation(); onCall() }}
@@ -305,8 +305,8 @@ const KanbanCard = ({
       <div className="flex items-start gap-2" onClick={onClick}>
         <div className={`w-2 h-2 rounded-full mt-1 shrink-0 ${opp.is_won ? 'bg-(--ok)' : opp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-medium text-(--accent) truncate">{name}</p>
-          {opp.facility_name && <p className="text-[10px] text-(--ink-soft) truncate mt-0.5">{opp.facility_name}</p>}
+          <p className="text-xs font-medium text-(--accent) truncate" title={name}>{name}</p>
+          {opp.facility_name && <p className="text-[10px] text-(--ink-soft) truncate mt-0.5" title={opp.facility_name}>{opp.facility_name}</p>}
 
           {amount && (
             <p className="text-[10px] text-(--ok) font-medium mt-0.5">{amount}</p>
@@ -314,7 +314,7 @@ const KanbanCard = ({
 
           <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
             <LeadSourceIcon source={opp.lead_source} />
-            {opp.contact_phone && <span className="text-[9px] text-(--ink-mute) truncate">{opp.contact_phone}</span>}
+            {opp.contact_phone && <span className="text-[9px] text-(--ink-mute) truncate" title={opp.contact_phone}>{opp.contact_phone}</span>}
             {opp.is_won && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--ok-soft) text-(--ok)">Won</span>}
             {opp.probability != null && !opp.is_closed && (
               <span className="text-[9px] text-(--ink-mute)">{opp.probability}%</span>
@@ -631,7 +631,7 @@ export const Opportunities = () => {
           </div>
 
           {/* Quick filter pills */}
-          <div className="px-5 py-2 flex items-center gap-2 border-b border-(--hairline) overflow-x-auto">
+          <div className="px-5 py-2 flex items-center gap-2 border-b border-(--hairline) overflow-x-auto scrollbar-thin" style={{ WebkitOverflowScrolling: 'touch' }}>
             <span className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium mr-1">Quick Filters</span>
             {([
               { key: 'all' as QuickFilter, label: 'All', icon: LayoutGrid, count: filterCounts.all },
@@ -779,7 +779,7 @@ export const Opportunities = () => {
                             />
                           </td>
                           <td className="px-3 py-2.5 text-(--ink-mute) text-xs">{i + 1}</td>
-                          <td className="px-4 py-2.5">
+                          <td className="px-4 py-2.5 relative">
                             <div className="flex items-center gap-2">
                               <div className={`w-2 h-2 rounded-full shrink-0 ${opp.is_won ? 'bg-(--ok)' : opp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
                               <button
@@ -790,9 +790,9 @@ export const Opportunities = () => {
                               </button>
                               {opp.is_won && <Trophy className="w-3 h-3 text-(--ok) shrink-0" />}
                             </div>
-                            {/* Hover detail preview strip */}
+                            {/* Hover detail preview strip — absolute so it doesn't shift rows */}
                             {isHovered && (
-                              <div className="flex items-center gap-3 mt-1 text-[10px] text-(--ink-mute) animate-in fade-in">
+                              <div className="absolute left-10 right-0 mt-0.5 flex items-center gap-3 text-[10px] text-(--ink-mute) animate-in fade-in pointer-events-none z-10 bg-(--surface)/90 px-2 py-0.5 rounded">
                                 {opp.contact_phone && (
                                   <span className="flex items-center gap-1">
                                     <Phone className="w-2.5 h-2.5" />
@@ -800,7 +800,7 @@ export const Opportunities = () => {
                                   </span>
                                 )}
                                 {opp.description && (
-                                  <span className="italic truncate max-w-[120px]">{opp.description}</span>
+                                  <span className="italic truncate max-w-[200px]" title={opp.description}>{opp.description}</span>
                                 )}
                                 {lastActDays !== null && (
                                   <span className={`flex items-center gap-0.5 ${lastActDays > 7 ? 'text-(--warn)' : ''}`}>
@@ -811,7 +811,7 @@ export const Opportunities = () => {
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-(--ink-soft) truncate max-w-[160px]">
+                          <td className="px-4 py-2.5 text-(--ink-soft) truncate max-w-[160px]" title={opp.facility_name || ''}>
                             {opp.facility_name || '\u2014'}
                           </td>
                           <td className="px-4 py-2.5">
@@ -863,7 +863,7 @@ export const Opportunities = () => {
                 <StageSummaryBar stages={STAGES} oppsByStage={oppsByStage} />
 
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-                  <div className="flex gap-3 overflow-x-auto pb-4">
+                  <div className="flex gap-3 overflow-x-auto pb-4 h-[calc(100vh-320px)] min-h-[300px]">
                     {STAGES.map((stage) => {
                       const currentStageOpps = oppsByStage[stage] || []
                       return (
@@ -889,7 +889,7 @@ export const Opportunities = () => {
                                 onCall={() => handleQuickCall(opp)}
                                 onAdvance={() => handleAdvanceStage(opp)}
                                 onAssign={() => {
-                                  setAssignDropdown({ oppId: opp.id, x: window.innerWidth / 2 - 112, y: window.innerHeight / 2 - 100 })
+                                  setAssignDropdown({ oppId: opp.id, x: Math.min(window.innerWidth - 240, window.innerWidth / 2 - 112), y: Math.min(window.innerHeight - 280, window.innerHeight / 2 - 100) })
                                 }}
                               />
                             )

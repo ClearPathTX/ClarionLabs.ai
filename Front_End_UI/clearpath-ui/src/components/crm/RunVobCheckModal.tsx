@@ -755,7 +755,7 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                   )}
 
                   <p className="text-xs text-(--ink-mute) text-center">
-                    VOB data has been synced to this lead. The B.E.N. Eligibility section will now show this information.
+                    VOB data has been synced to this prospect and a VOB record has been created in the biller queue for review.
                   </p>
                 </>
               ) : (

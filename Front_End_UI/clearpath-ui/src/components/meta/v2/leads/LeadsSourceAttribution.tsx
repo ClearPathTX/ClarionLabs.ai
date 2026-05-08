@@ -1,19 +1,30 @@
 import { useEffect, useMemo, useState } from 'react'
-import { GitMerge } from 'lucide-react'
 import {
   metaDashboardV2Api,
   type LeadSourceRow,
 } from '../../../../services/metaDashboardV2Api'
+import type { SelectedCampaign } from '../tabs/LeadsTab'
 
 interface Props {
   accountId?: string
   days: number
   refreshNonce?: number
+  selectedCampaignId: string | null
+  onSelectCampaign: (selection: SelectedCampaign | null) => void
 }
 
-const COLORS = ['#00e6e6', '#0080ff', '#a855f7', '#f5c85d', '#6B9D3E', '#ec4899', '#7fc0ff']
+const fmtPct = (numer: number, denom: number): string => {
+  if (!denom) return '—'
+  return `${((numer / denom) * 100).toFixed(0)}%`
+}
 
-export const LeadsSourceAttribution = ({ accountId, days, refreshNonce }: Props) => {
+export const LeadsSourceAttribution = ({
+  accountId,
+  days,
+  refreshNonce,
+  selectedCampaignId,
+  onSelectCampaign,
+}: Props) => {
   const [rows, setRows] = useState<LeadSourceRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -26,7 +37,7 @@ export const LeadsSourceAttribution = ({ accountId, days, refreshNonce }: Props)
       .getLeadSourceAttribution({
         account_id: accountId || undefined,
         days,
-        limit: 7,
+        limit: 10,
       })
       .then(r => {
         if (!cancelled) setRows(r)
@@ -49,166 +60,112 @@ export const LeadsSourceAttribution = ({ accountId, days, refreshNonce }: Props)
     [rows],
   )
 
+  const handleRowClick = (row: LeadSourceRow) => {
+    if (selectedCampaignId === row.campaign_id) {
+      onSelectCampaign(null)
+    } else {
+      onSelectCampaign({ campaign_id: row.campaign_id, campaign_name: row.source })
+    }
+  }
+
   return (
-    <div className="ma-panel">
+    <div className="ma-panel ma-srcattr">
       <div className="ma-panel-head">
         <div>
           <h3>Source attribution</h3>
-          <p>Leads → qualified → admitted</p>
+          <p>Click a campaign to filter the list below</p>
         </div>
-        <span className="ma-pill ma-pill-info">
-          <GitMerge size={10} />
-          Meta + CRM
-        </span>
+        <span className="ma-pill ma-pill-info">Meta</span>
       </div>
 
       {loading && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
+          Loading…
+        </div>
       )}
       {error && !loading && (
-        <div style={{ padding: '24px 0', color: '#ff8a8a', fontSize: 13 }}>{error}</div>
+        <div style={{ padding: '24px 0', color: 'var(--crit)', fontSize: 13 }}>
+          {error}
+        </div>
       )}
       {!loading && !error && rows.length === 0 && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No attributed leads in this window.
         </div>
       )}
 
       {!loading && rows.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {rows.map((s, idx) => {
-            const col = COLORS[idx % COLORS.length]
-            const leadPct = (s.leads / maxLeads) * 100
-            const qualifiedPct = (s.qualified / maxLeads) * 100
-            const admittedPct = (s.admitted / maxLeads) * 100
-            return (
-              <div
-                key={s.source}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '160px 1fr auto',
-                  gap: 14,
-                  alignItems: 'center',
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: 12,
-                    color: '#e6edf3',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                  title={s.source}
+        <>
+          <div className="ma-srcattr-head">
+            <span>Campaign</span>
+            <span>Leads → Qualified → Admitted</span>
+            <span>Leads</span>
+            <span>Qual.</span>
+            <span>Adm.</span>
+            <span>CPL</span>
+          </div>
+
+          <div className="ma-srcattr-body">
+            {rows.map(s => {
+              const isActive = selectedCampaignId === s.campaign_id
+              const leadPct = (s.leads / maxLeads) * 100
+              const qualifiedPct = (s.qualified / maxLeads) * 100
+              const admittedPct = (s.admitted / maxLeads) * 100
+              const tooltip =
+                `Q-rate: ${fmtPct(s.qualified, s.leads)} · ` +
+                `Admit-rate: ${fmtPct(s.admitted, s.qualified)}`
+              return (
+                <button
+                  key={s.campaign_id}
+                  type="button"
+                  className={`ma-srcattr-row ${isActive ? 'is-active' : ''}`}
+                  onClick={() => handleRowClick(s)}
+                  title={tooltip}
+                  aria-pressed={isActive}
                 >
-                  {s.source}
-                </span>
-                <div
-                  style={{
-                    position: 'relative',
-                    height: 24,
-                    borderRadius: 6,
-                    background: 'rgba(30,58,95,0.3)',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <div
-                    style={{
-                      position: 'absolute',
-                      left: 0,
-                      top: 0,
-                      bottom: 0,
-                      width: `${leadPct}%`,
-                      background: `linear-gradient(90deg, ${col}33, ${col}66)`,
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: 'absolute',
-                      left: 0,
-                      top: 0,
-                      bottom: 0,
-                      width: `${qualifiedPct}%`,
-                      background: `linear-gradient(90deg, ${col}77, ${col})`,
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: 'absolute',
-                      left: 0,
-                      top: 0,
-                      bottom: 0,
-                      width: `${admittedPct}%`,
-                      background: col,
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: 'absolute',
-                      right: 8,
-                      top: 4,
-                      fontSize: 11,
-                      color: '#fff',
-                      fontFamily: "'JetBrains Mono', monospace",
-                    }}
-                  >
-                    {s.leads} → {s.qualified} → <b>{s.admitted}</b>
+                  <span className="ma-srcattr-source" title={s.source}>
+                    {s.source}
+                  </span>
+                  <div className="ma-srcattr-bar">
+                    <div
+                      className="ma-srcattr-fill leads"
+                      style={{ width: `${leadPct}%` }}
+                    />
+                    <div
+                      className="ma-srcattr-fill qualified"
+                      style={{ width: `${qualifiedPct}%` }}
+                    />
+                    <div
+                      className="ma-srcattr-fill admitted"
+                      style={{ width: `${admittedPct}%` }}
+                    />
                   </div>
-                </div>
-                <span
-                  className="ma-mono"
-                  style={{
-                    fontSize: 12,
-                    color: '#00e6e6',
-                    minWidth: 48,
-                    textAlign: 'right',
-                  }}
-                >
-                  {s.cpl > 0 ? `$${s.cpl.toFixed(0)}` : '—'}
-                </span>
-              </div>
-            )
-          })}
-        </div>
+                  <span className="ma-mono ma-srcattr-num">{s.leads}</span>
+                  <span className="ma-mono ma-srcattr-num">{s.qualified}</span>
+                  <span className="ma-mono ma-srcattr-num is-admitted">
+                    {s.admitted}
+                  </span>
+                  <span className="ma-mono ma-srcattr-cpl">
+                    {s.cpl > 0 ? `$${s.cpl.toFixed(0)}` : '—'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </>
       )}
 
-      <div
-        style={{
-          marginTop: 14,
-          display: 'flex',
-          gap: 14,
-          fontSize: 10.5,
-          color: '#8b95a5',
-          paddingTop: 10,
-          borderTop: '1px solid rgba(30,58,95,0.3)',
-        }}
-      >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <span
-            style={{
-              width: 10,
-              height: 10,
-              background: 'rgba(0,230,230,0.25)',
-              borderRadius: 2,
-            }}
-          />
+      <div className="ma-srcattr-legend">
+        <span>
+          <span className="ma-srcattr-swatch leads" />
           All leads
         </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <span
-            style={{
-              width: 10,
-              height: 10,
-              background: 'rgba(0,230,230,0.6)',
-              borderRadius: 2,
-            }}
-          />
+        <span>
+          <span className="ma-srcattr-swatch qualified" />
           Qualified
         </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <span
-            style={{ width: 10, height: 10, background: '#00e6e6', borderRadius: 2 }}
-          />
+        <span>
+          <span className="ma-srcattr-swatch admitted" />
           Admitted
         </span>
       </div>

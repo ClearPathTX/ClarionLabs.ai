@@ -315,13 +315,13 @@ def _compute_supplemental_module_metrics(db, org_id: str, now: datetime) -> dict
           AND vob_checked_at >= :today_start
     """, {"org": org_id, "today_start": today_start})
 
-    # CRM — open leads. Salesforce uses an `is_converted` flag for the
-    # closed-won path; treat anything not converted and not deleted as open.
+    # CRM — open leads in the live CRM pipeline (crm_enhancement).
+    # Exclude soft-deleted records and terminal statuses.
     crm_open = _scalar_int(db, """
-        SELECT COUNT(*) FROM organization_salesforce_leads
+        SELECT COUNT(*) FROM crm_enhancement
         WHERE organization_id = :org
           AND COALESCE(is_deleted, false) = false
-          AND COALESCE(is_converted, false) = false
+          AND COALESCE(status, '') NOT IN ('admitted', 'disqualified', 'closed_lost')
     """, {"org": org_id})
 
     # Sync — coarse uptime proxy: % of active ad-account connections that

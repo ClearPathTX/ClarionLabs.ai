@@ -927,6 +927,7 @@ class RunVobCheckResponse(BaseModel):
     payer_error_resolution: Optional[str] = None
     payer_error_location: Optional[str] = None
     payer_error_user_message: Optional[str] = None
+    vob_record_id: Optional[str] = None  # UUID of auto-created CRMVOBRecord for biller queue
 
 
 # =============================================================================

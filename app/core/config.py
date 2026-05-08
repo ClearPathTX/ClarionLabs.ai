@@ -725,7 +725,7 @@ class Settings(BaseSettings):
             if is_hardened and ("localhost" in origin or "127.0.0.1" in origin):
                 logger.warning(f"CORS: Stripping localhost origin in {env}: {origin}")
                 continue
-            if is_hardened and not origin.startswith("https://"):
+            if is_hardened and not origin.startswith("https://") and not origin.startswith("chrome-extension://"):
                 logger.warning(f"CORS: Rejecting non-HTTPS origin in {env}: {origin}")
                 continue
             validated.append(origin)

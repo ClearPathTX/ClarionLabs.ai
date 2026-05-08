@@ -194,7 +194,7 @@ async def get_related_leads(
         raise
     except Exception as e:
         logger.exception(f"Related leads failed for lead {lead_id} org {tenant.org_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Related leads failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail=f"Related prospects failed: {type(e).__name__}: {e}")
 
 
 def _get_related_leads_impl(lead_id: int, db, tenant):
@@ -205,7 +205,7 @@ def _get_related_leads_impl(lead_id: int, db, tenant):
 
     if not lead:
         from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Lead not found")
+        raise HTTPException(status_code=404, detail="Prospect not found")
 
     # Build match conditions based on available hashes
     conditions = []

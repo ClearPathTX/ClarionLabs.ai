@@ -1,9 +1,21 @@
 import { useEffect, useState, useMemo } from 'react'
-import { Clock, MessageSquare } from 'lucide-react'
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar } from 'recharts'
+import { Clock, MessageSquare, ArrowDown, ArrowUp, ArrowRight } from 'lucide-react'
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+} from 'recharts'
 import axios from 'axios'
 import { API_URL } from '../../config'
 import type { RepSessionStatus } from '../../services/dialerAdminApi'
+import { useTheme } from '../../context/ThemeContext'
 
 interface HistoryTabProps {
   rep: RepSessionStatus
@@ -45,22 +57,74 @@ interface HistoryData {
   }
 }
 
-const TrendBadge = ({ current, previous }: { current: number; previous: number }) => {
-  if (previous === 0) return <span className="text-gray-400">—</span>
+// Reads from <body> first because the design-system mode tokens
+// (--accent, --ok, --warn, --crit, etc.) live on .mode-dark / .mode-light
+// which ThemeContext applies to document.body — NOT documentElement.
+const resolveVar = (name: string): string => {
+  if (typeof window === 'undefined') return '#94a3b8'
+  const fromBody = getComputedStyle(document.body).getPropertyValue(name).trim()
+  if (fromBody) return fromBody
+  const fromRoot = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return fromRoot || '#94a3b8'
+}
+
+// Trend semantic: lower-is-better metrics (ring_time, wait_time) flip
+// the up/down meaning; the caller decides via `lowerIsBetter`.
+const TrendBadge = ({
+  current,
+  previous,
+  lowerIsBetter = false,
+}: {
+  current: number
+  previous: number
+  lowerIsBetter?: boolean
+}) => {
+  if (previous === 0) return <span className="dialer-delta">—</span>
   const change = current - previous
   const percent = ((change / previous) * 100).toFixed(1)
 
-  if (change > 0) {
-    return <span className="text-red-400">↑ +{percent}%</span>
-  } else if (change < 0) {
-    return <span className="text-green-400">↓ {percent}%</span>
+  const wentUp = change > 0
+  const wentDown = change < 0
+  const isGood = lowerIsBetter ? wentDown : wentUp
+
+  if (wentUp) {
+    return (
+      <span className={`dialer-delta ${isGood ? 'up' : 'down'}`}>
+        <ArrowUp size={11} />+{percent}%
+      </span>
+    )
   }
-  return <span className="text-gray-400">→ 0%</span>
+  if (wentDown) {
+    return (
+      <span className={`dialer-delta ${isGood ? 'up' : 'down'}`}>
+        <ArrowDown size={11} />{percent}%
+      </span>
+    )
+  }
+  return (
+    <span className="dialer-delta">
+      <ArrowRight size={11} />0%
+    </span>
+  )
 }
 
 export const HistoryTab = ({ rep }: HistoryTabProps) => {
+  const { theme } = useTheme()
   const [historyData, setHistoryData] = useState<HistoryData | null>(null)
   const [loading, setLoading] = useState(true)
+
+  const chart = useMemo(() => ({
+    grid: resolveVar('--hairline'),
+    tick: resolveVar('--ink-mute'),
+    tooltipBg: resolveVar('--surface'),
+    tooltipBorder: resolveVar('--hairline'),
+    tooltipInk: resolveVar('--ink'),
+    accent: resolveVar('--accent'),
+    accent2: resolveVar('--accent-2'),
+    ok: resolveVar('--ok'),
+    warn: resolveVar('--warn'),
+    crit: resolveVar('--crit'),
+  }), [theme])
 
   useEffect(() => {
     const fetchHistory = async () => {
@@ -70,9 +134,7 @@ export const HistoryTab = ({ rep }: HistoryTabProps) => {
 
         const response = await axios.get<HistoryData>(
           `${API_URL}/auto-dialer/admin/reps/${rep.rep_id}/history?days=14`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
+          { headers: { Authorization: `Bearer ${token}` } },
         )
         setHistoryData(response.data)
       } catch (error) {
@@ -100,239 +162,288 @@ export const HistoryTab = ({ rep }: HistoryTabProps) => {
 
   if (loading) {
     return (
-      <div className="space-y-6">
-        <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-          <p className="text-gray-500">Loading history...</p>
+      <section className="dialer-panel">
+        <div className="dialer-empty">
+          <div className="dialer-empty-sub">Loading history…</div>
         </div>
-      </div>
+      </section>
     )
   }
 
   if (!historyData) {
     return (
-      <div className="space-y-6">
-        <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-          <p className="text-gray-500">No historical data available</p>
+      <section className="dialer-panel">
+        <div className="dialer-empty">
+          <div className="dialer-empty-title">No historical data</div>
+          <div className="dialer-empty-sub">No history available for this rep yet</div>
         </div>
-      </div>
+      </section>
     )
   }
 
+  const tooltipStyle = {
+    backgroundColor: chart.tooltipBg,
+    border: `1px solid ${chart.tooltipBorder}`,
+    borderRadius: 10,
+    color: chart.tooltipInk,
+  }
+
   return (
-    <div className="space-y-6">
-      {/* Weekly Comparison */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Weekly Comparison</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Ring Time */}
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> Ring Time</p>
-            <div className="flex items-end justify-between">
-              <div>
-                <p className="text-2xl font-bold text-amber-400">{historyData.this_week_average.avg_ring_time}s</p>
-                <p className="text-xs text-gray-500 mt-1">This week</p>
-              </div>
-              <div className="text-right">
-                <TrendBadge
-                  current={historyData.this_week_average.avg_ring_time}
-                  previous={historyData.last_week_average.avg_ring_time}
-                />
-              </div>
-            </div>
-            <p className="text-xs text-gray-500 mt-3">Last week: {historyData.last_week_average.avg_ring_time}s</p>
-          </div>
+    <>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Weekly Comparison</div>
+        </div>
+        <div className="dialer-kpi-grid dialer-kpi-grid-3">
+          <ComparisonCard
+            icon={<Clock size={12} />}
+            label="Ring Time"
+            current={`${historyData.this_week_average.avg_ring_time}s`}
+            previous={`Last week: ${historyData.last_week_average.avg_ring_time}s`}
+            trend={
+              <TrendBadge
+                current={historyData.this_week_average.avg_ring_time}
+                previous={historyData.last_week_average.avg_ring_time}
+                lowerIsBetter
+              />
+            }
+          />
+          <ComparisonCard
+            icon={<Clock size={12} />}
+            label="Wait Time"
+            current={`${historyData.this_week_average.avg_wait_time}s`}
+            previous={`Last week: ${historyData.last_week_average.avg_wait_time}s`}
+            trend={
+              <TrendBadge
+                current={historyData.this_week_average.avg_wait_time}
+                previous={historyData.last_week_average.avg_wait_time}
+                lowerIsBetter
+              />
+            }
+          />
+          <ComparisonCard
+            icon={<MessageSquare size={12} />}
+            label="Talk Time"
+            current={`${historyData.this_week_average.avg_talk_time}s`}
+            previous={`Last week: ${historyData.last_week_average.avg_talk_time}s`}
+            trend={
+              <TrendBadge
+                current={historyData.this_week_average.avg_talk_time}
+                previous={historyData.last_week_average.avg_talk_time}
+              />
+            }
+          />
+        </div>
+      </section>
 
-          {/* Wait Time */}
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> Wait Time</p>
-            <div className="flex items-end justify-between">
-              <div>
-                <p className="text-2xl font-bold text-blue-400">{historyData.this_week_average.avg_wait_time}s</p>
-                <p className="text-xs text-gray-500 mt-1">This week</p>
-              </div>
-              <div className="text-right">
-                <TrendBadge
-                  current={historyData.this_week_average.avg_wait_time}
-                  previous={historyData.last_week_average.avg_wait_time}
-                />
-              </div>
-            </div>
-            <p className="text-xs text-gray-500 mt-3">Last week: {historyData.last_week_average.avg_wait_time}s</p>
-          </div>
-
-          {/* Talk Time */}
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><MessageSquare className="w-3.5 h-3.5" /> Talk Time</p>
-            <div className="flex items-end justify-between">
-              <div>
-                <p className="text-2xl font-bold text-green-400">{historyData.this_week_average.avg_talk_time}s</p>
-                <p className="text-xs text-gray-500 mt-1">This week</p>
-              </div>
-              <div className="text-right">
-                <TrendBadge
-                  current={historyData.this_week_average.avg_talk_time}
-                  previous={historyData.last_week_average.avg_talk_time}
-                />
-              </div>
-            </div>
-            <p className="text-xs text-gray-500 mt-3">Last week: {historyData.last_week_average.avg_talk_time}s</p>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">
+            Timing Trends <span className="sub">Last 14 Days</span>
           </div>
         </div>
-      </div>
-
-      {/* Timing Trends Chart */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Timing Trends (Last 14 Days)</h3>
         <ResponsiveContainer width="100%" height={300}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-            <XAxis dataKey="date" stroke="#9ca3af" />
-            <YAxis stroke="#9ca3af" label={{ value: 'Seconds', angle: -90, position: 'insideLeft' }} />
-            <Tooltip contentStyle={{ backgroundColor: '#1f2937', border: '1px solid #374151' }} />
-            <Legend />
-            <Line type="monotone" dataKey="ring_time" stroke="#f59e0b" name="Ring Time" />
-            <Line type="monotone" dataKey="wait_time" stroke="#3b82f6" name="Wait Time" />
-            <Line type="monotone" dataKey="talk_time" stroke="#10b981" name="Talk Time" />
+            <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+            <XAxis
+              dataKey="date"
+              tick={{ fontSize: 11, fill: chart.tick }}
+              stroke={chart.grid}
+            />
+            <YAxis
+              tick={{ fontSize: 11, fill: chart.tick }}
+              stroke={chart.grid}
+              label={{ value: 'Seconds', angle: -90, position: 'insideLeft', fill: chart.tick }}
+            />
+            <Tooltip contentStyle={tooltipStyle} />
+            <Legend wrapperStyle={{ color: chart.tick, fontSize: 12 }} />
+            <Line type="monotone" dataKey="ring_time" stroke={chart.warn} name="Ring Time" />
+            <Line type="monotone" dataKey="wait_time" stroke={chart.accent} name="Wait Time" />
+            <Line type="monotone" dataKey="talk_time" stroke={chart.ok} name="Talk Time" />
           </LineChart>
         </ResponsiveContainer>
-      </div>
+      </section>
 
-      {/* Call Volume Chart */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Daily Call Volume (Last 14 Days)</h3>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">
+            Daily Call Volume <span className="sub">Last 14 Days</span>
+          </div>
+        </div>
         <ResponsiveContainer width="100%" height={250}>
           <BarChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-            <XAxis dataKey="date" stroke="#9ca3af" />
-            <YAxis stroke="#9ca3af" />
-            <Tooltip contentStyle={{ backgroundColor: '#1f2937', border: '1px solid #374151' }} />
-            <Bar dataKey="total_calls" fill="#22d3ee" radius={[8, 8, 0, 0]} name="Total Calls" />
+            <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+            <XAxis
+              dataKey="date"
+              tick={{ fontSize: 11, fill: chart.tick }}
+              stroke={chart.grid}
+            />
+            <YAxis
+              tick={{ fontSize: 11, fill: chart.tick }}
+              stroke={chart.grid}
+            />
+            <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'transparent' }} />
+            <Bar dataKey="total_calls" fill={chart.accent} radius={[8, 8, 0, 0]} name="Total Calls" />
           </BarChart>
         </ResponsiveContainer>
-      </div>
+      </section>
 
-      {/* Performance Metrics Comparison */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Performance Metrics Comparison</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Answer Rate */}
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-3">Answer Rate</p>
-            <div className="space-y-2">
-              <div>
-                <p className="text-xs text-gray-500">This Week</p>
-                <p className="text-2xl font-bold text-green-400">{historyData.this_week_average.answer_rate.toFixed(1)}%</p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500">Last Week</p>
-                <p className="text-lg font-semibold text-gray-400">{historyData.last_week_average.answer_rate.toFixed(1)}%</p>
-              </div>
-              <div className="pt-2 border-t border-navy-600/20">
-                <TrendBadge
-                  current={historyData.this_week_average.answer_rate}
-                  previous={historyData.last_week_average.answer_rate}
-                />
-              </div>
-            </div>
-          </div>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Performance Metrics Comparison</div>
+        </div>
+        <div className="dialer-kpi-grid dialer-kpi-grid-3">
+          <RateCard
+            label="Answer Rate"
+            current={`${historyData.this_week_average.answer_rate.toFixed(1)}%`}
+            previous={`${historyData.last_week_average.answer_rate.toFixed(1)}%`}
+            trend={
+              <TrendBadge
+                current={historyData.this_week_average.answer_rate}
+                previous={historyData.last_week_average.answer_rate}
+              />
+            }
+            accent="ok"
+          />
+          <RateCard
+            label="Transfer Rate"
+            current={`${historyData.this_week_average.transfer_rate.toFixed(1)}%`}
+            previous={`${historyData.last_week_average.transfer_rate.toFixed(1)}%`}
+            trend={
+              <TrendBadge
+                current={historyData.this_week_average.transfer_rate}
+                previous={historyData.last_week_average.transfer_rate}
+              />
+            }
+          />
+          <RateCard
+            label="Total Calls"
+            current={`${historyData.this_week_average.total_calls}`}
+            previous={`${historyData.last_week_average.total_calls}`}
+            trend={
+              <TrendBadge
+                current={historyData.this_week_average.total_calls}
+                previous={historyData.last_week_average.total_calls}
+              />
+            }
+          />
+        </div>
+      </section>
 
-          {/* Transfer Rate */}
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-3">Transfer Rate</p>
-            <div className="space-y-2">
-              <div>
-                <p className="text-xs text-gray-500">This Week</p>
-                <p className="text-2xl font-bold text-blue-400">{historyData.this_week_average.transfer_rate.toFixed(1)}%</p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500">Last Week</p>
-                <p className="text-lg font-semibold text-gray-400">{historyData.last_week_average.transfer_rate.toFixed(1)}%</p>
-              </div>
-              <div className="pt-2 border-t border-navy-600/20">
-                <TrendBadge
-                  current={historyData.this_week_average.transfer_rate}
-                  previous={historyData.last_week_average.transfer_rate}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Call Volume */}
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-3">Total Calls</p>
-            <div className="space-y-2">
-              <div>
-                <p className="text-xs text-gray-500">This Week</p>
-                <p className="text-2xl font-bold text-cyan-400">{historyData.this_week_average.total_calls}</p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500">Last Week</p>
-                <p className="text-lg font-semibold text-gray-400">{historyData.last_week_average.total_calls}</p>
-              </div>
-              <div className="pt-2 border-t border-navy-600/20">
-                <TrendBadge
-                  current={historyData.this_week_average.total_calls}
-                  previous={historyData.last_week_average.total_calls}
-                />
-              </div>
-            </div>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">
+            Performance Rate Trends <span className="sub">Last 14 Days</span>
           </div>
         </div>
-      </div>
-
-      {/* Performance Rate Trends Chart */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Performance Rate Trends (Last 14 Days)</h3>
         <ResponsiveContainer width="100%" height={300}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-            <XAxis dataKey="date" stroke="#9ca3af" />
-            <YAxis stroke="#9ca3af" label={{ value: 'Percentage %', angle: -90, position: 'insideLeft' }} />
-            <Tooltip contentStyle={{ backgroundColor: '#1f2937', border: '1px solid #374151' }} />
-            <Legend />
-            <Line type="monotone" dataKey="answer_rate" stroke="#10b981" name="Answer Rate %" />
+            <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+            <XAxis
+              dataKey="date"
+              tick={{ fontSize: 11, fill: chart.tick }}
+              stroke={chart.grid}
+            />
+            <YAxis
+              tick={{ fontSize: 11, fill: chart.tick }}
+              stroke={chart.grid}
+              label={{ value: 'Percentage %', angle: -90, position: 'insideLeft', fill: chart.tick }}
+            />
+            <Tooltip contentStyle={tooltipStyle} />
+            <Legend wrapperStyle={{ color: chart.tick, fontSize: 12 }} />
+            <Line type="monotone" dataKey="answer_rate" stroke={chart.ok} name="Answer Rate %" />
           </LineChart>
         </ResponsiveContainer>
-      </div>
+      </section>
 
-      {/* Data Table */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Daily Details</h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Daily Details</div>
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <table className="dialer-table">
             <thead>
-              <tr className="border-b border-navy-600/20">
-                <th className="text-left px-4 py-2 text-gray-400">Date</th>
-                <th className="text-right px-4 py-2 text-gray-400">Calls</th>
-                <th className="text-right px-4 py-2 text-gray-400">Answered</th>
-                <th className="text-right px-4 py-2 text-gray-400">Transferred</th>
-                <th className="text-right px-4 py-2 text-gray-400">Ring</th>
-                <th className="text-right px-4 py-2 text-gray-400">Wait</th>
-                <th className="text-right px-4 py-2 text-gray-400">Talk</th>
-                <th className="text-right px-4 py-2 text-gray-400">Answer %</th>
-                <th className="text-right px-4 py-2 text-gray-400">Transfer %</th>
+              <tr>
+                <th>Date</th>
+                <th style={{ textAlign: 'right' }}>Calls</th>
+                <th style={{ textAlign: 'right' }}>Answered</th>
+                <th style={{ textAlign: 'right' }}>Transferred</th>
+                <th style={{ textAlign: 'right' }}>Ring</th>
+                <th style={{ textAlign: 'right' }}>Wait</th>
+                <th style={{ textAlign: 'right' }}>Talk</th>
+                <th style={{ textAlign: 'right' }}>Answer %</th>
+                <th style={{ textAlign: 'right' }}>Transfer %</th>
               </tr>
             </thead>
             <tbody>
               {historyData.daily_stats.map((stat) => (
-                <tr key={stat.date} className="border-b border-navy-600/10 hover:bg-navy-800/20">
-                  <td className="px-4 py-2 text-gray-400">
-                    {new Date(stat.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                  </td>
-                  <td className="px-4 py-2 text-right text-cyan-400 font-semibold">{stat.total_calls}</td>
-                  <td className="px-4 py-2 text-right text-green-400">{stat.calls_answered}</td>
-                  <td className="px-4 py-2 text-right text-blue-400">{stat.calls_transferred}</td>
-                  <td className="px-4 py-2 text-right text-amber-400">{stat.avg_ring_time || '—'}s</td>
-                  <td className="px-4 py-2 text-right text-blue-400">{stat.avg_wait_time || '—'}s</td>
-                  <td className="px-4 py-2 text-right text-green-400">{stat.avg_talk_time || '—'}s</td>
-                  <td className="px-4 py-2 text-right text-green-400">{stat.answer_rate.toFixed(1)}%</td>
-                  <td className="px-4 py-2 text-right text-blue-400">{stat.transfer_rate.toFixed(1)}%</td>
+                <tr key={stat.date}>
+                  <td>{new Date(stat.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</td>
+                  <td className="num right">{stat.total_calls}</td>
+                  <td className="num right" style={{ color: 'var(--ok)' }}>{stat.calls_answered}</td>
+                  <td className="num right" style={{ color: 'var(--accent)' }}>{stat.calls_transferred}</td>
+                  <td className="num right" style={{ color: 'var(--warn)' }}>{stat.avg_ring_time || '—'}s</td>
+                  <td className="num right">{stat.avg_wait_time || '—'}s</td>
+                  <td className="num right" style={{ color: 'var(--ok)' }}>{stat.avg_talk_time || '—'}s</td>
+                  <td className="num right" style={{ color: 'var(--ok)' }}>{stat.answer_rate.toFixed(1)}%</td>
+                  <td className="num right" style={{ color: 'var(--accent)' }}>{stat.transfer_rate.toFixed(1)}%</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      </div>
-    </div>
+      </section>
+    </>
   )
 }
+
+const ComparisonCard = ({
+  icon,
+  label,
+  current,
+  previous,
+  trend,
+}: {
+  icon: React.ReactNode
+  label: string
+  current: string
+  previous: string
+  trend: React.ReactNode
+}) => (
+  <div className="dialer-kpi">
+    <div className="dialer-kpi-head">
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        {icon}
+        {label}
+      </span>
+    </div>
+    <div className="dialer-kpi-value">{current}</div>
+    <div className="dialer-kpi-foot">
+      {trend}
+      <span style={{ marginLeft: 'auto', fontSize: 11 }}>{previous}</span>
+    </div>
+  </div>
+)
+
+const RateCard = ({
+  label,
+  current,
+  previous,
+  trend,
+  accent,
+}: {
+  label: string
+  current: string
+  previous: string
+  trend: React.ReactNode
+  accent?: 'ok' | 'warn' | 'crit'
+}) => (
+  <div className={accent ? `dialer-kpi ${accent}` : 'dialer-kpi'}>
+    <div className="dialer-kpi-head"><span>{label}</span></div>
+    <div className="dialer-kpi-value">{current}</div>
+    <div className="dialer-kpi-foot">
+      {trend}
+      <span style={{ marginLeft: 'auto', fontSize: 11 }}>Last week: {previous}</span>
+    </div>
+  </div>
+)

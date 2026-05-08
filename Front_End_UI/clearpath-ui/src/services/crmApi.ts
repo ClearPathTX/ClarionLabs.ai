@@ -769,6 +769,7 @@ export interface RunVobCheckResponse {
   payer_error_resolution?: string | null
   payer_error_location?: string | null
   payer_error_user_message?: string | null
+  vob_record_id?: string
 }
 
 export interface LeadUpdateRequest {
@@ -1107,7 +1108,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch leads')
+      throw new Error('Failed to fetch prospects')
     }
 
     return response.json()
@@ -1150,8 +1151,8 @@ class CRMApiService {
       headers: this.getHeaders(),
     })
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to load My Leads' }))
-      throw new Error(error.detail || 'Failed to load My Leads')
+      const error = await response.json().catch(() => ({ detail: 'Failed to load My Prospects' }))
+      throw new Error(error.detail || 'Failed to load My Prospects')
     }
     return response.json()
   }
@@ -1291,8 +1292,8 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to create lead' }))
-      throw new Error(error.detail || 'Failed to create lead')
+      const error = await response.json().catch(() => ({ detail: 'Failed to create prospect' }))
+      throw new Error(error.detail || 'Failed to create prospect')
     }
 
     return response.json()
@@ -1309,8 +1310,8 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to bulk update leads' }))
-      throw new Error(error.detail || 'Failed to bulk update leads')
+      const error = await response.json().catch(() => ({ detail: 'Failed to bulk update prospects' }))
+      throw new Error(error.detail || 'Failed to bulk update prospects')
     }
 
     return response.json()
@@ -1326,7 +1327,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to delete lead')
+      throw new Error('Failed to delete prospect')
     }
   }
 
@@ -1341,7 +1342,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to bulk delete leads')
+      throw new Error('Failed to bulk delete prospects')
     }
 
     return response.json()
@@ -1357,7 +1358,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to restore lead')
+      throw new Error('Failed to restore prospect')
     }
 
     return response.json()
@@ -1372,7 +1373,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch lead details')
+      throw new Error('Failed to fetch prospect details')
     }
 
     return response.json()
@@ -1389,7 +1390,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to update lead')
+      throw new Error('Failed to update prospect')
     }
 
     return response.json()
@@ -1404,7 +1405,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch lead calls')
+      throw new Error('Failed to fetch prospect calls')
     }
 
     return response.json()
@@ -1515,7 +1516,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch lead statuses')
+      throw new Error('Failed to fetch prospect statuses')
     }
 
     return response.json()
@@ -1530,7 +1531,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch lead sources')
+      throw new Error('Failed to fetch prospect sources')
     }
 
     return response.json()
@@ -1897,7 +1898,7 @@ class CRMApiService {
   async getLeadGeographic(dateFrom: string, dateTo: string): Promise<LeadGeographicAnalytics> {
     const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo })
     const response = await apiFetch(`${this.baseUrl}/analytics/lead-geographic?${params}`, { headers: this.getHeaders() })
-    if (!response.ok) throw new Error('Failed to fetch lead geographic analytics')
+    if (!response.ok) throw new Error('Failed to fetch prospect geographic analytics')
     return response.json()
   }
 
@@ -2185,7 +2186,7 @@ class CRMApiService {
       method: 'POST',
       headers: this.getHeaders(),
     })
-    if (!response.ok) throw new Error('Failed to follow lead')
+    if (!response.ok) throw new Error('Failed to follow prospect')
     return response.json()
   }
 
@@ -2194,7 +2195,7 @@ class CRMApiService {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
-    if (!response.ok) throw new Error('Failed to unfollow lead')
+    if (!response.ok) throw new Error('Failed to unfollow prospect')
     return response.json()
   }
 
@@ -2286,6 +2287,14 @@ class CRMApiService {
       headers: this.getHeaders(),
     })
     if (!response.ok) throw new Error('Failed to fetch VOB queue')
+    return response.json()
+  }
+
+  async getVOBDetail(vobId: string): Promise<VOBDetailResponse> {
+    const response = await apiFetch(`${this.baseUrl}/vob-queue/${vobId}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch VOB detail')
     return response.json()
   }
 
@@ -2599,13 +2608,13 @@ class CRMApiService {
     const response = await apiFetch(`${this.baseUrl}/leads/export/csv?${params.toString()}`, {
       headers: this.getHeaders(),
     })
-    if (!response.ok) throw new Error('Failed to export leads')
+    if (!response.ok) throw new Error('Failed to export prospects')
 
     const blob = await response.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `leads_export_${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `prospects_export_${new Date().toISOString().slice(0, 10)}.csv`
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -2777,6 +2786,7 @@ export interface FieldHistoryResponse {
 export interface VOBRecord {
   id: string
   lead_id: number
+  ben_eligibility_check_id: string | null
   pulled_by_user_id: number | null
   pulled_at: string | null
   insurance_provider: string | null
@@ -2852,6 +2862,7 @@ export interface VOBUpdateRequest extends Partial<VOBCreateRequest> {
 export interface VOBQueueItem {
   id: string
   lead_id: number
+  ben_eligibility_check_id: string | null
   lead_name: string | null
   lead_phone: string | null
   lead_status: string | null
@@ -2867,6 +2878,9 @@ export interface VOBQueueItem {
   pa_approval_status: string | null
   program: string | null
   notes: string | null
+  deductible: number | null
+  out_of_pocket_max: number | null
+  is_active: boolean | null
   created_at: string
   updated_at: string | null
 }
@@ -2884,6 +2898,70 @@ export interface VOBQueueResponse {
   page: number
   page_size: number
   metrics: VOBQueueMetrics
+}
+
+// VOB Detail Drawer types
+export interface BenEligibilitySummary {
+  check_id: string
+  check_date: string | null
+  is_active: boolean | null
+  coverage_status: string | null
+  payer_name: string | null
+  plan_name: string | null
+  plan_type: string | null
+  ind_deductible_total: number | null
+  ind_deductible_met: number | null
+  ind_deductible_remaining: number | null
+  ind_oop_max: number | null
+  ind_oop_met: number | null
+  ind_oop_remaining: number | null
+  copay_amount: number | null
+  coinsurance_percent: number | null
+  ind_deductible_oon_remaining: number | null
+  ind_oop_oon_remaining: number | null
+  fam_deductible_oon_remaining: number | null
+  fam_oop_oon_remaining: number | null
+  copay_oon_amount: number | null
+  coinsurance_oon_percent: number | null
+  mh_copay: number | null
+  mh_coinsurance_percent: number | null
+  mh_inpatient_days_remaining: number | null
+  sa_copay: number | null
+  sa_coinsurance_percent: number | null
+  sa_detox_days_remaining: number | null
+  residential_days_remaining: number | null
+  prior_auth_required: boolean | null
+  prior_auth_phone: string | null
+  payer_notes: string | null
+  subscriber_name: string | null
+}
+
+export interface LeadInsuranceContext {
+  contact_name: string | null
+  contact_phone: string | null
+  contact_email: string | null
+  patient_dob: string | null
+  patient_gender: string | null
+  patient_name: string | null
+  insurance_name: string | null
+  insurance_picklist: string | null
+  policy_number: string | null
+  group_id: string | null
+  primary_subscriber: string | null
+  subscriber_dob: string | null
+  subscriber_employer: string | null
+  sec_insurance_provider: string | null
+  sec_member_id: string | null
+  sec_group_number: string | null
+  facility_name: string | null
+}
+
+export interface VOBDetailResponse extends VOBRecord {
+  lead_name: string | null
+  lead_phone: string | null
+  lead_status: string | null
+  lead_context: LeadInsuranceContext | null
+  ben_eligibility: BenEligibilitySummary | null
 }
 
 // Pre-Screen types

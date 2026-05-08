@@ -201,12 +201,12 @@ export const DetailsSection: React.FC<SectionConfig & {
 }> = ({ lead, onSave, teamMemberOptions = [], resolveUserName, currentStage, stageOptions, dispositionOptions, statusFlagOptions }) => (
   <DetailSection icon={Info} title="Details">
     <DetailField label="Account Name" value={lead.facility_name} fieldKey="facility_name" onSave={onSave} />
-    <DetailField label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={onSave} />
+    <DetailField label="Prospect Source" value={lead.lead_source} fieldKey="lead_source" onSave={onSave} />
     <DetailField label="Opportunity Owner" value={resolveUserName?.(lead.lead_owner_user_id ?? lead.assigned_to_user_id) ?? '\u2014'} fieldKey="lead_owner_user_id" fieldType="select" options={teamMemberOptions} onSave={onSave} />
     <DetailField label="Inbound Referral" value={lead.referred_by} fieldKey="referred_by" onSave={onSave} />
     <DetailField label="Referral Source" value={lead.referral_source} fieldKey="referral_source" onSave={onSave} />
     <DetailField label="How Did You Hear" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={onSave} />
-    <DetailField label="Lead Status Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" fieldType="select" options={statusFlagOptions} onSave={onSave} />
+    <DetailField label="Prospect Status Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" fieldType="select" options={statusFlagOptions} onSave={onSave} />
     <DetailField label="Stage" value={currentStage} fieldKey="status" fieldType="select" options={stageOptions} onSave={onSave} />
     <DetailField label="Disposition" value={lead.disposition} fieldKey="disposition" fieldType="select" options={dispositionOptions} onSave={onSave} />
     <DetailField label="Closer" value={resolveUserName?.(lead.closer_user_id) ?? '\u2014'} fieldKey="closer_user_id" fieldType="select" options={teamMemberOptions} onSave={onSave} />
