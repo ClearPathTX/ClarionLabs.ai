@@ -128,6 +128,15 @@ interface EligibilityCheck {
     status_code?: string | null
     service_type_codes?: string[] | null
   }> | null
+  // Payer AAA rejection (X12 271 Loop 2100). When payer_error_code is set the
+  // coverage_status will be 'Payer Rejected' and the agent should re-check the
+  // entered patient/policy details. payer_error_user_message is a short, agent-
+  // facing translation of the AAA code derived server-side.
+  payer_error_code?: string | null
+  payer_error_description?: string | null
+  payer_error_resolution?: string | null
+  payer_error_location?: string | null
+  payer_error_user_message?: string | null
   plan_name?: string
   plan_type?: string
   plan_begin_date?: string
@@ -527,19 +536,25 @@ export const filterBehavioralHealthBenefits = (
   )
 }
 
-// Tri-state coverage status for the UI. Three end-states the agent acts on:
+// Tri/quad-state coverage status for the UI. Four end-states the agent acts on:
 //   ACTIVE          — matcher pinned the entered policy to an Active plan; benefits apply.
 //   INACTIVE        — matcher pinned it to an Inactive plan; no usable coverage.
 //   NEEDS FOLLOW-UP — matcher couldn't confidently attribute the response to the entered
 //                     policy. Covers backend "Mixed" (multiple plans, none matched the
-//                     entered one) and "Unknown" (no usable plan-status data). From the
-//                     agent's perspective these collapse to one actionable state.
-// coverage_status is authoritative for the follow-up cases; is_active otherwise.
+//                     entered one) and "Unknown" (no usable plan-status data).
+//   PAYER REJECTED  — Stedi/payer returned an AAA error (e.g. "Subscriber/Insured Not
+//                     Found"). The agent needs to re-check the entered details, not
+//                     interpret as conservative tooling. Distinct from INACTIVE because
+//                     the lookup itself was rejected — there is no coverage signal.
+// coverage_status is authoritative for the follow-up / rejected cases; is_active otherwise.
 // ClickUp 86e12jq67 + follow-up.
 export const getCoverageStatusUI = (
   check: { is_active?: boolean | null; coverage_status?: string | null },
 ): { label: string; textColor: string } => {
   const cs = (check.coverage_status || '').toLowerCase()
+  if (cs === 'payer rejected') {
+    return { label: 'PAYER REJECTED', textColor: 'text-red-400' }
+  }
   if (cs.startsWith('mixed') || cs === 'unknown') {
     return { label: 'NEEDS FOLLOW-UP', textColor: 'text-amber-400' }
   }
@@ -549,7 +564,7 @@ export const getCoverageStatusUI = (
 }
 
 // True when the matcher couldn't confidently say the 271's benefits belong to the
-// *entered* policy. Three cases qualify:
+// *entered* policy. Four cases qualify:
 //   - Inactive: the entered policy was matched but is terminated — benefits in the
 //     271 belong to a different plan the payer also returned.
 //   - Mixed:    the matcher couldn't pin any planStatus entry to the entered
@@ -557,14 +572,17 @@ export const getCoverageStatusUI = (
 //     fuzzy-match). Benefits could be from any of the returned plans — quoting
 //     them risks treating another plan's benefits as the entered plan's.
 //   - Unknown:  matcher saw no usable plan-status data at all.
-// In all three, callers hide benefit detail panels and rely on the Other Active
-// Coverage alert + status pill to direct the agent to re-verify.
+//   - Payer Rejected: the payer rejected the lookup (AAA error). There are no
+//     benefits returned at all, so no detail panel is meaningful.
+// In all four, callers hide benefit detail panels and rely on the alert/banner
+// + status pill to direct the agent to re-verify.
 // Active and null (legacy/pre-matcher rows) keep the normal benefit-detail view.
 export const shouldSuppressBenefitDetails = (
-  check: { matched_plan_status?: string | null },
+  check: { matched_plan_status?: string | null; coverage_status?: string | null },
 ): boolean => {
   const s = check.matched_plan_status
-  return s === 'Inactive' || s === 'Mixed' || s === 'Unknown'
+  if (s === 'Inactive' || s === 'Mixed' || s === 'Unknown') return true
+  return (check.coverage_status || '').toLowerCase() === 'payer rejected'
 }
 
 // Parse user-entered DOB in a variety of formats → ISO YYYY-MM-DD.
@@ -1255,7 +1273,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
       c.plan_type || '',
       c.facility_name || '',
       c.status,
-      c.is_active ? 'Active' : 'Inactive',
+      getCoverageStatusUI(c).label,
       c.verified_by_name || '',
       formatDate(c.created_at)
     ])
@@ -3562,16 +3580,24 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   const initials = check.patient_name
                     ? check.patient_name.split(/[, ]+/).filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 2)
                     : '??'
-                  const pillCls = check.status === 'success' && check.is_active
-                    ? 'ben-pill-active'
-                    : check.status === 'success' && !check.is_active
-                    ? 'ben-pill-inactive'
-                    : check.status === 'error'
-                    ? 'ben-pill-error'
-                    : 'ben-pill-pending'
-                  const pillLabel = check.status === 'success' && check.is_active ? 'Active'
-                    : check.status === 'success' && !check.is_active ? 'Inactive'
-                    : check.status === 'error' ? 'Error' : 'Pending'
+                  // Coverage pill — use shared getCoverageStatusUI helper so Mixed/Unknown
+                  // surface as amber NEEDS FOLLOW-UP and Payer Rejected as red PAYER REJECTED
+                  // instead of being collapsed into binary Active/Inactive.
+                  let pillCls: string
+                  let pillLabel: string
+                  if (check.status === 'error') {
+                    pillCls = 'ben-pill-error'
+                    pillLabel = 'Error'
+                  } else if (check.status !== 'success') {
+                    pillCls = 'ben-pill-pending'
+                    pillLabel = 'Pending'
+                  } else {
+                    const ui = getCoverageStatusUI(check)
+                    pillLabel = ui.label
+                    pillCls = ui.textColor === 'text-amber-400' ? 'ben-pill-followup'
+                      : ui.textColor === 'text-red-400' ? 'ben-pill-inactive'
+                      : 'ben-pill-active'
+                  }
 
                   return (
                     <tr key={check.id} onClick={() => viewCheck(check.id)}>
@@ -3760,14 +3786,16 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             policy (Inactive/Mixed/Unknown), the network-status headline is gated
             off — those benefits belong to a different plan and labeling them as
             this patient's coverage misleads agents (ClickUp 86e12jq67 follow-up).
-            Three end-states drive the banner: Active (matched + valid → show the
+            Four end-states drive the banner: Active (matched + valid → show the
             in/out-of-network message), Inactive (red + no benefits), Needs
-            Follow-Up (amber, covers Mixed and Unknown). */}
+            Follow-Up (amber, covers Mixed and Unknown), Payer Rejected (red, AAA
+            error — agent must re-check entered details). */}
         {(() => {
           const status = currentCheck.matched_plan_status
+          const isPayerRejected = (currentCheck.coverage_status || '').toLowerCase() === 'payer rejected'
           const isInactive = status === 'Inactive'
           const isNeedsFollowUp = status === 'Mixed' || status === 'Unknown'
-          const isMatchedActive = !isInactive && !isNeedsFollowUp
+          const isMatchedActive = !isInactive && !isNeedsFollowUp && !isPayerRejected
 
           // Default (Active path) keeps existing in/out-of-network logic.
           let bg = 'bg-[var(--accent-soft)] border-[var(--accent-line)]'
@@ -3777,7 +3805,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           let heading = 'YES - Insurance Covers Your Services'
           let body = 'This patient has IN-NETWORK benefits for substance abuse and residential treatment at your facility.'
 
-          if (isInactive) {
+          if (isPayerRejected) {
+            // AAA payer rejection — surface the user message + raw description so the
+            // agent knows exactly what to fix (member ID, name, DOB, provider NPI, etc.)
+            bg = 'bg-red-500/10 border-red-500/30'
+            iconBg = 'bg-red-500/20'
+            textColor = 'text-red-400'
+            Icon = XCircle
+            heading = 'Payer Rejected the Lookup'
+            body = currentCheck.payer_error_user_message
+              || currentCheck.payer_error_description
+              || 'The payer rejected the eligibility lookup. Verify the entered patient and policy details, then re-run.'
+          } else if (isInactive) {
             bg = 'bg-red-500/10 border-red-500/30'
             iconBg = 'bg-red-500/20'
             textColor = 'text-red-400'
@@ -3830,6 +3869,44 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             </div>
           )
         })()}
+
+        {/* Payer Rejected — supplementary details card. Shows the raw AAA code,
+            description, and Stedi's possibleResolutions hint so the agent has the
+            full context for what to fix before re-running. */}
+        {(currentCheck.coverage_status || '').toLowerCase() === 'payer rejected' && (
+          <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-xl">
+            <div className="flex items-start gap-3">
+              <div className="p-1.5 bg-red-500/15 rounded">
+                <AlertCircle className="w-4 h-4 text-red-300" />
+              </div>
+              <div className="flex-1 space-y-2 text-sm">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-300">
+                    AAA {currentCheck.payer_error_code}
+                  </span>
+                  {currentCheck.payer_error_location && (
+                    <span className="text-xs px-2 py-0.5 rounded bg-navy-700 text-gray-400">
+                      Location: {currentCheck.payer_error_location}
+                    </span>
+                  )}
+                  {currentCheck.payer_error_description && (
+                    <span className="text-gray-300">{currentCheck.payer_error_description}</span>
+                  )}
+                </div>
+                {currentCheck.payer_error_resolution && (
+                  <details className="text-xs text-gray-400">
+                    <summary className="cursor-pointer text-gray-300 hover:text-white">
+                      Resolution hint from Stedi
+                    </summary>
+                    <p className="mt-2 whitespace-pre-line pl-2 border-l border-navy-600">
+                      {currentCheck.payer_error_resolution}
+                    </p>
+                  </details>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* NPI Warning/Indicator */}
         {!currentCheck.provider_npi_used ? (
@@ -6231,7 +6308,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <div className="flex items-center gap-3 p-3 bg-[var(--accent-soft)] border border-[var(--accent-line)] rounded-lg">
                       <div className="w-2 h-2 bg-[var(--accent)] rounded-full" />
                       <div>
-                        <p className="text-sm font-medium text-[var(--accent)]">Coverage Verified — {smartVerifyResult.is_active ? 'Active' : 'Inactive'}</p>
+                        <p className="text-sm font-medium text-[var(--accent)]">Coverage Verified — {getCoverageStatusUI(smartVerifyResult).label}</p>
                         <p className="text-xs text-(--ink-soft)">
                           Identified via {smartVerifyResult.identification_method === 'alpha_prefix' ? 'member ID prefix' : smartVerifyResult.identification_method === 'member_id_pattern' ? 'member ID pattern' : 'insurance discovery'}
                           {' '}· Confidence {smartVerifyResult.confidence}%

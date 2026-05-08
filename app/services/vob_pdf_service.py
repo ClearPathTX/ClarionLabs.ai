@@ -221,11 +221,20 @@ class VOBPDFService:
         ))
         story.append(Spacer(1, 12))
 
-        # Coverage status banner
-        if check.is_active:
+        # Coverage status banner. Mirrors the four end-states the UI surfaces:
+        #   ACTIVE         — matched plan is active
+        #   INACTIVE       — matched plan is terminated
+        #   NEEDS FOLLOW-UP — Mixed/Unknown matcher verdict
+        #   PAYER REJECTED — AAA error (e.g. subscriber not found)
+        coverage_status = (getattr(check, 'coverage_status', '') or '').lower()
+        if coverage_status == 'payer rejected':
+            story.append(Paragraph("✗ PAYER REJECTED THE LOOKUP — VERIFY ENTERED DETAILS", self.styles['Warning']))
+        elif coverage_status.startswith('mixed') or coverage_status == 'unknown':
+            story.append(Paragraph("⚠ COVERAGE NEEDS FOLLOW-UP — VERIFY MANUALLY WITH PAYER", self.styles['Warning']))
+        elif check.is_active:
             story.append(Paragraph("✓ COVERAGE ACTIVE", self.styles['Success']))
         else:
-            story.append(Paragraph("✗ COVERAGE INACTIVE OR NOT VERIFIED", self.styles['Warning']))
+            story.append(Paragraph("✗ COVERAGE INACTIVE", self.styles['Warning']))
 
         story.append(Spacer(1, 12))
         story.append(HRFlowable(width="100%", thickness=2, color=colors.HexColor('#1e3a5f')))

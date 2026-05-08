@@ -919,6 +919,14 @@ class RunVobCheckResponse(BaseModel):
     coinsurance_oon_percent: Optional[float] = None
     prior_auth_required: Optional[bool] = None
     error_message: Optional[str] = None
+    # Payer AAA rejection (e.g. code 75 "Subscriber/Insured Not Found"). When set,
+    # coverage_status will be 'Payer Rejected' and the agent should re-check the
+    # entered patient/policy details rather than treat the result as Inactive.
+    payer_error_code: Optional[str] = None
+    payer_error_description: Optional[str] = None
+    payer_error_resolution: Optional[str] = None
+    payer_error_location: Optional[str] = None
+    payer_error_user_message: Optional[str] = None
     vob_record_id: Optional[str] = None  # UUID of auto-created CRMVOBRecord for biller queue
 
 
