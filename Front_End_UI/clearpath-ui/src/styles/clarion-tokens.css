@@ -56,10 +56,10 @@
    * surface step proportionally so the visible separation between
    * canvas → surface → surface-2 → surface-3 stays at MC level (~6%
    * luminance per step) without the page itself feeling like a void. */
-  --canvas:    #0e1d36;
-  --surface:   #1c2e4a;
-  --surface-2: #243958;
-  --surface-3: #2c4366;
+  --canvas:    #0c1a30;
+  --surface:   #1a2c46;
+  --surface-2: #223754;
+  --surface-3: #2a4262;
 
   /* Ink */
   --ink:       #ffffff;

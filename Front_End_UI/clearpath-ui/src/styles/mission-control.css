@@ -17,11 +17,11 @@
    * Tuned 2026-05-08 (round 2): the previous values (--canvas #060d1a)
    * read as nearly black on most monitors. Lifted to navy so the page
    * feels alive while preserving the canvas → surface elevation step. */
-  --canvas:        #0a182d;
-  --canvas-2:      #050c19;
-  --surface:       #1c2e4a;
-  --surface-2:     #243958;
-  --surface-3:     #2c4366;
+  --canvas:        #08152a;
+  --canvas-2:      #04091a;
+  --surface:       #1a2c46;
+  --surface-2:     #223754;
+  --surface-3:     #2a4262;
 
   --ink:           #ffffff;
   --ink-soft:      rgba(240,246,255,0.72);
