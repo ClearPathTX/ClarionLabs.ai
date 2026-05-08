@@ -97,11 +97,19 @@ const SalesforceIcon = ({ className = "w-4 h-4" }: { className?: string }) => (
   </svg>
 )
 
-// Resolve a CSS custom property value from :root for use in inline styles
+// Resolve a CSS custom property value for use in inline styles
 // (Recharts components don't read CSS variables directly).
+// Reads from <body> first since the design-system mode tokens
+// (--accent, --ok, --warn, --crit, etc.) live on .mode-dark / .mode-light
+// which ThemeContext applies to document.body. Falls back to <html> for
+// the mode-invariant tokens (--hairline, --ink-mute, etc.) and finally to
+// a neutral gray so a missing token never renders pure black.
 const resolveVar = (name: string): string => {
-  if (typeof window === 'undefined') return '#000'
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#000'
+  if (typeof window === 'undefined') return '#94a3b8'
+  const fromBody = getComputedStyle(document.body).getPropertyValue(name).trim()
+  if (fromBody) return fromBody
+  const fromRoot = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return fromRoot || '#94a3b8'
 }
 
 // Call Timer Component - shows elapsed time since call started
@@ -710,36 +718,18 @@ export const AutoDialer = () => {
     }
   }, [audioTestOpen, stopMicTest])
 
-  // Age group configuration with colors and icons
+  // Age group configuration. The semantic tone (rose / ok / accent / warn)
+  // drives styling via .dialer-age-group-card[data-tone] in dialer.css —
+  // each bucket has a distinct color so reps can differentiate at a glance:
+  //   all    → rose    (everything / catch-all)
+  //   new    → ok      (fresh leads, success-coloured)
+  //   recent → accent  (active brand teal)
+  //   stale  → warn    (aging, needs attention)
   const ageGroupConfig = {
-    all: {
-      id: 'all', label: 'All Leads', timeRange: 'All time ranges',
-      icon: Users,
-      colors: { bg: 'bg-purple-500/10', bgSelected: 'bg-gradient-to-br from-purple-500/30 via-violet-500/25 to-purple-600/30',
-        border: 'border-purple-500/30', borderSelected: 'border-purple-400',
-        text: 'text-purple-400', iconBg: 'bg-purple-500/20', countBg: 'bg-purple-500/30', ring: 'ring-purple-400/50' }
-    },
-    new: {
-      id: 'new', label: 'New', timeRange: '0-24 hours',
-      icon: Zap,
-      colors: { bg: 'bg-emerald-500/10', bgSelected: 'bg-gradient-to-br from-emerald-500/30 via-green-500/25 to-emerald-600/30',
-        border: 'border-emerald-500/30', borderSelected: 'border-emerald-400',
-        text: 'text-emerald-400', iconBg: 'bg-emerald-500/20', countBg: 'bg-emerald-500/30', ring: 'ring-emerald-400/50' }
-    },
-    recent: {
-      id: 'recent', label: 'Recent', timeRange: '1-7 days',
-      icon: Clock,
-      colors: { bg: 'bg-blue-500/10', bgSelected: 'bg-gradient-to-br from-blue-500/30 via-cyan-500/25 to-blue-600/30',
-        border: 'border-blue-500/30', borderSelected: 'border-blue-400',
-        text: 'text-blue-400', iconBg: 'bg-blue-500/20', countBg: 'bg-blue-500/30', ring: 'ring-blue-400/50' }
-    },
-    stale: {
-      id: 'stale', label: 'Stale', timeRange: '7-30 days',
-      icon: Database,
-      colors: { bg: 'bg-gray-500/10', bgSelected: 'bg-gradient-to-br from-gray-500/30 via-slate-500/25 to-gray-600/30',
-        border: 'border-gray-500/30', borderSelected: 'border-gray-400',
-        text: 'text-gray-400', iconBg: 'bg-gray-500/20', countBg: 'bg-gray-500/30', ring: 'ring-gray-400/50' }
-    }
+    all:    { id: 'all',    label: 'All Leads', timeRange: 'All time ranges', icon: Users,    tone: 'rose'   as const },
+    new:    { id: 'new',    label: 'New',       timeRange: '0-24 hours',     icon: Zap,      tone: 'ok'     as const },
+    recent: { id: 'recent', label: 'Recent',    timeRange: '1-7 days',       icon: Clock,    tone: 'accent' as const },
+    stale:  { id: 'stale',  label: 'Stale',     timeRange: '7-30 days',      icon: Database, tone: 'warn'   as const },
   }
 
   // Debounce search term to avoid excessive filtering on every keystroke
@@ -4688,7 +4678,7 @@ export const AutoDialer = () => {
           </div>
 
           {/* Age Group Selector Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="dialer-age-group-grid">
             {Object.values(ageGroupConfig).map((group) => {
               const isSelected = group.id === 'all'
                 ? selectedAgeGroups.includes('all')
@@ -4701,50 +4691,30 @@ export const AutoDialer = () => {
               return (
                 <button
                   key={group.id}
+                  type="button"
                   onClick={() => toggleAgeGroup(group.id)}
-                  className={`
-                    relative flex flex-col items-center justify-center
-                    min-h-[120px] p-4 rounded-xl transition-all duration-200
-                    ${isSelected
-                      ? `${group.colors.bgSelected} ${group.colors.borderSelected} border-2 ring-2 ${group.colors.ring} shadow-lg`
-                      : `${group.colors.bg} ${group.colors.border} border hover:bg-opacity-20 hover:scale-[1.02]`
-                    }
-                    active:scale-[0.98]
-                    focus:outline-none focus:ring-2 ${group.colors.ring}
-                  `}
+                  className="dialer-age-group-card"
+                  data-tone={group.tone}
+                  aria-pressed={isSelected}
                   title={`${group.label}: ${groupStats.callable.toLocaleString()} total callable, ${callableToday.toLocaleString()} still need calls today`}
                 >
-                  {/* Daily target badge (top-right) */}
                   {dailyTarget > 0 && group.id !== 'all' && (
-                    <span className={`absolute top-2 right-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide
-                      ${isSelected ? 'bg-white/20 text-white' : 'bg-navy-700 text-gray-400'}`}>
-                      {dailyTarget}/day
-                    </span>
+                    <span className="dialer-age-group-target">{dailyTarget}/day</span>
                   )}
 
-                  {/* Icon */}
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-2
-                    ${isSelected ? group.colors.iconBg : 'bg-navy-700/50'}`}>
-                    <Icon className={`w-5 h-5 ${isSelected ? group.colors.text : 'text-gray-400'}`} />
+                  <div className="dialer-age-group-icon">
+                    <Icon className="w-5 h-5" />
                   </div>
 
-                  {/* Label */}
-                  <span className={`text-sm font-semibold mb-1 ${isSelected ? 'text-white' : 'text-gray-300'}`}>
-                    {group.label}
-                  </span>
+                  <span className="dialer-age-group-label">{group.label}</span>
+                  <span className="dialer-age-group-range">{group.timeRange}</span>
 
-                  {/* Time Range */}
-                  <span className="text-[10px] text-gray-500 mb-2">{group.timeRange}</span>
-
-                  {/* Count Badge — now shows "ready today" */}
-                  <div className={`px-3 py-1 rounded-full font-bold flex items-baseline gap-1
-                    ${isSelected ? `${group.colors.countBg} ${group.colors.text}` : 'bg-navy-600/50 text-gray-400'}`}>
-                    <span className="text-lg">{callableToday.toLocaleString()}</span>
-                    <span className={`text-xs ${isSelected ? 'opacity-60' : 'text-gray-500'}`}>ready today</span>
+                  <div className="dialer-age-group-count">
+                    <span className="num">{callableToday.toLocaleString()}</span>
+                    <span className="suffix">ready today</span>
                   </div>
 
-                  {/* Total callable (less prominent) */}
-                  <span className="text-[10px] text-gray-500 mt-1">
+                  <span className="dialer-age-group-total">
                     {groupStats.callable.toLocaleString()} total / {groupStats.total.toLocaleString()} leads
                   </span>
                 </button>
@@ -5792,33 +5762,58 @@ export const AutoDialer = () => {
                 }}
               >
                 {filteredFacilities.map((facility) => {
-                  const statusKind: 'ok' | 'warn' | 'mute' = !facility.is_active
+                  // Status semantics — re-tuned 2026-05-08 per design feedback:
+                  // healthy facilities lean teal/neutral; facilities that need
+                  // attention (inactive, no reps, missing transfer numbers)
+                  // surface in rose so they're easy to find at a glance.
+                  const missingTransfer = !facility.transfer_number || !facility.external_transfer_number
+                  const needsAttention =
+                    !facility.is_active || facility.rep_count === 0 || missingTransfer
+                  const statusKind: 'ok' | 'warn' | 'mute' | 'attention' = !facility.is_active
                     ? 'mute'
                     : facility.rep_count === 0
+                    ? 'attention'
+                    : missingTransfer
                     ? 'warn'
                     : 'ok'
                   const statusLabel =
                     statusKind === 'mute'
                       ? 'Inactive'
-                      : statusKind === 'warn'
+                      : statusKind === 'attention'
                       ? 'No reps'
+                      : statusKind === 'warn'
+                      ? 'Setup'
                       : 'Active'
                   const statusPillClass =
                     statusKind === 'ok'
                       ? 'dialer-pill-ok'
+                      : statusKind === 'attention'
+                      ? 'dialer-pill-rose'
                       : statusKind === 'warn'
                       ? 'dialer-pill-warn'
                       : 'dialer-pill-mute'
+                  // Avatar accent: rose when attention is needed, teal otherwise.
+                  const avatarAccent = needsAttention ? 'var(--accent-2)' : 'var(--accent)'
+                  const avatarSoft = needsAttention ? 'var(--accent-2-soft)' : 'var(--accent-soft)'
+                  const avatarLine = needsAttention ? 'var(--accent-2-line)' : 'var(--accent-line)'
                   return (
                     <div
                       key={facility.id}
-                      className="dialer-panel"
-                      style={{ gap: 14 }}
+                      className="dialer-facility-card"
+                      data-attention={needsAttention ? 'true' : 'false'}
+                      data-inactive={!facility.is_active ? 'true' : 'false'}
                     >
                       {/* Card Header */}
                       <div className="dialer-panel-head">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                          <div className="dialer-avatar lg" style={{ color: facility.is_active ? 'var(--accent)' : 'var(--ink-mute)' }}>
+                          <div
+                            className="dialer-avatar lg"
+                            style={{
+                              color: facility.is_active ? avatarAccent : 'var(--ink-mute)',
+                              background: facility.is_active ? avatarSoft : 'var(--surface-3)',
+                              borderColor: facility.is_active ? avatarLine : 'var(--hairline)',
+                            }}
+                          >
                             <Building2 className="w-5 h-5" />
                           </div>
                           <div style={{ minWidth: 0 }}>
@@ -5947,7 +5942,7 @@ export const AutoDialer = () => {
                               onChange={(e) => setTransferNumberInput(e.target.value)}
                               placeholder="+18441234567"
                               className="dialer-input"
-                              style={{ flex: 1, padding: '6px 10px', fontSize: 12.5, fontFamily: 'var(--f-mono)', color: 'var(--accent)' }}
+                              style={{ flex: 1, padding: '6px 10px', fontSize: 12.5, fontFamily: 'var(--f-mono)', color: 'var(--ink)' }}
                               autoFocus
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') handleSaveTransferNumber(facility.name)
@@ -5987,11 +5982,11 @@ export const AutoDialer = () => {
                               CTM
                             </span>
                             {facility.transfer_number ? (
-                              <span className="dialer-num" style={{ color: 'var(--accent)' }}>
+                              <span className="dialer-num" style={{ color: 'var(--ink)' }}>
                                 {formatPhoneDisplay(facility.transfer_number)}
                               </span>
                             ) : (
-                              <span style={{ color: 'var(--ink-mute)', fontStyle: 'italic' }}>Not set</span>
+                              <span style={{ color: 'var(--accent-2)', fontStyle: 'italic', fontSize: 12 }}>Missing</span>
                             )}
                             <button
                               type="button"
@@ -6011,42 +6006,60 @@ export const AutoDialer = () => {
 
                       {/* External Transfer Number */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                        <PhoneForwarded className="w-4 h-4" style={{ color: 'var(--accent-2)' }} />
+                        <PhoneForwarded className="w-4 h-4" style={{ color: 'var(--ink-mute)' }} />
                         <span style={{ color: 'var(--ink-mute)', fontFamily: 'var(--f-mono)', fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
                           Transfer
                         </span>
                         {facility.external_transfer_number ? (
-                          <span className="dialer-num" style={{ color: 'var(--accent-2)' }}>
+                          <span className="dialer-num" style={{ color: 'var(--ink)' }}>
                             {formatPhoneDisplay(facility.external_transfer_number)}
                           </span>
                         ) : (
-                          <span style={{ color: 'var(--ink-mute)', fontStyle: 'italic' }}>Not set</span>
+                          <span style={{ color: 'var(--accent-2)', fontStyle: 'italic', fontSize: 12 }}>Missing</span>
                         )}
                       </div>
 
-                      {/* Assigned Reps Preview */}
-                      {facility.assigned_reps.length > 0 && (
-                        <div className="dialer-chip-row">
-                          {facility.assigned_reps.slice(0, 3).map((rep) => (
-                            <span key={rep.rep_id} className="dialer-chip active" style={{ cursor: 'default' }}>
-                              {rep.rep_name}
-                            </span>
-                          ))}
-                          {facility.assigned_reps.length > 3 && (
-                            <span className="dialer-chip" style={{ cursor: 'default' }}>
-                              +{facility.assigned_reps.length - 3} more
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      {/* Assigned Reps Preview — flex: 1 so the action button
+                          stays anchored at the card bottom even when zero
+                          reps are assigned (cards in a row stay equal-height). */}
+                      <div className="dialer-facility-reps">
+                        {facility.assigned_reps.length > 0 ? (
+                          <div className="dialer-chip-row">
+                            {facility.assigned_reps.slice(0, 3).map((rep) => (
+                              <span
+                                key={rep.rep_id}
+                                className="dialer-chip"
+                                style={{ cursor: 'default' }}
+                              >
+                                {rep.rep_name}
+                              </span>
+                            ))}
+                            {facility.assigned_reps.length > 3 && (
+                              <span className="dialer-chip" style={{ cursor: 'default' }}>
+                                +{facility.assigned_reps.length - 3} more
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: 'var(--ink-mute)',
+                              fontStyle: 'italic',
+                            }}
+                          >
+                            No reps assigned
+                          </div>
+                        )}
+                      </div>
 
-                      {/* Action Buttons */}
-                      <div style={{ display: 'flex', gap: 8, paddingTop: 12, borderTop: '1px solid var(--hairline)' }}>
+                      {/* Action Buttons — anchored to the card bottom by the
+                          flex: 1 reps section above. */}
+                      <div className="dialer-facility-foot">
                         <button
                           type="button"
                           onClick={() => handleOpenRepAssignment(facility)}
-                          className="dialer-btn dialer-btn-primary"
-                          style={{ flex: 1, justifyContent: 'center' }}
+                          className="dialer-btn dialer-btn-primary dialer-btn-block"
                         >
                           <UserPlus className="w-4 h-4" />
                           Assign Reps

@@ -1537,6 +1537,255 @@
   justify-content: center;
 }
 
+/* ---------- Facility card (Facilities tab) ----------
+ * Equal-height grid cards. The reps preview (or "no reps" placeholder)
+ * gets flex: 1 so the Assign Reps action stays anchored to the bottom
+ * regardless of rep count. data-attention="true" surfaces a left rose
+ * stripe so facilities that need attention (no reps, missing CTM/transfer
+ * numbers) are easy to find at a glance. */
+.dialer-facility-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+  transition: 150ms;
+  min-height: 320px;
+}
+.dialer-facility-card:hover {
+  border-color: var(--divider);
+  transform: translateY(-1px);
+}
+.dialer-facility-card[data-attention="true"]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 18px;
+  bottom: 18px;
+  width: 3px;
+  background: var(--accent-2);
+  border-radius: 0 4px 4px 0;
+}
+.dialer-facility-card[data-inactive="true"] {
+  opacity: 0.74;
+}
+.dialer-facility-card[data-inactive="true"]:hover {
+  opacity: 1;
+}
+
+/* Reps preview region — flex: 1 fills the vertical space so the Assign
+ * Reps button below sticks to the card bottom. Without this, cards with
+ * zero/few reps had a shorter rep area and the button floated up,
+ * misaligning with neighbouring cards in the grid. */
+.dialer-facility-reps {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  min-height: 32px;
+}
+
+/* Card foot — primary CTA. Hairline divider at the top separates it
+ * visually from the reps preview. */
+.dialer-facility-foot {
+  display: flex;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* ---------- Age Group selector cards ----------
+ * The four buckets (All / New / Recent / Stale) each get a distinct
+ * accent via data-tone so reps can tell them apart at a glance:
+ *   rose   → All Leads (catch-all)
+ *   ok     → New (fresh leads, success-coloured)
+ *   accent → Recent (active brand teal)
+ *   warn   → Stale (aging leads)
+ *
+ * The selected card gets a stronger background + brighter ring + slight
+ * lift. Non-selected cards stay subdued so the selection is obvious.
+ * Each card is keyboard-accessible (button[aria-pressed]). */
+.dialer-age-group-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 720px) {
+  .dialer-age-group-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+.dialer-age-group-card {
+  all: unset;
+  cursor: pointer;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 138px;
+  padding: 16px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  transition: 200ms var(--ease);
+  /* Tone color (set per data-tone below) — drives ring + icon-bg + count-bg */
+  --tone:      var(--accent);
+  --tone-soft: var(--accent-soft);
+  --tone-line: var(--accent-line);
+}
+.dialer-age-group-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--tone-line);
+}
+.dialer-age-group-card:focus-visible {
+  outline: 2px solid var(--tone);
+  outline-offset: 2px;
+}
+.dialer-age-group-card:active { transform: scale(0.98); }
+
+/* Tone palette — picks the per-bucket color */
+.dialer-age-group-card[data-tone="rose"] {
+  --tone:      var(--accent-2);
+  --tone-soft: var(--accent-2-soft);
+  --tone-line: var(--accent-2-line);
+}
+.dialer-age-group-card[data-tone="ok"] {
+  --tone:      var(--ok);
+  --tone-soft: var(--ok-soft);
+  --tone-line: var(--ok-line);
+}
+.dialer-age-group-card[data-tone="accent"] {
+  --tone:      var(--accent);
+  --tone-soft: var(--accent-soft);
+  --tone-line: var(--accent-line);
+}
+.dialer-age-group-card[data-tone="warn"] {
+  --tone:      var(--warn);
+  --tone-soft: var(--warn-soft);
+  --tone-line: var(--warn-line);
+}
+
+/* Selected state — brighter background + ring */
+.dialer-age-group-card[aria-pressed="true"] {
+  background: linear-gradient(
+    180deg,
+    var(--tone-soft) 0%,
+    color-mix(in oklab, var(--tone-soft) 60%, var(--surface)) 100%
+  );
+  border-color: var(--tone);
+  box-shadow:
+    0 0 0 2px color-mix(in oklab, var(--tone) 35%, transparent),
+    var(--shadow-md);
+}
+
+.dialer-age-group-target {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-family: var(--f-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  background: var(--surface-2);
+  color: var(--ink-mute);
+  border: 1px solid var(--hairline);
+}
+.dialer-age-group-card[aria-pressed="true"] .dialer-age-group-target {
+  background: var(--tone-soft);
+  color: var(--tone);
+  border-color: var(--tone-line);
+}
+
+.dialer-age-group-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  color: var(--ink-mute);
+  margin-bottom: 8px;
+  transition: 200ms var(--ease);
+  border: 1px solid var(--hairline);
+}
+.dialer-age-group-card:hover .dialer-age-group-icon {
+  color: var(--tone);
+  border-color: var(--tone-line);
+}
+.dialer-age-group-card[aria-pressed="true"] .dialer-age-group-icon {
+  background: var(--tone-soft);
+  color: var(--tone);
+  border-color: var(--tone-line);
+}
+
+.dialer-age-group-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin-bottom: 2px;
+  letter-spacing: -0.005em;
+}
+.dialer-age-group-card[aria-pressed="true"] .dialer-age-group-label {
+  color: var(--ink);
+}
+
+.dialer-age-group-range {
+  font-family: var(--f-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  margin-bottom: 8px;
+}
+
+.dialer-age-group-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  margin-bottom: 4px;
+}
+.dialer-age-group-count .num {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-mute);
+  letter-spacing: -0.01em;
+}
+.dialer-age-group-count .suffix {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  font-weight: 500;
+}
+.dialer-age-group-card[aria-pressed="true"] .dialer-age-group-count {
+  background: var(--tone-soft);
+  border-color: var(--tone-line);
+}
+.dialer-age-group-card[aria-pressed="true"] .dialer-age-group-count .num {
+  color: var(--tone);
+}
+.dialer-age-group-card[aria-pressed="true"] .dialer-age-group-count .suffix {
+  color: color-mix(in oklab, var(--tone) 70%, var(--ink));
+}
+
+.dialer-age-group-total {
+  font-size: 10px;
+  color: var(--ink-mute);
+  font-weight: 500;
+}
+
 /* ---------- 9. legacy compatibility layer ----------
  * The AutoDialer page body still uses legacy Tailwind classes
  * (bg-navy-*, text-cyan-*, from-navy-*, etc.) across thousands of
