@@ -236,7 +236,7 @@ def _fetch_lead_from_meta(leadgen_id: str, page_token: str) -> Optional[dict]:
     params = {
         "access_token": page_token,
         "fields": "id,created_time,ad_id,ad_name,adset_id,adset_name,"
-                  "campaign_id,campaign_name,form_id,form_name,"
+                  "campaign_id,campaign_name,form_id,"
                   "field_data,platform,is_organic",
     }
 
