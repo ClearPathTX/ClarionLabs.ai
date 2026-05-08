@@ -4867,6 +4867,129 @@ body {
   flex: 0 0 auto;
 }
 
+/* ── Mini call bar (floating pill) ───────────────────────── */
+.mini-call-bar {
+  position: fixed;
+  /* Position is set inline by the React component (it reads the rep's
+     saved position from localStorage and clamps to viewport). Default
+     anchor sits above the .clarion-help-button (44px tall at
+     bottom:24px) so both stay clickable on small viewports. */
+  z-index: 55;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 6px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+  font-family: var(--f-body);
+  color: var(--ink);
+  max-width: calc(100vw - 32px);
+  /* While dragging, disable transitions so the pill follows the
+     pointer 1:1 instead of catching up. */
+  transition: box-shadow 150ms ease, border-color 150ms ease;
+  user-select: none;
+}
+.mini-call-bar.is-dragging {
+  cursor: grabbing;
+  box-shadow: var(--shadow-lg, 0 12px 36px rgba(0,0,0,0.25));
+  border-color: var(--accent);
+}
+.mini-call-bar-grip {
+  all: unset;
+  width: 16px; height: 28px;
+  display: grid; place-items: center;
+  border-radius: 6px;
+  color: var(--ink-mute);
+  cursor: grab;
+  flex: 0 0 auto;
+  touch-action: none;
+}
+.mini-call-bar-grip:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+.mini-call-bar-grip:active { cursor: grabbing; }
+.mini-call-bar-pulse {
+  width: 28px; height: 28px;
+  border-radius: 999px;
+  display: grid; place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+.mini-call-bar-pulse[data-active='true'] {
+  animation: mini-call-pulse 1.6s ease-in-out infinite;
+}
+@keyframes mini-call-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 var(--accent-soft); }
+  50%      { box-shadow: 0 0 0 6px transparent; }
+}
+.mini-call-bar-text {
+  display: flex; flex-direction: column;
+  min-width: 0; flex: 1 1 auto;
+  line-height: 1.15;
+}
+.mini-call-bar-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 220px;
+}
+.mini-call-bar-meta {
+  font-size: 11px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mini-call-bar-btn {
+  all: unset;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px; font-weight: 600;
+  cursor: pointer;
+  transition: 150ms;
+  flex: 0 0 auto;
+}
+.mini-call-bar-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.mini-call-bar-btn-secondary {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mini-call-bar-btn-secondary:hover { filter: brightness(1.1); }
+.mini-call-bar-btn-danger {
+  background: var(--accent-2);
+  color: white;
+  padding: 6px 10px;
+}
+.mini-call-bar-btn-danger:hover { filter: brightness(1.1); }
+
+/* ── Theme toggle (sun/moon segmented) ───────────────────── */
+.global-nav-theme {
+  display: inline-flex; padding: 3px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: rgba(255,255,255,0.03);
+  flex: 0 0 auto;
+}
+.mode-light .global-nav-theme { background: rgba(12,26,42,0.03); }
+.global-nav-theme-btn {
+  width: 28px; height: 28px; border-radius: 999px;
+  background: transparent; border: none; cursor: pointer;
+  display: grid; place-items: center; color: var(--ink-mute);
+  transition: 150ms;
+}
+.global-nav-theme-btn.on { background: var(--ink); color: var(--canvas); }
+.global-nav-theme-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* ── Module switcher dropdown ────────────────────────────── */
 .global-switcher-panel {
   position: absolute;

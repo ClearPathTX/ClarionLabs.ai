@@ -7,11 +7,17 @@ WORKDIR /app
 ARG VITE_API_URL=http://localhost:8000
 ARG VITE_API_KEY=clearpath-ml-dev-key-2024
 ARG VITE_STRIPE_PUBLISHABLE_KEY=
+# DIALER_MODE: "ctm" (CtmPhoneWidget, default) or "standalone" (Twilio
+# Voice SDK direct bridge). Defaults to ctm for safe production builds;
+# docker-compose.yml passes VITE_DIALER_MODE=standalone for local dev
+# so the Twilio Voice Device registers in the browser.
+ARG VITE_DIALER_MODE=ctm
 
 # Set environment variables for build
 ENV VITE_API_URL=${VITE_API_URL}
 ENV VITE_API_KEY=${VITE_API_KEY}
 ENV VITE_STRIPE_PUBLISHABLE_KEY=${VITE_STRIPE_PUBLISHABLE_KEY}
+ENV VITE_DIALER_MODE=${VITE_DIALER_MODE}
 
 # Copy package files
 COPY package*.json ./

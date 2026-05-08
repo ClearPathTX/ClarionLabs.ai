@@ -95,7 +95,9 @@ const GoogleAdsSearchTermDetail = lazyNamed(() => import('./pages/GoogleAdsSearc
 const GoogleAdsConversionActionDetail = lazyNamed(() => import('./pages/GoogleAdsConversionActionDetail'), 'GoogleAdsConversionActionDetail')
 const GoogleAdsLandingPageDetail = lazyNamed(() => import('./pages/GoogleAdsLandingPageDetail'), 'GoogleAdsLandingPageDetail')
 const BEN = lazyNamed(() => import('./pages/BEN'), 'BEN')
-const AutoDialer = lazyNamed(() => import('./pages/AutoDialer'), 'AutoDialer')
+// AutoDialer is now mounted by <PersistentDialerHost/> at App root, not via
+// the route element. The /auto-dialer route resolves to a placeholder; the
+// host shows/hides the persistent mount based on pathname.
 const ActivityDashboard = lazyNamed(() => import('./pages/ActivityDashboard'), 'ActivityDashboard')
 const RepMonitor = lazyNamed(() => import('./pages/RepMonitor'), 'RepMonitor')
 const SMSInbox = lazyNamed(() => import('./pages/SMSInbox'), 'SMSInbox')
@@ -108,13 +110,15 @@ const CTMAgentProfile = lazyNamed(() => import('./pages/CTMAgentProfile'), 'CTMA
 // not as a top-level route — direct import was leftover from earlier
 // routing and was failing the build with TS6133 (unused).
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
-import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
 import { BENWidgetProvider } from './contexts/BENWidgetContext'
 import { TourProvider } from './contexts/TourContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { BENWidgetGlobal } from './components/BENWidgetGlobal'
+import { ActiveCallProvider } from './contexts/ActiveCallContext'
+import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
+import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 import { authApi } from './services/authApi'
@@ -259,9 +263,11 @@ function App() {
     <ErrorBoundary>
       <ToastProvider>
         <BrowserRouter>
+          <ActiveCallProvider>
           <AnalystWidgetProvider>
           <BENWidgetProvider>
           <TourProvider>
+          <PersistentDialerHost />
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
@@ -340,14 +346,24 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Auto-Dialer - accessible to reps (but still requires auth).
-            TwilioDeviceProvider is scoped here (not at App root) so only this
-            route registers a Twilio Voice Device. Registering globally meant
-            every tab of the app (BEN, CRM, etc.) registered a Device under
-            the same `rep_{id}` identity — incoming calls could be silently
-            auto-accepted by a non-dialer tab, bridging the rep's mic into a
-            voicemail with no UI to hang up. Scoping to this route fixes it. */}
-        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><TwilioDeviceProvider><AutoDialer /></TwilioDeviceProvider></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Auto-Dialer — actual page is mounted by <PersistentDialerHost/>
+            (App root, lazy: only mounts after first visit) so the rep can
+            navigate elsewhere mid-call without dropping audio. The host
+            uses CSS to show/hide the dialer based on the route, keeping
+            its state, WebSocket, and Twilio Device alive across pages.
+
+            Safety: PersistentDialerHost only mounts AFTER the rep visits
+            /auto-dialer at least once in this tab — so a tab that never
+            opens the dialer never registers a Twilio Device. This
+            preserves the cross-tab safety property that previously came
+            from scoping TwilioDeviceProvider to this Route.
+
+            This Route element renders nothing because the persistent host
+            already has the dialer in the DOM and will reveal it when the
+            URL matches. Auth + media-generator guards still gate access
+            (the host itself checks auth), so visiting /auto-dialer
+            unauthenticated still falls through to the catch-all. */}
+        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><span /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -467,10 +483,12 @@ function App() {
           <HelpWidgetGlobal />
           <AnalystWidgetGlobal />
           <BENWidgetGlobal />
+          <MiniCallBar />
           <CookieConsentBanner />
           </TourProvider>
           </BENWidgetProvider>
           </AnalystWidgetProvider>
+          </ActiveCallProvider>
         </BrowserRouter>
       </ToastProvider>
     </ErrorBoundary>

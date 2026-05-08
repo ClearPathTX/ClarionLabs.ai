@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { ClarionMark } from '../components/brand/ClarionMark'
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import '../styles/dialer.css'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import {
   Phone,
   PhoneOff,
@@ -17,7 +18,6 @@ import {
   PhoneMissed,
   Settings,
   Plus,
-  ArrowLeft,
   RefreshCw,
   FileSpreadsheet,
   Database,
@@ -59,9 +59,12 @@ import {
   MicOff,
   Wifi,
   WifiOff,
+  Minimize2,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
+import { useBENWidget } from '../contexts/BENWidgetContext'
+import { useActiveCall } from '../contexts/ActiveCallContext'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
@@ -439,10 +442,18 @@ function getDynamicMaxAttempts(createdTime: string | null | undefined, createdAt
   return 13
 }
 
+// Small helper that portals its children to <body>. The claim modal has
+// to escape the AutoDialer subtree because PersistentDialerHost may CSS-hide
+// the dialer when the rep navigates to another route mid-call — we still
+// want the modal visible on top of that other route.
+const ClaimModalPortal = ({ children }: { children: ReactNode }) =>
+  createPortal(children, document.body)
+
 export const AutoDialer = () => {
-  const navigate = useNavigate()
   const toast = useToast()
   const twilioDevice = useTwilioDeviceContext()
+  const { isOpen: isBenOpen } = useBENWidget()
+  const activeCall = useActiveCall()
   const isStandaloneMode = DIALER_MODE === 'standalone'
 
   // Microphone permission state (standalone mode)
@@ -843,6 +854,56 @@ export const AutoDialer = () => {
   useEffect(() => {
     claimModalDataRef.current = claimModalData
   }, [claimModalData])
+
+  // Mirror the claim/call state into ActiveCallContext so the global
+  // <MiniCallBar/> and the portaled claim modal can render off-route.
+  // We depend on the *stable setter* (referentially constant across
+  // renders) so this effect only re-fires when the state we publish
+  // actually changes — not every time some other piece of context
+  // state changes.
+  const { setClaimModalData: pubClaimModalData } = activeCall
+  useEffect(() => {
+    // The context's ClaimModalData is a structural subset of the local
+    // shape (it carries the fields global surfaces — MiniCallBar, the
+    // portaled modal — care about). The local shape adds salesforce_*,
+    // transfer_to_number, from_number, etc. Cast to the published
+    // narrower type; runtime is identical.
+    pubClaimModalData(claimModalData as Parameters<typeof pubClaimModalData>[0])
+  }, [claimModalData, pubClaimModalData])
+
+  const { setIsCallActive: pubIsCallActive } = activeCall
+  useEffect(() => {
+    pubIsCallActive(isCallActive)
+  }, [isCallActive, pubIsCallActive])
+
+  const { setDisconnectReason: pubDisconnectReason } = activeCall
+  useEffect(() => {
+    pubDisconnectReason(disconnectReason)
+  }, [disconnectReason, pubDisconnectReason])
+
+  // Publish a flag derived from the Twilio Device's call presence so
+  // surfaces can know "audio is up" even before the claim modal payload
+  // arrives (a small but real window during transferred calls).
+  const { setHasTwilioCall: pubHasTwilioCall } = activeCall
+  useEffect(() => {
+    pubHasTwilioCall(!!twilioDevice?.activeCall)
+  }, [twilioDevice?.activeCall, pubHasTwilioCall])
+
+  // Full-unmount cleanup. The PersistentDialerHost keeps AutoDialer
+  // mounted across navigation, so this only fires on logout / app
+  // teardown — at which point we want every global surface to reflect
+  // "no call" immediately.
+  useEffect(() => {
+    return () => {
+      pubClaimModalData(null)
+      pubIsCallActive(false)
+      pubDisconnectReason(null)
+      pubHasTwilioCall(false)
+      activeCall.setIsSubmittingDecision(false)
+      activeCall.setClaimModalMinimized(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     dialerStateRef.current = dialerState
@@ -1888,6 +1949,75 @@ export const AutoDialer = () => {
   const handleEditNotesAndRetry = () => {
     setSubmissionResult(null)
   }
+
+  // Hang up the active call from anywhere in the app (mini call bar, etc.).
+  // Mirrors the inline hangup button in the dialer page: drops Twilio audio
+  // first, then asks the backend to terminate the parent call + clear Redis
+  // state. Always flips isCallActive false so the UI updates regardless of
+  // backend outcome. The claim modal stays open (or re-opens — the rep must
+  // disposition the lead before it dismisses).
+  //
+  // Stable across renders: we read twilioDevice via a ref kept in sync
+  // by the effect below. This avoids re-registering the handler with
+  // ActiveCallContext every time twilioDevice changes (which happens
+  // when call state inside Twilio changes), which previously left a
+  // window where the handler slot was briefly cleared by the cleanup.
+  const twilioDeviceRef = useRef(twilioDevice)
+  useEffect(() => {
+    twilioDeviceRef.current = twilioDevice
+  }, [twilioDevice])
+
+  const { setClaimModalMinimized: pubMinimized } = activeCall
+  const handleGlobalHangup = useCallback(async () => {
+    const td = twilioDeviceRef.current
+    if (td?.activeCall) td.disconnectCall()
+    try {
+      const authToken = authApi.getToken()
+      await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken && { Authorization: `Bearer ${authToken}` }),
+        },
+      })
+    } catch (err) {
+      console.error('Hangup failed:', err)
+    }
+    setIsCallActive(false)
+    // Force the claim modal open so the rep dispositions before it
+    // dismisses — never leak an undispositioned lead. If they had
+    // already dismissed it, restore from the ref.
+    const stashed = claimModalDataRef.current
+    if (stashed) {
+      setClaimModalData(stashed)
+      pubMinimized(false)
+    }
+  }, [pubMinimized])
+
+  // Re-open the claim modal for the *current* in-flight call. If the rep
+  // dismissed the modal (e.g. clicked outside, hit the Minimize button)
+  // we kept the underlying data in claimModalDataRef — restore it so
+  // they can re-disposition.
+  const handleReopenClaimModal = useCallback(() => {
+    const stashed = claimModalDataRef.current
+    if (stashed) {
+      setClaimModalData(stashed)
+      pubMinimized(false)
+    }
+  }, [pubMinimized])
+
+  // Register hang-up + reopen handlers with ActiveCallContext so global
+  // surfaces (mini call bar) can drive them. Both callbacks are stable
+  // (empty dep arrays + ref-read for twilioDevice) so this effect only
+  // fires on mount/unmount — no flicker where the slot is briefly
+  // cleared during a re-registration.
+  const { registerHandlers: regCallHandlers } = activeCall
+  useEffect(() => {
+    return regCallHandlers({
+      hangup: handleGlobalHangup,
+      reopenClaimModal: handleReopenClaimModal,
+    })
+  }, [regCallHandlers, handleGlobalHangup, handleReopenClaimModal])
 
   // =========================================================================
   // Admin Dashboard Functions (rep_admin only)
@@ -3063,15 +3193,6 @@ export const AutoDialer = () => {
     }
   }
 
-  const getStatusBadge = (status: string) => {
-    const colors: Record<string, string> = {
-      running: 'bg-green-500/20 text-green-400 border-green-500/30',
-      paused: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-      stopped: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
-    }
-    return colors[status] || colors.stopped
-  }
-
   const getLeadAge = (lead: DialerLead): { hours: number; display: string } => {
     // Use created_time (Meta Ads original) or fall back to created_at (DB insert time)
     const createdTimeStr = lead.created_time || lead.custom_data?.created_at
@@ -3379,103 +3500,108 @@ export const AutoDialer = () => {
   const detailCall = selectedCallId ? activeCalls.find(c => c.id === selectedCallId) : null
   const detailLead = detailCall ? queue.find(l => l.id === detailCall.lead_id) : null
 
+  const isAdmin = currentUserRole === 'rep_admin' || currentUserRole === 'admin'
+  const dialerStatus = dialerState?.status || 'stopped'
+  // DialerState.status is 'running' | 'paused' | 'stopped'. There's no
+  // 'error' state from the backend; the frontend surfaces failures via
+  // dialerStalled / connectionLost banners instead.
+  const statusPillClass =
+    dialerStatus === 'running' ? 'running'
+    : dialerStatus === 'paused' ? 'paused'
+    : 'stopped'
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
+    <div className="dialer-app">
       {/* Connection-lost banner — surfaces when /my/status has failed twice
           while running. The dialer keeps placing calls server-side until
           the 75s CLIENT_STALL recovery fires; meanwhile the rep can't see
           claim modals or trust the stop button. */}
       {connectionLost && (
-        <div className="sticky top-0 z-50 bg-red-600 text-white px-6 py-3 flex items-center justify-between shadow-lg">
-          <div className="flex items-center gap-3">
-            <span className="font-semibold">Connection lost</span>
-            <span className="text-red-100 text-sm">
-              The dialer can't reach the server. Active calls may not show in the UI and the stop button may not respond — reload to reconnect.
+        <div className="dialer-conn-banner">
+          <div>
+            <span>Connection lost</span>
+            <span className="dialer-conn-banner-msg">
+              {' '}— The dialer can't reach the server. Active calls may not show in the UI and the stop button may not respond. Reload to reconnect.
             </span>
           </div>
           <button
             onClick={() => window.location.reload()}
-            className="px-4 py-1.5 bg-white text-red-700 rounded-lg font-semibold hover:bg-red-50 transition-colors"
+            className="dialer-conn-banner-btn"
           >
             Reload
           </button>
         </div>
       )}
-      {/* Header */}
-      <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
-        <div className="max-w-[1800px] mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            {/* Logo - links to home/command center */}
-            <button
-              onClick={() => navigate('/home')}
-              className="flex items-center gap-3 p-2 -ml-2 hover:bg-navy-700/50 rounded-xl transition-colors group"
-              title="Back to Command Center"
-            >
-              <div className="relative">
-                <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-30 group-hover:opacity-60 blur transition duration-300" />
-                <span className="relative inline-flex"><ClarionMark size={36} /></span>
-              </div>
-              <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
-            </button>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center">
-                <Zap className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-white">Power Dialer</h1>
-                <p className="text-xs text-gray-400">Continuous Auto-Dial System</p>
-              </div>
-            </div>
-            <span className={`ml-4 px-3 py-1 text-xs font-medium rounded-full border ${getStatusBadge(dialerState?.status || 'stopped')}`}>
-              {dialerState?.status?.toUpperCase() || 'STOPPED'}
-            </span>
-          </div>
 
-          <div className="flex items-center gap-2">
-            {/* Admin Dashboard Button - Only visible to rep_admin */}
-            {(currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+      {/* Canonical global header — sun/moon toggle, breadcrumbs, profile.
+          Page-specific actions (status pill, admin shortcut, test call,
+          settings, cheat-sheet, refresh) ride in the `actions` slot. */}
+      <GlobalNav
+        module={{ title: 'Power Dialer', path: '/auto-dialer' }}
+        actions={
+          <>
+            <span
+              className={`dialer-status-pill ${statusPillClass}`}
+              title={`Dialer status: ${dialerStatus}`}
+            >
+              {dialerStatus.toUpperCase()}
+            </span>
+            {isAdmin && (
               <button
+                type="button"
                 onClick={openAdminDashboard}
-                className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-400 rounded-lg transition-colors border border-amber-500/30"
-                title="Admin Dashboard - View all reps"
+                className="dialer-btn dialer-btn-secondary"
+                title="Admin Dashboard — view all reps"
               >
-                <Users className="w-4 h-4" />
-                <span className="text-sm font-medium">Admin</span>
+                <Users size={14} />
+                <span className="dialer-btn-label">Admin</span>
               </button>
             )}
             <button
+              type="button"
               onClick={() => setShowTestModal(true)}
-              className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              className="dialer-btn-icon"
               title="Test Call"
+              aria-label="Test Call"
             >
-              <PhoneCall className="w-5 h-5 text-gray-400" />
+              <PhoneCall size={16} />
             </button>
             <button
+              type="button"
               onClick={() => setShowSettingsModal(true)}
-              className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              className="dialer-btn-icon"
               title="Settings"
+              aria-label="Settings"
             >
-              <Settings className="w-5 h-5 text-gray-400" />
+              <Settings size={16} />
             </button>
-            {/* Cheat Sheet Dropdown */}
-            <div className="relative" data-cheatsheet-dropdown>
+            <div style={{ position: 'relative' }} data-cheatsheet-dropdown>
               <button
+                type="button"
                 onClick={() => setShowCheatSheetDropdown(!showCheatSheetDropdown)}
-                className={`p-2 rounded-lg transition-colors ${showCheatSheetDropdown ? 'bg-amber-500/20 text-amber-400' : 'hover:bg-navy-700 text-gray-400'}`}
+                className="dialer-btn-icon"
+                aria-pressed={showCheatSheetDropdown}
                 title="Facility Cheat Sheets"
+                aria-label="Facility Cheat Sheets"
               >
-                <BookOpen className="w-5 h-5" />
+                <BookOpen size={16} />
               </button>
               {showCheatSheetDropdown && (
-                <div className="absolute right-0 top-full mt-2 w-64 border border-navy-600 rounded-lg shadow-2xl z-50 py-1 overflow-hidden" style={{ backgroundColor: '#0f172a' }}>
+                <div
+                  className="dialer-dropdown"
+                  style={{ right: 0, top: 'calc(100% + 6px)' }}
+                  role="menu"
+                >
                   {FACILITY_NAMES.map((facilityName) => (
                     <button
                       key={facilityName}
+                      type="button"
                       onClick={() => {
                         setCheatSheetModal(facilityName)
                         setShowCheatSheetDropdown(false)
                       }}
-                      className="w-full px-4 py-2.5 text-left text-sm text-gray-200 hover:bg-navy-700 hover:text-white transition-colors"
+                      className="dialer-dropdown-item"
+                      role="menuitem"
                     >
                       {facilityName}
                     </button>
@@ -3484,117 +3610,84 @@ export const AutoDialer = () => {
               )}
             </div>
             <button
+              type="button"
               onClick={fetchStatus}
-              className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              className="dialer-btn-icon"
               title="Refresh"
+              aria-label="Refresh"
             >
-              <RefreshCw className="w-5 h-5 text-gray-400" />
+              <RefreshCw size={16} />
             </button>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
-      {/* Tab Navigation - Dialer & History visible to all, Admin & Facilities to rep_admin only */}
-      <div className="bg-navy-900/60 border-b border-navy-700/50 sticky top-[73px] z-30 backdrop-blur-xl">
-        <div className="max-w-[1800px] mx-auto px-6">
-          <div className="flex gap-1">
+      {/* Tab strip — pill switch (BEN mode-switch idiom). Sticky below
+          GlobalNav so it stays in view while the rep scrolls a tab. */}
+      <div className="dialer-tabs-row">
+        <div className="dialer-tabs-row-inner">
+          <div className="dialer-tabs" role="tablist" aria-label="Dialer sections">
             <button
+              type="button"
+              role="tab"
               onClick={() => handleTabChange('dialer')}
-              className={`px-6 py-3 font-medium text-sm transition-all relative ${
-                activeTab === 'dialer'
-                  ? 'text-cyan-400'
-                  : 'text-gray-400 hover:text-white'
-              }`}
+              aria-current={activeTab === 'dialer' ? 'page' : undefined}
+              className="dialer-tab"
             >
-              <div className="flex items-center gap-2">
-                <Phone className="w-4 h-4" />
-                Dialer
-              </div>
-              {activeTab === 'dialer' && (
-                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-cyan-500 to-blue-500" />
-              )}
+              <Phone />
+              Dialer
             </button>
             <button
+              type="button"
+              role="tab"
               onClick={() => handleTabChange('history')}
-              className={`px-6 py-3 font-medium text-sm transition-all relative ${
-                activeTab === 'history'
-                  ? 'text-emerald-400'
-                  : 'text-gray-400 hover:text-white'
-              }`}
+              aria-current={activeTab === 'history' ? 'page' : undefined}
+              className="dialer-tab"
             >
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4" />
-                History
-              </div>
-              {activeTab === 'history' && (
-                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-emerald-500 to-teal-500" />
-              )}
+              <Clock />
+              History
             </button>
             <button
+              type="button"
+              role="tab"
               onClick={() => handleTabChange('search')}
-              className={`px-6 py-3 font-medium text-sm transition-all relative ${
-                activeTab === 'search'
-                  ? 'text-blue-400'
-                  : 'text-gray-400 hover:text-white'
-              }`}
+              aria-current={activeTab === 'search' ? 'page' : undefined}
+              className="dialer-tab"
             >
-              <div className="flex items-center gap-2">
-                <Search className="w-4 h-4" />
-                Lead Search
-              </div>
-              {activeTab === 'search' && (
-                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 to-indigo-500" />
-              )}
+              <Search />
+              Lead Search
             </button>
-            {(currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+            {isAdmin && (
               <>
                 <button
+                  type="button"
+                  role="tab"
                   onClick={() => handleTabChange('admin')}
-                  className={`px-6 py-3 font-medium text-sm transition-all relative ${
-                    activeTab === 'admin'
-                      ? 'text-amber-400'
-                      : 'text-gray-400 hover:text-white'
-                  }`}
+                  aria-current={activeTab === 'admin' ? 'page' : undefined}
+                  className="dialer-tab"
                 >
-                  <div className="flex items-center gap-2">
-                    <Shield className="w-4 h-4" />
-                    Admin
-                  </div>
-                  {activeTab === 'admin' && (
-                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-amber-500 to-orange-500" />
-                  )}
+                  <Shield />
+                  Admin
                 </button>
                 <button
+                  type="button"
+                  role="tab"
                   onClick={() => handleTabChange('facilities')}
-                  className={`px-6 py-3 font-medium text-sm transition-all relative ${
-                    activeTab === 'facilities'
-                      ? 'text-purple-400'
-                      : 'text-gray-400 hover:text-white'
-                  }`}
+                  aria-current={activeTab === 'facilities' ? 'page' : undefined}
+                  className="dialer-tab"
                 >
-                  <div className="flex items-center gap-2">
-                    <Building2 className="w-4 h-4" />
-                    Facilities
-                  </div>
-                  {activeTab === 'facilities' && (
-                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-purple-500 to-pink-500" />
-                  )}
+                  <Building2 />
+                  Facilities
                 </button>
                 <button
+                  type="button"
+                  role="tab"
                   onClick={() => handleTabChange('reports')}
-                  className={`px-6 py-3 font-medium text-sm transition-all relative ${
-                    activeTab === 'reports'
-                      ? 'text-rose-400'
-                      : 'text-gray-400 hover:text-white'
-                  }`}
+                  aria-current={activeTab === 'reports' ? 'page' : undefined}
+                  className="dialer-tab"
                 >
-                  <div className="flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4" />
-                    Reports
-                  </div>
-                  {activeTab === 'reports' && (
-                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-rose-500 to-red-500" />
-                  )}
+                  <BarChart3 />
+                  Reports
                 </button>
               </>
             )}
@@ -3602,7 +3695,7 @@ export const AutoDialer = () => {
         </div>
       </div>
 
-      <main className="max-w-[1800px] mx-auto px-6 py-6">
+      <main className="dialer-shell" style={{ paddingTop: 24, paddingBottom: 24 }}>
         {/* =========================================================================
             DIALER TAB CONTENT
         ========================================================================= */}
@@ -7882,9 +7975,16 @@ export const AutoDialer = () => {
         </div>
       )}
 
-      {/* Comprehensive Claim Modal - Shows ALL lead data when call connects */}
-      {claimModalData && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60]">
+      {/* Comprehensive Claim Modal - Shows ALL lead data when call connects.
+          Backdrop dims to /40 when the BEN drawer is open so the rep can see
+          and interact with the eligibility tool while still on the call.
+          Portaled to <body> so the modal stays visible even when AutoDialer
+          itself is hidden (rep navigated to /crm or /ben mid-call).
+          Hidden (but data preserved) when activeCall.claimModalMinimized
+          is true — see the Minimize button in the header. */}
+      {claimModalData && !activeCall.claimModalMinimized && (
+        <ClaimModalPortal>
+        <div className={`fixed inset-0 ${isBenOpen ? 'bg-black/40' : 'bg-black/70'} backdrop-blur-sm flex items-center justify-center z-[60]`}>
           <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in max-h-[90vh] flex flex-col">
             {/* Header — green gradient when active, red when ended */}
             <div className={`p-6 ${isCallActive ? 'bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500' : 'bg-gradient-to-r from-red-700 via-red-600 to-red-500'}`}>
@@ -7915,11 +8015,32 @@ export const AutoDialer = () => {
                     </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-white/70 text-xs uppercase tracking-wide">Duration</div>
-                  <div className="text-white text-2xl font-mono font-bold">
-                    <CallTimer startTime={claimModalData.timestamp} />
+                <div className="flex items-start gap-3">
+                  <div className="text-right">
+                    <div className="text-white/70 text-xs uppercase tracking-wide">Duration</div>
+                    <div className="text-white text-2xl font-mono font-bold">
+                      <CallTimer startTime={claimModalData.timestamp} />
+                    </div>
                   </div>
+                  {/* Minimize — hides the modal without dispositioning so the
+                      rep can interact with the BEN slideout, navigate to
+                      another page, etc. We keep claimModalData populated
+                      (so the MiniCallBar can still show the caller's name
+                      / phone) and just flip the minimized flag — the
+                      portaled modal JSX checks that flag and hides. The
+                      "Claim" button on MiniCallBar flips it back to false.
+                      Disabled while a decision is mid-submission so we
+                      don't orphan a pending Salesforce sync. */}
+                  <button
+                    type="button"
+                    onClick={() => activeCall.setClaimModalMinimized(true)}
+                    disabled={isSubmittingDecision}
+                    className="text-white/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    aria-label="Minimize claim modal"
+                    title="Minimize — call stays active"
+                  >
+                    <Minimize2 className="w-5 h-5" />
+                  </button>
                 </div>
               </div>
             </div>
@@ -8603,6 +8724,7 @@ export const AutoDialer = () => {
             </div>
           </div>
         </div>
+        </ClaimModalPortal>
       )}
 
       {/* CSS Animations */}

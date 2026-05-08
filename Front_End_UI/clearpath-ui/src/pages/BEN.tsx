@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { ClarionMark } from '../components/brand/ClarionMark'
 import { BENMark } from '../components/brand/BENMark'
-import { TopBar, type Mode } from '../components/ben/TopBar'
-import { useTheme } from '../context/ThemeContext'
+import { GlobalNav } from '../components/navigation/GlobalNav'
+import { BENActionToolbar } from '../components/ben/BENActionToolbar'
 import { Sparkline } from '../components/ben/charts/Sparkline'
 import { BarRow as BenBarRow } from '../components/ben/charts/BarRow'
 import { Donut as BenDonut } from '../components/ben/charts/Donut'
@@ -42,7 +42,7 @@ import {
   Check,
   Calendar,
 } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { API_URL } from '../config'
 import { authApi } from '../services/authApi'
 // recharts removed — dashboard now uses pure-SVG chart components from ben/charts/
@@ -689,9 +689,6 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<'list' | 'results' | 'dashboard'>('list')
-  const { theme, setTheme } = useTheme()
-  const mode: Mode = theme
-  const setMode = (m: Mode) => setTheme(m)
   const [payerSearch, setPayerSearch] = useState('')
   const [showPayerDropdown, setShowPayerDropdown] = useState(false)
   const [payerAutoMatched, setPayerAutoMatched] = useState(false)
@@ -828,6 +825,31 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
     loadFacilityServices()
     loadFilterOptions()
   }, [])
+
+  // Deep-link from the BEN slideout: if `?check=<id>` is in the URL,
+  // jump straight to that check's detail view once the recent-checks
+  // list has loaded (viewCheck enriches its result with row metadata
+  // from the list, so we need the list available first). Then strip
+  // the param so a hard refresh doesn't keep firing.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const deepLinkAttempted = useRef(false)
+  useEffect(() => {
+    if (deepLinkAttempted.current) return
+    const checkId = searchParams.get('check')
+    if (!checkId) return
+    if (recentChecks.length === 0) return  // wait for the list
+
+    deepLinkAttempted.current = true
+    viewCheck(checkId)
+
+    // Drop the param so navigating away + back to /ben (without the
+    // query) doesn't re-fire. Use replace so the rep's history isn't
+    // polluted with two BEN entries.
+    const next = new URLSearchParams(searchParams)
+    next.delete('check')
+    setSearchParams(next, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recentChecks, searchParams])
 
   // Load filter options
   const loadFilterOptions = async () => {
@@ -2031,7 +2053,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
       <div className="bg-(--canvas) rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-(--hairline)">
         <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-[var(--accent)] to-[#008B82] rounded-lg flex items-center justify-center">
+            <div className="w-10 h-10 ben-gradient rounded-lg flex items-center justify-center">
               <Shield className="w-5 h-5 text-white" />
             </div>
             <h2 className="text-xl font-semibold text-white">New Verification Search</h2>
@@ -2113,7 +2135,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   {/* Dropdown list */}
                   <div
                     className="absolute left-0 right-0 mt-1 border border-(--hairline) rounded-lg shadow-2xl max-h-60 overflow-y-auto"
-                    style={{ zIndex: 1000, backgroundColor: '#0f172a', top: '100%' }}
+                    style={{ zIndex: 1000, backgroundColor: 'var(--canvas)', top: '100%' }}
                   >
                     {payers
                       .slice(0, 20)
@@ -2132,17 +2154,17 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                           }}
                           className="w-full px-4 py-2.5 text-left text-sm transition-colors border-b border-(--hairline) last:border-b-0"
                           style={{
-                            backgroundColor: formData.payer_id === payer.id ? '#064e3b' : '#0f172a',
-                            color: formData.payer_id === payer.id ? '#34d399' : '#ffffff',
+                            backgroundColor: formData.payer_id === payer.id ? 'var(--ok-soft)' : 'var(--canvas)',
+                            color: formData.payer_id === payer.id ? 'var(--ok)' : 'var(--ink)',
                           }}
                           onMouseEnter={(e) => {
                             if (formData.payer_id !== payer.id) {
-                              e.currentTarget.style.backgroundColor = '#1e293b'
+                              e.currentTarget.style.backgroundColor = 'var(--surface-2)'
                             }
                           }}
                           onMouseLeave={(e) => {
                             if (formData.payer_id !== payer.id) {
-                              e.currentTarget.style.backgroundColor = '#0f172a'
+                              e.currentTarget.style.backgroundColor = 'var(--canvas)'
                             }
                           }}
                         >
@@ -2162,13 +2184,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                         </button>
                       ))}
                     {payers.length === 0 && payerSearch.length >= 2 && (
-                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: '#0f172a' }}>No payers found for "{payerSearch}"</div>
+                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: 'var(--canvas)' }}>No payers found for "{payerSearch}"</div>
                     )}
                     {payers.length === 0 && payerSearch.length < 2 && (
-                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: '#0f172a' }}>Type at least 2 characters to search</div>
+                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: 'var(--canvas)' }}>Type at least 2 characters to search</div>
                     )}
                     {payers.length > 20 && (
-                      <div className="px-4 py-2 text-(--ink-mute) text-xs text-center border-t border-(--hairline) sticky bottom-0" style={{ backgroundColor: '#0f172a' }}>
+                      <div className="px-4 py-2 text-(--ink-mute) text-xs text-center border-t border-(--hairline) sticky bottom-0" style={{ backgroundColor: 'var(--canvas)' }}>
                         Showing top 20 results. Type more to narrow down.
                       </div>
                     )}
@@ -2440,7 +2462,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <button
             onClick={handleSubmit}
             disabled={loading}
-            className="w-full py-4 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
+            className="w-full py-4 ben-gradient hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
           >
             {loading ? (
               <>
@@ -2465,7 +2487,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
       <div className="bg-(--canvas) rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-(--hairline)">
         <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-[var(--accent)] to-[#008B82] rounded-lg flex items-center justify-center">
+            <div className="w-10 h-10 ben-gradient rounded-lg flex items-center justify-center">
               <Search className="w-5 h-5 text-white" />
             </div>
             <h2 className="text-xl font-semibold text-white">Insurance Discovery</h2>
@@ -2626,7 +2648,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <button
               onClick={handleDiscoverySubmit}
               disabled={discoveryLoading}
-              className="w-full py-4 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
+              className="w-full py-4 ben-gradient hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
             >
               {discoveryLoading ? (
                 <>
@@ -2986,7 +3008,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   Cancel
                 </button>
                 <button onClick={saveHandler} disabled={editLoading}
-                  className="flex-1 py-2.5 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all">
+                  className="flex-1 py-2.5 ben-gradient hover:brightness-110 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all">
                   {editLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Saving...</> : 'Save Changes'}
                 </button>
               </div>
@@ -5869,7 +5891,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <ArrowLeft className="w-5 h-5 text-(--ink-soft)" />
                 </button>
                 <BENMark size={24} contained />
-                <span className="text-sm font-bold text-(--ink-soft) tracking-tight">B<span style={{ color: '#FF4789' }}>.</span>E<span style={{ color: '#FF4789' }}>.</span>N<span style={{ color: '#FF4789' }}>.</span></span>
+                <span className="text-sm font-bold text-(--ink-soft) tracking-tight">B<span style={{ color: 'var(--accent-2)' }}>.</span>E<span style={{ color: 'var(--accent-2)' }}>.</span>N<span style={{ color: 'var(--accent-2)' }}>.</span></span>
               </div>
 
               {/* Action Buttons */}
@@ -5923,7 +5945,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <button
                   onClick={handleReVerify}
                   disabled={reVerifyLoading}
-                  className="ml-2 px-4 py-2 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
+                  className="ml-2 px-4 py-2 ben-gradient hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
                 >
                   <RefreshCw className={`w-4 h-4 ${reVerifyLoading ? 'animate-spin' : ''}`} />
                   {reVerifyLoading ? 'Verifying...' : 'Re-Verify'}
@@ -6061,28 +6083,45 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
     )
   }
 
+  const benActionHandlers = {
+    onBatch: () => setShowBatchModal(true),
+    onQuickVerify: () => {
+      setSmartVerifyForm({ first_name: '', last_name: '', date_of_birth: '', member_id: '', gender: '', state: '', payer_stedi_id: '', payer_name: '' })
+      setSmartVerifyResult(null)
+      setSmartVerifyError(null)
+      setShowSmartVerifyModal(true)
+    },
+    onDiscover: () => setShowDiscoveryModal(true),
+    onNewSearch: () => setShowModal(true),
+  }
+
   return (
     <div className="ben-app">
-      {/* Single TopBar — shared across list/dashboard views */}
+      {/* Global header — replaces the BEN-private <TopBar/>. Page-level
+          action buttons + view tabs moved into <BENActionToolbar/> in
+          the page body so the header stays consistent across the app. */}
       {view !== 'results' && (
-        <TopBar
-          view={view}
-          setView={(v) => setView(v as 'list' | 'results' | 'dashboard')}
-          mode={mode}
-          setMode={setMode}
-          totalCount={totalCount}
-          saas={saas}
-          onHome={homeAction}
-          onBatch={() => setShowBatchModal(true)}
-          onQuickVerify={() => {
-            setSmartVerifyForm({ first_name: '', last_name: '', date_of_birth: '', member_id: '', gender: '', state: '', payer_stedi_id: '', payer_name: '' })
-            setSmartVerifyResult(null)
-            setSmartVerifyError(null)
-            setShowSmartVerifyModal(true)
-          }}
-          onDiscover={() => setShowDiscoveryModal(true)}
-          onNewSearch={() => setShowModal(true)}
-        />
+        <GlobalNav module={{ title: 'B.E.N.' }} />
+      )}
+      {view === 'list' && (
+        <div className="ben-shell">
+          <BENActionToolbar
+            view={view}
+            setView={(v) => setView(v)}
+            totalCount={totalCount}
+            {...benActionHandlers}
+          />
+        </div>
+      )}
+      {view === 'dashboard' && (
+        <div className="ben-shell">
+          <BENActionToolbar
+            view={view}
+            setView={(v) => setView(v)}
+            totalCount={totalCount}
+            {...benActionHandlers}
+          />
+        </div>
       )}
       {view === 'list' && renderList()}
       {view === 'results' && renderResults()}
@@ -6173,7 +6212,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <button
                   onClick={runSmartVerify}
                   disabled={smartVerifyLoading || !smartVerifyForm.first_name || !smartVerifyForm.last_name || !smartVerifyForm.date_of_birth || !smartVerifyForm.member_id}
-                  className="w-full py-3 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg flex items-center justify-center gap-2 transition-all"
+                  className="w-full py-3 ben-gradient hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg flex items-center justify-center gap-2 transition-all"
                 >
                   {smartVerifyLoading ? (
                     <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Identifying payer & verifying...</>
