@@ -1322,14 +1322,42 @@
 
 /* Secondary actions block (Transfer Call panel toggle).
  * Adds breathing room above the Hang Up button so the cluster doesn't
- * crowd the disposition CTAs that follow. */
+ * crowd the disposition CTAs that follow. The toggle button itself
+ * is self-sized (not block-width) so it reads as a secondary affordance
+ * rather than a primary action. */
 .dialer-modal-secondary-actions {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 12px;
-  padding-top: 6px;
+  padding-top: 12px;
   margin-top: 4px;
   border-top: 1px solid var(--hairline);
+}
+.dialer-modal-secondary-actions > .dialer-btn {
+  align-self: flex-start;
+}
+/* The transfer panel itself, when open, should stretch full-width. */
+.dialer-modal-secondary-actions > div { width: 100%; }
+
+/* Tonal button — higher-contrast secondary. Uses accent-soft fill +
+ * accent-line border + accent ink so it reads as clearly interactive
+ * against the modal body's --surface. Used on Transfer Call and any
+ * other "secondary but visible" affordance. */
+.dialer-btn-tonal {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+}
+.dialer-btn-tonal:hover {
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+}
+.dialer-btn-tonal[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 /* CTA button — bigger than dialer-btn-lg, used only in the modal CTA

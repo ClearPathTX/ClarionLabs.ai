@@ -788,7 +788,8 @@ export const ClaimModal = ({
               <button
                 type="button"
                 onClick={() => onTransferPanelToggle(!transferPanelOpen)}
-                className="dialer-btn dialer-btn-secondary dialer-btn-block"
+                className="dialer-btn dialer-btn-sm dialer-btn-tonal"
+                aria-pressed={transferPanelOpen}
               >
                 <PhoneForwarded size={14} />
                 {transferPanelOpen ? 'Hide Transfer Options' : 'Transfer Call'}

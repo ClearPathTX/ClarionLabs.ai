@@ -4153,6 +4153,8 @@ export const AutoDialer = () => {
         {/* ============================================================
             COCKPIT STATUS STRIP — sticky top, merges standalone banner,
             mic status, audio setup, dialer state, controls, and stats.
+            Matches the rest of the page's card rhythm (rounded corners,
+            consistent padding) instead of full-bleed.
         ============================================================ */}
         <div
           className="dialer-card"
@@ -4160,14 +4162,10 @@ export const AutoDialer = () => {
             position: 'sticky',
             top: 0,
             zIndex: 30,
-            margin: '0 -16px 16px',
-            padding: '8px 16px',
-            borderRadius: 0,
+            marginBottom: 16,
+            padding: '10px 16px',
             background: 'color-mix(in oklab, var(--surface) 92%, transparent)',
             backdropFilter: 'saturate(160%) blur(10px)',
-            borderTop: 'none',
-            borderLeft: 'none',
-            borderRight: 'none',
           }}
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 16, rowGap: 8 }}>
