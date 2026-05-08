@@ -680,6 +680,15 @@
 
 .ben-widget {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Stay above the dialer claim modal overlay (z-index: 60) and the
+   * MiniCallBar (z-index: 55) so reps can open B.E.N. for benefit
+   * lookups even mid-call. Tailwind's `z-70` utility already sets 70
+   * but specifying it here is explicit insurance against ancestor
+   * stacking contexts clamping it. */
+  z-index: 80;
+}
+.ben-widget .ben-launcher {
+  z-index: 81;
 }
 
 /* ─── Launcher pill (left edge) ──────────────────────────── */

@@ -26,6 +26,20 @@
   -webkit-font-smoothing: antialiased;
   font-feature-settings: 'cv11', 'ss01', 'ss03';
 }
+
+/* Brand teal gradient used on primary CTAs across the BEN page.
+ * Replaces inline bg-gradient-to-* utilities that hardcoded the
+ * darker stop. The end stop uses color-mix to derive a darker
+ * shade from --accent so light/dark themes both look right. */
+.ben-gradient {
+  background: linear-gradient(
+    to right,
+    var(--accent),
+    color-mix(in srgb, var(--accent) 70%, black)
+  );
+}
+.ben-gradient:hover { filter: brightness(1.1); }
+.ben-gradient:disabled { opacity: 0.5; cursor: not-allowed; }
 .ben-app button { font-family: inherit; cursor: pointer; }
 .ben-app input, .ben-app select { font-family: inherit; }
 .ben-app ::selection { background: var(--accent-soft); color: var(--ink); }
@@ -192,6 +206,16 @@
 }
 
 /* ---------- 3. buttons + chips + form chrome ---------- */
+.ben-action-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 0 4px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .ben-actions {
   display: inline-flex;
   align-items: center;
