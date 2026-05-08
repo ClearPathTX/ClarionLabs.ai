@@ -35,7 +35,7 @@ const OBJECT_ICONS: Record<string, typeof Users> = {
 }
 
 const OBJECT_LABELS: Record<string, string> = {
-  lead: 'Leads',
+  lead: 'Prospects',
   contact: 'Contacts',
   account: 'Accounts',
   opportunity: 'Opportunities',
@@ -1004,8 +1004,8 @@ export default function DataImportWizard() {
                 <div className="mb-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded text-amber-300 text-xs">
                   <AlertTriangle size={11} className="inline mr-1" />
                   {r.errors.filter(e => e.includes('unresolvable SF ref')).length} row(s) skipped because their
-                  Salesforce parent record (Lead or Opportunity) wasn't found in the import.
-                  Import Leads and Opportunities first, then re-import this file.
+                  Salesforce parent record (Prospect or Opportunity) wasn't found in the import.
+                  Import Prospects and Opportunities first, then re-import this file.
                 </div>
               )}
               {r.errors.length > 0 && (

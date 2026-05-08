@@ -20,3 +20,4 @@ export {
 export { default as MentionAutocomplete } from './MentionAutocomplete'
 export { default as TeamGroupManager } from './TeamGroupManager'
 export { InternalMessenger } from './InternalMessenger'
+export { VOBDetailDrawer } from './VOBDetailDrawer'

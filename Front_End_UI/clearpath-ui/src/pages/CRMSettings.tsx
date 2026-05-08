@@ -183,7 +183,7 @@ const CustomFieldsManager = () => {
                 : 'bg-(--surface-2) border border-(--hairline) text-(--ink-mute) hover:text-(--ink)'
             }`}
           >
-            {t.charAt(0).toUpperCase() + t.slice(1)} Fields
+            {t === 'lead' ? 'Prospect' : t.charAt(0).toUpperCase() + t.slice(1)} Fields
           </button>
         ))}
       </div>
@@ -193,7 +193,7 @@ const CustomFieldsManager = () => {
       ) : (
         <>
           {fields.length === 0 && !showNew && (
-            <p className="text-xs text-(--ink-mute) text-center py-8">No custom fields for {objectType}s. Click below to add one.</p>
+            <p className="text-xs text-(--ink-mute) text-center py-8">No custom fields for {objectType === 'lead' ? 'prospect' : objectType}s. Click below to add one.</p>
           )}
           {fields.map((f) => (
             <div key={f.id} className="flex items-center gap-3 px-4 py-3 rounded-lg bg-(--surface-2) border border-(--hairline)">

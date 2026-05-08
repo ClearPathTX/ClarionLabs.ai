@@ -727,9 +727,9 @@ export const AutoDialer = () => {
   //   stale  → warn    (aging, needs attention)
   const ageGroupConfig = {
     all:    { id: 'all',    label: 'All Leads', timeRange: 'All time ranges', icon: Users,    tone: 'rose'   as const },
-    new:    { id: 'new',    label: 'New',       timeRange: '0-24 hours',     icon: Zap,      tone: 'ok'     as const },
-    recent: { id: 'recent', label: 'Recent',    timeRange: '1-7 days',       icon: Clock,    tone: 'accent' as const },
-    stale:  { id: 'stale',  label: 'Stale',     timeRange: '7-30 days',      icon: Database, tone: 'warn'   as const },
+    new:    { id: 'new',    label: 'New',           timeRange: '0-24 hours',      icon: Zap,      tone: 'ok'     as const },
+    recent: { id: 'recent', label: 'Recent',        timeRange: '1-7 days',        icon: Clock,    tone: 'accent' as const },
+    stale:  { id: 'stale',  label: 'Stale',         timeRange: '7-30 days',       icon: Database, tone: 'warn'   as const },
   }
 
   // Debounce search term to avoid excessive filtering on every keystroke

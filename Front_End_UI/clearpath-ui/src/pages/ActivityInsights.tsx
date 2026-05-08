@@ -227,7 +227,7 @@ export const ActivityInsights = () => {
         <div className="px-6 py-4 space-y-4">
           {/* Funnel */}
           {funnel && (
-            <GlassCard title="Conversion Funnel" subtitle="Lead progression through pipeline stages" icon={Target} accent="purple">
+            <GlassCard title="Conversion Funnel" subtitle="Prospect progression through pipeline stages" icon={Target} accent="purple">
               <div className="flex items-end gap-3 justify-center h-40">
                 {[
                   { label: 'Total', value: (funnel as any).total_leads, color: 'bg-cyan-500' },
@@ -252,7 +252,7 @@ export const ActivityInsights = () => {
                 <div className="flex items-center gap-4 mt-4 pt-3 border-t border-navy-700/30">
                   {Object.entries((funnel as any).conversion_rates || {}).filter(([k]) => k !== 'lead_to_admit').map(([key, val]) => (
                     <div key={key} className="text-center flex-1">
-                      <p className="text-[10px] text-gray-500">{key.replace(/_/g, ' ').replace('lead to', 'Lead → ').replace('contact to', 'Contact → ').replace('vob to', 'VOB → ')}</p>
+                      <p className="text-[10px] text-gray-500">{key.replace(/_/g, ' ').replace('lead to', 'Prospect → ').replace('contact to', 'Contact → ').replace('vob to', 'VOB → ')}</p>
                       <p className="text-xs font-bold text-purple-400">{(val as number).toFixed(1)}%</p>
                     </div>
                   ))}
@@ -302,13 +302,13 @@ export const ActivityInsights = () => {
 
           {/* Status Distribution */}
           {statusData.length > 0 && (
-            <GlassCard title="Status Distribution" subtitle="Current lead counts by pipeline status" icon={TrendingUp} accent="blue">
+            <GlassCard title="Status Distribution" subtitle="Current prospect counts by pipeline status" icon={TrendingUp} accent="blue">
               <ResponsiveContainer width="100%" height={220}>
                 <BarChart data={statusData} layout="vertical" margin={{ left: 10 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" horizontal={false} />
                   <XAxis type="number" stroke="#6b7280" fontSize={10} />
                   <YAxis type="category" dataKey="status" stroke="#6b7280" width={110} fontSize={10} />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Leads']} />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Prospects']} />
                   <Bar dataKey="count" fill="#3b82f6" radius={[0, 3, 3, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -344,7 +344,7 @@ export const ActivityInsights = () => {
                         <th className="px-5 py-2.5 text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider">Team Member</th>
                         <th className="px-4 py-2.5 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Notes</th>
                         <th className="px-4 py-2.5 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Tasks Done</th>
-                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Leads Touched</th>
+                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Prospects Touched</th>
                         <th className="px-4 py-2.5 text-right text-[10px] font-bold text-gray-400 uppercase tracking-wider">Total</th>
                       </tr>
                     </thead>

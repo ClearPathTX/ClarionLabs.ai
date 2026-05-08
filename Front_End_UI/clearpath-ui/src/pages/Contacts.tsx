@@ -459,11 +459,11 @@ export const Contacts = () => {
 
   const handleConvertToLead = async () => {
     if (!preview) return
-    const source = prompt('Lead source? (e.g., referral, web)')
+    const source = prompt('Prospect source? (e.g., referral, web)')
     if (source === null) return
     try {
       const res = await contactApi.convertToLead(preview.id, source || undefined)
-      alert(`Converted! Lead ID: ${res.lead_id}`)
+      alert(`Converted! Prospect ID: ${res.lead_id}`)
       loadContacts()
       loadStats()
       loadPreview(preview.id)
@@ -964,7 +964,7 @@ export const Contacts = () => {
                     {preview.source && <span>Source: {preview.source}</span>}
                     {preview.converted_to_lead_id && (
                       <span className="text-(--ok)">
-                        Converted to Lead #{preview.converted_to_lead_id}
+                        Converted to Prospect #{preview.converted_to_lead_id}
                       </span>
                     )}
                   </div>
@@ -1387,7 +1387,7 @@ const AccountPicker = ({
         </button>
       )}
       {open && (
-        <div className="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-md bg-(--surface) border border-(--hairline-2) shadow-xl">
+        <div className="absolute z-[100] mt-1 w-full max-h-56 overflow-auto rounded-md bg-(--surface) border border-(--hairline-2) shadow-xl">
           {matches.length === 0 ? (
             <div className="px-3 py-2 text-xs text-(--ink-mute)">No matches.</div>
           ) : (
@@ -1514,7 +1514,7 @@ const ContactPicker = ({
         </button>
       )}
       {open && query && (
-        <div className="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-md bg-(--surface) border border-(--hairline-2) shadow-xl">
+        <div className="absolute z-[100] mt-1 w-full max-h-56 overflow-auto rounded-md bg-(--surface) border border-(--hairline-2) shadow-xl">
           {results.length === 0 ? (
             <div className="px-3 py-2 text-xs text-(--ink-mute)">No matches.</div>
           ) : (

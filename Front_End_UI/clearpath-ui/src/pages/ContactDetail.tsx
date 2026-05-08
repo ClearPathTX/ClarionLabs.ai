@@ -120,7 +120,7 @@ export const ContactDetail = () => {
 
   const convert = async () => {
     if (!contactId) return
-    if (!confirm('Promote this contact to an active lead in the pipeline?')) return
+    if (!confirm('Promote this contact to an active prospect in the pipeline?')) return
     setConverting(true)
     try {
       const res = await contactApi.convertToLead(contactId)
@@ -156,7 +156,7 @@ export const ContactDetail = () => {
           onClick={() => navigate(`${crmBase}/leads/${contact.converted_to_lead_id}`)}
           className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--ok-line) bg-(--ok-soft) text-(--ok) hover:bg-(--ok-soft)"
         >
-          Open Lead #{contact.converted_to_lead_id}
+          Open Prospect #{contact.converted_to_lead_id}
         </button>
       ) : (
         <button
@@ -165,7 +165,7 @@ export const ContactDetail = () => {
           className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border border-(--accent-line) bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft) disabled:opacity-50"
         >
           <ArrowRightCircle className="w-4 h-4" />
-          {converting ? 'Converting...' : 'Convert to Lead'}
+          {converting ? 'Converting...' : 'Convert to Prospect'}
         </button>
       )}
       <button

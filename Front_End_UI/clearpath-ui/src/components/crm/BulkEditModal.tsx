@@ -66,7 +66,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
       onClose()
     } catch (err) {
       console.error('Error in bulk update:', err)
-      setError(err instanceof Error ? err.message : 'Failed to update leads')
+      setError(err instanceof Error ? err.message : 'Failed to update prospects')
     } finally {
       setLoading(false)
     }
@@ -96,9 +96,9 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               <Edit className="h-5 w-5 text-(--accent)" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-(--ink)">Bulk Edit Leads</h2>
+              <h2 className="text-xl font-bold text-(--ink)">Bulk Edit Prospects</h2>
               <p className="text-sm text-(--ink-soft)">
-                Updating {selectedLeadIds.length} lead{selectedLeadIds.length !== 1 ? 's' : ''}
+                Updating {selectedLeadIds.length} prospect{selectedLeadIds.length !== 1 ? 's' : ''}
               </p>
             </div>
           </div>
@@ -316,7 +316,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               ) : (
                 <>
                   <Edit className="h-4 w-4" />
-                  Update {selectedLeadIds.length} Lead{selectedLeadIds.length !== 1 ? 's' : ''}
+                  Update {selectedLeadIds.length} Prospect{selectedLeadIds.length !== 1 ? 's' : ''}
                 </>
               )}
             </button>

@@ -56,7 +56,7 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
       {
         id: 'crm',
         title: 'CRM',
-        description: 'Leads & call tracking',
+        description: 'Prospects & call tracking',
         icon: Users,
         path: '/crm',
         gradient: 'from-pink-500 to-rose-600',
@@ -84,7 +84,7 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
       {
         id: 'meta-ctm',
         title: 'Meta → CTM',
-        description: 'Lead forwarding configuration & monitoring',
+        description: 'Prospect forwarding configuration & monitoring',
         icon: Webhook,
         path: '/meta-ctm',
         gradient: 'from-blue-500 to-cyan-600',
@@ -156,7 +156,7 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
       {
         id: 'prospector',
         title: 'Prospector',
-        description: 'Find business leads',
+        description: 'Find business prospects',
         icon: Search,
         path: '/prospector',
         gradient: 'from-teal-500 to-cyan-600',
@@ -251,7 +251,7 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
       {
         id: 'sms-inbox',
         title: 'SMS Inbox',
-        description: 'Two-way lead messaging',
+        description: 'Two-way prospect messaging',
         icon: Send,
         path: '/sms-inbox',
         gradient: 'from-green-500 to-emerald-600',
@@ -261,7 +261,7 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
       {
         id: 'messenger-inbox',
         title: 'Messenger Inbox',
-        description: 'Facebook Messenger leads',
+        description: 'Facebook Messenger prospects',
         icon: Facebook,
         path: '/messenger-inbox',
         gradient: 'from-blue-600 to-indigo-700',
@@ -354,7 +354,7 @@ export const saasModuleCategories: Record<string, ModuleCategory> = {
       {
         id: 'saas-crm',
         title: 'CRM',
-        description: 'Lead management & call tracking',
+        description: 'Prospect management & call tracking',
         icon: Users,
         path: '/saas/crm',
         gradient: 'from-amber-500 to-orange-600',

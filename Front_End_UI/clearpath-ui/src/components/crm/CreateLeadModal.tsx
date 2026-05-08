@@ -260,9 +260,9 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-(--surface) rounded-lg border border-(--accent-line) shadow-2xl shadow-(--shadow-md) w-full max-w-4xl max-h-[90vh] overflow-y-auto">
+      <div className="bg-(--surface) rounded-lg border border-(--accent-line) shadow-2xl shadow-(--shadow-md) w-[90vw] max-w-4xl max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-(--hairline-2) sticky top-0 bg-(--surface) z-10">
+        <div className="flex items-center justify-between p-6 border-b border-(--hairline-2) bg-(--surface) shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-(--accent-soft) rounded-lg">
               <UserPlus className="h-5 w-5 text-(--accent)" />
@@ -281,8 +281,10 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-6">
-          {/* Error display */}
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          {/* Scrollable body */}
+          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {/* Error display — inside scroll container so it won't push footer off-screen */}
           {error && (
             <div className="p-4 bg-(--crit-soft) border border-(--crit)/50 rounded-lg">
               <p className="text-(--crit) text-sm">{error}</p>
@@ -293,12 +295,12 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
           <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline-2)">
             <h3 className="text-lg font-semibold text-(--ink) mb-4 flex items-center gap-2">
               <FileText className="h-4 w-4 text-(--accent)" />
-              Lead Information
+              Prospect Information
             </h3>
 
             {/* Lead Owner (read-only current user) */}
             <div className="mb-4 grid grid-cols-[140px_1fr] items-center gap-2 text-sm">
-              <span className="text-(--ink-soft)">Lead Owner</span>
+              <span className="text-(--ink-soft)">Prospect Owner</span>
               <span className="inline-flex items-center gap-2 text-(--accent)">
                 <Users className="h-4 w-4" />
                 {leadOwnerName}
@@ -340,7 +342,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 {/* Lead Source */}
                 <div>
                   <label className="block text-sm font-medium text-(--ink-soft) mb-1">
-                    Lead Source
+                    Prospect Source
                   </label>
                   <Select value={leadSource} onValueChange={(val) => setLeadSource(val)}>
                     <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
@@ -387,7 +389,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 {/* Lead Status Flag */}
                 <div>
                   <label className="block text-sm font-medium text-(--ink-soft) mb-1">
-                    Lead Status (Flag)
+                    Prospect Status (Flag)
                   </label>
                   <div className="flex items-center gap-3 mt-1">
                     <button
@@ -436,7 +438,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 {!defaultStatus && (
                 <div>
                   <label className="block text-sm font-medium text-(--ink-soft) mb-1">
-                    <span className="text-(--crit)">*</span> Lead Status
+                    <span className="text-(--crit)">*</span> Prospect Status
                   </label>
                   <Select value={status} onValueChange={(val) => setStatus(val)}>
                     <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
@@ -521,7 +523,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     onChange={(e) => setHotlistNote(e.target.value)}
                     rows={2}
                     className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50 resize-none"
-                    placeholder="Priority lead notes..."
+                    placeholder="Priority prospect notes..."
                   />
                 </div>
 
@@ -557,7 +559,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-(--ink-soft) mb-1">
-                  Full Name
+                  <span className="text-(--crit)">*</span> Full Name
                 </label>
                 <input
                   type="text"
@@ -571,7 +573,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               <div>
                 <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                   <Phone className="h-4 w-4 inline mr-1" />
-                  Phone Number
+                  <span className="text-(--crit)">*</span> Phone Number
                 </label>
                 <input
                   type="tel"
@@ -585,7 +587,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               <div className="md:col-span-2">
                 <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                   <Mail className="h-4 w-4 inline mr-1" />
-                  Email Address
+                  <span className="text-(--crit)">*</span> Email Address
                 </label>
                 <input
                   type="email"
@@ -613,8 +615,8 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="col-span-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="sm:col-span-2">
                   <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     City
                   </label>
@@ -670,15 +672,17 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Add any additional notes about this lead..."
+                placeholder="Add any additional notes about this prospect..."
                 rows={3}
                 className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50 resize-none"
               />
             </div>
           </div>
 
-          {/* Actions */}
-          <div className="flex justify-end gap-3 pt-4 border-t border-(--hairline-2) sticky bottom-0 bg-(--surface) pb-2">
+          </div>{/* end scrollable body */}
+
+          {/* Actions — always visible outside scroll area */}
+          <div className="flex justify-end gap-3 px-6 py-4 border-t border-(--hairline-2) bg-(--surface) shrink-0">
             <button
               type="button"
               onClick={onClose}
