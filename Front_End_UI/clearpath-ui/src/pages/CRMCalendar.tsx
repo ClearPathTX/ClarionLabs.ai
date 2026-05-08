@@ -260,7 +260,7 @@ export const CRMCalendar = () => {
               {selectedFollowUps.length > 0 && (
                 <div>
                   <p className="text-[10px] uppercase tracking-wider text-(--accent) mb-2 flex items-center gap-1">
-                    <Phone className="w-3 h-3" /> Lead Follow-Ups
+                    <Phone className="w-3 h-3" /> Prospect Follow-Ups
                   </p>
                   <ul className="space-y-2">
                     {selectedFollowUps.map((l) => (
@@ -269,7 +269,7 @@ export const CRMCalendar = () => {
                         onClick={() => navigate(`${crmBase}/opportunities/${l.id}`)}
                         className="px-3 py-2.5 rounded-lg border border-(--accent-line) bg-(--accent-soft) text-xs cursor-pointer hover:bg-(--accent-soft)"
                       >
-                        <p className="text-(--ink) font-medium truncate">{l.contact_name || `Lead ${l.lead_id}`}</p>
+                        <p className="text-(--ink) font-medium truncate">{l.contact_name || `Prospect ${l.lead_id}`}</p>
                         <div className="flex items-center gap-2 mt-0.5">
                           {l.facility_name && <span className="text-[10px] text-(--ink-soft)">{l.facility_name}</span>}
                           {l.contact_phone && <span className="text-[10px] text-(--ink-mute)">{l.contact_phone}</span>}

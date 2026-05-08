@@ -21,7 +21,7 @@ const DualListbox: React.FC<DualListboxProps> = ({
   onChange,
   availableLabel = 'Available',
   chosenLabel = 'Chosen',
-  height = 180,
+  height,
 }) => {
   const [selectedAvailable, setSelectedAvailable] = React.useState<string[]>([])
   const [selectedChosen, setSelectedChosen] = React.useState<string[]>([])
@@ -48,6 +48,8 @@ const DualListbox: React.FC<DualListboxProps> = ({
     setSelectedChosen([])
   }
 
+  const resolvedHeight = height ?? (typeof window !== 'undefined' && window.innerHeight < 700 ? 120 : 180)
+
   const listClass =
     'w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg overflow-y-auto text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50'
 
@@ -64,7 +66,7 @@ const DualListbox: React.FC<DualListboxProps> = ({
           }
           onDoubleClick={moveRight}
           className={listClass}
-          style={{ height }}
+          style={{ height: resolvedHeight }}
         >
           {available.map((o) => (
             <option key={o.value} value={o.value} className="px-2 py-1">
@@ -125,7 +127,7 @@ const DualListbox: React.FC<DualListboxProps> = ({
           }
           onDoubleClick={moveLeft}
           className={listClass}
-          style={{ height }}
+          style={{ height: resolvedHeight }}
         >
           {chosen.map((o) => (
             <option key={o.value} value={o.value} className="px-2 py-1">

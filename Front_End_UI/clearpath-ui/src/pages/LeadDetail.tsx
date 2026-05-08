@@ -42,7 +42,7 @@ const EditLeadModal = ({ isOpen, onClose, lead, onSave }: EditLeadModalProps) =>
       })
       onClose()
     } catch (err) {
-      setError('Failed to update lead')
+      setError('Failed to update prospect')
     } finally {
       setIsSaving(false)
     }
@@ -66,7 +66,7 @@ const EditLeadModal = ({ isOpen, onClose, lead, onSave }: EditLeadModalProps) =>
             <div className="w-10 h-10 rounded-xl bg-(--accent-soft) border border-(--accent-line) flex items-center justify-center">
               <Edit3 className="w-5 h-5 text-(--accent)" />
             </div>
-            <h3 className="text-lg font-bold text-(--ink)">Edit Lead</h3>
+            <h3 className="text-lg font-bold text-(--ink)">Edit Prospect</h3>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-(--surface-3) rounded-xl transition-colors border border-transparent hover:border-(--hairline-2)">
             <X className="w-5 h-5 text-(--ink-soft)" />
@@ -182,7 +182,7 @@ const EditLeadModal = ({ isOpen, onClose, lead, onSave }: EditLeadModalProps) =>
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Add notes about this lead..."
+              placeholder="Add notes about this prospect..."
               rows={4}
               className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline) text-(--ink) rounded-lg focus:ring-2 focus:ring-(--accent)/50 focus:border-(--accent) resize-none"
             />
@@ -441,7 +441,7 @@ export const LeadDetail = () => {
       setCalls(callsData)
     } catch (err) {
       console.error('Error loading lead details:', err)
-      setError('Failed to load lead details')
+      setError('Failed to load prospect details')
     } finally {
       setIsLoading(false)
     }
@@ -504,7 +504,7 @@ export const LeadDetail = () => {
       <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
         <div className="text-center">
           <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-(--accent) mb-3"></div>
-          <p className="text-(--ink-soft)">Loading lead details...</p>
+          <p className="text-(--ink-soft)">Loading prospect details...</p>
         </div>
       </div>
     )
@@ -514,8 +514,8 @@ export const LeadDetail = () => {
     return (
       <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
         <div className="text-center">
-          <p className="text-(--crit) mb-4">{error || 'Lead not found'}</p>
-          <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Leads</Button>
+          <p className="text-(--crit) mb-4">{error || 'Prospect not found'}</p>
+          <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Prospects</Button>
         </div>
       </div>
     )
@@ -527,8 +527,8 @@ export const LeadDetail = () => {
       <GlobalNav
         module={{ title: 'CRM', path: crmBase }}
         trailing={[
-          { label: 'Leads', path: `${crmBase}/leads` },
-          { label: lead.lead_id ?? 'Lead' },
+          { label: 'Prospects', path: `${crmBase}/leads` },
+          { label: lead.lead_id ?? 'Prospect' },
         ]}
         actions={
           <>
@@ -548,7 +548,7 @@ export const LeadDetail = () => {
               className="flex items-center gap-2 px-3 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink-soft) rounded-lg transition-colors border border-(--hairline-2)/50"
             >
               <List className="w-4 h-4" />
-              <span className="text-sm font-medium">Back to Leads</span>
+              <span className="text-sm font-medium">Back to Prospects</span>
             </button>
           </>
         }
@@ -563,7 +563,7 @@ export const LeadDetail = () => {
             className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-(--ink) font-bold rounded-xl transition-all shadow-lg shadow-cyan-500/25 hover:shadow-cyan-500/40"
           >
             <Edit3 className="w-4 h-4" />
-            Edit Lead
+            Edit Prospect
           </button>
           <button className="flex items-center gap-2 px-4 py-2.5 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink-soft) rounded-xl transition-colors border border-(--hairline-2)/50 hover:border-(--accent-line)">
             <Mail className="w-4 h-4" />
@@ -705,12 +705,12 @@ export const LeadDetail = () => {
             {/* Lead Information */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">Lead Information</CardTitle>
+                <CardTitle className="text-lg">Prospect Information</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="space-y-4">
                   <div>
-                    <label className="text-xs text-(--ink-soft) uppercase tracking-wider block mb-1">Lead ID</label>
+                    <label className="text-xs text-(--ink-soft) uppercase tracking-wider block mb-1">Prospect ID</label>
                     <p className="text-sm text-(--ink) font-medium">{lead.lead_id}</p>
                   </div>
                   <div>
@@ -730,7 +730,7 @@ export const LeadDetail = () => {
                     <Badge variant="default">{lead.status || 'Unknown'}</Badge>
                   </div>
                   <div>
-                    <label className="text-xs text-(--ink-soft) uppercase tracking-wider block mb-1">Lead Source</label>
+                    <label className="text-xs text-(--ink-soft) uppercase tracking-wider block mb-1">Prospect Source</label>
                     <p className="text-sm text-(--ink)">{lead.lead_source || '-'}</p>
                   </div>
                   <div>
@@ -828,9 +828,9 @@ export const LeadDetail = () => {
         {activeTab === 'related' && (
           <Card>
             <CardHeader>
-              <CardTitle className="text-lg">Related Leads from Same Campaign</CardTitle>
+              <CardTitle className="text-lg">Related Prospects from Same Campaign</CardTitle>
               <p className="text-sm text-(--ink-soft) mt-1">
-                Other leads from <span className="text-(--accent) font-medium">{lead.campaign_name}</span>
+                Other prospects from <span className="text-(--accent) font-medium">{lead.campaign_name}</span>
               </p>
             </CardHeader>
             <CardContent>
@@ -898,14 +898,14 @@ export const LeadDetail = () => {
                       className="w-full"
                       onClick={() => navigate(`${crmBase}?campaign_id=${lead.campaign_id}`)}
                     >
-                      View All Leads from This Campaign
+                      View All Prospects from This Campaign
                     </Button>
                   </div>
                 </div>
               ) : (
                 <div className="py-12 text-center">
-                  <p className="text-(--ink-soft) mb-2">No other leads found in this campaign</p>
-                  <p className="text-xs text-(--ink-mute)">This is the only lead from {lead.campaign_name}</p>
+                  <p className="text-(--ink-soft) mb-2">No other prospects found in this campaign</p>
+                  <p className="text-xs text-(--ink-mute)">This is the only prospect from {lead.campaign_name}</p>
                 </div>
               )}
             </CardContent>
@@ -942,7 +942,7 @@ export const LeadDetail = () => {
                     <p className="text-sm text-(--ink) font-mono text-xs break-all">{lead.gclid || '-'}</p>
                   </div>
                   <div>
-                    <label className="text-xs text-(--ink-soft) uppercase tracking-wider block mb-1">Lead Source</label>
+                    <label className="text-xs text-(--ink-soft) uppercase tracking-wider block mb-1">Prospect Source</label>
                     <Badge variant="default">{lead.lead_source || 'Unknown'}</Badge>
                   </div>
                 </div>
@@ -957,7 +957,7 @@ export const LeadDetail = () => {
               <CardContent>
                 <div className="space-y-4">
                   <div className="bg-(--surface-2) border border-(--hairline-2)/30 rounded-lg p-4">
-                    <p className="text-xs text-(--ink-soft) uppercase tracking-wider mb-2">This Lead's Journey</p>
+                    <p className="text-xs text-(--ink-soft) uppercase tracking-wider mb-2">This Prospect's Journey</p>
                     <div className="space-y-2 text-sm">
                       <div className="flex items-center justify-between">
                         <span className="text-(--ink-soft)">Source:</span>
@@ -981,7 +981,7 @@ export const LeadDetail = () => {
                   <div className="bg-(--accent-soft) border border-(--accent-line) rounded-lg p-4">
                     <p className="text-xs text-(--accent) uppercase tracking-wider mb-2">Campaign Tracking</p>
                     <p className="text-xs text-(--ink-soft)">
-                      This lead was generated from the <span className="text-(--ink) font-medium">{lead.campaign_name || 'campaign'}</span> campaign
+                      This prospect was generated from the <span className="text-(--ink) font-medium">{lead.campaign_name || 'campaign'}</span> campaign
                       {lead.lead_created_at && (
                         <> on <span className="text-(--ink) font-medium">{new Date(lead.lead_created_at).toLocaleDateString()}</span></>
                       )}.
@@ -1095,7 +1095,7 @@ export const LeadDetail = () => {
                         <div className="flex items-start gap-3">
                           <div className="w-2 h-2 rounded-full bg-(--accent) mt-1.5"></div>
                           <div className="flex-1">
-                            <p className="text-sm text-(--ink) font-medium">Lead Created</p>
+                            <p className="text-sm text-(--ink) font-medium">Prospect Created</p>
                             <p className="text-xs text-(--ink-soft)">
                               {new Date(lead.lead_created_at).toLocaleDateString()} at{' '}
                               {new Date(lead.lead_created_at).toLocaleTimeString()}

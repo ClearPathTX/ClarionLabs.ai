@@ -5819,6 +5819,7 @@ class CRMVOBRecord(Base):
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
     lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    ben_eligibility_check_id = Column(String(36), nullable=True, index=True)  # Links to BenEligibilityCheck that auto-created this record
 
     pulled_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     pulled_at = Column(DateTime, nullable=True)

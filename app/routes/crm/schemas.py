@@ -919,6 +919,7 @@ class RunVobCheckResponse(BaseModel):
     coinsurance_oon_percent: Optional[float] = None
     prior_auth_required: Optional[bool] = None
     error_message: Optional[str] = None
+    vob_record_id: Optional[str] = None  # UUID of auto-created CRMVOBRecord for biller queue
 
 
 # =============================================================================

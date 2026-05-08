@@ -135,7 +135,7 @@ const NoteModal = ({
 
       {/* Modal */}
       <div className={`relative bg-(--surface) border border-(--hairline-2) rounded-xl shadow-2xl flex flex-col transition-all duration-200 ${
-        expanded ? 'w-[90vw] h-[85vh]' : 'w-[600px] max-h-[80vh]'
+        expanded ? 'w-[90vw] h-[85vh]' : 'w-[90vw] max-w-[600px] max-h-[80vh]'
       }`}>
         {/* Header bar */}
         <div className="flex items-center justify-between px-4 py-3 border-b-2 border-(--accent)">
@@ -349,7 +349,7 @@ const PitchNoteModal = ({
     <div className="fixed inset-0 z-[60] flex items-center justify-center">
       <div className="absolute inset-0 bg-black/60" onClick={onClose} />
 
-      <div className="relative bg-(--surface) border border-(--hairline-2) rounded-xl shadow-2xl w-[720px] max-h-[90vh] flex flex-col">
+      <div className="relative bg-(--surface) border border-(--hairline-2) rounded-xl shadow-2xl w-[90vw] max-w-[720px] max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="px-6 py-4 border-b border-(--hairline) text-center">
           <h2 className="text-lg font-bold text-(--ink)">New Pitch Note</h2>
@@ -1890,7 +1890,7 @@ export const OpportunityDetail = () => {
               </div>
             </div>
             <div>
-              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Lead Source</p>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Prospect Source</p>
               <p className="text-sm text-(--ink)">{opp.lead_source || '—'}</p>
             </div>
           </div>
@@ -1931,7 +1931,7 @@ export const OpportunityDetail = () => {
               <Field label="Is Won" value={opp.is_won ? 'Yes' : 'No'} fieldKey="is_won" fieldType="boolean" onSave={handleFieldSave} />
               <Field label="Is Closed" value={opp.is_closed ? 'Yes' : 'No'} fieldKey="is_closed" fieldType="boolean" onSave={handleFieldSave} />
               <Field label="Opportunity Type" value={opp.opportunity_type} fieldKey="opportunity_type" onSave={handleFieldSave} />
-              <Field label="Lead Source" value={opp.lead_source} fieldKey="lead_source" fieldType="select" options={leadSourceOptions} onSave={handleFieldSave} />
+              <Field label="Prospect Source" value={opp.lead_source} fieldKey="lead_source" fieldType="select" options={leadSourceOptions} onSave={handleFieldSave} />
               <Field label="Next Step" value={opp.next_step} fieldKey="next_step" onSave={handleFieldSave} span2 />
               <Field label="Description" value={opp.description} fieldKey="description" fieldType="textarea" onSave={handleFieldSave} span2 />
             </Section>
@@ -2138,8 +2138,8 @@ export const OpportunityDetail = () => {
             {isLead && leadData && (
               <>
                 {/* Lead Info */}
-                <Section icon={ClipboardList} title="Lead Information" accent="emerald">
-                  <Field label="Lead Status" value={leadData.status}
+                <Section icon={ClipboardList} title="Prospect Information" accent="emerald">
+                  <Field label="Prospect Status" value={leadData.status}
                     editable fieldKey={'status' as any} fieldType="select"
                     options={[
                       { value: 'new', label: 'New' }, { value: 'open', label: 'Open' },
@@ -2173,7 +2173,7 @@ export const OpportunityDetail = () => {
                   <Field label="Rate" value={leadData.rate != null ? String(leadData.rate) : null}
                     editable fieldKey={'rate' as any} fieldType="number" prefix="$"
                     onSave={(_, v) => handleLeadFieldSave('rate', v)} />
-                  <Field label="Lead Score" value={leadData.lead_score != null ? String(leadData.lead_score) : '0'} editable={false} />
+                  <Field label="Prospect Score" value={leadData.lead_score != null ? String(leadData.lead_score) : '0'} editable={false} />
                   <Field label="Status Flag" value={
                     leadData.lead_status_flag && leadData.lead_status_flag !== 'none' ? (
                       <span className={`inline-block w-3 h-3 rounded-full ${
@@ -2492,7 +2492,7 @@ export const OpportunityDetail = () => {
                           </button>
                         </div>
                       </div>
-                      <p className="text-(--ink) whitespace-pre-wrap leading-relaxed">{renderMentions(note.content)}</p>
+                      <p className="text-(--ink) whitespace-pre-wrap break-words leading-relaxed">{renderMentions(note.content)}</p>
                     </div>
                   ))}
                 </div>
@@ -2566,12 +2566,12 @@ export const OpportunityDetail = () => {
                 </div>
                 {opp.lead_id && (
                   <div className="px-4 py-2">
-                    <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Linked Lead</p>
+                    <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Linked Prospect</p>
                     <button
                       onClick={() => navigate(`${crmBase}/opportunities/${opp.lead_id}`)}
                       className="text-xs text-(--accent) hover:text-(--accent) mt-0.5 flex items-center gap-1"
                     >
-                      Lead #{opp.lead_id}
+                      Prospect #{opp.lead_id}
                     </button>
                   </div>
                 )}

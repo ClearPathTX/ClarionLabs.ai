@@ -143,7 +143,7 @@ def get_lead_or_403(
         )
     lead = query.first()
     if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
+        raise HTTPException(status_code=404, detail="Prospect not found")
     if org_id and lead.organization_id != org_id:
         raise HTTPException(status_code=403, detail="Access denied")
     return lead

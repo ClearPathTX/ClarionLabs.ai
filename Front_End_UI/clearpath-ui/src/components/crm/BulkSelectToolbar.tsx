@@ -33,7 +33,7 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
         <div className="flex items-center gap-2 pr-4 border-r border-(--hairline-2)">
           <CheckSquare className="h-5 w-5 text-(--accent)" />
           <span className="text-(--ink) font-medium">
-            {selectedCount} lead{selectedCount !== 1 ? 's' : ''} selected
+            {selectedCount} prospect{selectedCount !== 1 ? 's' : ''} selected
           </span>
         </div>
 
@@ -57,8 +57,8 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
               </svg>
             </button>
             {/* Dropdown */}
-            <div className="absolute bottom-full left-0 mb-2 hidden group-hover:block">
-              <div className="bg-(--surface-2) border border-(--hairline-2) rounded-xl shadow-xl py-1 min-w-[140px]">
+            <div className="absolute bottom-full left-0 mb-2 hidden group-hover:block z-[60]">
+              <div className="bg-(--surface-2) border border-(--hairline-2) rounded-xl shadow-xl py-1 min-w-[140px] max-h-48 overflow-y-auto">
                 {['new', 'contacted', 'qualified', 'vob', 'admitted', 'lost'].map((status) => (
                   <button
                     key={status}
