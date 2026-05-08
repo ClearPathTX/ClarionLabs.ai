@@ -17,11 +17,8 @@ import {
   Voicemail,
   PhoneMissed,
   Settings,
-  Plus,
   RefreshCw,
-  FileSpreadsheet,
   Database,
-  Upload,
   TrendingUp,
   Zap,
   AlertCircle,
@@ -59,15 +56,12 @@ import {
   MicOff,
   Wifi,
   WifiOff,
-  Minimize2,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
-import { useBENWidget } from '../contexts/BENWidgetContext'
 import { useActiveCall } from '../contexts/ActiveCallContext'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
-import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
 import { FACILITY_NAMES } from '../data/facilityData'
 import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
@@ -88,6 +82,12 @@ import type {
   OutcomeDistribution, StateBreakdownEntry,
 } from '../services/dialerReportsApi'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
+import { ClaimModal } from '../components/dialer/modals/ClaimModal'
+import { AddLeadsModal } from '../components/dialer/modals/AddLeadsModal'
+import { SettingsModal } from '../components/dialer/modals/SettingsModal'
+import { CheatSheetModal } from '../components/dialer/modals/CheatSheetModal'
+import { RepEditorModal } from '../components/dialer/modals/RepEditorModal'
+import { RepAssignmentModal } from '../components/dialer/modals/RepAssignmentModal'
 
 // Salesforce cloud logo icon
 const SalesforceIcon = ({ className = "w-4 h-4" }: { className?: string }) => (
@@ -452,7 +452,6 @@ const ClaimModalPortal = ({ children }: { children: ReactNode }) =>
 export const AutoDialer = () => {
   const toast = useToast()
   const twilioDevice = useTwilioDeviceContext()
-  const { isOpen: isBenOpen } = useBENWidget()
   const activeCall = useActiveCall()
   const isStandaloneMode = DIALER_MODE === 'standalone'
 
@@ -2960,16 +2959,6 @@ export const AutoDialer = () => {
       (facilityFilter === 'inactive' && !facility.is_active)
     return matchesSearch && matchesFilter
   })
-
-  // Get rep status indicator color
-  const getRepStatusColor = (status: string) => {
-    switch (status) {
-      case 'available': return 'bg-green-500'
-      case 'busy': return 'bg-yellow-500'
-      case 'on_call': return 'bg-red-500'
-      default: return 'bg-gray-500'
-    }
-  }
 
   // Open rep assignment modal
   const handleOpenRepAssignment = (facility: FacilityDetail) => {
@@ -7258,666 +7247,107 @@ export const AutoDialer = () => {
 
       {/* Rep Assignment Modal */}
       {showRepAssignmentModal && selectedFacility && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-navy-800 rounded-2xl border border-purple-500/30 w-full max-w-lg max-h-[80vh] overflow-hidden shadow-2xl shadow-purple-500/20">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between p-6 border-b border-navy-700 bg-gradient-to-r from-purple-500/10 to-pink-500/10">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center">
-                  <UserPlus className="w-5 h-5 text-purple-400" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-white">Assign Reps</h3>
-                  <p className="text-sm text-gray-400">{selectedFacility.name}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowRepAssignmentModal(false)}
-                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-400" />
-              </button>
-            </div>
-
-            {/* Modal Content */}
-            <div className="p-6 overflow-y-auto max-h-[50vh]">
-              {/* Currently Assigned */}
-              {selectedRepsForAssignment.size > 0 && (
-                <div className="mb-6">
-                  <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wide mb-3">Currently Assigned</h4>
-                  <div className="space-y-2">
-                    {Array.from(selectedRepsForAssignment).map((repId) => {
-                      const rep = repsWithStatus.find(r => r.id === repId) || reps.find(r => r.id === repId)
-                      if (!rep) return null
-                      const repWithSt = rep as RepWithStatus
-                      return (
-                        <div
-                          key={repId}
-                          className="flex items-center justify-between p-3 bg-purple-500/10 border border-purple-500/30 rounded-xl"
-                        >
-                          <div className="flex items-center gap-3">
-                            <div className={`w-2.5 h-2.5 rounded-full ${getRepStatusColor(repWithSt.status || 'offline')}`} />
-                            <span className="text-white font-medium">{rep.full_name || rep.email}</span>
-                            {repWithSt.status && (
-                              <span className="text-xs text-gray-400 capitalize">({repWithSt.status.replace('_', ' ')})</span>
-                            )}
-                          </div>
-                          <button
-                            onClick={async () => {
-                              try {
-                                // Call DELETE endpoint to actually remove the rep from the facility
-                                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(selectedFacility.id)}/reps/${repId}`, {
-                                  method: 'DELETE',
-                                  headers: getAuthHeaders(),
-                                })
-                                if (res.ok) {
-                                  // Update local state after successful deletion
-                                  const newSet = new Set(selectedRepsForAssignment)
-                                  newSet.delete(repId)
-                                  setSelectedRepsForAssignment(newSet)
-                                  toast.success('Rep removed from facility. They should restart their dialer to update.')
-                                  // Sync selectedFacility to prevent stale data when saving
-                                  if (selectedFacility) {
-                                    setSelectedFacility({
-                                      ...selectedFacility,
-                                      assigned_reps: selectedFacility.assigned_reps.filter(r => r.rep_id !== repId),
-                                      rep_count: selectedFacility.rep_count - 1
-                                    })
-                                  }
-                                  // Refresh the facilities list to update the grid immediately
-                                  fetchFacilitiesData()
-                                  // Refresh lead stats in case current user was unassigned
-                                  fetchAgeGroupStats()
-                                } else {
-                                  const error = await res.json().catch(() => ({ detail: 'Failed to remove rep' }))
-                                  toast.error(error.detail || 'Failed to remove rep')
-                                }
-                              } catch (err) {
-                                console.error('Error removing rep:', err)
-                                toast.error('Failed to remove rep from facility')
-                              }
-                            }}
-                            className="p-1.5 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Available Reps */}
-              <div>
-                <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wide mb-3">Available Reps</h4>
-                <div className="space-y-2">
-                  {repsWithStatus.filter(r => !selectedRepsForAssignment.has(r.id)).length === 0 ? (
-                    <p className="text-gray-500 text-sm py-4 text-center">All reps are assigned to this facility</p>
-                  ) : (
-                    repsWithStatus.filter(r => !selectedRepsForAssignment.has(r.id)).map((rep) => (
-                      <label
-                        key={rep.id}
-                        className="flex items-center gap-3 p-3 bg-navy-700/30 hover:bg-navy-700/50 rounded-xl cursor-pointer transition-colors"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedRepsForAssignment.has(rep.id)}
-                          onChange={(e) => {
-                            const newSet = new Set(selectedRepsForAssignment)
-                            if (e.target.checked) {
-                              newSet.add(rep.id)
-                            } else {
-                              newSet.delete(rep.id)
-                            }
-                            setSelectedRepsForAssignment(newSet)
-                          }}
-                          className="w-4 h-4 rounded border-navy-600 bg-navy-700 text-purple-500 focus:ring-purple-500 cursor-pointer"
-                        />
-                        <div className={`w-2.5 h-2.5 rounded-full ${getRepStatusColor(rep.status)}`} />
-                        <span className="text-white flex-1">{rep.full_name || rep.email}</span>
-                        <span className="text-xs text-gray-400 capitalize">{rep.status.replace('_', ' ')}</span>
-                      </label>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Status Legend */}
-              <div className="flex items-center gap-4 mt-6 pt-4 border-t border-navy-700 text-xs text-gray-500">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-green-400" />
-                  <span>Available</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-yellow-400" />
-                  <span>Busy</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-red-400" />
-                  <span>On Call</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-gray-400" />
-                  <span>Offline</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="flex gap-3 p-6 border-t border-navy-700 bg-navy-900/30">
-              <button
-                onClick={() => setShowRepAssignmentModal(false)}
-                className="flex-1 px-4 py-3 border border-navy-600 text-gray-400 hover:text-white hover:border-navy-500 rounded-xl transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveRepAssignments}
-                disabled={repAssignmentLoading}
-                className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-600 hover:to-pink-700 text-white font-medium rounded-xl disabled:opacity-50 transition-all"
-              >
-                {repAssignmentLoading ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
-                  <>
-                    <Check className="w-5 h-5" />
-                    Save Assignments
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+        <RepAssignmentModal
+          facility={selectedFacility}
+          reps={reps}
+          repsWithStatus={repsWithStatus}
+          selectedRepIds={selectedRepsForAssignment}
+          loading={repAssignmentLoading}
+          onSelectionChange={setSelectedRepsForAssignment}
+          onRemoveRep={async (repId) => {
+            try {
+              const res = await apiFetch(`${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(selectedFacility.id)}/reps/${repId}`, {
+                method: 'DELETE',
+                headers: getAuthHeaders(),
+              })
+              if (res.ok) {
+                const newSet = new Set(selectedRepsForAssignment)
+                newSet.delete(repId)
+                setSelectedRepsForAssignment(newSet)
+                toast.success('Rep removed from facility. They should restart their dialer to update.')
+                if (selectedFacility) {
+                  setSelectedFacility({
+                    ...selectedFacility,
+                    assigned_reps: selectedFacility.assigned_reps.filter(r => r.rep_id !== repId),
+                    rep_count: selectedFacility.rep_count - 1
+                  })
+                }
+                fetchFacilitiesData()
+                fetchAgeGroupStats()
+              } else {
+                const error = await res.json().catch(() => ({ detail: 'Failed to remove rep' }))
+                toast.error(error.detail || 'Failed to remove rep')
+              }
+            } catch (err) {
+              console.error('Error removing rep:', err)
+              toast.error('Failed to remove rep from facility')
+            }
+          }}
+          onSubmit={handleSaveRepAssignments}
+          onClose={() => setShowRepAssignmentModal(false)}
+        />
       )}
 
       {/* Create Rep Modal */}
       {showCreateRepModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-navy-800 rounded-2xl shadow-2xl w-full max-w-md border border-cyan-500/30">
-            <div className="p-6 border-b border-navy-700">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                  <UserPlus className="w-5 h-5 text-amber-400" />
-                  Create New Rep
-                </h2>
-                <button
-                  onClick={() => setShowCreateRepModal(false)}
-                  className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
-                >
-                  <X className="w-5 h-5 text-gray-400" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">Full Name</label>
-                <input
-                  type="text"
-                  value={newRepForm.fullName}
-                  onChange={(e) => setNewRepForm({ ...newRepForm, fullName: e.target.value })}
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
-                  placeholder="John Doe"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">Email</label>
-                <input
-                  type="email"
-                  value={newRepForm.email}
-                  onChange={(e) => setNewRepForm({ ...newRepForm, email: e.target.value })}
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
-                  placeholder="john@example.com"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">Password</label>
-                <input
-                  type="password"
-                  value={newRepForm.password}
-                  onChange={(e) => setNewRepForm({ ...newRepForm, password: e.target.value })}
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
-                  placeholder="********"
-                />
-              </div>
-            </div>
-
-            <div className="p-6 border-t border-navy-700 flex gap-3">
-              <button
-                onClick={() => setShowCreateRepModal(false)}
-                className="flex-1 px-4 py-3 bg-navy-700 hover:bg-navy-600 text-white font-medium rounded-xl transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleCreateRep}
-                disabled={repFormLoading}
-                className="flex-1 px-4 py-3 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-medium rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {repFormLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                Create Rep
-              </button>
-            </div>
-          </div>
-        </div>
+        <RepEditorModal
+          mode="create"
+          form={newRepForm}
+          onChange={setNewRepForm}
+          loading={repFormLoading}
+          onSubmit={handleCreateRep}
+          onClose={() => setShowCreateRepModal(false)}
+        />
       )}
 
       {/* Edit Rep Modal */}
       {showEditRepModal && editingRep && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-navy-800 rounded-2xl shadow-2xl w-full max-w-md border border-cyan-500/30">
-            <div className="p-6 border-b border-navy-700">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                  <Edit className="w-5 h-5 text-blue-400" />
-                  Edit Rep
-                </h2>
-                <button
-                  onClick={() => {
-                    setShowEditRepModal(false)
-                    setEditingRep(null)
-                  }}
-                  className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
-                >
-                  <X className="w-5 h-5 text-gray-400" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">Email (read-only)</label>
-                <input
-                  type="email"
-                  value={editingRep.email}
-                  disabled
-                  className="w-full px-4 py-3 bg-navy-900 border border-navy-600 rounded-xl text-gray-500 cursor-not-allowed"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">Full Name</label>
-                <input
-                  type="text"
-                  value={editRepForm.fullName}
-                  onChange={(e) => setEditRepForm({ ...editRepForm, fullName: e.target.value })}
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
-                  placeholder="John Doe"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">New Password (leave blank to keep current)</label>
-                <input
-                  type="password"
-                  value={editRepForm.password}
-                  onChange={(e) => setEditRepForm({ ...editRepForm, password: e.target.value })}
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
-                  placeholder="********"
-                />
-              </div>
-              <div className="flex items-center gap-3">
-                <input
-                  type="checkbox"
-                  id="rep-active"
-                  checked={editRepForm.isActive}
-                  onChange={(e) => setEditRepForm({ ...editRepForm, isActive: e.target.checked })}
-                  className="w-5 h-5 rounded border-navy-600 bg-navy-700 text-cyan-500 focus:ring-cyan-500"
-                />
-                <label htmlFor="rep-active" className="text-gray-300">Active</label>
-              </div>
-            </div>
-
-            <div className="p-6 border-t border-navy-700 flex gap-3">
-              <button
-                onClick={() => {
-                  setShowEditRepModal(false)
-                  setEditingRep(null)
-                }}
-                className="flex-1 px-4 py-3 bg-navy-700 hover:bg-navy-600 text-white font-medium rounded-xl transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleUpdateRep}
-                disabled={repFormLoading}
-                className="flex-1 px-4 py-3 bg-gradient-to-r from-blue-500 to-cyan-600 hover:from-blue-600 hover:to-cyan-700 text-white font-medium rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {repFormLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                Save Changes
-              </button>
-            </div>
-          </div>
-        </div>
+        <RepEditorModal
+          mode="edit"
+          rep={editingRep}
+          form={editRepForm}
+          onChange={setEditRepForm}
+          loading={repFormLoading}
+          onSubmit={handleUpdateRep}
+          onClose={() => {
+            setShowEditRepModal(false)
+            setEditingRep(null)
+          }}
+        />
       )}
 
       {/* Add Leads Modal */}
       {showAddLeadsModal && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-navy-800 rounded-2xl border border-navy-600 w-full max-w-2xl max-h-[90vh] overflow-hidden">
-            <div className="flex items-center justify-between p-6 border-b border-navy-600">
-              <h3 className="text-xl font-bold text-white">Add Leads</h3>
-              <button
-                onClick={() => setShowAddLeadsModal(false)}
-                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-400" />
-              </button>
-            </div>
-
-            {/* Source Tabs */}
-            <div className="flex border-b border-navy-600">
-              <button
-                onClick={() => setLeadSourceTab('manual')}
-                className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 transition-colors ${
-                  leadSourceTab === 'manual'
-                    ? 'text-cyan-400 border-b-2 border-cyan-400 bg-cyan-500/10'
-                    : 'text-gray-400 hover:text-white hover:bg-navy-700/50'
-                }`}
-              >
-                <Upload className="w-4 h-4" />
-                Manual Entry
-              </button>
-              <button
-                onClick={() => setLeadSourceTab('sheets')}
-                className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 transition-colors ${
-                  leadSourceTab === 'sheets'
-                    ? 'text-cyan-400 border-b-2 border-cyan-400 bg-cyan-500/10'
-                    : 'text-gray-400 hover:text-white hover:bg-navy-700/50'
-                }`}
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                Google Sheets
-              </button>
-              <button
-                onClick={() => {
-                  setLeadSourceTab('crm')
-                  if (crmLeads.length === 0) handleLoadCrmLeads()
-                }}
-                className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 transition-colors ${
-                  leadSourceTab === 'crm'
-                    ? 'text-cyan-400 border-b-2 border-cyan-400 bg-cyan-500/10'
-                    : 'text-gray-400 hover:text-white hover:bg-navy-700/50'
-                }`}
-              >
-                <Database className="w-4 h-4" />
-                From CRM
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto max-h-[60vh]">
-              {/* Manual Entry Tab */}
-              {leadSourceTab === 'manual' && (
-                <div>
-                  <p className="text-gray-400 text-sm mb-4">
-                    Enter phone numbers, one per line. Optionally add name after a comma.
-                  </p>
-
-                  <textarea
-                    value={manualLeadsText}
-                    onChange={(e) => setManualLeadsText(e.target.value)}
-                    placeholder="2392706650, John Doe&#10;5551234567, Jane Smith&#10;8005551234"
-                    rows={10}
-                    className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 font-mono text-sm"
-                  />
-                  <div className="flex justify-end mt-4">
-                    <button
-                      onClick={handleAddManualLeads}
-                      disabled={!manualLeadsText.trim()}
-                      className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-medium rounded-xl disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                    >
-                      <Plus className="w-5 h-5" />
-                      Add {manualLeadsText.trim().split('\n').filter(Boolean).length || 0} Leads
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Google Sheets Tab */}
-              {leadSourceTab === 'sheets' && (
-                <div>
-                  <p className="text-gray-400 text-sm mb-4">
-                    Paste a Google Sheets URL or Sheet ID. The sheet should have phone numbers in the first column and optional names in the second column.
-                  </p>
-                  <input
-                    type="text"
-                    value={sheetsUrl}
-                    onChange={(e) => setSheetsUrl(e.target.value)}
-                    placeholder="https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit"
-                    className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 mb-4"
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      onClick={handleImportFromSheets}
-                      disabled={!sheetsUrl.trim() || sheetsLoading}
-                      className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-medium rounded-xl disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                    >
-                      {sheetsLoading ? (
-                        <>
-                          <RefreshCw className="w-5 h-5 animate-spin" />
-                          Importing...
-                        </>
-                      ) : (
-                        <>
-                          <FileSpreadsheet className="w-5 h-5" />
-                          Import from Sheets
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* CRM Tab */}
-              {leadSourceTab === 'crm' && (
-                <div>
-                  <div className="flex items-center gap-4 mb-4">
-                    <Select
-                      value={crmFilter}
-                      onValueChange={(val) => setCrmFilter(val)}
-                    >
-                      <SelectTrigger className="px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-cyan-500">
-                        <SelectValue placeholder="All Leads" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Leads</SelectItem>
-                        <SelectItem value="new">New</SelectItem>
-                        <SelectItem value="contacted">Contacted</SelectItem>
-                        <SelectItem value="qualified">Qualified</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <button
-                      onClick={handleLoadCrmLeads}
-                      disabled={crmLoading}
-                      className="px-4 py-2 bg-navy-700 hover:bg-navy-600 text-white rounded-xl transition-colors"
-                    >
-                      {crmLoading ? 'Loading...' : 'Refresh'}
-                    </button>
-                  </div>
-
-                  {crmLeads.length === 0 ? (
-                    <div className="text-center py-8 text-gray-500">
-                      {crmLoading ? 'Loading CRM leads...' : 'No leads found'}
-                    </div>
-                  ) : (
-                    <>
-                      <div className="space-y-2 max-h-64 overflow-y-auto mb-4">
-                        {crmLeads.map((lead) => (
-                          <label
-                            key={lead.id}
-                            className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors ${
-                              selectedCrmLeads.has(lead.id)
-                                ? 'bg-cyan-500/20 border border-cyan-500/30'
-                                : 'bg-navy-700/30 hover:bg-navy-700/50'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={selectedCrmLeads.has(lead.id)}
-                              onChange={(e) => {
-                                const newSet = new Set(selectedCrmLeads)
-                                if (e.target.checked) {
-                                  newSet.add(lead.id)
-                                } else {
-                                  newSet.delete(lead.id)
-                                }
-                                setSelectedCrmLeads(newSet)
-                              }}
-                              className="w-5 h-5 rounded border-navy-500 bg-navy-700 text-cyan-500 focus:ring-cyan-500"
-                            />
-                            <div className="flex-1">
-                              <div className="text-white font-medium">{lead.name}</div>
-                              <div className="text-sm text-gray-400"><CopyablePhone phone={lead.phone_number} className="text-gray-400" /></div>
-                            </div>
-                            {lead.custom_data?.status && (
-                              <span className="text-xs text-gray-500 bg-navy-600 px-2 py-1 rounded">
-                                {lead.custom_data.status}
-                              </span>
-                            )}
-                          </label>
-                        ))}
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <button
-                          onClick={() => {
-                            if (selectedCrmLeads.size === crmLeads.length) {
-                              setSelectedCrmLeads(new Set())
-                            } else {
-                              setSelectedCrmLeads(new Set(crmLeads.map(l => l.id)))
-                            }
-                          }}
-                          className="text-sm text-cyan-400 hover:text-cyan-300"
-                        >
-                          {selectedCrmLeads.size === crmLeads.length ? 'Deselect All' : 'Select All'}
-                        </button>
-                        <button
-                          onClick={handleAddSelectedCrmLeads}
-                          disabled={selectedCrmLeads.size === 0}
-                          className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-medium rounded-xl disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                        >
-                          <Plus className="w-5 h-5" />
-                          Add {selectedCrmLeads.size} Leads
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <AddLeadsModal
+          sourceTab={leadSourceTab}
+          onSourceTabChange={setLeadSourceTab}
+          manualText={manualLeadsText}
+          onManualTextChange={setManualLeadsText}
+          onAddManual={handleAddManualLeads}
+          sheetsUrl={sheetsUrl}
+          onSheetsUrlChange={setSheetsUrl}
+          sheetsLoading={sheetsLoading}
+          onImportSheets={handleImportFromSheets}
+          crmFilter={crmFilter}
+          onCrmFilterChange={setCrmFilter}
+          crmLoading={crmLoading}
+          crmLeads={crmLeads}
+          selectedCrmLeadIds={selectedCrmLeads}
+          onSelectedCrmLeadsChange={setSelectedCrmLeads}
+          onLoadCrm={handleLoadCrmLeads}
+          onAddCrmSelected={handleAddSelectedCrmLeads}
+          onClose={() => setShowAddLeadsModal(false)}
+        />
       )}
 
       {/* Settings Modal */}
       {showSettingsModal && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-navy-800 rounded-2xl border border-navy-600 w-full max-w-lg">
-            <div className="flex items-center justify-between p-6 border-b border-navy-600">
-              <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                <Settings className="w-5 h-5 text-cyan-400" />
-                Dialer Settings
-              </h3>
-              <button
-                onClick={() => setShowSettingsModal(false)}
-                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-400" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-5">
-              {/* HIPAA Compliant Number - Required for Healthcare */}
-              <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-xl">
-                <label className="block text-sm text-green-400 font-medium mb-2">
-                  HIPAA Compliant Number *
-                </label>
-                <input
-                  type="tel"
-                  value={settingsForm.hipaa_compliant_number}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, hipaa_compliant_number: e.target.value })}
-                  placeholder="+1 (XXX) XXX-XXXX"
-                  className="w-full px-4 py-3 bg-navy-700 border border-green-500/50 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-green-500"
-                />
-                <p className="text-xs text-green-400/70 mt-1">
-                  Twilio HIPAA-eligible number. All outbound calls will use this number for healthcare compliance.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-sm text-gray-400 mb-2">Rep Phone Number *</label>
-                <input
-                  type="tel"
-                  value={settingsForm.rep_phone_number}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, rep_phone_number: e.target.value })}
-                  placeholder="(239) 270-6650"
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
-                />
-                <p className="text-xs text-gray-500 mt-1">
-                  Calls will be transferred to this number when a lead answers.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-sm text-gray-400 mb-2">Transfer Message</label>
-                <textarea
-                  value={settingsForm.transfer_message}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, transfer_message: e.target.value })}
-                  rows={3}
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
-                />
-                <p className="text-xs text-gray-500 mt-1">
-                  This message plays when someone answers the call (uses ElevenLabs AI voice).
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-sm text-gray-400 mb-2">Calls Per Minute</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={settingsForm.calls_per_minute}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, calls_per_minute: parseInt(e.target.value) || 5 })}
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-cyan-500"
-                />
-                <p className="text-xs text-gray-500 mt-1">
-                  Rate limit for outbound calls. Higher = faster dialing.
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between p-4 bg-navy-700/50 rounded-xl">
-                <div>
-                  <div className="text-white font-medium">Voicemail Detection (AMD)</div>
-                  <div className="text-xs text-gray-400">Auto-detect and skip voicemails</div>
-                </div>
-                <button
-                  onClick={() => setSettingsForm({ ...settingsForm, use_amd: !settingsForm.use_amd })}
-                  className={`w-12 h-6 rounded-full transition-colors ${
-                    settingsForm.use_amd ? 'bg-cyan-500' : 'bg-navy-600'
-                  }`}
-                >
-                  <div className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                    settingsForm.use_amd ? 'translate-x-6' : 'translate-x-0.5'
-                  }`} />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex gap-3 p-6 border-t border-navy-600">
-              <button
-                onClick={() => setShowSettingsModal(false)}
-                className="flex-1 px-4 py-3 border border-navy-600 text-gray-400 rounded-xl hover:bg-navy-700 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveSettings}
-                className="flex-1 px-4 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-medium rounded-xl transition-all"
-              >
-                Save Settings
-              </button>
-            </div>
-          </div>
-        </div>
+        <SettingsModal
+          form={settingsForm}
+          onChange={setSettingsForm}
+          onSubmit={handleSaveSettings}
+          onClose={() => setShowSettingsModal(false)}
+        />
       )}
 
       {/* Test Call Modal */}
@@ -8268,770 +7698,156 @@ export const AutoDialer = () => {
           is true — see the Minimize button in the header. */}
       {claimModalData && !activeCall.claimModalMinimized && (
         <ClaimModalPortal>
-        <div className={`fixed inset-0 ${isBenOpen ? 'bg-black/40' : 'bg-black/70'} backdrop-blur-sm flex items-center justify-center z-[60]`}>
-          <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in max-h-[90vh] flex flex-col">
-            {/* Header — green gradient when active, red when ended */}
-            <div className={`p-6 ${isCallActive ? 'bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500' : 'bg-gradient-to-r from-red-700 via-red-600 to-red-500'}`}>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <div className={`w-14 h-14 rounded-full flex items-center justify-center ${isCallActive ? 'bg-white/20 animate-pulse' : 'bg-white/20'}`}>
-                    {isCallActive ? <PhoneIncoming className="w-7 h-7 text-white" /> : <PhoneOff className="w-7 h-7 text-white" />}
-                  </div>
-                  <div>
-                    <div className={`font-medium uppercase tracking-wider flex items-center gap-2 ${isCallActive ? 'text-white/80 text-xs' : 'text-white text-sm'}`}>
-                      {isCallActive && <span className="inline-block w-2.5 h-2.5 bg-white rounded-full animate-ping" />}
-                      {isCallActive ? 'CALL IN PROGRESS' : (disconnectReason || 'CALL ENDED')}
-                    </div>
-                    <div className="text-white text-2xl font-bold">
-                      {claimModalData.lead_name || 'Unknown Caller'}
-                    </div>
-                    <div className="flex items-center gap-3 mt-1">
-                      <CopyablePhone
-                        phone={claimModalData.lead_phone}
-                        className="text-lg text-white/90 font-mono"
-                      />
-                      {claimModalData.lead_state && (
-                        <span className="px-2.5 py-0.5 bg-white/20 text-white rounded-lg text-sm font-medium flex items-center gap-1">
-                          <MapPin className="w-3.5 h-3.5" />
-                          {claimModalData.lead_state}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3">
-                  <div className="text-right">
-                    <div className="text-white/70 text-xs uppercase tracking-wide">Duration</div>
-                    <div className="text-white text-2xl font-mono font-bold">
-                      <CallTimer startTime={claimModalData.timestamp} />
-                    </div>
-                  </div>
-                  {/* Minimize — hides the modal without dispositioning so the
-                      rep can interact with the BEN slideout, navigate to
-                      another page, etc. We keep claimModalData populated
-                      (so the MiniCallBar can still show the caller's name
-                      / phone) and just flip the minimized flag — the
-                      portaled modal JSX checks that flag and hides. The
-                      "Claim" button on MiniCallBar flips it back to false.
-                      Disabled while a decision is mid-submission so we
-                      don't orphan a pending Salesforce sync. */}
-                  <button
-                    type="button"
-                    onClick={() => activeCall.setClaimModalMinimized(true)}
-                    disabled={isSubmittingDecision}
-                    className="text-white/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                    aria-label="Minimize claim modal"
-                    title="Minimize — call stays active"
-                  >
-                    <Minimize2 className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Standalone Mode: Audio Status Bar with call controls */}
-            {isStandaloneMode && isCallActive && (
-              <div className="bg-cyan-500/10 border-t border-b border-cyan-500/20 px-6 py-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    {twilioDevice?.activeCall ? (
-                      <>
-                        <span className="inline-block w-2 h-2 bg-green-400 rounded-full animate-pulse" />
-                        <Mic className="w-4 h-4 text-cyan-400" />
-                        <span className="text-cyan-300 text-xs font-medium">Audio connected — speaking through browser</span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="inline-block w-2 h-2 bg-amber-400 rounded-full animate-pulse" />
-                        <span className="text-amber-300 text-xs font-medium">Connecting audio...</span>
-                      </>
-                    )}
-                  </div>
-                  {twilioDevice?.activeCall && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={twilioDevice.toggleMute}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                          twilioDevice.isMuted
-                            ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500/30'
-                            : 'bg-navy-700/50 text-gray-300 hover:bg-navy-600/50'
-                        }`}
-                      >
-                        {twilioDevice.isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                        {twilioDevice.isMuted ? 'Unmute' : 'Mute'}
-                      </button>
-                      {!decisionSubmitted && !warmTransferActive && (
-                        <button
-                          onClick={() => {
-                            setTransferPanelOpen(true)
-                            // Scroll the transfer panel into view after it opens
-                            setTimeout(() => {
-                              document.getElementById('transfer-panel-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                            }, 50)
-                          }}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-500/20 text-blue-300 hover:bg-blue-500/30 rounded-lg text-xs font-medium transition-all"
-                          title="Warm or blind transfer to facility / number"
-                        >
-                          <PhoneForwarded className="w-3.5 h-3.5" />
-                          Transfer
-                        </button>
-                      )}
-                      <button
-                        onClick={twilioDevice.disconnectCall}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-red-500/20 text-red-400 hover:bg-red-500/30 rounded-lg text-xs font-medium transition-all"
-                      >
-                        <PhoneOff className="w-3.5 h-3.5" />
-                        Hang Up
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Disconnect Reason Banner */}
-            {disconnectReason && (
-              <div className="bg-red-500/20 border-t border-b border-red-500/30 px-6 py-3 animate-pulse">
-                <div className="flex items-center gap-2">
-                  <PhoneOff className="w-5 h-5 text-red-400 flex-shrink-0" />
-                  <p className="text-red-400 text-sm font-semibold">{disconnectReason}</p>
-                </div>
-              </div>
-            )}
-
-            {/* Dialer Paused Indicator */}
-            {dialerState?.is_paused && (
-              <div className="bg-yellow-500/20 border-t border-b border-yellow-500/30 px-6 py-3">
-                <div className="flex items-center gap-2">
-                  <Pause className="w-5 h-5 text-yellow-400 flex-shrink-0" />
-                  <p className="text-yellow-400 text-sm font-medium">
-                    Dialer is paused - click Resume when ready for next call
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Content - Scrollable */}
-            <div className="p-6 overflow-y-auto flex-1 min-h-0">
-              {/* Facility & Campaign Grid */}
-              <div className="grid grid-cols-2 gap-4 mb-5">
-                <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                  <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-1.5">
-                    <Building2 className="w-3.5 h-3.5" />
-                    Facility
-                  </div>
-                  <div className="text-white font-medium text-lg">
-                    {claimModalData.facility_name || 'Unknown'}
-                  </div>
-                </div>
-                <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                  <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-1.5">
-                    <TrendingUp className="w-3.5 h-3.5" />
-                    Campaign
-                  </div>
-                  <div className="text-white font-medium text-lg">
-                    {claimModalData.campaign_name || 'Unknown'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Ad & Form Name Grid - Only if available */}
-              {(claimModalData.ad_name || claimModalData.form_name) && (
-                <div className="grid grid-cols-2 gap-4 mb-5">
-                  {claimModalData.ad_name && (
-                    <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                      <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-1.5">
-                        <Zap className="w-3.5 h-3.5" />
-                        Ad Name
-                      </div>
-                      <div className="text-white font-medium">
-                        {claimModalData.ad_name}
-                      </div>
-                    </div>
-                  )}
-                  {claimModalData.form_name && (
-                    <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                      <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-1.5">
-                        <FileText className="w-3.5 h-3.5" />
-                        Form Name
-                      </div>
-                      <div className="text-white font-medium">
-                        {claimModalData.form_name}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Call History Section */}
-              <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600 mb-5">
-                <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-3">
-                  <Clock className="w-3.5 h-3.5" />
-                  Call History
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  <div>
-                    <div className="text-gray-500 text-xs">Attempts</div>
-                    <div className="text-cyan-400 font-bold text-xl">{claimModalData.attempts}</div>
-                  </div>
-                  <div>
-                    <div className="text-gray-500 text-xs">Last Outcome</div>
-                    <div className="text-white font-medium">
-                      {claimModalData.last_outcome || 'First Call'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-gray-500 text-xs">Agent</div>
-                    <div className="text-white font-medium">
-                      {claimModalData.agent_name || 'Unassigned'}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Form Responses Section - All Key-Value Pairs */}
-              {claimModalData.form_responses && Object.keys(claimModalData.form_responses).length > 0 && (
-                <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                  <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-3">
-                    <FileText className="w-3.5 h-3.5" />
-                    Form Responses
-                  </div>
-                  <div className="space-y-2 max-h-40 overflow-y-auto">
-                    {Object.entries(claimModalData.form_responses).map(([key, value]) => (
-                      <div key={key} className="flex justify-between items-start py-2 border-b border-navy-700 last:border-0">
-                        <span className="text-gray-400 text-sm capitalize">
-                          {key.replace(/_/g, ' ')}
-                        </span>
-                        <span className="text-white text-sm font-medium text-right max-w-[60%] break-words">
-                          {String(value) || '-'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Salesforce Integration Section */}
-              {salesforceConnected && salesforceStatuses.length > 0 && (
-                <div className="mt-5 bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide">
-                      <FileText className="w-3.5 h-3.5" />
-                      Salesforce Update (Optional)
-                    </div>
-                    {claimModalData?.salesforce_lead_id && claimModalData?.salesforce_instance_url && (
-                      <a
-                        href={`${claimModalData.salesforce_instance_url}/lightning/r/Lead/${claimModalData.salesforce_lead_id}/view`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1.5 px-2.5 py-1 bg-[#00A1E0]/20 hover:bg-[#00A1E0]/30 text-[#00A1E0] rounded-lg transition-colors border border-[#00A1E0]/50 text-xs font-medium"
-                        title="View this lead in Salesforce"
-                      >
-                        <SalesforceIcon className="w-3.5 h-3.5" />
-                        View in Salesforce
-                      </a>
-                    )}
-                  </div>
-
-                  {/* Status Dropdown */}
-                  <div className="mb-4">
-                    <label className="block text-gray-400 text-sm mb-2">Lead Status</label>
-                    <select
-                      value={selectedSalesforceStatus}
-                      onChange={(e) => setSelectedSalesforceStatus(e.target.value)}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500 transition-colors"
-                    >
-                      <option value="">-- No Change --</option>
-                      {salesforceStatuses.map((status) => (
-                        <option key={status.value} value={status.value}>
-                          {status.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Disposition Dropdown — writes to Lead.Disposition__c on SF.
-                      Only renders if the org has dispositions configured, so
-                      tenants without this custom picklist don't see an empty
-                      control. */}
-                  {salesforceDispositions.length > 0 && (
-                    <div className="mb-4">
-                      <label className="block text-gray-400 text-sm mb-2">Disposition</label>
-                      <select
-                        value={selectedSalesforceDisposition}
-                        onChange={(e) => setSelectedSalesforceDisposition(e.target.value)}
-                        className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500 transition-colors"
-                      >
-                        <option value="">-- No Change --</option>
-                        {salesforceDispositions.map((d) => (
-                          <option key={d.value} value={d.value}>
-                            {d.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {/* Activity Log Notes — saved as a Salesforce Task */}
-                  <div className="mb-4">
-                    <label className="block text-gray-400 text-sm mb-2">
-                      Activity Log Notes (saved as Task)
-                    </label>
-                    <textarea
-                      value={callLogNotes}
-                      onChange={(e) => setCallLogNotes(e.target.value)}
-                      maxLength={5000}
-                      rows={3}
-                      placeholder="Follow-up actions, next steps, etc..."
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
-                    />
-                    <div className="text-gray-500 text-xs mt-1 text-right">
-                      {callLogNotes.length} / 5000 characters
-                    </div>
-                  </div>
-
-                  {/* Assign-as-owner toggle. Defaults off — reps opt in only
-                      when they actually want to take ownership of the lead
-                      in Salesforce. */}
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={assignOwner}
-                      onChange={(e) => setAssignOwner(e.target.checked)}
-                      className="w-4 h-4 accent-cyan-500"
-                    />
-                    <span className="text-gray-300 text-sm">
-                      Assign me as the owner of this lead in Salesforce
-                    </span>
-                  </label>
-                </div>
-              )}
-              {/* Warm Transfer Active — Complete/Cancel buttons */}
-              {isStandaloneMode && warmTransferActive && warmTransferInfo && (
-                <div className="mt-4 pt-4 border-t border-blue-500/40">
-                  <div className="p-4 rounded-xl border-2 border-blue-500/40 bg-blue-500/10">
-                    <div className="flex items-center justify-between mb-3">
-                      <div>
-                        <div className="text-xs text-blue-300 uppercase tracking-wide mb-1">Warm Transfer In Progress</div>
-                        <div className="text-sm text-white font-medium">
-                          → {warmTransferInfo.facility_name || warmTransferInfo.transfer_to}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="inline-block w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-                        <span className="text-xs text-blue-300">
-                          {warmTransferDestStatus === 'answered' || warmTransferDestStatus === 'in-progress' ? 'Connected' :
-                           warmTransferDestStatus === 'ringing' ? 'Ringing...' :
-                           warmTransferDestStatus === 'no-answer' ? 'No answer' :
-                           warmTransferDestStatus === 'busy' ? 'Busy' :
-                           warmTransferDestStatus === 'failed' ? 'Failed' :
-                           'Starting...'}
-                        </span>
-                      </div>
-                    </div>
-                    {/* Explainer: which button does what */}
-                    <div className="mb-3 grid grid-cols-2 gap-2 text-[11px] leading-snug">
-                      <div className="p-2 rounded-lg bg-green-500/5 border border-green-500/20">
-                        <div className="font-semibold text-green-300 mb-0.5">Complete Transfer</div>
-                        <div className="text-gray-300">You drop off. Lead stays connected to facility — successful handoff.</div>
-                      </div>
-                      <div className="p-2 rounded-lg bg-red-500/5 border border-red-500/20">
-                        <div className="font-semibold text-red-300 mb-0.5">Cancel Transfer</div>
-                        <div className="text-gray-300">Facility drops off. You stay on the call with the lead.</div>
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={async () => {
-                          try {
-                            await apiFetch(`${API_BASE_URL}/auto-dialer/my/complete-warm-transfer`, {
-                              method: 'POST',
-                              headers: getAuthHeaders(),
-                              body: JSON.stringify({ call_sid: warmTransferInfo.call_sid }),
-                            })
-                            toast.success('Transfer completed')
-                            setWarmTransferActive(false)
-                            setWarmTransferInfo(null)
-                            setWarmTransferDestStatus('')
-                            setIsCallActive(false)
-                            setTransferPanelOpen(false)
-                            setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 1500)
-                          } catch {
-                            toast.error('Failed to complete transfer')
-                          }
-                        }}
-                        title="You drop off the call. Lead + facility stay connected — successful handoff."
-                        className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2"
-                      >
-                        <CheckCircle className="w-4 h-4" />
-                        Complete Transfer
-                      </button>
-                      <button
-                        onClick={async () => {
-                          try {
-                            await apiFetch(`${API_BASE_URL}/auto-dialer/my/cancel-warm-transfer`, {
-                              method: 'POST',
-                              headers: getAuthHeaders(),
-                              body: JSON.stringify({ call_sid: warmTransferInfo.call_sid }),
-                            })
-                            toast.info('Transfer cancelled — back on call with lead')
-                            setWarmTransferActive(false)
-                            setWarmTransferInfo(null)
-                            setWarmTransferDestStatus('')
-                          } catch {
-                            toast.error('Failed to cancel transfer')
-                          }
-                        }}
-                        title="Facility drops off. You stay on the call with the lead — use if the intro didn't work out."
-                        className="flex-1 px-4 py-2 bg-red-500/20 border border-red-500/40 text-red-400 hover:bg-red-500/30 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2"
-                      >
-                        <X className="w-4 h-4" />
-                        Cancel Transfer
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Transfer Call — inside scrollable content area */}
-              {isStandaloneMode && isCallActive && !decisionSubmitted && !warmTransferActive && (
-                <div
-                  id="transfer-panel-anchor"
-                  style={{
-                    marginTop: 16,
-                    paddingTop: 16,
-                    borderTop: '1px solid var(--hairline)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setTransferPanelOpen(!transferPanelOpen)}
-                    className="dialer-btn-secondary"
-                    style={{ width: '100%', justifyContent: 'center', gap: 8 }}
-                  >
-                    <PhoneForwarded size={14} />
-                    {transferPanelOpen ? 'Hide Transfer Options' : 'Transfer Call'}
-                  </button>
-
-                  {transferPanelOpen && (
-                    <div
-                      className="dialer-card"
-                      style={{ marginTop: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}
-                    >
-                      {/* Caller ID pill — lets the rep tell the destination
-                          what inbound number to watch for. Shown only if the
-                          backend included from_number in the claim payload. */}
-                      {claimModalData?.from_number && (
-                        <div className="dialer-alert info" style={{ padding: '8px 12px' }}>
-                          <PhoneIncoming size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                          <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <span style={{ color: 'var(--ink-soft)' }}>Destination will see incoming call from</span>
-                            <CopyablePhone
-                              phone={claimModalData.from_number}
-                              className=""
-                            />
-                          </div>
-                        </div>
-                      )}
-                      {/* Manual number input with Blind and Warm buttons */}
-                      <div className="dialer-field">
-                        <label className="dialer-field-label">Transfer to</label>
-                        <input
-                          type="tel"
-                          placeholder="+1 (555) 123-4567"
-                          value={transferNumber}
-                          onChange={(e) => setTransferNumber(e.target.value)}
-                          className="dialer-input"
-                        />
-                        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (!transferNumber.trim()) return
-                              setTransferring(true)
-                              try {
-                                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/warm-transfer`, {
-                                  method: 'POST',
-                                  headers: getAuthHeaders(),
-                                  body: JSON.stringify({ transfer_to: transferNumber }),
-                                })
-                                if (res.ok) {
-                                  const data = await res.json()
-                                  toast.info('Warm transfer started — destination ringing')
-                                  setWarmTransferActive(true)
-                                  setWarmTransferInfo({ call_sid: data.call_sid, transfer_to: transferNumber })
-                                  setWarmTransferDestStatus('ringing')
-                                  setTransferNumber('')
-                                  setTransferPanelOpen(false)
-                                } else {
-                                  const err = await res.text()
-                                  toast.error(`Warm transfer failed: ${err}`)
-                                }
-                              } catch {
-                                toast.error('Warm transfer failed')
-                              }
-                              setTransferring(false)
-                            }}
-                            disabled={transferring || !transferNumber.trim()}
-                            className="dialer-btn-primary"
-                            style={{ flex: 1 }}
-                            title="Stay on the call, introduce the lead"
-                          >
-                            Warm Transfer
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (!transferNumber.trim()) return
-                              setTransferring(true)
-                              try {
-                                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/transfer`, {
-                                  method: 'POST',
-                                  headers: getAuthHeaders(),
-                                  body: JSON.stringify({ transfer_to: transferNumber }),
-                                })
-                                if (res.ok) {
-                                  toast.success('Call transferred')
-                                  setIsCallActive(false)
-                                  setTransferPanelOpen(false)
-                                  setTransferNumber('')
-                                  setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 2000)
-                                } else {
-                                  const err = await res.text()
-                                  toast.error(`Transfer failed: ${err}`)
-                                }
-                              } catch {
-                                toast.error('Transfer failed')
-                              }
-                              setTransferring(false)
-                            }}
-                            disabled={transferring || !transferNumber.trim()}
-                            className="dialer-btn-secondary"
-                            style={{ flex: 1 }}
-                            title="Blind transfer — rep drops immediately"
-                          >
-                            Blind Transfer
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Facility transfer numbers */}
-                      {facilitiesData.filter(f => f.external_transfer_number).length > 0 && (
-                        <div>
-                          <div className="dialer-field-label" style={{ marginBottom: 8 }}>Facilities (Warm Transfer)</div>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 128, overflowY: 'auto' }}>
-                            {facilitiesData.filter(f => f.external_transfer_number).map(f => (
-                              <button
-                                key={f.id}
-                                type="button"
-                                onClick={async () => {
-                                  setTransferring(true)
-                                  try {
-                                    const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/warm-transfer`, {
-                                      method: 'POST',
-                                      headers: getAuthHeaders(),
-                                      body: JSON.stringify({ transfer_to: f.external_transfer_number }),
-                                    })
-                                    if (res.ok) {
-                                      const data = await res.json()
-                                      toast.info(`Warm transfer to ${f.name} — ringing`)
-                                      setWarmTransferActive(true)
-                                      setWarmTransferInfo({ call_sid: data.call_sid, transfer_to: f.external_transfer_number!, facility_name: f.name })
-                                      setWarmTransferDestStatus('ringing')
-                                      setTransferPanelOpen(false)
-                                    } else {
-                                      const err = await res.text()
-                                      toast.error(`Transfer failed: ${err}`)
-                                    }
-                                  } catch {
-                                    toast.error('Transfer failed')
-                                  }
-                                  setTransferring(false)
-                                }}
-                                disabled={transferring}
-                                className="dialer-btn-secondary"
-                                style={{ width: '100%', justifyContent: 'space-between', textAlign: 'left' }}
-                              >
-                                <span style={{ fontSize: 13, color: 'var(--ink)' }}>{f.name}</span>
-                                <span style={{ fontSize: 12, color: 'var(--ink-soft)', fontFamily: 'var(--f-mono)' }}>{f.external_transfer_number}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Footer with Action Buttons */}
-            <div className="p-6 bg-navy-900/40 border-t border-navy-600">
-              {/* Status Indicator */}
-              <div className="flex items-center justify-center gap-2 mb-4">
-                {isCallActive ? (
-                  <>
-                    <span className="inline-block w-2.5 h-2.5 bg-green-500 rounded-full animate-pulse" />
-                    <span className="text-green-400 text-sm font-medium">Call Active</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="inline-block w-2.5 h-2.5 bg-red-500 rounded-full" />
-                    <span className="text-red-400 text-sm font-semibold">{disconnectReason || 'Call Ended'}</span>
-                  </>
-                )}
-                {decisionSubmitted && (
-                  <span className="ml-3 px-2.5 py-0.5 bg-green-500/20 text-green-400 rounded-lg text-sm font-medium flex items-center gap-1">
-                    <Check className="w-3.5 h-3.5" />
-                    Decision Submitted
-                  </span>
-                )}
-              </div>
-
-              {/* Hangup Button — ALWAYS visible in standalone mode claim modal.
-                  Never hidden. If the rep hears audio, they must be able to hang up.
-                  Covers: call active, call "ended" but audio still playing, stuck states. */}
-              {isStandaloneMode && (
-                <button
-                  onClick={async () => {
-                    // Disconnect browser audio first
-                    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
-                    // End call via backend API (terminates parent Twilio call + cleans up Redis)
-                    try {
-                      const authToken = authApi.getToken()
-                      await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
-                        method: 'POST',
-                        headers: {
-                          'Content-Type': 'application/json',
-                          ...(authToken && { Authorization: `Bearer ${authToken}` }),
-                        },
-                      })
-                    } catch (err) {
-                      console.error('Hangup failed:', err)
-                    }
-                    // Always update UI regardless of backend result
-                    setIsCallActive(false)
-                  }}
-                  className={`w-full mb-3 py-3 px-6 rounded-xl font-semibold transition-all flex items-center justify-center gap-2 ${
-                    isCallActive
-                      ? 'bg-red-500/20 border border-red-500/40 text-red-400 hover:bg-red-500/30'
-                      : 'bg-orange-500/20 border border-orange-500/30 text-orange-400 hover:bg-orange-500/30'
-                  }`}
-                >
-                  <PhoneOff className="w-5 h-5" />
-                  {isCallActive ? 'Hang Up Call' : 'End Call & Disconnect Audio'}
-                </button>
-              )}
-
-              {/* Salesforce sync banner — only shown when the backend reports
-                  a partial failure or a truncation warning. Blocks the modal
-                  from auto-closing so the rep can decide what to do. */}
-              {submissionResult && (() => {
-                const sr = submissionResult.sync_results
-                const anyFailed =
-                  sr.status === 'failed' ||
-                  sr.disposition === 'failed' ||
-                  sr.task === 'failed' ||
-                  sr.owner === 'failed'
-
-                return (
-                  <div className="mb-3 p-4 rounded-xl border bg-red-500/10 border-red-500/40 text-red-200">
-                    <div className="flex items-start gap-3">
-                      <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-300" />
-                      <div className="flex-1 min-w-0">
-                        <div className="font-semibold text-red-300 mb-1">
-                          Some Salesforce updates failed
-                        </div>
-                        <ul className="text-sm space-y-0.5 leading-snug">
-                          {sr.status === 'ok' && <li>✓ Status updated</li>}
-                          {sr.status === 'failed' && <li>✗ Status update failed</li>}
-                          {sr.disposition === 'ok' && <li>✓ Disposition updated</li>}
-                          {sr.disposition === 'failed' && <li>✗ Disposition update failed</li>}
-                          {sr.task === 'ok' && <li>✓ Activity log task created</li>}
-                          {sr.task === 'failed' && <li>✗ Activity log task failed</li>}
-                          {sr.owner === 'ok' && <li>✓ You're now the Salesforce owner</li>}
-                          {sr.owner === 'failed' && <li>✗ Owner reassignment failed</li>}
-                        </ul>
-                      </div>
-                    </div>
-                    <div className="flex gap-2 mt-3">
-                      {anyFailed && (
-                        <button
-                          onClick={handleEditNotesAndRetry}
-                          className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-sm font-semibold transition-colors"
-                        >
-                          Edit and try again
-                        </button>
-                      )}
-                      <button
-                        onClick={handleCloseAfterPartialFailure}
-                        className="flex-1 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/20 text-white rounded-lg text-sm font-semibold transition-colors"
-                      >
-                        Close anyway
-                      </button>
-                    </div>
-                  </div>
-                )
-              })()}
-
-              {/* Action Buttons */}
-              {!decisionSubmitted && !submissionResult ? (
-                <div className="flex gap-4">
-                  <button
-                    onClick={() => handleClaimDecision('claim')}
-                    disabled={isSubmittingDecision}
-                    className="flex-1 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-purple-500/30 hover:shadow-purple-500/50 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    {isSubmittingDecision ? (
-                      <>
-                        <RefreshCw className="w-5 h-5 animate-spin" />
-                        Saving...
-                      </>
-                    ) : (
-                      <>
-                        <UserCheck className="w-5 h-5" />
-                        Claim Lead
-                      </>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => handleClaimDecision('keep_in_dialer')}
-                    disabled={isSubmittingDecision}
-                    className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-blue-500/30 hover:shadow-blue-500/50 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    {isSubmittingDecision ? (
-                      <>
-                        <RefreshCw className="w-5 h-5 animate-spin" />
-                        Saving...
-                      </>
-                    ) : (
-                      <>
-                        <RefreshCw className="w-5 h-5" />
-                        Keep in Dialer
-                      </>
-                    )}
-                  </button>
-                </div>
-              ) : lastDecisionType === 'claim' ? (
-                <button
-                  onClick={() => {
-                    setClaimModalData(null)
-                    setDecisionSubmitted(false)
-                    setLastDecisionType(null)
-                  }}
-                  className="w-full bg-gradient-to-r from-gray-600 to-gray-700 hover:from-gray-700 hover:to-gray-800 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-2"
-                >
-                  <X className="w-5 h-5" />
-                  Close
-                </button>
-              ) : (
-                <div className="text-center text-gray-400 text-sm">
-                  {isCallActive ? 'Modal will close when call ends...' : 'Closing...'}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+          <ClaimModal
+            data={claimModalData}
+            isCallActive={isCallActive}
+            disconnectReason={disconnectReason}
+            isStandaloneMode={isStandaloneMode}
+            twilioDevice={twilioDevice}
+            isPaused={!!dialerState?.is_paused}
+            decisionSubmitted={decisionSubmitted}
+            isSubmittingDecision={isSubmittingDecision}
+            lastDecisionType={lastDecisionType}
+            salesforceConnected={salesforceConnected}
+            salesforceStatuses={salesforceStatuses}
+            salesforceDispositions={salesforceDispositions}
+            selectedSalesforceStatus={selectedSalesforceStatus}
+            selectedSalesforceDisposition={selectedSalesforceDisposition}
+            callLogNotes={callLogNotes}
+            assignOwner={assignOwner}
+            onSalesforceStatusChange={setSelectedSalesforceStatus}
+            onSalesforceDispositionChange={setSelectedSalesforceDisposition}
+            onCallLogNotesChange={setCallLogNotes}
+            onAssignOwnerChange={setAssignOwner}
+            submissionResult={submissionResult}
+            onSubmitDecision={handleClaimDecision}
+            onCloseAfterPartialFailure={handleCloseAfterPartialFailure}
+            onEditNotesAndRetry={handleEditNotesAndRetry}
+            onHangup={handleGlobalHangup}
+            transferPanelOpen={transferPanelOpen}
+            onTransferPanelToggle={setTransferPanelOpen}
+            transferNumber={transferNumber}
+            onTransferNumberChange={setTransferNumber}
+            transferring={transferring}
+            warmTransferActive={warmTransferActive}
+            warmTransferInfo={warmTransferInfo}
+            warmTransferDestStatus={warmTransferDestStatus}
+            facilitiesForTransfer={facilitiesData.filter(f => f.external_transfer_number) as any}
+            onWarmTransferToNumber={async () => {
+              if (!transferNumber.trim()) return
+              setTransferring(true)
+              try {
+                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/warm-transfer`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ transfer_to: transferNumber }),
+                })
+                if (res.ok) {
+                  const data = await res.json()
+                  toast.info('Warm transfer started — destination ringing')
+                  setWarmTransferActive(true)
+                  setWarmTransferInfo({ call_sid: data.call_sid, transfer_to: transferNumber })
+                  setWarmTransferDestStatus('ringing')
+                  setTransferNumber('')
+                  setTransferPanelOpen(false)
+                } else {
+                  const err = await res.text()
+                  toast.error(`Warm transfer failed: ${err}`)
+                }
+              } catch {
+                toast.error('Warm transfer failed')
+              }
+              setTransferring(false)
+            }}
+            onBlindTransferToNumber={async () => {
+              if (!transferNumber.trim()) return
+              setTransferring(true)
+              try {
+                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/transfer`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ transfer_to: transferNumber }),
+                })
+                if (res.ok) {
+                  toast.success('Call transferred')
+                  setIsCallActive(false)
+                  setTransferPanelOpen(false)
+                  setTransferNumber('')
+                  setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 2000)
+                } else {
+                  const err = await res.text()
+                  toast.error(`Transfer failed: ${err}`)
+                }
+              } catch {
+                toast.error('Transfer failed')
+              }
+              setTransferring(false)
+            }}
+            onWarmTransferToFacility={async (f) => {
+              setTransferring(true)
+              try {
+                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/warm-transfer`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ transfer_to: f.external_transfer_number }),
+                })
+                if (res.ok) {
+                  const data = await res.json()
+                  toast.info(`Warm transfer to ${f.name} — ringing`)
+                  setWarmTransferActive(true)
+                  setWarmTransferInfo({ call_sid: data.call_sid, transfer_to: f.external_transfer_number!, facility_name: f.name })
+                  setWarmTransferDestStatus('ringing')
+                  setTransferPanelOpen(false)
+                } else {
+                  const err = await res.text()
+                  toast.error(`Transfer failed: ${err}`)
+                }
+              } catch {
+                toast.error('Transfer failed')
+              }
+              setTransferring(false)
+            }}
+            onCompleteWarmTransfer={async () => {
+              if (!warmTransferInfo) return
+              try {
+                await apiFetch(`${API_BASE_URL}/auto-dialer/my/complete-warm-transfer`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ call_sid: warmTransferInfo.call_sid }),
+                })
+                toast.success('Transfer completed')
+                setWarmTransferActive(false)
+                setWarmTransferInfo(null)
+                setWarmTransferDestStatus('')
+                setIsCallActive(false)
+                setTransferPanelOpen(false)
+                setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 1500)
+              } catch {
+                toast.error('Failed to complete transfer')
+              }
+            }}
+            onCancelWarmTransfer={async () => {
+              if (!warmTransferInfo) return
+              try {
+                await apiFetch(`${API_BASE_URL}/auto-dialer/my/cancel-warm-transfer`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ call_sid: warmTransferInfo.call_sid }),
+                })
+                toast.info('Transfer cancelled — back on call with lead')
+                setWarmTransferActive(false)
+                setWarmTransferInfo(null)
+                setWarmTransferDestStatus('')
+              } catch {
+                toast.error('Failed to cancel transfer')
+              }
+            }}
+            onClose={() => {
+              setClaimModalData(null)
+              setDecisionSubmitted(false)
+              setLastDecisionType(null)
+            }}
+          />
         </ClaimModalPortal>
       )}
 
@@ -9311,7 +8127,7 @@ export const AutoDialer = () => {
 
       {/* Facility Cheat Sheet Modal */}
       {cheatSheetModal && (
-        <FacilityCheatSheet
+        <CheatSheetModal
           facilityName={cheatSheetModal}
           onClose={() => setCheatSheetModal(null)}
         />
