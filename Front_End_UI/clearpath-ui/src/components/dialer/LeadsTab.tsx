@@ -12,29 +12,62 @@ import {
   ResponsiveContainer,
 } from 'recharts'
 import type { RepSessionStatus } from '../../services/dialerAdminApi'
+import { useTheme } from '../../context/ThemeContext'
 
 interface LeadsTabProps {
   rep: RepSessionStatus
 }
 
-const LEAD_STATUS_COLORS: Record<string, string> = {
-  new: '#3b82f6',      // blue
-  queued: '#22d3ee',   // cyan
-  calling: '#fbbf24',  // yellow
-  contacted: '#10b981', // green
-}
-
-const OUTCOME_COLORS: Record<string, string> = {
-  claimed: '#10b981',    // green
-  kept_in_dialer: '#3b82f6', // blue
-  auto_dnc: '#ef4444',   // red
-  no_answer: '#fbbf24',  // yellow
-  voicemail: '#8b5cf6',  // purple
-  busy: '#f59e0b',       // amber
+// Reads from <body> first because the design-system mode tokens
+// (--accent, --ok, --warn, --crit, etc.) live on .mode-dark / .mode-light
+// which ThemeContext applies to document.body — NOT documentElement.
+const resolveVar = (name: string): string => {
+  if (typeof window === 'undefined') return '#94a3b8'
+  const fromBody = getComputedStyle(document.body).getPropertyValue(name).trim()
+  if (fromBody) return fromBody
+  const fromRoot = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return fromRoot || '#94a3b8'
 }
 
 export const LeadsTab = ({ rep }: LeadsTabProps) => {
-  // Prepare lead status breakdown data for BarChart
+  const { theme } = useTheme()
+
+  const chart = useMemo(() => ({
+    grid: resolveVar('--hairline'),
+    tick: resolveVar('--ink-mute'),
+    tooltipBg: resolveVar('--surface'),
+    tooltipBorder: resolveVar('--hairline'),
+    tooltipInk: resolveVar('--ink'),
+    accent: resolveVar('--accent'),
+    accent2: resolveVar('--accent-2'),
+    ok: resolveVar('--ok'),
+    warn: resolveVar('--warn'),
+    crit: resolveVar('--crit'),
+    inkMute: resolveVar('--ink-mute'),
+  }), [theme])
+
+  const leadStatusFill = (status: string): string => {
+    switch (status) {
+      case 'new':       return chart.accent2
+      case 'queued':    return chart.accent
+      case 'calling':   return chart.warn
+      case 'contacted': return chart.ok
+      default:          return chart.inkMute
+    }
+  }
+
+  const outcomeFill = (outcome: string): string => {
+    switch (outcome) {
+      case 'claimed':         return chart.ok
+      case 'kept_in_dialer':  return chart.accent
+      case 'auto_dnc':        return chart.crit
+      case 'no_answer':       return chart.warn
+      case 'voicemail':       return chart.accent2
+      case 'busy':            return chart.warn
+      default:                return chart.inkMute
+    }
+  }
+
   const leadStatusData = useMemo(() => {
     if (!rep.lead_status_breakdown) return []
     return Object.entries(rep.lead_status_breakdown).map(([status, count]) => ({
@@ -44,94 +77,95 @@ export const LeadsTab = ({ rep }: LeadsTabProps) => {
     }))
   }, [rep.lead_status_breakdown])
 
-  // Prepare lead outcome breakdown data for PieChart
   const outcomeData = useMemo(() => {
     if (!rep.lead_outcome_breakdown) return []
     return Object.entries(rep.lead_outcome_breakdown).map(([outcome, count]) => ({
       name: outcome
         .split('_')
-        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' '),
       value: count,
       originalOutcome: outcome,
     }))
   }, [rep.lead_outcome_breakdown])
 
-  // Calculate total leads in queue
-  const totalLeadsInQueue = useMemo(() => {
-    return rep.queue_depth || 0
-  }, [rep.queue_depth])
+  const totalLeadsInQueue = rep.queue_depth || 0
 
-  // Get status breakdown cards
-  const statusCards = useMemo(() => {
-    return leadStatusData.slice(0, 4).map(item => ({
-      label: item.status,
-      value: item.count,
-      color: LEAD_STATUS_COLORS[item.originalStatus] || '#6b7280',
-    }))
-  }, [leadStatusData])
+  const statusCards = leadStatusData.slice(0, 4)
 
   return (
-    <div className="space-y-6">
-      {/* Queue Summary */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Queue Overview</h3>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {statusCards.map(card => (
-            <div key={card.label} className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-1">{card.label}</p>
-              <p
-                className="text-2xl font-bold"
-                style={{ color: card.color }}
-              >
-                {card.value}
-              </p>
-            </div>
-          ))}
+    <>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Queue Overview</div>
         </div>
-      </div>
+        <div className="dialer-kpi-grid">
+          {statusCards.length === 0 ? (
+            <div className="dialer-empty" style={{ gridColumn: '1 / -1' }}>
+              <div className="dialer-empty-sub">No queue breakdown available</div>
+            </div>
+          ) : (
+            statusCards.map((card) => (
+              <div key={card.originalStatus} className="dialer-kpi">
+                <div className="dialer-kpi-head"><span>{card.status}</span></div>
+                <div
+                  className="dialer-kpi-value"
+                  style={{ color: leadStatusFill(card.originalStatus) }}
+                >
+                  {card.count}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
 
-      {/* Lead Status Distribution Chart */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Lead Status Distribution</h3>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Lead Status Distribution</div>
+        </div>
         {leadStatusData.length > 0 ? (
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={leadStatusData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+              <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
               <XAxis
                 dataKey="status"
-                tick={{ fontSize: 12 }}
-                stroke="#9ca3af"
+                tick={{ fontSize: 12, fill: chart.tick }}
+                stroke={chart.grid}
               />
-              <YAxis stroke="#9ca3af" />
+              <YAxis
+                tick={{ fontSize: 11, fill: chart.tick }}
+                stroke={chart.grid}
+              />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#1f2937',
-                  border: '1px solid #374151',
-                  borderRadius: '8px',
-                  color: '#e5e7eb',
+                  backgroundColor: chart.tooltipBg,
+                  border: `1px solid ${chart.tooltipBorder}`,
+                  borderRadius: 10,
+                  color: chart.tooltipInk,
                 }}
+                cursor={{ fill: 'transparent' }}
               />
-              <Bar dataKey="count" fill="#22d3ee" radius={[8, 8, 0, 0]}>
-                {leadStatusData.map(item => (
-                  <Cell
-                    key={item.originalStatus}
-                    fill={LEAD_STATUS_COLORS[item.originalStatus] || '#6b7280'}
-                  />
+              <Bar dataKey="count" radius={[8, 8, 0, 0]}>
+                {leadStatusData.map((item) => (
+                  <Cell key={item.originalStatus} fill={leadStatusFill(item.originalStatus)} />
                 ))}
               </Bar>
             </BarChart>
           </ResponsiveContainer>
         ) : (
-          <p className="text-gray-500 text-center py-8">No lead status data available</p>
+          <div className="dialer-empty">
+            <div className="dialer-empty-sub">No lead status data available</div>
+          </div>
         )}
-      </div>
+      </section>
 
-      {/* Lead Outcome Breakdown */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Lead Outcome Distribution</h3>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Lead Outcome Distribution</div>
+        </div>
         {outcomeData.length > 0 ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
             <ResponsiveContainer width="100%" height={250}>
               <PieChart>
                 <Pie
@@ -141,57 +175,67 @@ export const LeadsTab = ({ rep }: LeadsTabProps) => {
                   cx="50%"
                   cy="50%"
                   outerRadius={80}
-                  label={{ fontSize: 12, fill: '#e5e7eb' }}
+                  label={{ fontSize: 12, fill: chart.tick }}
                 >
-                  {outcomeData.map(item => (
-                    <Cell
-                      key={item.originalOutcome}
-                      fill={OUTCOME_COLORS[item.originalOutcome] || '#6b7280'}
-                    />
+                  {outcomeData.map((item) => (
+                    <Cell key={item.originalOutcome} fill={outcomeFill(item.originalOutcome)} />
                   ))}
                 </Pie>
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: '#1f2937',
-                    border: '1px solid #374151',
-                    borderRadius: '8px',
-                    color: '#e5e7eb',
+                    backgroundColor: chart.tooltipBg,
+                    border: `1px solid ${chart.tooltipBorder}`,
+                    borderRadius: 10,
+                    color: chart.tooltipInk,
                   }}
                 />
               </PieChart>
             </ResponsiveContainer>
 
-            {/* Legend */}
-            <div className="flex flex-col justify-center">
-              <div className="space-y-2">
-                {outcomeData.map(item => (
-                  <div key={item.originalOutcome} className="flex items-center gap-2">
-                    <div
-                      className="w-3 h-3 rounded"
-                      style={{ backgroundColor: OUTCOME_COLORS[item.originalOutcome] || '#6b7280' }}
-                    />
-                    <span className="text-sm text-gray-300">{item.name}</span>
-                    <span className="text-sm text-gray-500 ml-auto">{item.value}</span>
-                  </div>
-                ))}
-              </div>
+            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 10 }}>
+              {outcomeData.map((item) => (
+                <div
+                  key={item.originalOutcome}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}
+                >
+                  <span
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: 3,
+                      background: outcomeFill(item.originalOutcome),
+                      flexShrink: 0,
+                    }}
+                  />
+                  <span style={{ color: 'var(--ink)' }}>{item.name}</span>
+                  <span
+                    className="dialer-num"
+                    style={{ marginLeft: 'auto', color: 'var(--ink-mute)', fontSize: 12 }}
+                  >
+                    {item.value}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         ) : (
-          <p className="text-gray-500 text-center py-8">No outcome data available</p>
+          <div className="dialer-empty">
+            <div className="dialer-empty-sub">No outcome data available</div>
+          </div>
         )}
-      </div>
+      </section>
 
-      {/* Queue Depth Summary */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <p className="text-gray-500 text-sm mb-2">Total Leads in Queue</p>
-        <p className="text-4xl font-bold text-cyan-400">{totalLeadsInQueue}</p>
-        <p className="text-xs text-gray-500 mt-2">
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Total Leads in Queue</div>
+        </div>
+        <div className="dialer-kpi-value" style={{ fontSize: 44 }}>{totalLeadsInQueue}</div>
+        <div style={{ color: 'var(--ink-mute)', fontSize: 12 }}>
           {totalLeadsInQueue === 0
             ? 'No leads waiting'
             : `${totalLeadsInQueue} lead${totalLeadsInQueue === 1 ? '' : 's'} ready to dial`}
-        </p>
-      </div>
-    </div>
+        </div>
+      </section>
+    </>
   )
 }

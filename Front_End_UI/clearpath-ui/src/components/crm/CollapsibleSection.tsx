@@ -63,7 +63,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
   const colors = accentColors[accentColor]
 
   return (
-    <div className={`relative rounded-lg border ${colors.border} bg-(--surface-2) overflow-hidden transition-all duration-300`}>
+    <div className={`relative rounded-lg border ${colors.border} bg-(--surface-2) transition-all duration-300 ${isOpen ? '' : 'overflow-hidden'}`}>
       {/* Left accent bar */}
       <div className={`absolute left-0 top-0 bottom-0 w-1 ${colors.bar}`} />
 
@@ -87,7 +87,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
 
       {/* Content */}
       {isOpen && (
-        <div className="pl-5 pr-4 pb-5 pt-1">
+        <div className="pl-5 pr-4 pb-5 pt-1 break-words min-w-0">
           {children}
         </div>
       )}

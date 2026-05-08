@@ -226,7 +226,7 @@ const CTM_DECORATION: ModuleDecoration = {
 const BEN_DECORATION: ModuleDecoration = {
   variant: 'data',
   state: 'healthy',
-  icon: 'shield-check',
+  icon: 'ben-mark',
   cat: 'VERIFY · Eligibility',
   categoryKey: 'productivity',
   metric: '46',

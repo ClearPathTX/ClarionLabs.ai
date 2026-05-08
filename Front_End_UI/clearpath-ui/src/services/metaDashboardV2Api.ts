@@ -228,6 +228,7 @@ export interface LeadSummary {
 
 export interface LeadSourceRow {
   source: string
+  campaign_id: string
   leads: number
   qualified: number
   admitted: number

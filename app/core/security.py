@@ -469,6 +469,23 @@ async def get_current_clearpath_employee(
     return current_user
 
 
+async def block_reps(
+    current_user: User = Depends(get_current_active_user)
+) -> User:
+    """403 if the current user has `role == 'rep'`. Allows rep_admin through.
+
+    Used to gate features that aren't part of the rep surface (Auto-Dialer
+    only): SynthReport, Pulse, and the State-of-Business / Insights widgets
+    in the Command Center.
+    """
+    if getattr(current_user, 'role', None) == 'rep':
+        raise HTTPException(
+            status_code=403,
+            detail="Not available for rep accounts"
+        )
+    return current_user
+
+
 async def get_current_clearpath_admin(
     current_user: User = Depends(get_current_active_user)
 ) -> User:

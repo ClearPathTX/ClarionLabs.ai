@@ -369,7 +369,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
       setLead(leadData)
     } catch (err) {
       console.error('Error loading lead details:', err)
-      setError('Failed to load lead details')
+      setError('Failed to load prospect details')
     } finally {
       setIsLoading(false)
     }
@@ -439,7 +439,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
       <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
         <div className="text-center">
           <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-(--accent) mb-3"></div>
-          <p className="text-(--ink-soft)">Loading lead details...</p>
+          <p className="text-(--ink-soft)">Loading prospect details...</p>
         </div>
       </div>
     )
@@ -449,8 +449,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     return (
       <div className="min-h-screen bg-(--canvas) flex items-center justify-center">
         <div className="text-center">
-          <p className="text-(--crit) mb-4">{error || 'Lead not found'}</p>
-          <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Leads</Button>
+          <p className="text-(--crit) mb-4">{error || 'Prospect not found'}</p>
+          <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Prospects</Button>
         </div>
       </div>
     )
@@ -490,8 +490,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
           <GlobalNav
             module={{ title: 'CRM', path: crmBase }}
             trailing={[
-              { label: 'Leads', path: `${crmBase}/leads` },
-              { label: cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id || 'Lead' },
+              { label: 'Prospects', path: `${crmBase}/leads` },
+              { label: cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id || 'Prospect' },
             ]}
             actions={
               <>
@@ -521,7 +521,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-2 px-3 py-2 bg-(--accent)/20 hover:bg-(--accent)/30 text-(--accent) rounded-lg transition-colors border border-(--accent)/50"
-                    title="View this lead in Salesforce"
+                    title="View this prospect in Salesforce"
                   >
                     <ExternalLink className="w-4 h-4" />
                     <span className="text-sm font-medium">View in Salesforce</span>
@@ -531,7 +531,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                   onClick={() => navigate(`${crmBase}/leads`)}
                   className="flex items-center gap-2 px-3 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink-soft) rounded-lg transition-colors border border-(--hairline-2)/50"
                 >
-                  <span className="text-sm font-medium">Back to Leads</span>
+                  <span className="text-sm font-medium">Back to Prospects</span>
                 </button>
               </>
             }
@@ -614,10 +614,10 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
         {activeTab === 'details' && (
           <div className="space-y-6">
             {/* Section 1: Lead Information */}
-            <CollapsibleSection title="Lead Information" icon={<User className="w-5 h-5" />} accentColor="cyan">
+            <CollapsibleSection title="Prospect Information" icon={<User className="w-5 h-5" />} accentColor="cyan">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Lead Owner</label>
+                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Prospect Owner</label>
                   <select
                     value={lead.lead_owner_user_id || ''}
                     onChange={(e) => handleFieldSave('lead_owner_user_id', e.target.value ? Number(e.target.value) : null)}
@@ -631,7 +631,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                     ))}
                   </select>
                 </div>
-                <EditableField label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
+                <EditableField label="Prospect Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
                 <div>
                   <label className="block text-xs font-medium text-(--ink-soft) mb-1">Closer</label>
                   <select
@@ -650,15 +650,15 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 <EditableField label="Is Form" value={lead.is_form} fieldKey="is_form" onSave={handleFieldSave} type="checkbox" />
                 <EditableField label="Create Date/Time" value={lead.lead_created_at} fieldKey="lead_created_at" onSave={handleFieldSave} type="datetime" disabled />
                 <EditableField label="Referred By" value={lead.referred_by} fieldKey="referred_by" onSave={handleFieldSave} />
-                <EditableField label="Lead ID" value={lead.lead_id} fieldKey="lead_id" onSave={handleFieldSave} disabled />
-                <EditableField label="Lead Status" value={lead.status} fieldKey="status" onSave={handleFieldSave} type="select" options={STATUS_OPTIONS} />
+                <EditableField label="Prospect ID" value={lead.lead_id} fieldKey="lead_id" onSave={handleFieldSave} disabled />
+                <EditableField label="Prospect Status" value={lead.status} fieldKey="status" onSave={handleFieldSave} type="select" options={STATUS_OPTIONS} />
                 <EditableField label="Call Note" value={lead.call_note} fieldKey="call_note" onSave={handleFieldSave} type="textarea" />
                 <EditableField label="Disposition" value={lead.disposition} fieldKey="disposition" onSave={handleFieldSave} type="select" options={DISPOSITION_OPTIONS} />
                 <EditableField label="Chat ID" value={lead.chat_id} fieldKey="chat_id" onSave={handleFieldSave} />
                 <EditableField label="Facility" value={lead.facility_name} fieldKey="facility_name" onSave={handleFieldSave} />
                 <EditableField label="Last Activity" value={lead.last_activity_at} fieldKey="last_activity_at" onSave={handleFieldSave} type="datetime" />
                 <EditableField label="Admit Date" value={lead.admitted_at} fieldKey="admitted_at" onSave={handleFieldSave} type="date" />
-                <EditableField label="Lead Status Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" onSave={handleFieldSave} type="select" options={LEAD_STATUS_FLAG_OPTIONS} />
+                <EditableField label="Prospect Status Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" onSave={handleFieldSave} type="select" options={LEAD_STATUS_FLAG_OPTIONS} />
                 <EditableField label="Hotlist Note" value={lead.hotlist_note} fieldKey="hotlist_note" onSave={handleFieldSave} type="textarea" />
                 <EditableField label="Email Opt-in" value={lead.email_opt_in} fieldKey="email_opt_in" onSave={handleFieldSave} type="checkbox" />
                 <EditableField label="Alumni F/U Stage" value={lead.alumni_followup_stage} fieldKey="alumni_followup_stage" onSave={handleFieldSave} />
@@ -1120,7 +1120,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 <EditableField label="Last Modified At" value={lead.last_modified_at} fieldKey="last_modified_at" onSave={handleFieldSave} type="datetime" disabled />
                 <EditableField label="Company" value={lead.company} fieldKey="company" onSave={handleFieldSave} />
                 <EditableField label="Ad Campaign" value={lead.ad_campaign_name} fieldKey="ad_campaign_name" onSave={handleFieldSave} />
-                <EditableField label="Lead Record Type" value={lead.lead_record_type} fieldKey="lead_record_type" onSave={handleFieldSave} />
+                <EditableField label="Prospect Record Type" value={lead.lead_record_type} fieldKey="lead_record_type" onSave={handleFieldSave} />
                 <EditableField label="Ad Group" value={lead.ad_group_assignment} fieldKey="ad_group_assignment" onSave={handleFieldSave} />
                 <EditableField label="Probability" value={lead.probability} fieldKey="probability" onSave={handleFieldSave} type="number" />
               </div>

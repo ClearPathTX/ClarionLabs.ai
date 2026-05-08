@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+import { authApi } from '../../services/authApi'
 import { McHeader, type McHeaderTab } from './McHeader'
 import { McStatusStrip } from './McStatusStrip'
 import { McHeroV2 } from './McHeroV2'
@@ -282,6 +283,12 @@ export function MissionControl({
         onSearchClick={() => setPaletteOpen(true)}
         notificationSlot={notificationSlot}
         profileSlot={profileSlot}
+        // Reps don't have access to Pulse / SynthReport. Disable the tabs in
+        // place rather than letting the click navigate — RepGuard would
+        // otherwise redirect them to /auto-dialer mid-click, which feels
+        // broken. rep_admin is allowed through (matches RepGuard semantics).
+        disabledTabs={authApi.isRep() && !authApi.isRepAdmin() ? ['pulse', 'synth'] : undefined}
+        disabledTabTitle="Not available for your role"
       />
 
       <McStatusStrip

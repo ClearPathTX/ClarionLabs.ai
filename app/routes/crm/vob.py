@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import BenEligibilityData, RunVobCheckRequest, RunVobCheckResponse
 from app.db.session import get_db  # BenPatient etc. stay in clarion_postgres
-from app.models.crm_models import CRMLead
+from app.models.crm_models import CRMLead, CRMVOBRecord
 from app.models.sqlalchemy_models import (
     User,
     BenPatient,
@@ -53,7 +53,7 @@ async def get_lead_ben_eligibility(
         BenEligibilityData containing eligibility information if available
 
     Raises:
-        HTTPException 404: If the lead is not found
+        HTTPException 404: If the prospect is not found
         HTTPException 500: If there's an error fetching eligibility data
     """
     try:
@@ -66,7 +66,7 @@ async def get_lead_ben_eligibility(
         lead = query.first()
 
         if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+            raise HTTPException(status_code=404, detail="Prospect not found")
 
         # Check if lead has linked B.E.N. patient
         if not lead.ben_patient_id:
@@ -182,11 +182,11 @@ async def run_vob_check_from_lead(
         RunVobCheckResponse containing the check results
 
     Raises:
-        HTTPException 404: If the lead is not found
+        HTTPException 404: If the prospect is not found
         HTTPException 400: If the date_of_birth format is invalid
         HTTPException 500: If there's an error running the VOB check
     """
-    from app.services.stedi_service import stedi_service
+    from app.services.stedi_service import stedi_service, aaa_user_message
 
     try:
         org_id = get_org_id_for_user(user, app_db)
@@ -197,7 +197,7 @@ async def run_vob_check_from_lead(
             query = query.filter(CRMLead.organization_id == org_id)
         lead = query.first()
         if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+            raise HTTPException(status_code=404, detail="Prospect not found")
 
         # Parse date of birth
         try:
@@ -310,9 +310,33 @@ async def run_vob_check_from_lead(
                 provider_taxonomy=provider_taxonomy,
             )
 
+            # Empty response short-circuit — record as error rather than silently
+            # storing a stub with status='success' / coverage_status='Unknown'.
+            if not response_payload:
+                logger.warning(f"VOB check {check_id}: Stedi returned empty response_payload — marking status=error")
+                db_check.request_payload = request_payload
+                db_check.response_payload = response_payload or {}
+                db_check.status = "error"
+                db_check.coverage_status = None
+                db_check.is_active = None
+                db_check.response_received_at = datetime.utcnow()
+                db.commit()
+                db.refresh(db_check)
+                return RunVobCheckResponse(
+                    success=False,
+                    patient_id=patient.id,
+                    check_id=check_id,
+                    is_active=None,
+                    coverage_status=None,
+                    error_message="Eligibility check returned no data from the payer. Please retry.",
+                )
+
             # Parse response. Thread policy_context so the matcher can resolve
             # the entered policy's honest status when Stedi returns multiple
             # planStatus[] entries. ClickUp 86e12jq67.
+            # `requested_service_type_codes=None` — RunVobCheckRequest carries
+            # no STC field, so CRM-VOB opts out of the matcher's STC pre-filter.
+            # Refinements 2 (ditto-strip) and 3 (lone-Active fallback) still apply.
             parsed = stedi_service.parse_response(
                 response_payload,
                 policy_context={
@@ -320,6 +344,7 @@ async def run_vob_check_from_lead(
                     "plan_name": policy.plan_name,
                     "payer_name": policy.payer_name,
                 },
+                requested_service_type_codes=None,
             )
 
             # Update check record with results — mirror the field set written by
@@ -342,6 +367,10 @@ async def run_vob_check_from_lead(
             db_check.matched_plan_status = parsed.get("matched_plan_status")
             db_check.matched_plan_details = parsed.get("matched_plan_details")
             db_check.other_active_plans = parsed.get("other_active_plans")
+            db_check.payer_error_code = parsed.get("payer_error_code")
+            db_check.payer_error_description = parsed.get("payer_error_description")
+            db_check.payer_error_resolution = parsed.get("payer_error_resolution")
+            db_check.payer_error_location = parsed.get("payer_error_location")
             db_check.plan_name = parsed.get("plan_name")
             db_check.plan_type = parsed.get("plan_type")
             db_check.plan_begin_date = parsed.get("plan_begin_date")
@@ -518,6 +547,36 @@ async def run_vob_check_from_lead(
             lead.ben_prior_auth_required = db_check.prior_auth_required
             lead.ben_last_sync_at = datetime.utcnow()
 
+            # ── Auto-create CRMVOBRecord for biller queue ──────────────
+            vob_record_id = None
+            existing_vob = db.query(CRMVOBRecord).filter(
+                CRMVOBRecord.ben_eligibility_check_id == check_id
+            ).first()
+            if not existing_vob:
+                vob_record_id = str(uuid.uuid4())
+                vob_record = CRMVOBRecord(
+                    id=vob_record_id,
+                    organization_id=lead.organization_id,
+                    lead_id=lead_id,
+                    ben_eligibility_check_id=check_id,
+                    pulled_by_user_id=user.id if user else None,
+                    pulled_at=datetime.utcnow(),
+                    insurance_provider=db_check.payer_name_from_response or request.payer_name,
+                    member_id=request.member_id,
+                    plan_type=db_check.plan_type,
+                    status="working",
+                    deductible=float(db_check.ind_deductible_total) if db_check.ind_deductible_total else None,
+                    deductible_met=float(db_check.ind_deductible_met) if db_check.ind_deductible_met else None,
+                    out_of_pocket_max=float(db_check.ind_oop_max) if db_check.ind_oop_max else None,
+                    oop_met=float(db_check.ind_oop_met) if db_check.ind_oop_met else None,
+                    coinsurance_percent=int(db_check.coinsurance_percent) if db_check.coinsurance_percent else None,
+                    copay=float(db_check.copay_amount) if db_check.copay_amount else None,
+                    facility_name=lead.facility_name,
+                    notes=f"Auto-created from B.E.N. check. Coverage: {'Active' if db_check.is_active else 'Inactive'}.",
+                )
+                db.add(vob_record)
+                logger.info(f"Auto-created VOB record {vob_record_id} for lead {lead_id} from B.E.N. check {check_id[:8]}")
+
             db.commit()
 
             logger.info(f"VOB check complete for lead {lead_id}: active={db_check.is_active}")
@@ -543,6 +602,14 @@ async def run_vob_check_from_lead(
                 copay_oon_amount=float(db_check.copay_oon_amount) if db_check.copay_oon_amount else None,
                 coinsurance_oon_percent=float(db_check.coinsurance_oon_percent) if db_check.coinsurance_oon_percent else None,
                 prior_auth_required=db_check.prior_auth_required,
+                payer_error_code=db_check.payer_error_code,
+                payer_error_description=db_check.payer_error_description,
+                payer_error_resolution=db_check.payer_error_resolution,
+                payer_error_location=db_check.payer_error_location,
+                payer_error_user_message=aaa_user_message(
+                    db_check.payer_error_code, db_check.payer_error_description
+                ) if db_check.payer_error_code else None,
+                vob_record_id=vob_record_id,
             )
 
         except Exception as stedi_error:

@@ -58,6 +58,7 @@ from app.services.oauth_token_service import (
     validate_and_refresh_connection,
     TokenRefreshError
 )
+from app.services.meta_page_subscription import subscribe_page_to_leadgen
 
 
 # ---------------------------------------------------------------------------
@@ -2603,6 +2604,27 @@ def _cleanup_on_disconnect(
             *acct_filter
         ).update({"is_active": False}, synchronize_session="fetch")
 
+        page_filter = [OrganizationMetaPage.organization_id == org_id]
+        if connection_id:
+            page_filter.append(OrganizationMetaPage.oauth_connection_id == connection_id)
+        page_rows = db.query(OrganizationMetaPage).filter(*page_filter).all()
+        for p in page_rows:
+            if p.is_subscribed and p.page_access_token_encrypted:
+                try:
+                    page_token = p.get_page_access_token()
+                    with httpx.Client(timeout=15.0) as client:
+                        client.delete(
+                            f"https://graph.facebook.com/v21.0/{p.page_id}/subscribed_apps",
+                            params={"access_token": page_token},
+                        )
+                except Exception as unsub_err:
+                    logger.warning(
+                        f"Disconnect: failed to unsubscribe page {p.page_id} "
+                        f"for org {org_id}: {unsub_err}"
+                    )
+            db.delete(p)
+        pages_removed = len(page_rows)
+
     elif service == "ga4":
         acct_filter = [OrganizationGA4Account.organization_id == org_id]
         if connection_id:
@@ -2611,12 +2633,18 @@ def _cleanup_on_disconnect(
             *acct_filter
         ).update({"is_active": False}, synchronize_session="fetch")
 
+    pages_removed = locals().get("pages_removed", 0)
     logger.info(
         f"Disconnect cleanup for {service} org={org_id}: "
-        f"cancelled {jobs_cancelled} jobs, deactivated {accounts_deactivated} accounts"
+        f"cancelled {jobs_cancelled} jobs, deactivated {accounts_deactivated} accounts, "
+        f"removed {pages_removed} meta pages"
     )
 
-    return {"jobs_cancelled": jobs_cancelled, "accounts_deactivated": accounts_deactivated}
+    return {
+        "jobs_cancelled": jobs_cancelled,
+        "accounts_deactivated": accounts_deactivated,
+        "pages_removed": pages_removed,
+    }
 
 
 @router.delete(
@@ -3830,29 +3858,16 @@ async def select_meta_pages(
 
                 db.flush()
 
-                # Subscribe to leadgen webhook
                 subscription_success = False
                 subscription_error = None
                 if page_token:
-                    try:
-                        sub_response = await client.post(
-                            f"https://graph.facebook.com/v21.0/{pid}/subscribed_apps",
-                            params={
-                                "access_token": page_token,
-                                "subscribed_fields": "leadgen",
-                            }
-                        )
-
-                        if sub_response.status_code == 200 and sub_response.json().get("success"):
-                            subscription_success = True
-                            logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
-                        else:
-                            error_data = sub_response.json().get("error", {})
-                            subscription_error = error_data.get("message", f"HTTP {sub_response.status_code}")
-                            logger.warning(f"Failed to subscribe page {pid}: {subscription_error}")
-                    except Exception as sub_err:
-                        subscription_error = str(sub_err)
-                        logger.error(f"Error subscribing page {pid}: {sub_err}")
+                    subscription_success, subscription_error = await subscribe_page_to_leadgen(
+                        pid, page_token, client
+                    )
+                    if subscription_success:
+                        logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
+                    else:
+                        logger.warning(f"Failed to subscribe page {pid} for org {org_id}: {subscription_error}")
 
                 page_record.is_subscribed = subscription_success
                 page_record.subscription_error = subscription_error

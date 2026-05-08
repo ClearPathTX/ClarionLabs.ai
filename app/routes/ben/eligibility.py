@@ -51,7 +51,7 @@ from app.models.ben_schemas import (
     SmartVerifyResponse,
     BenefitDetail,
 )
-from app.services.stedi_service import stedi_service
+from app.services.stedi_service import stedi_service, aaa_user_message
 from app.services.smart_payer_service import get_smart_payer_service
 from app.services.insurance_normalizer import normalize_insurance
 from app.routes.ben.helpers import build_check_response
@@ -161,7 +161,13 @@ async def _maybe_fep_dependent_retry(
             provider_npi=provider_npi,
             provider_taxonomy=provider_taxonomy,
         )
-        fep_parsed = stedi_service.parse_response(fep_resp, policy_context=policy_context)
+        # Pass the same STC list we sent on the wire (line 154) so the matcher's
+        # STC overlap pre-filter aligns with the actual request.
+        fep_parsed = stedi_service.parse_response(
+            fep_resp,
+            policy_context=policy_context,
+            requested_service_type_codes=service_type_codes or ["30"],
+        )
         fep_subscriber = _normalize_name_for_match(fep_parsed.get("subscriber_name") or "")
         fep_dependent = _normalize_name_for_match(fep_parsed.get("dependent_name") or "")
         # Retry is useful if we now have a dependent block matching the patient,
@@ -239,7 +245,13 @@ async def _maybe_bh_carveout_retry(
             provider_npi=provider_npi,
             provider_taxonomy=provider_taxonomy,
         )
-        fallback_parsed = stedi_service.parse_response(fallback_resp, policy_context=policy_context)
+        # The carve-out fallback always asks Stedi for STC ['30'] (line 232) — pass
+        # the same to the matcher so its STC pre-filter matches what went on the wire.
+        fallback_parsed = stedi_service.parse_response(
+            fallback_resp,
+            policy_context=policy_context,
+            requested_service_type_codes=["30"],
+        )
         if fallback_parsed.get("is_active") is True:
             logger.info(
                 f"{check_label} BH carve-out confirmed: STC 30 returned Active. "
@@ -437,6 +449,23 @@ async def check_eligibility(
             provider_taxonomy=provider_taxonomy,
         )
 
+        # Empty response_payload short-circuit. When the Stedi call effectively
+        # failed but didn't raise (e.g. clearinghouse returned no body), we used to
+        # silently store status='success' with coverage_status='Unknown' and the
+        # check would render as a pseudo-NEEDS-FOLLOW-UP. Mark as error instead so
+        # the dashboard surfaces it correctly.
+        if not response_payload:
+            logger.warning(f"Check {check_id}: Stedi returned empty response_payload — marking status=error")
+            db_check.request_payload = request_payload
+            db_check.response_payload = response_payload or {}
+            db_check.status = "error"
+            db_check.coverage_status = None
+            db_check.is_active = None
+            db_check.response_received_at = datetime.utcnow()
+            db.commit()
+            db.refresh(db_check)
+            return build_check_response(db_check, db)
+
         # Policy context for the planStatus matcher (ClickUp 86e12jq67). Lets the
         # parser resolve the honest status of the *entered* plan when the 271 returns
         # multiple planStatus entries (member has employer-switching history, etc.).
@@ -446,8 +475,13 @@ async def check_eligibility(
             "payer_name": policy.payer_name,
         }
 
-        # Parse response
-        parsed = stedi_service.parse_response(response_payload, policy_context=policy_context)
+        # Parse response. requested_service_type_codes lets the matcher filter out
+        # plan entries whose STCs are clearly unrelated to what we asked for.
+        parsed = stedi_service.parse_response(
+            response_payload,
+            policy_context=policy_context,
+            requested_service_type_codes=service_codes_to_use,
+        )
 
         # FEP family enrollment retry first — may replace `parsed` with the
         # right patient's data before we evaluate BH carve-out.
@@ -515,6 +549,10 @@ async def check_eligibility(
         db_check.matched_plan_status = parsed.get("matched_plan_status")
         db_check.matched_plan_details = parsed.get("matched_plan_details")
         db_check.other_active_plans = parsed.get("other_active_plans")
+        db_check.payer_error_code = parsed.get("payer_error_code")
+        db_check.payer_error_description = parsed.get("payer_error_description")
+        db_check.payer_error_resolution = parsed.get("payer_error_resolution")
+        db_check.payer_error_location = parsed.get("payer_error_location")
         db_check.plan_name = parsed.get("plan_name")
         db_check.plan_type = parsed.get("plan_type")
         db_check.plan_begin_date = parsed.get("plan_begin_date")
@@ -1417,6 +1455,20 @@ async def smart_verify(
             discovered_coverages=discovered_coverages,
         )
 
+    # Empty response from Stedi — bail out with a clear error rather than a fake
+    # "success" that renders as Unknown on the dashboard.
+    if not response_payload:
+        logger.warning(f"Smart verify: Stedi returned empty response_payload for payer {identified_payer_id}")
+        return SmartVerifyResponse(
+            status="payer_identified",
+            identification_method=identification_method,
+            payer_name=identified_payer_name,
+            payer_stedi_id=identified_payer_id,
+            confidence=confidence,
+            error_message="Eligibility check returned no data from the payer. Please retry.",
+            discovered_coverages=discovered_coverages,
+        )
+
     try:
         parsed = stedi_service.parse_response(response_payload)
     except Exception as e:
@@ -1563,6 +1615,10 @@ async def smart_verify(
                 requested_by=str(ctx.user.id) if ctx.user else None,
                 is_active=parsed.get("is_active"),
                 coverage_status=parsed.get("coverage_status"),
+                payer_error_code=parsed.get("payer_error_code"),
+                payer_error_description=parsed.get("payer_error_description"),
+                payer_error_resolution=parsed.get("payer_error_resolution"),
+                payer_error_location=parsed.get("payer_error_location"),
                 plan_name=parsed.get("plan_name"),
                 plan_type=parsed.get("plan_type"),
                 plan_begin_date=parsed.get("plan_begin_date"),
@@ -1691,6 +1747,24 @@ async def smart_verify(
             ))
     except Exception as be:
         logger.warning(f"Smart verify: building response benefits failed: {be}")
+
+    # AAA payer rejection — route to the existing red "Verification Failed" UI
+    # branch with an actionable message instead of misleadingly showing "Coverage
+    # Verified — Inactive" in the green panel. The check has already been saved
+    # above with payer_error_* fields populated.
+    if parsed.get("coverage_status") == "Payer Rejected":
+        message = aaa_user_message(
+            parsed.get("payer_error_code"), parsed.get("payer_error_description")
+        ) or "The payer rejected the lookup. Verify entered details and re-run."
+        return SmartVerifyResponse(
+            status="payer_identified",
+            identification_method=identification_method,
+            payer_name=verified_payer_name,
+            payer_stedi_id=identified_payer_id,
+            confidence=confidence,
+            check_id=saved_check_id,
+            error_message=f"Payer rejected the lookup ({parsed.get('payer_error_code')}): {message}",
+        )
 
     return SmartVerifyResponse(
         status="verified",

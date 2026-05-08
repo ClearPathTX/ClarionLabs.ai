@@ -49,11 +49,17 @@
  * DARK MODE — default
  * ============================================================ */
 .mode-dark {
-  /* Surfaces */
-  --canvas:    #0a1628;
-  --surface:   #111f33;
-  --surface-2: #18293f;
-  --surface-3: #1f3250;
+  /* Surfaces — tuned 2026-05-08 (round 2). Round 1 adopted the Mission
+   * Control recipe (--canvas #060d1a) which fixed the "cards blend into
+   * the page" complaint but went too dark — the canvas read as nearly
+   * black. This round lifts the canvas back toward navy and lifts each
+   * surface step proportionally so the visible separation between
+   * canvas → surface → surface-2 → surface-3 stays at MC level (~6%
+   * luminance per step) without the page itself feeling like a void. */
+  --canvas:    #0c1a30;
+  --surface:   #1a2c46;
+  --surface-2: #223754;
+  --surface-3: #2a4262;
 
   /* Ink */
   --ink:       #ffffff;

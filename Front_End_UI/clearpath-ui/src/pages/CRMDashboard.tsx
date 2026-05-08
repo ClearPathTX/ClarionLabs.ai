@@ -156,7 +156,7 @@ export const CRMDashboard = () => {
 
   const funnelData = funnel
     ? [
-        { stage: 'Total Leads', value: (funnel as any).total_leads ?? 0, fill: CHART_COLORS.total },
+        { stage: 'Total Prospects', value: (funnel as any).total_leads ?? 0, fill: CHART_COLORS.total },
         { stage: 'Contacted', value: (funnel as any).contacted ?? 0, fill: CHART_COLORS.contacted },
         { stage: 'VOB Verified', value: (funnel as any).vob_verified ?? 0, fill: CHART_COLORS.vob },
         { stage: 'Admitted', value: (funnel as any).admitted ?? 0, fill: CHART_COLORS.admitted },
@@ -471,7 +471,7 @@ export const CRMDashboard = () => {
       {/* ── Tab Toggle ───────────────────────────────────────────── */}
       <div className="px-6 pt-5 flex items-center gap-1.5">
         {[
-          { key: 'pipeline' as const, label: 'Lead Pipeline', icon: BarChart3 },
+          { key: 'pipeline' as const, label: 'Prospect Pipeline', icon: BarChart3 },
           { key: 'geographic' as const, label: 'Geographic', icon: Globe },
           { key: 'forecast' as const, label: 'Forecast', icon: Gauge },
           { key: 'velocity' as const, label: 'Velocity', icon: Zap },
@@ -492,10 +492,10 @@ export const CRMDashboard = () => {
 
       {/* ── Pipeline Tab ─────────────────────────────────────────── */}
       {activeTab === 'pipeline' && (
-        <div className="px-6 py-4 space-y-4">
+        <div className="px-6 py-4 space-y-4 min-h-[500px]">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Conversion Funnel */}
-            <GlassCard title="Conversion Funnel" subtitle="Lead progression through pipeline stages" icon={Target} accent="cyan">
+            <GlassCard title="Conversion Funnel" subtitle="Prospect progression through pipeline stages" icon={Target} accent="cyan">
               {funnelData.length > 0 ? (
                 <>
                   <ResponsiveContainer width="100%" height={200}>
@@ -503,7 +503,7 @@ export const CRMDashboard = () => {
                       <CartesianGrid strokeDasharray="3 3" stroke={palette.hairline} horizontal={false} />
                       <XAxis type="number" stroke={palette.inkSoft} fontSize={10} />
                       <YAxis type="category" dataKey="stage" stroke={palette.inkSoft} width={90} fontSize={10} />
-                      <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Leads']} />
+                      <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Prospects']} />
                       <Bar dataKey="value" radius={[0, 4, 4, 0]}>
                         {funnelData.map((entry, i) => (
                           <rect key={i} fill={entry.fill} />
@@ -515,7 +515,7 @@ export const CRMDashboard = () => {
                     <div className="flex items-center gap-4 mt-3 pt-3 border-t border-(--hairline)">
                       {Object.entries((funnel as any).conversion_rates || {}).filter(([k]) => k !== 'lead_to_admit').map(([key, val]) => (
                         <div key={key} className="text-center flex-1">
-                          <p className="text-[10px] text-(--ink-mute)">{key.replace(/_/g, ' → ').replace('lead to', 'Lead →').replace('contact to', 'Contact →').replace('vob to', 'VOB →')}</p>
+                          <p className="text-[10px] text-(--ink-mute)">{key.replace(/_/g, ' → ').replace('lead to', 'Prospect →').replace('contact to', 'Contact →').replace('vob to', 'VOB →')}</p>
                           <p className="text-xs font-bold text-(--accent)">{(val as number).toFixed(1)}%</p>
                         </div>
                       ))}
@@ -528,15 +528,15 @@ export const CRMDashboard = () => {
             </GlassCard>
 
             {/* Lead Source Breakdown */}
-            <GlassCard title="Leads by Source" subtitle="Where your leads are coming from" icon={TrendingUp} accent="blue">
+            <GlassCard title="Prospects by Source" subtitle="Where your prospects are coming from" icon={TrendingUp} accent="blue">
               {sourceData.length > 0 ? (
                 <ResponsiveContainer width="100%" height={200}>
                   <BarChart data={sourceData}>
                     <CartesianGrid strokeDasharray="3 3" stroke={palette.hairline} />
                     <XAxis dataKey="source" stroke={palette.inkSoft} angle={-30} textAnchor="end" height={60} fontSize={10} />
                     <YAxis stroke={palette.inkSoft} fontSize={10} />
-                    <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Leads']} />
-                    <Bar dataKey="count" fill={palette.accent} name="Leads" radius={[3, 3, 0, 0]} />
+                    <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Prospects']} />
+                    <Bar dataKey="count" fill={palette.accent} name="Prospects" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
@@ -576,22 +576,22 @@ export const CRMDashboard = () => {
 
       {/* ── Geographic Tab ───────────────────────────────────────── */}
       {activeTab === 'geographic' && (
-        <div className="px-6 py-4 space-y-4">
+        <div className="px-6 py-4 space-y-4 min-h-[500px]">
           {leadGeo && leadGeo.states.length > 0 ? (
             <>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <StatCard label="States" value={leadGeo.total_states} icon={MapPin} accent="purple" subtext="with leads" />
-                <StatCard label="Total Leads" value={formatNumber(leadGeo.total_leads_with_state)} icon={TrendingUp} accent="cyan" subtext="with state data" />
-                <StatCard label="Top State" value={leadGeo.states[0]?.state || '—'} icon={Shield} accent="emerald" subtext={`${formatNumber(leadGeo.states[0]?.total_leads || 0)} leads`} />
+                <StatCard label="States" value={leadGeo.total_states} icon={MapPin} accent="purple" subtext="with prospects" />
+                <StatCard label="Total Prospects" value={formatNumber(leadGeo.total_leads_with_state)} icon={TrendingUp} accent="cyan" subtext="with state data" />
+                <StatCard label="Top State" value={leadGeo.states[0]?.state || '—'} icon={Shield} accent="emerald" subtext={`${formatNumber(leadGeo.states[0]?.total_leads || 0)} prospects`} />
               </div>
 
-              <GlassCard title="Lead Metrics by State" subtitle="Volume, VOB, and admission rates by location" icon={MapPin} accent="purple">
+              <GlassCard title="Prospect Metrics by State" subtitle="Volume, VOB, and admission rates by location" icon={MapPin} accent="purple">
                 <div className="overflow-x-auto -mx-5">
                   <table className="w-full min-w-[600px]">
                     <thead>
                       <tr className="border-b border-(--hairline)">
                         <th className="px-5 py-2.5 text-left text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">State</th>
-                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Leads</th>
+                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Prospects</th>
                         <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">VOB</th>
                         <th className="px-4 py-2.5 text-center text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">VOB Rate</th>
                         <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Admitted</th>
@@ -630,7 +630,7 @@ export const CRMDashboard = () => {
             <div className="flex flex-col items-center gap-2 py-16">
               <Globe className="w-10 h-10 text-(--ink-mute)" />
               <p className="text-sm text-(--ink-soft)">No geographic data available</p>
-              <p className="text-[10px] text-(--ink-mute)">Leads need a state value to appear here</p>
+              <p className="text-[10px] text-(--ink-mute)">Prospects need a state value to appear here</p>
             </div>
           )}
         </div>
@@ -638,11 +638,11 @@ export const CRMDashboard = () => {
 
       {/* ── Forecast Tab (enhanced with weighted pipeline by close date + team heatmap) ── */}
       {activeTab === 'forecast' && (
-        <div className="px-6 py-4 space-y-4">
+        <div className="px-6 py-4 space-y-4 min-h-[500px]">
           {forecast ? (
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <GlassCard title="Pipeline by Stage" subtitle="Leads x probability = weighted forecast" icon={Gauge} accent="cyan">
+                <GlassCard title="Pipeline by Stage" subtitle="Prospects x probability = weighted forecast" icon={Gauge} accent="cyan">
                   <div className="space-y-2 mt-3">
                     {forecast.by_stage.map((s) => (
                       <div key={s.stage} className="flex items-center gap-3 text-xs">
@@ -660,7 +660,7 @@ export const CRMDashboard = () => {
                     ))}
                     <div className="flex items-center justify-between pt-2 border-t border-(--hairline) text-xs">
                       <span className="text-(--ink-soft)">Total</span>
-                      <span className="text-(--ink) font-bold">{forecast.total_leads} leads → {forecast.total_weighted} weighted</span>
+                      <span className="text-(--ink) font-bold">{forecast.total_leads} prospects → {forecast.total_weighted} weighted</span>
                     </div>
                   </div>
                 </GlassCard>
@@ -677,7 +677,7 @@ export const CRMDashboard = () => {
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="text-(--ink) truncate">{o.user_name}</p>
-                            <p className="text-[10px] text-(--ink-mute)">{ownerTotal} leads · {ownerWeighted.toFixed(1)} weighted</p>
+                            <p className="text-[10px] text-(--ink-mute)">{ownerTotal} prospects · {ownerWeighted.toFixed(1)} weighted</p>
                           </div>
                           <div className="w-20 h-4 rounded-full bg-(--surface-3) overflow-hidden">
                             <div
@@ -777,7 +777,7 @@ export const CRMDashboard = () => {
 
       {/* ── Velocity Tab ─────────────────────────────────────────── */}
       {activeTab === 'velocity' && (
-        <div className="px-6 py-4 space-y-4">
+        <div className="px-6 py-4 space-y-4 min-h-[500px]">
           {velocityData.length > 0 ? (
             <>
               {/* Avg Days Per Stage - Horizontal Bar Chart */}
@@ -871,7 +871,7 @@ export const CRMDashboard = () => {
                                   : 'text-(--ink-mute)'
                               }`} />
                             </div>
-                            <span className="text-[9px] text-(--ink-mute) mt-0.5">{pair.count} leads</span>
+                            <span className="text-[9px] text-(--ink-mute) mt-0.5">{pair.count} prospects</span>
                           </div>
 
                           {/* To stage box */}

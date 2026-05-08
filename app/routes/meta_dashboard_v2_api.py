@@ -1511,6 +1511,7 @@ class LeadSummary(BaseModel):
 
 class LeadSourceRow(BaseModel):
     source: str       # e.g. "Detox · Conversion" — best available label
+    campaign_id: str  # Meta campaign_id, used for drilldown filtering
     leads: int        # total leads attributed to this source
     qualified: int
     admitted: int
@@ -1634,6 +1635,7 @@ async def get_leads_source_attribution(
         out.append(
             LeadSourceRow(
                 source=slot["campaign_name"],
+                campaign_id=slot["campaign_id"],
                 leads=leads,
                 qualified=slot["qualified"],
                 admitted=slot["admitted"],

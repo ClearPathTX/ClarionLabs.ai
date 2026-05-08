@@ -65,7 +65,11 @@ class MetaLeadResponse(BaseModel):
     meta_lead_id: str
     form_id: Optional[str] = None
     page_id: Optional[str] = None
+    ad_id: Optional[str] = None
     ad_name: Optional[str] = None
+    adset_id: Optional[str] = None
+    adset_name: Optional[str] = None
+    campaign_id: Optional[str] = None
     campaign_name: Optional[str] = None
     form_name: Optional[str] = None
     full_name: Optional[str] = None
@@ -322,6 +326,7 @@ async def receive_leadgen_webhook(
 async def list_meta_leads(
     status: Optional[str] = Query(None, description="Filter by status (comma-separated)"),
     page_id: Optional[str] = Query(None, description="Filter by source page_id"),
+    campaign_id: Optional[str] = Query(None, description="Filter by Meta campaign_id"),
     search: Optional[str] = Query(None, description="Search by name"),
     sort: str = Query("created_time", description="Sort field"),
     order: str = Query("desc", description="Sort order: asc or desc"),
@@ -343,6 +348,10 @@ async def list_meta_leads(
     # Filter by page
     if page_id:
         query = query.filter(OrganizationMetaLead.page_id == page_id)
+
+    # Filter by Meta campaign — used by source-attribution drilldown
+    if campaign_id:
+        query = query.filter(OrganizationMetaLead.campaign_id == campaign_id)
 
     # Search by name (searches decrypted full_name — may be slow on large datasets)
     if search:

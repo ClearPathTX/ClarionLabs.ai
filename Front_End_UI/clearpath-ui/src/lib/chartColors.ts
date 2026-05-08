@@ -31,7 +31,7 @@ export const CHART_COLORS_DARK: Record<ChartRole, string> = {
   inkSoft:  'rgba(240, 246, 255, 0.68)',
   inkMute:  'rgba(240, 246, 255, 0.38)',
   hairline: 'rgba(255, 255, 255, 0.14)',
-  surface:  '#111f33',
+  surface:  '#1a2c46',
 }
 
 export const CHART_COLORS_LIGHT: Record<ChartRole, string> = {

@@ -10,6 +10,22 @@ interface Props {
   refreshNonce?: number
 }
 
+type Tone = 'ink' | 'accent' | 'success' | 'mute'
+
+const toneColor = (tone: Tone): string => {
+  switch (tone) {
+    case 'accent':
+      return 'var(--accent)'
+    case 'success':
+      return 'var(--accent)'
+    case 'mute':
+      return 'var(--ink-mute)'
+    case 'ink':
+    default:
+      return 'var(--ink)'
+  }
+}
+
 export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
   const [sum, setSum] = useState<LeadSummary | null>(null)
   const [loading, setLoading] = useState(true)
@@ -36,14 +52,7 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
 
   if (loading && !sum) {
     return (
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: 12,
-          marginBottom: 22,
-        }}
-      >
+      <div className="ma-leads-kpis">
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="ma-panel" style={{ padding: 16, height: 96 }} />
         ))}
@@ -57,18 +66,24 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
       ? (sum.admitted_count / sum.qualified_count) * 100
       : 0
 
-  const stats = [
+  const stats: Array<{
+    label: string
+    value: number
+    tone: Tone
+    icon: typeof UserPlus
+    sub: string
+  }> = [
     {
       label: `New · ${days}d`,
       value: sum.new_count,
-      color: '#fff',
+      tone: 'ink',
       icon: UserPlus,
       sub: `${sum.total_count} total`,
     },
     {
       label: 'Qualified',
       value: sum.qualified_count,
-      color: '#00e6e6',
+      tone: 'accent',
       icon: UserCheck,
       sub:
         sum.total_count > 0
@@ -78,14 +93,14 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
     {
       label: 'Admitted',
       value: sum.admitted_count,
-      color: '#9ccc65',
+      tone: 'success',
       icon: TrendingUp,
       sub: sum.qualified_count > 0 ? `${admitRate.toFixed(0)}% admit rate` : '—',
     },
     {
       label: 'Disqualified',
       value: sum.disqualified_count,
-      color: '#8b95a5',
+      tone: 'mute',
       icon: Minus,
       sub: sum.total_count > 0
         ? `${((sum.disqualified_count / sum.total_count) * 100).toFixed(0)}% of total`
@@ -94,14 +109,7 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
   ]
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(4, 1fr)',
-        gap: 12,
-        marginBottom: 22,
-      }}
-    >
+    <div className="ma-leads-kpis">
       {stats.map(s => {
         const Icon = s.icon
         return (
@@ -114,13 +122,13 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
               }}
             >
               <div className="ma-kpi-label">{s.label}</div>
-              <Icon size={14} color="#8b95a5" />
+              <Icon size={14} color="var(--ink-mute)" />
             </div>
             <div
               className="ma-mono"
               style={{
                 fontSize: 22,
-                color: s.color,
+                color: toneColor(s.tone),
                 fontWeight: 600,
                 marginTop: 6,
                 letterSpacing: '-0.015em',
@@ -128,7 +136,9 @@ export const LeadsSummaryStrip = ({ days, refreshNonce }: Props) => {
             >
               {s.value}
             </div>
-            <div style={{ fontSize: 10.5, color: '#8b95a5', marginTop: 2 }}>{s.sub}</div>
+            <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
+              {s.sub}
+            </div>
           </div>
         )
       })}

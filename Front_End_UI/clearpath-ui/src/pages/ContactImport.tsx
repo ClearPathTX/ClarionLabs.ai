@@ -339,8 +339,8 @@ export const ContactImport = () => {
               {mode === 'insert' && ' Mode: Insert only (duplicates skipped).'}
             </p>
 
-            <div className="rounded-lg border border-(--hairline-2) overflow-hidden">
-              <table className="w-full text-sm">
+            <div className="rounded-lg border border-(--hairline-2) overflow-x-auto">
+              <table className="w-full text-sm min-w-[500px]">
                 <thead className="bg-(--surface) text-xs uppercase tracking-wide text-(--ink-soft)">
                   <tr>
                     <th className="p-3 text-left">CSV column</th>

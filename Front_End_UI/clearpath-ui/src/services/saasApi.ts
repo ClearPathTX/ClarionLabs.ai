@@ -190,7 +190,11 @@ export interface MetaLead {
   meta_lead_id: string
   form_id: string | null
   page_id: string | null
+  ad_id: string | null
   ad_name: string | null
+  adset_id: string | null
+  adset_name: string | null
+  campaign_id: string | null
   campaign_name: string | null
   form_name: string | null
   full_name: string | null
@@ -922,6 +926,7 @@ class SaaSApiService {
   async getMetaLeads(params?: {
     status?: string
     page_id?: string
+    campaign_id?: string
     search?: string
     sort?: string
     order?: string
@@ -937,6 +942,7 @@ class SaaSApiService {
     const searchParams = new URLSearchParams()
     if (params?.status) searchParams.set('status', params.status)
     if (params?.page_id) searchParams.set('page_id', params.page_id)
+    if (params?.campaign_id) searchParams.set('campaign_id', params.campaign_id)
     if (params?.search) searchParams.set('search', params.search)
     if (params?.sort) searchParams.set('sort', params.sort)
     if (params?.order) searchParams.set('order', params.order)
@@ -1895,7 +1901,13 @@ class SaaSApiService {
   // ===========================================================================
 
   getToken(): string | null {
-    return localStorage.getItem(this.tokenKey)
+    // Primary: SaaS token (set during /saas/login flow).
+    // Fallback: internal auth_token (set during the legacy /auth/login flow).
+    // Backend's /saas/* endpoints use get_tenant_context, which validates
+    // either token via the unified get_current_user. Internal admins on the
+    // /settings page need this fallback so saasApi-backed panels (TeamPanel,
+    // MyGroupsPanel) work without requiring a separate /saas/login.
+    return localStorage.getItem(this.tokenKey) || localStorage.getItem('auth_token')
   }
 
   setToken(token: string): void {

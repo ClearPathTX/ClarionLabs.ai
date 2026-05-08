@@ -124,7 +124,7 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
             if (newFromOthers.length > 0 && notificationsEnabled) {
               const latest = newFromOthers[newFromOthers.length - 1]
               showDesktopNotif(
-                `${latest.sender_name || 'Team'} — ${leadName || 'Lead'}`,
+                `${latest.sender_name || 'Team'} — ${leadName || 'Prospect'}`,
                 latest.content.slice(0, 120),
               )
               playNotifSound()
@@ -302,12 +302,12 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
       )}
 
       {/* Messages area */}
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
         {messages.length === 0 && (
           <div className="flex flex-col items-center justify-center py-16 gap-2">
             <MessageSquare className="w-8 h-8 text-(--ink-mute)" />
             <p className="text-sm text-(--ink-mute)">No messages yet</p>
-            <p className="text-xs text-(--ink-mute)">Start the conversation about this lead</p>
+            <p className="text-xs text-(--ink-mute)">Start the conversation about this prospect</p>
           </div>
         )}
         {messages.map((msg, i) => {
@@ -323,7 +323,7 @@ export const InternalMessenger = ({ leadId, leadName, onUnreadChange }: Internal
               ) : (
                 <div className="w-7 shrink-0" />
               )}
-              <div className={`max-w-[70%] ${isMe ? 'items-end' : 'items-start'}`}>
+              <div className={`max-w-[80%] md:max-w-[70%] ${isMe ? 'items-end' : 'items-start'}`}>
                 {!sameSender && (
                   <div className={`flex items-center gap-2 mb-0.5 ${isMe ? 'flex-row-reverse' : ''}`}>
                     <span className="text-[11px] font-semibold text-(--ink-soft)">{senderName}</span>

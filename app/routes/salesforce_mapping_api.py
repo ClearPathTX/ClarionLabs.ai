@@ -87,6 +87,44 @@ _CONCEPT_TABLE_MAP = {
     "opp_lead_source": ("organization_salesforce_opportunities",  "lead_source"),
 }
 
+# Concepts subject to the cross-org SF-Lead-Transfer allowlist filter. Only
+# the lead_source family is filtered — statuses/stages are mapped manually
+# and shouldn't be silently dropped.
+_LEAD_SOURCE_FILTERED_CONCEPTS = {"lead_source", "opp_lead_source"}
+
+# Tables that carry a source_salesforce_id discriminator distinguishing
+# native rows (NULL) from rows copied in by meta_lead_transfer_tasks (NOT NULL).
+_TRANSFER_AWARE_TABLES = {"organization_salesforce_leads"}
+
+
+def _get_transfer_allowed_lead_sources(db: Session, org_id: str) -> List[str]:
+    """Return Organization.settings.sf_lead_transfer.source_lead_sources for
+    this org, or [] if no transfer config. The transfer worker only copies
+    leads whose lead_source is in this list, so any *other* lead_source value
+    seen on a transferred row is drift and shouldn't surface in the tenant's
+    mapping wizard."""
+    raw = db.execute(
+        text(
+            "SELECT settings -> 'sf_lead_transfer' -> 'source_lead_sources' "
+            "FROM organizations WHERE id = :org_id"
+        ),
+        {"org_id": str(org_id)},
+    ).scalar()
+    if not isinstance(raw, list):
+        return []
+    return [str(s) for s in raw if s]
+
+
+def _value_passes_transfer_filter(
+    value: str, has_native_row: bool, allowed_sources: List[str]
+) -> bool:
+    """Allow values that exist on at least one native (non-transferred) row,
+    or values explicitly configured as transfer sources for this org. Values
+    seen ONLY on transferred rows that aren't in the allowlist are dropped."""
+    if has_native_row or not allowed_sources:
+        return True
+    return value in allowed_sources
+
 
 def _resolve_concept_data_source(field: OrganizationSalesforceField) -> Optional[tuple[str, str]]:
     """Return ``(table_name, sql_expr)`` to SELECT distinct values for the field's
@@ -143,16 +181,38 @@ def _picklist_values_for_field(
     if source is not None:
         table, expr = source
         try:
-            rows = db.execute(
-                text(
-                    f"SELECT DISTINCT {expr} FROM {table} "
-                    f"WHERE organization_id = :org_id AND {expr} IS NOT NULL"
-                ),
-                {"org_id": str(org_id)},
-            ).fetchall()
-            for r in rows:
-                if r[0]:
-                    seen.add(r[0])
+            allowed_sources: List[str] = []
+            if (
+                field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
+                and table in _TRANSFER_AWARE_TABLES
+            ):
+                allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
+
+            if allowed_sources:
+                rows = db.execute(
+                    text(
+                        f"SELECT {expr} AS value, "
+                        f"BOOL_OR(source_salesforce_id IS NULL) AS has_native "
+                        f"FROM {table} "
+                        f"WHERE organization_id = :org_id AND {expr} IS NOT NULL "
+                        f"GROUP BY {expr}"
+                    ),
+                    {"org_id": str(org_id)},
+                ).fetchall()
+                for value, has_native in rows:
+                    if value and _value_passes_transfer_filter(value, bool(has_native), allowed_sources):
+                        seen.add(value)
+            else:
+                rows = db.execute(
+                    text(
+                        f"SELECT DISTINCT {expr} FROM {table} "
+                        f"WHERE organization_id = :org_id AND {expr} IS NOT NULL"
+                    ),
+                    {"org_id": str(org_id)},
+                ).fetchall()
+                for r in rows:
+                    if r[0]:
+                        seen.add(r[0])
         except Exception as e:
             logger.warning(
                 f"[SF-MAPPING] Could not query {table} for picklist values "
@@ -673,6 +733,54 @@ async def get_picklist_values(
     ).all()
     mapping_lookup = {m.source_value: m.standard_stage for m in existing_mappings}
 
+    # Resolve where this concept's data lives (synced table + column expression)
+    # up-front so we can also use it to compute the cross-org-transfer allowlist
+    # before walking declared SF picklist values.
+    source = _resolve_concept_data_source(field)
+
+    # Cross-org SF Lead Transfer filter context. When this org receives leads
+    # from another org via meta_lead_transfer_tasks, the only legit Lead Source
+    # values on its leads are (a) the source_lead_sources it picked in the
+    # transfer config, or (b) values present on its own (native, non-transferred)
+    # data rows. Everything else — declared SF picklist drift OR transferred
+    # data drift — is hidden so the mapping wizard isn't drowned in the source
+    # org's picklist.
+    allowed_sources: List[str] = []
+    allowed_set: set[str] = set()
+    native_value_set: set[str] = set()
+    filter_active = False
+    if (
+        field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
+        and source is not None
+        and source[0] in _TRANSFER_AWARE_TABLES
+    ):
+        allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
+        if allowed_sources:
+            allowed_set = set(allowed_sources)
+            filter_active = True
+            try:
+                table, expr = source
+                native_rows = db.execute(
+                    text(
+                        f"SELECT DISTINCT {expr} FROM {table} "
+                        f"WHERE organization_id = :org_id "
+                        f"AND {expr} IS NOT NULL "
+                        f"AND source_salesforce_id IS NULL"
+                    ),
+                    {"org_id": str(org_id)},
+                ).fetchall()
+                native_value_set = {r[0] for r in native_rows if r[0]}
+            except Exception as e:
+                logger.warning(
+                    f"[SF-MAPPING] Could not query native values for "
+                    f"{field.mapped_to_standard} (org={org_id}): {e}"
+                )
+
+    def _is_value_allowed(val: str) -> bool:
+        if not filter_active:
+            return True
+        return val in allowed_set or val in native_value_set
+
     # Parse picklist values from JSONB (may be a JSON string if stored as TEXT)
     raw_values = field.picklist_values or []
     if isinstance(raw_values, str):
@@ -693,6 +801,13 @@ async def get_picklist_values(
             label = val
             active = True
 
+        if not _is_value_allowed(val):
+            logger.debug(
+                f"[SF-MAPPING] Hiding declared picklist value '{val}' for "
+                f"{field.mapped_to_standard} (org={org_id}, allowlist={allowed_sources})"
+            )
+            continue
+
         seen_values.add(val)
         values.append(PicklistValueOut(
             value=val,
@@ -706,25 +821,31 @@ async def get_picklist_values(
     # can still have those values. Without this, users can't map them.
     # Custom fields live in the synced table's `custom_fields` JSONB rather
     # than a top-level column — _resolve_concept_data_source handles both.
-    source = _resolve_concept_data_source(field)
     if source is not None:
         table, expr = source
         try:
-            data_values = db.execute(
+            data_rows = db.execute(
                 text(f"SELECT DISTINCT {expr} FROM {table} WHERE organization_id = :org_id AND {expr} IS NOT NULL"),
                 {"org_id": str(org_id)},
             ).fetchall()
-            for row in data_values:
+            for row in data_rows:
                 val = row[0]
-                if val and val not in seen_values:
-                    seen_values.add(val)
-                    values.append(PicklistValueOut(
-                        value=val,
-                        label=val,
-                        is_active=True,
-                        mapped_to=mapping_lookup.get(val),
-                    ))
-                    logger.debug(f"[SF-MAPPING] Added data-only value '{val}' for {field.mapped_to_standard} (org={org_id})")
+                if not val or val in seen_values:
+                    continue
+                if not _is_value_allowed(val):
+                    logger.debug(
+                        f"[SF-MAPPING] Hiding transferred-only value '{val}' for "
+                        f"{field.mapped_to_standard} (org={org_id}, allowlist={allowed_sources})"
+                    )
+                    continue
+                seen_values.add(val)
+                values.append(PicklistValueOut(
+                    value=val,
+                    label=val,
+                    is_active=True,
+                    mapped_to=mapping_lookup.get(val),
+                ))
+                logger.debug(f"[SF-MAPPING] Added data-only value '{val}' for {field.mapped_to_standard} (org={org_id})")
         except Exception as e:
             logger.warning(f"[SF-MAPPING] Could not query {table} for data values: {e}")
 

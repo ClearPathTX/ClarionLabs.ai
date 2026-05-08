@@ -58,6 +58,21 @@ describe('getCoverageStatusUI', () => {
       textColor: 'text-amber-400',
     })
   })
+
+  it('returns red PAYER REJECTED for coverage_status="Payer Rejected" (AAA error)', () => {
+    expect(
+      getCoverageStatusUI({ is_active: null, coverage_status: 'Payer Rejected' }),
+    ).toEqual({ label: 'PAYER REJECTED', textColor: 'text-red-400' })
+  })
+
+  it('Payer Rejected wins over Mixed when both could apply (defensive)', () => {
+    // The backend short-circuits the matcher when AAA fires, so coverage_status
+    // is exactly "Payer Rejected" — the helper must not mis-classify as NEEDS
+    // FOLLOW-UP just because Payer Rejected isn't a recognized "active" string.
+    expect(
+      getCoverageStatusUI({ is_active: false, coverage_status: 'payer rejected' }),
+    ).toEqual({ label: 'PAYER REJECTED', textColor: 'text-red-400' })
+  })
 })
 
 // ClickUp 86e12jq67 follow-up: when the matcher can't confidently attribute the
@@ -93,5 +108,21 @@ describe('shouldSuppressBenefitDetails', () => {
     // mean the matcher path didn't run; fall back to is_active rather than suppress.
     expect(shouldSuppressBenefitDetails({ matched_plan_status: 'inactive' })).toBe(false)
     expect(shouldSuppressBenefitDetails({ matched_plan_status: 'mixed' })).toBe(false)
+  })
+
+  it('suppresses for Payer Rejected (AAA) — no benefits returned at all', () => {
+    expect(
+      shouldSuppressBenefitDetails({
+        matched_plan_status: null,
+        coverage_status: 'Payer Rejected',
+      }),
+    ).toBe(true)
+    // Case-insensitive on coverage_status (mirrors getCoverageStatusUI)
+    expect(
+      shouldSuppressBenefitDetails({
+        matched_plan_status: null,
+        coverage_status: 'payer rejected',
+      }),
+    ).toBe(true)
   })
 })

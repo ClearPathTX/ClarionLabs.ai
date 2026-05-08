@@ -95,7 +95,9 @@ const GoogleAdsSearchTermDetail = lazyNamed(() => import('./pages/GoogleAdsSearc
 const GoogleAdsConversionActionDetail = lazyNamed(() => import('./pages/GoogleAdsConversionActionDetail'), 'GoogleAdsConversionActionDetail')
 const GoogleAdsLandingPageDetail = lazyNamed(() => import('./pages/GoogleAdsLandingPageDetail'), 'GoogleAdsLandingPageDetail')
 const BEN = lazyNamed(() => import('./pages/BEN'), 'BEN')
-const AutoDialer = lazyNamed(() => import('./pages/AutoDialer'), 'AutoDialer')
+// AutoDialer is now mounted by <PersistentDialerHost/> at App root, not via
+// the route element. The /auto-dialer route resolves to a placeholder; the
+// host shows/hides the persistent mount based on pathname.
 const ActivityDashboard = lazyNamed(() => import('./pages/ActivityDashboard'), 'ActivityDashboard')
 const RepMonitor = lazyNamed(() => import('./pages/RepMonitor'), 'RepMonitor')
 const SMSInbox = lazyNamed(() => import('./pages/SMSInbox'), 'SMSInbox')
@@ -108,11 +110,15 @@ const CTMAgentProfile = lazyNamed(() => import('./pages/CTMAgentProfile'), 'CTMA
 // not as a top-level route — direct import was leftover from earlier
 // routing and was failing the build with TS6133 (unused).
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
-import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
+import { BENWidgetProvider } from './contexts/BENWidgetContext'
 import { TourProvider } from './contexts/TourContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
+import { BENWidgetGlobal } from './components/BENWidgetGlobal'
+import { ActiveCallProvider } from './contexts/ActiveCallContext'
+import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
+import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 import { authApi } from './services/authApi'
@@ -144,6 +150,8 @@ const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboa
 const SaaSUnifiedSettings = lazyNamed(() => import('./pages/saas/SaaSUnifiedSettings'), 'SaaSUnifiedSettings')
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
+const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
+const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
@@ -255,8 +263,11 @@ function App() {
     <ErrorBoundary>
       <ToastProvider>
         <BrowserRouter>
+          <ActiveCallProvider>
           <AnalystWidgetProvider>
+          <BENWidgetProvider>
           <TourProvider>
+          <PersistentDialerHost />
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
@@ -335,14 +346,24 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Auto-Dialer - accessible to reps (but still requires auth).
-            TwilioDeviceProvider is scoped here (not at App root) so only this
-            route registers a Twilio Voice Device. Registering globally meant
-            every tab of the app (BEN, CRM, etc.) registered a Device under
-            the same `rep_{id}` identity — incoming calls could be silently
-            auto-accepted by a non-dialer tab, bridging the rep's mic into a
-            voicemail with no UI to hang up. Scoping to this route fixes it. */}
-        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><TwilioDeviceProvider><AutoDialer /></TwilioDeviceProvider></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Auto-Dialer — actual page is mounted by <PersistentDialerHost/>
+            (App root, lazy: only mounts after first visit) so the rep can
+            navigate elsewhere mid-call without dropping audio. The host
+            uses CSS to show/hide the dialer based on the route, keeping
+            its state, WebSocket, and Twilio Device alive across pages.
+
+            Safety: PersistentDialerHost only mounts AFTER the rep visits
+            /auto-dialer at least once in this tab — so a tab that never
+            opens the dialer never registers a Twilio Device. This
+            preserves the cross-tab safety property that previously came
+            from scoping TwilioDeviceProvider to this Route.
+
+            This Route element renders nothing because the persistent host
+            already has the dialer in the DOM and will reveal it when the
+            URL matches. Auth + media-generator guards still gate access
+            (the host itself checks auth), so visiting /auto-dialer
+            unauthenticated still falls through to the catch-all. */}
+        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><span /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -350,12 +371,12 @@ function App() {
         {/* SynthReport - inline tab on the Mission Control shell. Same
             component as /home, just mounted with initialView="synth" so
             deep-links and the McHeader tab share one mount. */}
-        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><Home initialView="synth" /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Home initialView="synth" /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Pulse - inline tab on the Mission Control shell. Same component
             as /home, just mounted with initialView="pulse" so deep-links
             land on the Pulse view. Tab switching inside MC is state-only. */}
-        <Route path="/pulse" element={<ProtectedRoute><MediaGeneratorGuard><Home initialView="pulse" /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/pulse" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Home initialView="pulse" /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* SMS Inbox - SendBlue messaging for Meta leads (accessible to all reps) */}
         <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><SMSInbox /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -417,8 +438,8 @@ function App() {
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
-        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SaaSDashboard initialView="synth" /></SaaSProtectedRoute>} />
-        <Route path="/saas/pulse" element={<SaaSProtectedRoute><SaaSDashboard initialView="pulse" /></SaaSProtectedRoute>} />
+        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="synth" /></RepGuard></SaaSProtectedRoute>} />
+        <Route path="/saas/pulse" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="pulse" /></RepGuard></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/prospects" element={<SaaSProtectedRoute><Prospects /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/prospects/:id" element={<SaaSProtectedRoute><ProspectDetail /></SaaSProtectedRoute>} />
@@ -446,6 +467,8 @@ function App() {
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<Navigate to="/saas/settings?tab=organization" replace />} />
         <Route path="/saas/audit" element={<SaaSProtectedRoute><SaaSAdminRoute><AuditLog /></SaaSAdminRoute></SaaSProtectedRoute>} />
+        <Route path="/saas/ben" element={<SaaSProtectedRoute><SaaSBEN /></SaaSProtectedRoute>} />
+        <Route path="/saas/messages" element={<SaaSProtectedRoute><SaaSMessages /></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
         <Route path="/verify-email" element={<SaaSVerifyEmail />} />
@@ -459,9 +482,13 @@ function App() {
           <PhoneWidgetGlobal />
           <HelpWidgetGlobal />
           <AnalystWidgetGlobal />
+          <BENWidgetGlobal />
+          <MiniCallBar />
           <CookieConsentBanner />
           </TourProvider>
+          </BENWidgetProvider>
           </AnalystWidgetProvider>
+          </ActiveCallProvider>
         </BrowserRouter>
       </ToastProvider>
     </ErrorBoundary>
