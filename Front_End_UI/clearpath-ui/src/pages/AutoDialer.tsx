@@ -6114,29 +6114,36 @@ export const AutoDialer = () => {
             HISTORY TAB CONTENT
         ========================================================================= */}
         {activeTab === 'history' && (
-          <div className="space-y-6">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             {/* Header Section */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center">
-                  <Clock className="w-5 h-5 text-emerald-400" />
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 16,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div className="dialer-section-head">
+                <div className="dialer-section-head-icon ok">
+                  <Clock className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-xl font-bold text-white">Call History</h2>
-                  <p className="text-gray-400 text-sm">{historyTotal} leads dialed</p>
+                  <h2 className="dialer-section-head-title">Call History</h2>
+                  <p className="dialer-section-head-sub">{historyTotal} leads dialed</p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 flex-wrap">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 {/* Search */}
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                <div className="dialer-search" style={{ minWidth: 240, padding: '8px 12px' }}>
+                  <Search className="w-4 h-4" />
                   <input
                     type="text"
                     placeholder="Search name or phone..."
                     value={historySearchTerm}
                     onChange={(e) => setHistorySearchTerm(e.target.value)}
-                    className="pl-9 pr-4 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:border-emerald-500 focus:outline-none w-56"
                   />
                 </div>
 
@@ -6144,7 +6151,8 @@ export const AutoDialer = () => {
                 <select
                   value={historyOutcomeFilter}
                   onChange={(e) => setHistoryOutcomeFilter(e.target.value)}
-                  className="px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:border-emerald-500 focus:outline-none"
+                  className="dialer-select"
+                  style={{ width: 'auto', padding: '8px 12px' }}
                 >
                   <option value="all">All Outcomes</option>
                   <option value="contacted">Contacted</option>
@@ -6159,7 +6167,8 @@ export const AutoDialer = () => {
                 <select
                   value={historyFacilityFilter}
                   onChange={(e) => setHistoryFacilityFilter(e.target.value)}
-                  className="px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:border-emerald-500 focus:outline-none"
+                  className="dialer-select"
+                  style={{ width: 'auto', padding: '8px 12px' }}
                 >
                   <option value="all">All Facilities</option>
                   {historyFacilities.map((name: string) => (
@@ -6170,62 +6179,91 @@ export const AutoDialer = () => {
                 {/* Refresh */}
                 <button
                   onClick={fetchHistory}
-                  className="p-2 bg-navy-800 border border-navy-600 rounded-lg hover:border-emerald-500/50 transition-colors"
+                  className="dialer-btn-icon"
                   title="Refresh history"
                 >
-                  <RefreshCw className={`w-4 h-4 text-gray-400 ${historyLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-4 h-4 ${historyLoading ? 'animate-spin' : ''}`} />
                 </button>
               </div>
             </div>
 
             {/* Loading State */}
             {historyLoading && (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="w-8 h-8 text-emerald-400 animate-spin" />
-                <span className="ml-3 text-gray-400">Loading call history...</span>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '48px 24px',
+                  gap: 12,
+                  color: 'var(--ink-soft)',
+                }}
+              >
+                <Loader2 className="w-7 h-7 animate-spin" style={{ color: 'var(--accent)' }} />
+                <span>Loading call history...</span>
               </div>
             )}
 
             {/* Empty State */}
             {!historyLoading && filteredHistory.length === 0 && (
-              <div className="text-center py-16">
-                <Clock className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-                <h3 className="text-lg font-medium text-gray-400 mb-2">No call history yet</h3>
-                <p className="text-gray-500 text-sm">
+              <div className="dialer-empty">
+                <div className="dialer-empty-icon">
+                  <Clock className="w-6 h-6" />
+                </div>
+                <div className="dialer-empty-title">No call history yet</div>
+                <div className="dialer-empty-sub">
                   {historySearchTerm || historyOutcomeFilter !== 'all' || historyFacilityFilter !== 'all'
                     ? 'No leads match your current filters'
                     : 'Start dialing to see your call history here'}
-                </p>
+                </div>
               </div>
             )}
 
             {/* History Cards Grid */}
             {!historyLoading && filteredHistory.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="dialer-cards-grid">
                 {filteredHistory.map((lead: any) => {
-                  const outcomeColors: Record<string, string> = {
-                    contacted: 'bg-green-500/20 text-green-400 border-green-500/30',
-                    transferred: 'bg-green-500/20 text-green-400 border-green-500/30',
-                    voicemail: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
-                    'no-answer': 'bg-gray-500/20 text-gray-400 border-gray-500/30',
-                    busy: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-                    failed: 'bg-red-500/20 text-red-400 border-red-500/30',
-                    screening: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
-                  }
-                  const statusColors: Record<string, string> = {
-                    contacted: 'bg-green-500/20 text-green-400',
-                    do_not_call: 'bg-red-500/20 text-red-400',
-                    not_interested: 'bg-gray-500/20 text-gray-400',
-                    retry: 'bg-blue-500/20 text-blue-400',
-                    new: 'bg-cyan-500/20 text-cyan-400',
-                    calling: 'bg-amber-500/20 text-amber-400',
-                    invalid: 'bg-red-500/20 text-red-400',
-                  }
-                  const outcomeStyle = outcomeColors[lead.last_outcome] || 'bg-gray-500/20 text-gray-400 border-gray-500/30'
-                  const statusStyle = statusColors[lead.dialer_status] || 'bg-gray-500/20 text-gray-400'
+                  // Outcome → semantic pill
+                  const outcomePillClass = (() => {
+                    switch (lead.last_outcome) {
+                      case 'contacted':
+                      case 'transferred':
+                        return 'dialer-pill dialer-pill-ok'
+                      case 'voicemail':
+                      case 'busy':
+                        return 'dialer-pill dialer-pill-warn'
+                      case 'failed':
+                        return 'dialer-pill dialer-pill-crit'
+                      case 'screening':
+                        return 'dialer-pill dialer-pill-rose'
+                      case 'no-answer':
+                      default:
+                        return 'dialer-pill dialer-pill-mute'
+                    }
+                  })()
+                  const statusPillClass = (() => {
+                    switch (lead.dialer_status) {
+                      case 'contacted':
+                        return 'dialer-pill dialer-pill-ok'
+                      case 'do_not_call':
+                      case 'invalid':
+                        return 'dialer-pill dialer-pill-crit'
+                      case 'retry':
+                      case 'new':
+                        return 'dialer-pill dialer-pill-accent'
+                      case 'calling':
+                        return 'dialer-pill dialer-pill-warn'
+                      case 'not_interested':
+                      default:
+                        return 'dialer-pill dialer-pill-mute'
+                    }
+                  })()
                   const attempts = lead.attempts || 0
                   const maxAttempts = lead.max_attempts || 5
                   const progressPct = Math.min((attempts / maxAttempts) * 100, 100)
+                  const progressClass =
+                    attempts >= maxAttempts ? 'crit' :
+                    attempts > maxAttempts / 2 ? 'warn' : ''
 
                   // Relative time
                   const lastCallAt = lead.last_call_at ? new Date(lead.last_call_at) : null
@@ -6240,40 +6278,36 @@ export const AutoDialer = () => {
                   }
 
                   return (
-                    <div
-                      key={lead.id}
-                      className="bg-navy-800/80 rounded-xl border border-navy-600 hover:border-emerald-500/30 transition-all p-4"
-                    >
+                    <div key={lead.id} className="dialer-history-card">
                       {/* Top: Name + State */}
-                      <div className="flex items-start justify-between mb-3">
-                        <div className="min-w-0 flex-1">
-                          <h3 className="text-white font-medium truncate">
+                      <div className="dialer-history-card-head">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div className="dialer-history-card-name">
                             {lead.full_name || 'Unknown'}
-                          </h3>
-                          <p className="text-gray-400 text-sm font-mono">{lead.phone_number}</p>
+                          </div>
+                          <div className="dialer-history-card-phone">{lead.phone_number}</div>
                         </div>
-                        <div className="flex items-center gap-2 ml-2 flex-shrink-0">
-                          {lead.state && (
-                            <span className="px-2 py-0.5 bg-navy-700 text-gray-300 rounded text-xs font-medium flex items-center gap-1">
-                              <MapPin className="w-3 h-3" />
-                              {lead.state}
-                            </span>
-                          )}
-                        </div>
+                        {lead.state && (
+                          <span className="dialer-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <MapPin className="w-3 h-3" />
+                            {lead.state}
+                          </span>
+                        )}
                       </div>
 
                       {/* Facility + Actions */}
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-1.5 text-gray-400 text-xs">
-                          <Building2 className="w-3 h-3" />
-                          <span className="truncate">{lead.facility_name || 'Unknown'}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div className="dialer-history-card-meta" style={{ minWidth: 0 }}>
+                          <Building2 className="icon" />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {lead.facility_name || 'Unknown'}
+                          </span>
                         </div>
-                        <div className="flex items-center gap-1">
+                        <div className="dialer-row-action">
                           {/* View Form Responses */}
                           {lead.form_responses && Object.keys(lead.form_responses).length > 0 && (
                             <button
                               onClick={() => handleViewFormResponses(lead as DialerLead)}
-                              className="p-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded transition-colors"
                               title="View Form Responses"
                             >
                               <Eye className="w-3.5 h-3.5" />
@@ -6283,16 +6317,16 @@ export const AutoDialer = () => {
                           {lead.dialer_status === 'do_not_call' ? (
                             <button
                               onClick={async () => { await handleUnblockLead(lead.phone_number); fetchHistory() }}
-                              className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
                               title="Unblock Lead"
+                              style={{ color: 'var(--ok)' }}
                             >
                               <CheckCheck className="w-3.5 h-3.5" />
                             </button>
                           ) : lead.dialer_status !== 'contacted' && lead.dialer_status !== 'claimed' ? (
                             <button
                               onClick={async () => { await handleBlockLead(String(lead.id), 'manual'); fetchHistory() }}
-                              className="p-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded transition-colors"
                               title="Block / Do Not Contact"
+                              style={{ color: 'var(--crit)' }}
                             >
                               <Ban className="w-3.5 h-3.5" />
                             </button>
@@ -6301,40 +6335,36 @@ export const AutoDialer = () => {
                       </div>
 
                       {/* Attempts Progress Bar */}
-                      <div className="mb-3">
-                        <div className="flex items-center justify-between text-xs mb-1">
-                          <span className="text-gray-500">Attempts</span>
-                          <span className="text-gray-400 font-medium">{attempts}/{maxAttempts}</span>
+                      <div className="dialer-progress">
+                        <div className="dialer-progress-label">
+                          <span>Attempts</span>
+                          <b>{attempts}/{maxAttempts}</b>
                         </div>
-                        <div className="h-1.5 bg-navy-700 rounded-full overflow-hidden">
+                        <div className="dialer-progress-track">
                           <div
-                            className={`h-full rounded-full transition-all ${
-                              attempts >= maxAttempts ? 'bg-red-500' :
-                              attempts > maxAttempts / 2 ? 'bg-amber-500' :
-                              'bg-emerald-500'
-                            }`}
+                            className={`dialer-progress-fill ${progressClass}`}
                             style={{ width: `${progressPct}%` }}
                           />
                         </div>
                       </div>
 
                       {/* Bottom: Outcome + Status + Time */}
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           {lead.last_outcome && (
-                            <span className={`px-2 py-0.5 rounded text-xs font-medium border ${outcomeStyle}`}>
+                            <span className={outcomePillClass}>
                               {lead.last_outcome === 'no-answer' ? 'No Answer' :
                                lead.last_outcome.charAt(0).toUpperCase() + lead.last_outcome.slice(1)}
                             </span>
                           )}
-                          <span className={`px-2 py-0.5 rounded text-xs font-medium ${statusStyle}`}>
+                          <span className={statusPillClass}>
                             {lead.dialer_status === 'do_not_call' ? 'DNC' :
                              lead.dialer_status === 'not_interested' ? 'Exhausted' :
                              lead.dialer_status.charAt(0).toUpperCase() + lead.dialer_status.slice(1)}
                           </span>
                         </div>
                         {timeAgo && (
-                          <span className="text-gray-500 text-xs flex items-center gap-1">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--ink-mute)' }}>
                             <Clock className="w-3 h-3" />
                             {timeAgo}
                           </span>
@@ -6348,7 +6378,7 @@ export const AutoDialer = () => {
 
             {/* Results Summary */}
             {!historyLoading && filteredHistory.length > 0 && (
-              <div className="text-center text-gray-500 text-sm py-2">
+              <div style={{ textAlign: 'center', fontSize: 12.5, color: 'var(--ink-mute)', padding: '8px 0' }}>
                 Showing {filteredHistory.length} of {historyTotal} leads
               </div>
             )}
@@ -6359,156 +6389,192 @@ export const AutoDialer = () => {
             SEARCH TAB CONTENT - Available to ALL reps
         ========================================================================= */}
         {activeTab === 'search' && (
-          <div className="space-y-6">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             {/* Header */}
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 flex items-center justify-center">
-                <Search className="w-5 h-5 text-blue-400" />
+            <div className="dialer-section-head">
+              <div className="dialer-section-head-icon">
+                <Search className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-xl font-bold text-white">Lead Search</h2>
-                <p className="text-gray-400 text-sm">
+                <h2 className="dialer-section-head-title">Lead Search</h2>
+                <p className="dialer-section-head-sub">
                   {searchTotal > 0 ? `${searchTotal.toLocaleString()} results found` : 'Search any lead across all facilities'}
                 </p>
               </div>
             </div>
 
             {/* Search Input */}
-            <div className="relative max-w-xl">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
+            <div className="dialer-search" style={{ maxWidth: 640, position: 'relative', padding: '12px 14px' }}>
+              <Search className="w-5 h-5" />
               <input
                 type="text"
                 placeholder="Search by name, phone number, or facility (min 3 characters)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-12 pr-10 py-3 bg-navy-800 border border-navy-600 rounded-xl text-white text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/50"
                 autoFocus
               />
               {searchQuery && (
                 <button
                   onClick={() => { setSearchQuery(''); setSearchLeads([]); setSearchTotal(0) }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-navy-700 rounded"
+                  className="dialer-btn-ghost"
+                  style={{ padding: 4, borderRadius: 8 }}
                 >
-                  <X className="w-4 h-4 text-gray-400" />
+                  <X className="w-4 h-4" />
                 </button>
               )}
             </div>
 
             {/* Min chars hint */}
             {searchQuery.length > 0 && searchQuery.length < 3 && (
-              <p className="text-gray-500 text-sm">Type at least 3 characters to search...</p>
+              <p style={{ fontSize: 13, color: 'var(--ink-mute)' }}>Type at least 3 characters to search...</p>
             )}
 
             {/* Loading */}
             {searchLoading && (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-                <span className="ml-3 text-gray-400">Searching leads...</span>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '48px 24px',
+                  gap: 12,
+                  color: 'var(--ink-soft)',
+                }}
+              >
+                <Loader2 className="w-7 h-7 animate-spin" style={{ color: 'var(--accent)' }} />
+                <span>Searching leads...</span>
               </div>
             )}
 
             {/* No results */}
             {!searchLoading && searchQuery.length >= 3 && searchLeads.length === 0 && (
-              <div className="text-center py-16">
-                <Search className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-                <h3 className="text-lg font-medium text-gray-400 mb-2">No leads found</h3>
-                <p className="text-gray-500 text-sm">Try a different search term</p>
+              <div className="dialer-empty">
+                <div className="dialer-empty-icon">
+                  <Search className="w-6 h-6" />
+                </div>
+                <div className="dialer-empty-title">No leads found</div>
+                <div className="dialer-empty-sub">Try a different search term</div>
               </div>
             )}
 
             {/* Results Table */}
             {!searchLoading && searchLeads.length > 0 && (
-              <div className="bg-navy-800/60 rounded-xl border border-navy-600 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="sticky top-0 bg-navy-700/80 backdrop-blur-sm">
-                      <tr className="border-b border-navy-600">
-                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Name</th>
-                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Phone</th>
-                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">State</th>
-                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Facility</th>
-                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">SF Status</th>
-                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Dialer Status</th>
-                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">In Queue</th>
-                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
-                        <th className="text-right px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
+              <div className="dialer-card">
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="dialer-table">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Phone</th>
+                        <th>State</th>
+                        <th>Facility</th>
+                        <th>SF Status</th>
+                        <th>Dialer Status</th>
+                        <th>In Queue</th>
+                        <th>Created</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-navy-700/50">
+                    <tbody>
                       {searchLeads.map((lead: any) => {
-                        const statusColors: Record<string, string> = {
-                          new: 'bg-cyan-500/20 text-cyan-400',
-                          retry: 'bg-blue-500/20 text-blue-400',
-                          scheduled: 'bg-indigo-500/20 text-indigo-400',
-                          contacted: 'bg-green-500/20 text-green-400',
-                          claimed: 'bg-purple-500/20 text-purple-400',
-                          do_not_call: 'bg-red-500/20 text-red-400',
-                          not_interested: 'bg-gray-500/20 text-gray-400',
-                          calling: 'bg-amber-500/20 text-amber-400',
-                          invalid: 'bg-red-500/20 text-red-400',
-                          duplicate: 'bg-gray-500/20 text-gray-400',
-                        }
-                        const statusStyle = statusColors[lead.dialer_status] || 'bg-gray-500/20 text-gray-400'
+                        const statusPillClass = (() => {
+                          switch (lead.dialer_status) {
+                            case 'contacted':
+                              return 'dialer-pill dialer-pill-ok'
+                            case 'claimed':
+                              return 'dialer-pill dialer-pill-rose'
+                            case 'do_not_call':
+                            case 'invalid':
+                              return 'dialer-pill dialer-pill-crit'
+                            case 'new':
+                            case 'retry':
+                            case 'scheduled':
+                              return 'dialer-pill dialer-pill-accent'
+                            case 'calling':
+                              return 'dialer-pill dialer-pill-warn'
+                            case 'not_interested':
+                            case 'duplicate':
+                            default:
+                              return 'dialer-pill dialer-pill-mute'
+                          }
+                        })()
 
                         return (
-                          <tr key={lead.id} className="hover:bg-navy-700/30 transition-colors">
-                            <td className="px-3 py-3">
-                              <div className="text-white font-medium">{lead.full_name || '—'}</div>
+                          <tr key={lead.id}>
+                            <td>
+                              <div style={{ color: 'var(--ink)', fontWeight: 600 }}>{lead.full_name || '—'}</div>
                             </td>
-                            <td className="px-3 py-3">
-                              <span className="text-cyan-400 font-mono text-xs">{lead.phone_number}</span>
+                            <td>
+                              <span className="num" style={{ color: 'var(--accent)', fontSize: 12 }}>{lead.phone_number}</span>
                             </td>
-                            <td className="px-3 py-3">
+                            <td>
                               {lead.state ? (
-                                <span className="inline-flex items-center px-2 py-1 rounded-md bg-blue-500/20 text-blue-400 text-xs font-medium">
-                                  {lead.state}
-                                </span>
+                                <span className="dialer-badge accent">{lead.state}</span>
                               ) : (
-                                <span className="text-gray-600">—</span>
+                                <span style={{ color: 'var(--ink-mute)' }}>—</span>
                               )}
                             </td>
-                            <td className="px-3 py-3">
-                              <span className="text-purple-400 text-xs">{lead.facility_name || '—'}</span>
+                            <td>
+                              <span style={{ color: 'var(--accent-2)', fontSize: 12 }}>{lead.facility_name || '—'}</span>
                             </td>
-                            <td className="px-3 py-3">
+                            <td>
                               {lead.sf_status_override ? (
-                                <div className="text-amber-400 text-xs truncate max-w-[140px]" title={lead.sf_status_override}>
+                                <div
+                                  style={{
+                                    color: 'var(--warn)',
+                                    fontSize: 12,
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                    maxWidth: 140,
+                                  }}
+                                  title={lead.sf_status_override}
+                                >
                                   {lead.sf_status_override}
                                 </div>
                               ) : (
-                                <span className="text-gray-600">—</span>
+                                <span style={{ color: 'var(--ink-mute)' }}>—</span>
                               )}
                             </td>
-                            <td className="px-3 py-3">
-                              <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${statusStyle}`}>
-                                {lead.dialer_status}
-                              </span>
+                            <td>
+                              <span className={statusPillClass}>{lead.dialer_status}</span>
                             </td>
-                            <td className="px-3 py-3">
-                              <span className={`text-xs font-medium ${lead.keep_in_dialer ? 'text-green-400' : 'text-gray-600'}`}>
+                            <td>
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  color: lead.keep_in_dialer ? 'var(--ok)' : 'var(--ink-mute)',
+                                }}
+                              >
                                 {lead.keep_in_dialer ? 'Yes' : 'No'}
                               </span>
                             </td>
-                            <td className="px-3 py-3">
-                              <span className="text-gray-400 text-xs">
-                                {lead.created_time
-                                  ? new Date(lead.created_time).toLocaleDateString()
-                                  : lead.created_at
-                                  ? new Date(lead.created_at).toLocaleDateString()
-                                  : '—'}
-                              </span>
+                            <td className="num" style={{ color: 'var(--ink-soft)', fontSize: 12 }}>
+                              {lead.created_time
+                                ? new Date(lead.created_time).toLocaleDateString()
+                                : lead.created_at
+                                ? new Date(lead.created_at).toLocaleDateString()
+                                : '—'}
                             </td>
-                            <td className="px-3 py-3">
-                              <div className="flex items-center gap-1 justify-end">
+                            <td>
+                              <div className="dialer-row-action" style={{ justifyContent: 'flex-end', display: 'flex' }}>
                                 {/* Salesforce Link */}
                                 {lead.salesforce_lead_id && lead.salesforce_instance_url && (
                                   <a
                                     href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="p-1.5 bg-[#00A1E0]/20 hover:bg-[#00A1E0]/30 text-[#00A1E0] rounded transition-colors"
                                     title="View in Salesforce"
                                     onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                      padding: 6,
+                                      borderRadius: 8,
+                                      display: 'grid',
+                                      placeItems: 'center',
+                                      color: '#00A1E0',
+                                      transition: '120ms',
+                                    }}
                                   >
                                     <SalesforceIcon className="w-3.5 h-3.5" />
                                   </a>
@@ -6535,7 +6601,6 @@ export const AutoDialer = () => {
                                       last_call_at: lead.last_call_at,
                                       last_outcome: lead.last_outcome,
                                     } as DialerLead)}
-                                    className="p-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded transition-colors"
                                     title="View Form Responses"
                                   >
                                     <Eye className="w-3.5 h-3.5" />
@@ -6548,8 +6613,8 @@ export const AutoDialer = () => {
                                       await handleUnblockLead(lead.phone_number)
                                       fetchSearchResults(searchQuery, searchOffset)
                                     }}
-                                    className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
                                     title="Unblock Lead"
+                                    style={{ color: 'var(--ok)' }}
                                   >
                                     <CheckCheck className="w-3.5 h-3.5" />
                                   </button>
@@ -6560,8 +6625,8 @@ export const AutoDialer = () => {
                                         await handleBlockLead(String(lead.id), 'manual')
                                         fetchSearchResults(searchQuery, searchOffset)
                                       }}
-                                      className="p-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded transition-colors"
                                       title="Block / Do Not Contact"
+                                      style={{ color: 'var(--crit)' }}
                                     >
                                       <Ban className="w-3.5 h-3.5" />
                                     </button>
@@ -6570,8 +6635,8 @@ export const AutoDialer = () => {
                                         await handleBlockLead(String(lead.id), 'opt-out')
                                         fetchSearchResults(searchQuery, searchOffset)
                                       }}
-                                      className="p-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 rounded transition-colors"
                                       title="Opt-Out Request"
+                                      style={{ color: 'var(--warn)' }}
                                     >
                                       <ShieldOff className="w-3.5 h-3.5" />
                                     </button>
@@ -6587,22 +6652,27 @@ export const AutoDialer = () => {
                 </div>
 
                 {/* Pagination */}
-                <div className="flex items-center justify-between px-4 py-3 border-t border-navy-600">
-                  <span className="text-gray-500 text-sm">
-                    Showing {searchOffset + 1}–{Math.min(searchOffset + searchLimit, searchTotal)} of {searchTotal.toLocaleString()}
+                <div className="dialer-tfoot">
+                  <span>
+                    Showing{' '}
+                    <span className="dialer-num" style={{ color: 'var(--ink)' }}>
+                      {searchOffset + 1}–{Math.min(searchOffset + searchLimit, searchTotal)}
+                    </span>{' '}
+                    of{' '}
+                    <span className="dialer-num" style={{ color: 'var(--ink)' }}>
+                      {searchTotal.toLocaleString()}
+                    </span>
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="dialer-pager">
                     <button
                       onClick={() => fetchSearchResults(searchQuery, Math.max(0, searchOffset - searchLimit))}
                       disabled={searchOffset === 0}
-                      className="px-3 py-1.5 bg-navy-700 border border-navy-600 rounded-lg text-sm text-gray-300 hover:border-blue-500/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                     >
                       Previous
                     </button>
                     <button
                       onClick={() => fetchSearchResults(searchQuery, searchOffset + searchLimit)}
                       disabled={searchOffset + searchLimit >= searchTotal}
-                      className="px-3 py-1.5 bg-navy-700 border border-navy-600 rounded-lg text-sm text-gray-300 hover:border-blue-500/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                     >
                       Next
                     </button>
@@ -6613,12 +6683,14 @@ export const AutoDialer = () => {
 
             {/* Initial empty state */}
             {!searchLoading && searchQuery.length === 0 && (
-              <div className="text-center py-16">
-                <Search className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-                <h3 className="text-lg font-medium text-gray-400 mb-2">Search All Leads</h3>
-                <p className="text-gray-500 text-sm">
+              <div className="dialer-empty">
+                <div className="dialer-empty-icon">
+                  <Search className="w-6 h-6" />
+                </div>
+                <div className="dialer-empty-title">Search All Leads</div>
+                <div className="dialer-empty-sub">
                   Search by name, phone number, or facility name across the entire database
-                </p>
+                </div>
               </div>
             )}
           </div>
