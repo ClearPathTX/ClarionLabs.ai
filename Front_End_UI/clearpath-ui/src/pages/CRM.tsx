@@ -1166,7 +1166,7 @@ export const CRM = () => {
 
             <div className="overflow-x-auto">
               <table className="w-full">
-                <thead className="bg-(--surface-2) border-b border-(--hairline-2)/40">
+                <thead className="bg-(--surface-2) border-b border-(--hairline-2)/40 sticky top-0 z-10">
                   <tr>
                     <th className="px-4 py-4 text-center w-10">
                       <input

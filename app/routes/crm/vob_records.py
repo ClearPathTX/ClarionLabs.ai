@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMVOBRecord
-from app.models.sqlalchemy_models import User
+from app.models.sqlalchemy_models import User, BenEligibilityCheck
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
 
@@ -86,6 +86,7 @@ class VOBUpdate(BaseModel):
 class VOBResponse(BaseModel):
     id: str
     lead_id: int
+    ben_eligibility_check_id: Optional[str] = None
     pulled_by_user_id: Optional[int] = None
     pulled_at: Optional[datetime] = None
     insurance_provider: Optional[str] = None
@@ -133,6 +134,7 @@ class VOBQueueItem(BaseModel):
     """VOB record enriched with lead info for the queue dashboard."""
     id: str
     lead_id: int
+    ben_eligibility_check_id: Optional[str] = None
     lead_name: Optional[str] = None
     lead_phone: Optional[str] = None
     lead_status: Optional[str] = None
@@ -148,6 +150,9 @@ class VOBQueueItem(BaseModel):
     pa_approval_status: Optional[str] = None
     program: Optional[str] = None
     notes: Optional[str] = None
+    deductible: Optional[float] = None
+    out_of_pocket_max: Optional[float] = None
+    is_active: Optional[bool] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -167,6 +172,77 @@ class VOBQueueResponse(BaseModel):
     metrics: VOBQueueMetrics
 
 
+class BenEligibilitySummary(BaseModel):
+    """Read-only snapshot of the Stedi eligibility check linked to a VOB record."""
+    check_id: str
+    check_date: Optional[datetime] = None
+    is_active: Optional[bool] = None
+    coverage_status: Optional[str] = None
+    payer_name: Optional[str] = None
+    plan_name: Optional[str] = None
+    plan_type: Optional[str] = None
+    # In-network
+    ind_deductible_total: Optional[float] = None
+    ind_deductible_met: Optional[float] = None
+    ind_deductible_remaining: Optional[float] = None
+    ind_oop_max: Optional[float] = None
+    ind_oop_met: Optional[float] = None
+    ind_oop_remaining: Optional[float] = None
+    copay_amount: Optional[float] = None
+    coinsurance_percent: Optional[float] = None
+    # Out-of-network
+    ind_deductible_oon_remaining: Optional[float] = None
+    ind_oop_oon_remaining: Optional[float] = None
+    fam_deductible_oon_remaining: Optional[float] = None
+    fam_oop_oon_remaining: Optional[float] = None
+    copay_oon_amount: Optional[float] = None
+    coinsurance_oon_percent: Optional[float] = None
+    # MH/SA specifics
+    mh_copay: Optional[float] = None
+    mh_coinsurance_percent: Optional[float] = None
+    mh_inpatient_days_remaining: Optional[int] = None
+    sa_copay: Optional[float] = None
+    sa_coinsurance_percent: Optional[float] = None
+    sa_detox_days_remaining: Optional[int] = None
+    residential_days_remaining: Optional[int] = None
+    # Auth
+    prior_auth_required: Optional[bool] = None
+    prior_auth_phone: Optional[str] = None
+    payer_notes: Optional[str] = None
+    # Subscriber
+    subscriber_name: Optional[str] = None
+
+
+class LeadInsuranceContext(BaseModel):
+    """Patient & insurance info from the lead — read-only context for the biller."""
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    patient_dob: Optional[str] = None
+    patient_gender: Optional[str] = None
+    patient_name: Optional[str] = None
+    insurance_name: Optional[str] = None
+    insurance_picklist: Optional[str] = None
+    policy_number: Optional[str] = None
+    group_id: Optional[str] = None
+    primary_subscriber: Optional[str] = None
+    subscriber_dob: Optional[str] = None
+    subscriber_employer: Optional[str] = None
+    sec_insurance_provider: Optional[str] = None
+    sec_member_id: Optional[str] = None
+    sec_group_number: Optional[str] = None
+    facility_name: Optional[str] = None
+
+
+class VOBDetailResponse(VOBResponse):
+    """Full VOB record with lead context and linked B.E.N. eligibility data."""
+    lead_name: Optional[str] = None
+    lead_phone: Optional[str] = None
+    lead_status: Optional[str] = None
+    lead_context: Optional[LeadInsuranceContext] = None
+    ben_eligibility: Optional[BenEligibilitySummary] = None
+
+
 # =============================================================================
 # HELPERS
 # =============================================================================
@@ -179,6 +255,7 @@ def _to_response(v: CRMVOBRecord) -> VOBResponse:
     return VOBResponse(
         id=v.id,
         lead_id=v.lead_id,
+        ben_eligibility_check_id=v.ben_eligibility_check_id,
         pulled_by_user_id=v.pulled_by_user_id,
         pulled_at=v.pulled_at,
         insurance_provider=v.insurance_provider,
@@ -341,6 +418,11 @@ async def update_vob(
     )
 
     if new_status != old_status and new_status in ("complete", "denied"):
+        # Sync biller decision to the lead's VOB status
+        if lead:
+            lead.vob_verified = (new_status == "complete")
+            lead.vob_status = new_status
+
         try:
             from app.services.crm_notification_service import notify_crm_event
             target_user = lead.assigned_to_user_id if lead else None
@@ -348,10 +430,10 @@ async def update_vob(
                 event_type = "vob_complete" if new_status == "complete" else "vob_denied"
                 notify_crm_event(
                     db, org_id, event_type, target_user,
-                    title=f"VOB {new_status.title()}: {lead.contact_name or f'Lead #{lead_id}'}",
+                    title=f"VOB {new_status.title()}: {lead.contact_name or f'Prospect #{lead_id}'}",
                     message=(
                         f"VOB verification is now {new_status} for "
-                        f"{lead.contact_name or f'Lead #{lead_id}'}"
+                        f"{lead.contact_name or f'Prospect #{lead_id}'}"
                         f"{f' — {vob.facility_name}' if vob.facility_name else ''}"
                     ),
                     extra_data={
@@ -480,11 +562,15 @@ async def get_vob_queue(
         lead_map = {l.id: l for l in leads}
 
     items = []
+    def _num(x):
+        return float(x) if isinstance(x, Decimal) else x
+
     for v in vobs:
         lead = lead_map.get(v.lead_id)
         items.append(VOBQueueItem(
             id=v.id,
             lead_id=v.lead_id,
+            ben_eligibility_check_id=v.ben_eligibility_check_id,
             lead_name=lead.contact_name if lead else None,
             lead_phone=lead.contact_phone if lead else None,
             lead_status=lead.status if lead else None,
@@ -500,6 +586,9 @@ async def get_vob_queue(
             pa_approval_status=v.pa_approval_status,
             program=v.program,
             notes=v.notes,
+            deductible=_num(v.deductible),
+            out_of_pocket_max=_num(v.out_of_pocket_max),
+            is_active=lead.ben_is_active if lead else None,
             created_at=v.created_at,
             updated_at=v.updated_at,
         ))
@@ -528,6 +617,128 @@ async def get_vob_metrics(
         raise HTTPException(status_code=400, detail="Organization context required")
 
     return _compute_vob_metrics(db, org_id)
+
+
+@router.get("/vob-queue/{vob_id}", response_model=VOBDetailResponse)
+async def get_vob_detail(
+    vob_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """
+    Single VOB record detail — used by the biller drawer.
+    Returns the full VOB record, lead context, and linked B.E.N. eligibility data.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
+
+    vob = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.id == vob_id,
+        CRMVOBRecord.organization_id == org_id,
+    ).first()
+    if not vob:
+        raise HTTPException(status_code=404, detail="VOB record not found")
+
+    # Lead context
+    lead = db.query(CRMLead).filter(CRMLead.id == vob.lead_id).first()
+
+    # Build base response via helper
+    base = _to_response(vob)
+    lead_ctx = None
+    if lead:
+        lead_ctx = LeadInsuranceContext(
+            contact_name=lead.contact_name,
+            contact_phone=lead.contact_phone,
+            contact_email=lead.contact_email,
+            patient_dob=str(lead.patient_dob) if lead.patient_dob else None,
+            patient_gender=lead.patient_gender,
+            patient_name=lead.patient_name,
+            insurance_name=lead.insurance_name,
+            insurance_picklist=lead.insurance_picklist,
+            policy_number=lead.policy_number,
+            group_id=lead.group_id,
+            primary_subscriber=lead.primary_subscriber,
+            subscriber_dob=str(lead.subscriber_dob) if lead.subscriber_dob else None,
+            subscriber_employer=lead.subscriber_employer,
+            sec_insurance_provider=lead.sec_insurance_provider,
+            sec_member_id=lead.sec_member_id,
+            sec_group_number=lead.sec_group_number,
+            facility_name=lead.facility_name,
+        )
+
+    detail = VOBDetailResponse(
+        **base.model_dump(),
+        lead_name=lead.contact_name if lead else None,
+        lead_phone=lead.contact_phone if lead else None,
+        lead_status=lead.status if lead else None,
+        lead_context=lead_ctx,
+    )
+
+    # Enrich with linked B.E.N. eligibility check — use raw SQL to avoid
+    # loading columns that may not exist in the local DB schema yet.
+    if vob.ben_eligibility_check_id:
+        from sqlalchemy import text as sa_text
+        row = db.execute(sa_text("""
+            SELECT id, response_received_at, is_active, coverage_status,
+                   payer_name_from_response, plan_name, plan_type,
+                   ind_deductible_total, ind_deductible_met, ind_deductible_remaining,
+                   ind_oop_max, ind_oop_met, ind_oop_remaining,
+                   copay_amount, coinsurance_percent,
+                   ind_deductible_oon_remaining, ind_oop_oon_remaining,
+                   fam_deductible_oon_remaining, fam_oop_oon_remaining,
+                   copay_oon_amount, coinsurance_oon_percent,
+                   mh_copay, mh_coinsurance_percent, mh_inpatient_days_remaining,
+                   sa_copay, sa_coinsurance_percent, sa_detox_days_remaining,
+                   residential_days_remaining,
+                   prior_auth_required, prior_auth_phone, payer_notes,
+                   subscriber_name
+            FROM ben_eligibility_checks
+            WHERE id = :check_id
+            LIMIT 1
+        """), {"check_id": vob.ben_eligibility_check_id}).mappings().first()
+
+        if row:
+            def _f(val):
+                return float(val) if val is not None else None
+
+            detail.ben_eligibility = BenEligibilitySummary(
+                check_id=row["id"],
+                check_date=row["response_received_at"],
+                is_active=row["is_active"],
+                coverage_status=row["coverage_status"],
+                payer_name=row["payer_name_from_response"],
+                plan_name=row["plan_name"],
+                plan_type=row["plan_type"],
+                ind_deductible_total=_f(row["ind_deductible_total"]),
+                ind_deductible_met=_f(row["ind_deductible_met"]),
+                ind_deductible_remaining=_f(row["ind_deductible_remaining"]),
+                ind_oop_max=_f(row["ind_oop_max"]),
+                ind_oop_met=_f(row["ind_oop_met"]),
+                ind_oop_remaining=_f(row["ind_oop_remaining"]),
+                copay_amount=_f(row["copay_amount"]),
+                coinsurance_percent=_f(row["coinsurance_percent"]),
+                ind_deductible_oon_remaining=_f(row["ind_deductible_oon_remaining"]),
+                ind_oop_oon_remaining=_f(row["ind_oop_oon_remaining"]),
+                fam_deductible_oon_remaining=_f(row["fam_deductible_oon_remaining"]),
+                fam_oop_oon_remaining=_f(row["fam_oop_oon_remaining"]),
+                copay_oon_amount=_f(row["copay_oon_amount"]),
+                coinsurance_oon_percent=_f(row["coinsurance_oon_percent"]),
+                mh_copay=_f(row["mh_copay"]),
+                mh_coinsurance_percent=_f(row["mh_coinsurance_percent"]),
+                mh_inpatient_days_remaining=row["mh_inpatient_days_remaining"],
+                sa_copay=_f(row["sa_copay"]),
+                sa_coinsurance_percent=_f(row["sa_coinsurance_percent"]),
+                sa_detox_days_remaining=row["sa_detox_days_remaining"],
+                residential_days_remaining=row["residential_days_remaining"],
+                prior_auth_required=row["prior_auth_required"],
+                prior_auth_phone=row["prior_auth_phone"],
+                payer_notes=row["payer_notes"],
+                subscriber_name=row["subscriber_name"],
+            )
+
+    return detail
 
 
 def _compute_vob_metrics(db: Session, org_id: str) -> VOBQueueMetrics:

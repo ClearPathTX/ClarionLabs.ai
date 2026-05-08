@@ -1,10 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   ClipboardCheck, Clock, CheckCircle2, XCircle, AlertTriangle,
-  RefreshCw, Filter, Building2, FileText,
+  RefreshCw, Filter, Building2, FileText, Shield,
 } from 'lucide-react'
-import { CRMLayout, getCrmBase } from '../components/crm'
+import { CRMLayout, VOBDetailDrawer } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import type { VOBQueueItem, VOBQueueMetrics } from '../services/crmApi'
 
@@ -34,14 +33,12 @@ function timeAgo(dateStr: string | null): string {
 }
 
 export const VOBDashboard = () => {
-  const navigate = useNavigate()
-  const crmBase = getCrmBase()
-
   const [vobs, setVobs] = useState<VOBQueueItem[]>([])
   const [metrics, setMetrics] = useState<VOBQueueMetrics | null>(null)
   const [total, setTotal] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [selectedVob, setSelectedVob] = useState<VOBQueueItem | null>(null)
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<string>('')
@@ -191,18 +188,25 @@ export const VOBDashboard = () => {
                     columnVobs.map(vob => (
                       <div
                         key={vob.id}
-                        onClick={() => navigate(`${crmBase}/opportunities/${vob.lead_id}`)}
+                        onClick={() => setSelectedVob(vob)}
                         className="bg-(--surface-2)/80 border border-(--hairline) rounded-lg p-3 cursor-pointer hover:border-(--accent-line) transition-colors"
                       >
                         <div className="flex items-start justify-between mb-1.5">
                           <p className="text-sm font-medium text-(--ink) truncate max-w-[160px]">
-                            {vob.lead_name || `Lead #${vob.lead_id}`}
+                            {vob.lead_name || `Prospect #${vob.lead_id}`}
                           </p>
-                          {vob.file_priority && (
-                            <span className={`text-[10px] px-1.5 py-0.5 rounded border ${PRIORITY_COLORS[vob.file_priority] || PRIORITY_COLORS.low}`}>
-                              {vob.file_priority}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {vob.is_active != null && (
+                              <span className={`text-[10px] px-1.5 py-0.5 rounded ${vob.is_active ? 'bg-(--ok-soft) text-(--ok)' : 'bg-(--crit-soft) text-(--crit)'}`}>
+                                {vob.is_active ? 'Active' : 'Inactive'}
+                              </span>
+                            )}
+                            {vob.file_priority && (
+                              <span className={`text-[10px] px-1.5 py-0.5 rounded border ${PRIORITY_COLORS[vob.file_priority] || PRIORITY_COLORS.low}`}>
+                                {vob.file_priority}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {vob.insurance_provider && (
@@ -219,8 +223,22 @@ export const VOBDashboard = () => {
                           </div>
                         )}
 
+                        {(vob.deductible != null || vob.out_of_pocket_max != null) && (
+                          <div className="flex items-center gap-3 text-[10px] text-(--ink-mute) mt-1">
+                            {vob.deductible != null && <span>Ded: ${vob.deductible.toLocaleString()}</span>}
+                            {vob.out_of_pocket_max != null && <span>OOP: ${vob.out_of_pocket_max.toLocaleString()}</span>}
+                          </div>
+                        )}
+
                         <div className="flex items-center justify-between mt-2 text-[10px] text-(--ink-mute)">
-                          <span>{timeAgo(vob.pulled_at || vob.created_at)}</span>
+                          <div className="flex items-center gap-2">
+                            <span>{timeAgo(vob.pulled_at || vob.created_at)}</span>
+                            {vob.ben_eligibility_check_id && (
+                              <span className="text-(--ok) flex items-center gap-0.5">
+                                <Shield className="w-2.5 h-2.5" /> B.E.N.
+                              </span>
+                            )}
+                          </div>
                           {vob.program && <span className="truncate max-w-[80px]">{vob.program}</span>}
                         </div>
                       </div>
@@ -237,9 +255,12 @@ export const VOBDashboard = () => {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-(--hairline) text-left">
-                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Lead</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Prospect</th>
                 <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Insurance</th>
                 <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Facility</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Coverage</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Deductible</th>
+                <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">OOP</th>
                 <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Status</th>
                 <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Priority</th>
                 <th className="px-4 py-3 text-xs font-medium text-(--ink-soft)">Pulled</th>
@@ -248,7 +269,7 @@ export const VOBDashboard = () => {
             <tbody>
               {vobs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-(--ink-mute)">No VOB records found</td>
+                  <td colSpan={9} className="px-4 py-12 text-center text-(--ink-mute)">No VOB records found</td>
                 </tr>
               ) : (
                 vobs.map(vob => {
@@ -256,15 +277,28 @@ export const VOBDashboard = () => {
                   return (
                     <tr
                       key={vob.id}
-                      onClick={() => navigate(`${crmBase}/opportunities/${vob.lead_id}`)}
+                      onClick={() => setSelectedVob(vob)}
                       className="border-b border-(--hairline-2)/20 hover:bg-(--surface-3)/20 cursor-pointer"
                     >
                       <td className="px-4 py-3">
-                        <p className="text-(--ink) font-medium">{vob.lead_name || `Lead #${vob.lead_id}`}</p>
+                        <p className="text-(--ink) font-medium">{vob.lead_name || `Prospect #${vob.lead_id}`}</p>
                         {vob.lead_phone && <p className="text-xs text-(--ink-mute)">{vob.lead_phone}</p>}
                       </td>
                       <td className="px-4 py-3 text-(--ink-soft)">{vob.insurance_provider || '-'}</td>
                       <td className="px-4 py-3 text-(--ink-soft)">{vob.facility_name || '-'}</td>
+                      <td className="px-4 py-3">
+                        {vob.is_active != null ? (
+                          <span className={`text-xs px-2 py-0.5 rounded ${vob.is_active ? 'bg-(--ok-soft) text-(--ok)' : 'bg-(--crit-soft) text-(--crit)'}`}>
+                            {vob.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        ) : '-'}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-(--ink-soft)">
+                        {vob.deductible != null ? `$${vob.deductible.toLocaleString()}` : '-'}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-(--ink-soft)">
+                        {vob.out_of_pocket_max != null ? `$${vob.out_of_pocket_max.toLocaleString()}` : '-'}
+                      </td>
                       <td className="px-4 py-3">
                         <span className={`text-xs px-2 py-1 rounded border ${cfg?.bg || ''} ${cfg?.color || 'text-(--ink)'}`}>
                           {cfg?.label || vob.status}
@@ -307,6 +341,14 @@ export const VOBDashboard = () => {
           </button>
         </div>
       )}
+      {/* ── VOB Detail Drawer ─────────────────────────────────── */}
+      <VOBDetailDrawer
+        open={!!selectedVob}
+        onClose={() => setSelectedVob(null)}
+        vobId={selectedVob?.id ?? null}
+        leadId={selectedVob?.lead_id ?? null}
+        onUpdate={() => { fetchData(); setSelectedVob(null) }}
+      />
     </CRMLayout>
   )
 }

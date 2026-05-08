@@ -647,7 +647,7 @@ export const AutoDialer = () => {
   // Age group configuration with colors and icons
   const ageGroupConfig = {
     all: {
-      id: 'all', label: 'All Leads', timeRange: 'All time ranges',
+      id: 'all', label: 'All Prospects', timeRange: 'All time ranges',
       icon: Users,
       colors: { bg: 'bg-purple-500/10', bgSelected: 'bg-gradient-to-br from-purple-500/30 via-violet-500/25 to-purple-600/30',
         border: 'border-purple-500/30', borderSelected: 'border-purple-400',
@@ -1855,7 +1855,7 @@ export const AutoDialer = () => {
     // Full success — close as before.
     setDecisionSubmitted(true)
     setLastDecisionType(decision)
-    toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
+    toast.success(decision === 'claim' ? 'Prospect claimed - removed from dialer' : 'Prospect kept in dialer for future calls')
     setTimeout(() => {
       setClaimModalData(null)
       setDecisionSubmitted(false)
@@ -2988,14 +2988,14 @@ export const AutoDialer = () => {
       })
 
       if (response.ok) {
-        toast.success(`Lead blocked (${reason === 'manual' ? 'Do Not Contact' : 'Opt-Out'})`)
+        toast.success(`Prospect blocked (${reason === 'manual' ? 'Do Not Contact' : 'Opt-Out'})`)
         fetchStatus() // Refresh to update queue
       } else {
-        toast.error('Failed to block lead')
+        toast.error('Failed to block prospect')
       }
     } catch (error) {
       console.error('Error blocking lead:', error)
-      toast.error('Error blocking lead')
+      toast.error('Error blocking prospect')
     }
   }
 
@@ -3007,14 +3007,14 @@ export const AutoDialer = () => {
       })
 
       if (response.ok) {
-        toast.success('Lead unblocked - can be added back to queue')
+        toast.success('Prospect unblocked - can be added back to queue')
         fetchStatus() // Refresh to update queue
       } else {
-        toast.error('Failed to unblock lead')
+        toast.error('Failed to unblock prospect')
       }
     } catch (error) {
       console.error('Error unblocking lead:', error)
-      toast.error('Error unblocking lead')
+      toast.error('Error unblocking prospect')
     }
   }
 
@@ -3540,7 +3540,7 @@ export const AutoDialer = () => {
             >
               <div className="flex items-center gap-2">
                 <Search className="w-4 h-4" />
-                Lead Search
+                Prospect Search
               </div>
               {activeTab === 'search' && (
                 <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 to-indigo-500" />
@@ -3675,7 +3675,7 @@ export const AutoDialer = () => {
                   {/* Form Responses Preview */}
                   {transferredCallNotification.form_responses && Object.keys(transferredCallNotification.form_responses).length > 0 && (
                     <div className="mt-4 pt-4 border-t border-green-400/20">
-                      <div className="text-green-300 text-xs font-medium uppercase tracking-wide mb-2">Lead Details:</div>
+                      <div className="text-green-300 text-xs font-medium uppercase tracking-wide mb-2">Prospect Details:</div>
                       <div className="flex flex-wrap gap-2">
                         {Object.entries(transferredCallNotification.form_responses).slice(0, 4).map(([key, value]) => (
                           <span key={key} className="px-3 py-1.5 bg-cyan-500/20 text-cyan-200 rounded-lg text-sm">
@@ -3818,7 +3818,7 @@ export const AutoDialer = () => {
 
                       {/* Action hint */}
                       <div className="mt-4 text-center text-purple-200 text-sm">
-                        Click any card below to see more details • Scroll down for full lead information
+                        Click any card below to see more details • Scroll down for full prospect information
                       </div>
                     </div>
                   </div>
@@ -4050,7 +4050,7 @@ export const AutoDialer = () => {
                         )}
                         {detailLead.created_time && (
                           <div>
-                            <span className="text-xs text-gray-500">Lead Created</span>
+                            <span className="text-xs text-gray-500">Prospect Created</span>
                             <p className="text-md text-white">{new Date(detailLead.created_time).toLocaleString()}</p>
                           </div>
                         )}
@@ -4291,12 +4291,12 @@ export const AutoDialer = () => {
               ) : dialerState?.is_paused ? (
                 <span>Click Resume to continue dialing.</span>
               ) : (
-                <span>Add leads and click Start to begin.</span>
+                <span>Add prospects and click Start to begin.</span>
               )}
             </div>
           ) : dialerState?.status === 'running' && !dialerState?.is_paused ? (
             <div className="mt-2 text-xs text-gray-400">
-              {queue.length} leads remaining • Calling at {config?.calls_per_minute || 5}/min
+              {queue.length} prospects remaining • Calling at {config?.calls_per_minute || 5}/min
             </div>
           ) : null}
         </div>
@@ -4411,7 +4411,7 @@ export const AutoDialer = () => {
                 <div>
                   <p className="text-red-400 font-semibold text-sm">Microphone access is blocked</p>
                   <p className="text-red-400/70 text-xs mt-0.5">
-                    Standalone mode requires microphone access to talk to leads. Click the lock icon in your browser's address bar and allow microphone access, then reload the page.
+                    Standalone mode requires microphone access to talk to prospects. Click the lock icon in your browser's address bar and allow microphone access, then reload the page.
                   </p>
                 </div>
               </div>
@@ -4672,7 +4672,7 @@ export const AutoDialer = () => {
 
                   {/* Total callable (less prominent) */}
                   <span className="text-[10px] text-gray-500 mt-1">
-                    {groupStats.callable.toLocaleString()} total / {groupStats.total.toLocaleString()} leads
+                    {groupStats.callable.toLocaleString()} total / {groupStats.total.toLocaleString()} prospects
                   </span>
                 </button>
               )
@@ -4683,10 +4683,10 @@ export const AutoDialer = () => {
           <div className="mt-4 p-3 bg-navy-700/50 rounded-lg border border-navy-600/50">
             <div className="text-xs text-gray-400 leading-relaxed">
               <span className="text-cyan-400 font-semibold">Daily Call Goals:</span>{' '}
-              <span className="text-green-400 font-medium">New</span> leads get 4 calls same-day (5min, 30min, 1hr apart).{' '}
-              <span className="text-blue-400 font-medium">Recent</span> leads get 3 calls/day for 6 days.{' '}
-              <span className="text-gray-300 font-medium">Stale</span> leads get 1 call/day for up to 30 days.
-              "Ready today" = leads that still need more calls today.
+              <span className="text-green-400 font-medium">New</span> prospects get 4 calls same-day (5min, 30min, 1hr apart).{' '}
+              <span className="text-blue-400 font-medium">Recent</span> prospects get 3 calls/day for 6 days.{' '}
+              <span className="text-gray-300 font-medium">Stale</span> prospects get 1 call/day for up to 30 days.
+              "Ready today" = prospects that still need more calls today.
             </div>
           </div>
         </div>
@@ -4706,7 +4706,7 @@ export const AutoDialer = () => {
                 }`}
               >
                 <Users className="w-4 h-4" />
-                Lead Queue
+                Prospect Queue
                 <span className="px-1.5 py-0.5 bg-navy-700 text-gray-300 text-[10px] font-bold rounded">
                   {filteredLeads.length}{filteredLeads.length !== queue.length ? `/${queue.length}` : ''}
                 </span>
@@ -4730,7 +4730,7 @@ export const AutoDialer = () => {
               <button
                 onClick={fetchStatus}
                 className="p-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors"
-                title="Refresh leads from database"
+                title="Refresh prospects from database"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
@@ -4805,7 +4805,7 @@ export const AutoDialer = () => {
 
                 {/* Center: Results count */}
                 <span className="text-sm text-gray-400">
-                  Showing {filteredLeads.length === 0 ? 0 : ((currentPage - 1) * pageSize) + 1}-{Math.min(currentPage * pageSize, filteredLeads.length)} of {filteredLeads.length} leads
+                  Showing {filteredLeads.length === 0 ? 0 : ((currentPage - 1) * pageSize) + 1}-{Math.min(currentPage * pageSize, filteredLeads.length)} of {filteredLeads.length} prospects
                 </span>
 
                 {/* Right: Page navigation */}
@@ -4869,15 +4869,15 @@ export const AutoDialer = () => {
                 {queue.length === 0 ? (
                   <>
                     <Database className="w-16 h-16 mx-auto mb-4 text-gray-600" />
-                    <p className="text-gray-500 mb-2">No leads in database</p>
+                    <p className="text-gray-500 mb-2">No prospects in database</p>
                     <p className="text-xs text-gray-600">
-                      Leads will appear here automatically when added to power_dialer_leads
+                      Prospects will appear here automatically when added to power_dialer_leads
                     </p>
                   </>
                 ) : (
                   <>
                     <Search className="w-16 h-16 mx-auto mb-4 text-gray-600" />
-                    <p className="text-gray-500 mb-2">No leads match your filters</p>
+                    <p className="text-gray-500 mb-2">No prospects match your filters</p>
                     <button
                       onClick={() => {
                         setSearchTerm('')
@@ -5061,7 +5061,7 @@ export const AutoDialer = () => {
                               <button
                                 onClick={() => handleUnblockLead(lead.phone_number)}
                                 className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
-                                title="Unblock Lead"
+                                title="Unblock Prospect"
                               >
                                 <CheckCheck className="w-3.5 h-3.5" />
                               </button>
@@ -5297,7 +5297,7 @@ export const AutoDialer = () => {
                                     <button
                                       onClick={() => { setFormResponsesLead(leadForModal); setShowFormResponsesModal(true) }}
                                       className="p-1.5 rounded bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 transition-colors"
-                                      title="View lead form responses"
+                                      title="View prospect form responses"
                                     >
                                       <FileText className="w-3.5 h-3.5" />
                                     </button>
@@ -5354,7 +5354,7 @@ export const AutoDialer = () => {
                   <div className="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center">
                     <Users className="w-5 h-5 text-purple-400" />
                   </div>
-                  <div className="text-sm text-gray-400">Total Leads</div>
+                  <div className="text-sm text-gray-400">Total Prospects</div>
                 </div>
                 <div className="text-3xl font-bold text-purple-400">{adminStats.totalLeads}</div>
               </div>
@@ -5682,7 +5682,7 @@ export const AutoDialer = () => {
                 <p className="text-gray-400 mb-6">
                   {facilitySearchTerm || facilityFilter !== 'all'
                     ? 'Try adjusting your search or filter'
-                    : 'Facilities are automatically created from leads data'}
+                    : 'Facilities are automatically created from prospects data'}
                 </p>
               </div>
             ) : (
@@ -5719,7 +5719,7 @@ export const AutoDialer = () => {
                     <div className="grid grid-cols-3 gap-3 mb-4">
                       <div className="bg-navy-900/40 rounded-lg p-2.5 text-center">
                         <div className="text-lg font-bold text-white">{facility.lead_count}</div>
-                        <div className="text-xs text-gray-500">Leads</div>
+                        <div className="text-xs text-gray-500">Prospects</div>
                       </div>
                       <div className="bg-navy-900/40 rounded-lg p-2.5 text-center">
                         <div className="text-lg font-bold text-white">{facility.rep_count}</div>
@@ -5860,7 +5860,7 @@ export const AutoDialer = () => {
                 </div>
                 <div>
                   <h2 className="text-xl font-bold text-white">Call History</h2>
-                  <p className="text-gray-400 text-sm">{historyTotal} leads dialed</p>
+                  <p className="text-gray-400 text-sm">{historyTotal} prospects dialed</p>
                 </div>
               </div>
 
@@ -6021,7 +6021,7 @@ export const AutoDialer = () => {
                             <button
                               onClick={async () => { await handleUnblockLead(lead.phone_number); fetchHistory() }}
                               className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
-                              title="Unblock Lead"
+                              title="Unblock Prospect"
                             >
                               <CheckCheck className="w-3.5 h-3.5" />
                             </button>
@@ -6286,7 +6286,7 @@ export const AutoDialer = () => {
                                       fetchSearchResults(searchQuery, searchOffset)
                                     }}
                                     className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
-                                    title="Unblock Lead"
+                                    title="Unblock Prospect"
                                   >
                                     <CheckCheck className="w-3.5 h-3.5" />
                                   </button>

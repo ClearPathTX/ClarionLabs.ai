@@ -76,18 +76,18 @@ function resolveModule(pathname: string): string | null {
 
 const MODULE_SUGGESTED_QUERIES: Record<string, string[]> = {
   crm: [
-    'How are my leads converting this month?',
+    'How are my prospects converting this month?',
     "What's our pipeline health?",
-    'Show me lead source breakdown',
+    'Show me prospect source breakdown',
   ],
   crm_dashboard: [
     'What are the top call outcomes this week?',
-    'How is geographic lead distribution trending?',
+    'How is geographic prospect distribution trending?',
   ],
   meta_dashboard: [
     'How are my Meta campaigns performing?',
-    "What's my cost per lead on Facebook?",
-    'Which creatives are driving the most leads?',
+    "What's my cost per prospect on Facebook?",
+    'Which creatives are driving the most prospects?',
   ],
   google_dashboard: [
     'Which campaigns have the best CPA?',

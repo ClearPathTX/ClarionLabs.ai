@@ -668,7 +668,7 @@ async def convert_to_lead(
     org_id = get_org_id_for_user(user, app_db)
     contact = get_contact_or_403(contact_id, org_id, db)
     if contact.converted_to_lead_id:
-        raise HTTPException(status_code=409, detail="Contact already converted to a lead")
+        raise HTTPException(status_code=409, detail="Contact already converted to a prospect")
 
     contact_name = _full_name(contact)
     lead = CRMLead(

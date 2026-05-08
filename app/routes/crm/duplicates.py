@@ -78,7 +78,7 @@ async def get_lead_duplicates(
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
-    """Find potential duplicate leads."""
+    """Find potential duplicate prospects."""
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         return []
@@ -93,7 +93,7 @@ async def merge_lead_records(
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
-    """Merge two leads: winner keeps all data, loser is soft-deleted."""
+    """Merge two prospects: winner keeps all data, loser is soft-deleted."""
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=403, detail="Organization required")

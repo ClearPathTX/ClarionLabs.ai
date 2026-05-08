@@ -165,7 +165,7 @@ export default function MyLeads() {
   }
 
   const activeBucketLabel = useMemo(
-    () => BUCKET_TILES.find((t) => t.key === activeBucket)?.label ?? 'Total Leads',
+    () => BUCKET_TILES.find((t) => t.key === activeBucket)?.label ?? 'Total Prospects',
     [activeBucket],
   )
 

@@ -37,7 +37,7 @@ from app.models.sqlalchemy_models import Organization, CTMTrackingNumberMapping
 from app.services.audit_service import log_audit, get_client_ip, ACTION_UPDATE
 
 
-router = APIRouter(tags=["CRM - CTM Lead Sync"])
+router = APIRouter(tags=["CRM - CTM Prospect Sync"])
 
 
 # ============================================================================

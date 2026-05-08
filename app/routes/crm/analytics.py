@@ -905,7 +905,7 @@ async def get_lead_geographic(
 
     except Exception as e:
         logger.error(f"Error fetching lead geographic analytics: {e}")
-        raise HTTPException(status_code=500, detail="Error fetching lead geographic analytics")
+        raise HTTPException(status_code=500, detail="Error fetching prospect geographic analytics")
 
 
 @router.get("/analytics/activity-summary", response_model=ActivitySummary)
