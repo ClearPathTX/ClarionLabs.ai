@@ -4488,13 +4488,13 @@ export const AutoDialer = () => {
 
             {/* Microphone Permission Warning — shown when mic is blocked */}
             {micPermission === 'denied' && (
-              <div className="mb-4 p-4 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center gap-3">
-                <MicOff className="w-5 h-5 text-red-400 flex-shrink-0" />
+              <div className="dialer-alert warn" style={{ marginBottom: 16 }}>
+                <span className="dialer-alert-dot" />
                 <div>
-                  <p className="text-red-400 font-semibold text-sm">Microphone access is blocked</p>
-                  <p className="text-red-400/70 text-xs mt-0.5">
+                  <b>Microphone access is blocked</b>
+                  <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 4 }}>
                     Standalone mode requires microphone access to talk to leads. Click the lock icon in your browser's address bar and allow microphone access, then reload the page.
-                  </p>
+                  </div>
                 </div>
               </div>
             )}
@@ -7922,44 +7922,58 @@ export const AutoDialer = () => {
 
       {/* Test Call Modal */}
       {showTestModal && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-navy-800 rounded-2xl border border-navy-600 w-full max-w-md">
-            <div className="flex items-center justify-between p-6 border-b border-navy-600">
-              <h3 className="text-xl font-bold text-white">Test Call</h3>
+        <div
+          className="dialer-modal-overlay"
+          onClick={(e) => { if (e.target === e.currentTarget) setShowTestModal(false) }}
+        >
+          <div className="dialer-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="dialer-modal-head">
+              <div className="dialer-modal-title">
+                <Phone size={16} />
+                <span>Test Call</span>
+              </div>
               <button
+                type="button"
                 onClick={() => setShowTestModal(false)}
-                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+                className="dialer-modal-close"
+                aria-label="Close test call"
               >
-                <X className="w-5 h-5 text-gray-400" />
+                <X size={16} />
               </button>
             </div>
 
-            <div className="p-6">
-              <p className="text-gray-400 text-sm mb-4">
+            <div className="dialer-modal-body">
+              <p style={{ fontSize: 13, color: 'var(--ink-soft)', margin: 0 }}>
                 Make a single test call to verify the system is working correctly.
               </p>
-              <input
-                type="tel"
-                value={testPhone}
-                onChange={(e) => setTestPhone(e.target.value)}
-                placeholder="Enter phone number"
-                className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 mb-4"
-              />
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setShowTestModal(false)}
-                  className="flex-1 px-4 py-3 border border-navy-600 text-gray-400 rounded-xl hover:bg-navy-700 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleTestCall}
-                  disabled={!testPhone || testLoading}
-                  className="flex-1 px-4 py-3 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-medium rounded-xl disabled:opacity-50 transition-all"
-                >
-                  {testLoading ? 'Calling...' : 'Call Now'}
-                </button>
+              <div className="dialer-field">
+                <label className="dialer-field-label">Phone number</label>
+                <input
+                  type="tel"
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  placeholder="+1 (555) 123-4567"
+                  className="dialer-input"
+                />
               </div>
+            </div>
+
+            <div className="dialer-modal-foot">
+              <button
+                type="button"
+                onClick={() => setShowTestModal(false)}
+                className="dialer-btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleTestCall}
+                disabled={!testPhone || testLoading}
+                className="dialer-btn-primary"
+              >
+                {testLoading ? 'Calling…' : 'Call Now'}
+              </button>
             </div>
           </div>
         </div>
@@ -7967,79 +7981,78 @@ export const AutoDialer = () => {
 
       {/* Form Responses Modal */}
       {showFormResponsesModal && formResponsesLead && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-navy-800 rounded-2xl border border-navy-600 shadow-2xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col">
-            {/* Header */}
-            <div className="flex items-center justify-between p-6 border-b border-navy-600">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-cyan-500/20 rounded-lg">
-                  <FileText className="w-6 h-6 text-cyan-400" />
-                </div>
-                <div>
-                  <h3 className="text-xl font-semibold text-white">Lead Information</h3>
-                  <p className="text-sm text-gray-400 mt-0.5 flex items-center gap-1">
-                    {formResponsesLead.full_name || 'Unknown Name'} • <CopyablePhone phone={formResponsesLead.phone_number} className="text-gray-400" />
-                  </p>
-                </div>
+        <div
+          className="dialer-modal-overlay"
+          onClick={(e) => { if (e.target === e.currentTarget) setShowFormResponsesModal(false) }}
+        >
+          <div className="dialer-modal lg" onClick={(e) => e.stopPropagation()}>
+            <div className="dialer-modal-head">
+              <div className="dialer-modal-title">
+                <FileText size={16} />
+                <span>Lead Information</span>
+                <span className="dialer-modal-title-sub">
+                  {formResponsesLead.full_name || 'Unknown'}
+                </span>
               </div>
               <button
+                type="button"
                 onClick={() => setShowFormResponsesModal(false)}
-                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+                className="dialer-modal-close"
+                aria-label="Close lead information"
               >
-                <X className="w-5 h-5 text-gray-400" />
+                <X size={16} />
               </button>
             </div>
 
-            {/* Content */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="dialer-modal-body">
               {/* Basic Lead Info */}
               <div>
-                <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Basic Information</h4>
-                <div className="grid grid-cols-2 gap-4 bg-navy-900/50 rounded-xl p-4">
+                <div className="dialer-field-label" style={{ marginBottom: 10 }}>Basic Information</div>
+                <div className="dialer-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14, padding: 16 }}>
                   <div>
-                    <span className="text-xs text-gray-500">Full Name</span>
-                    <p className="text-white mt-1">{formResponsesLead.full_name || '—'}</p>
+                    <span className="dialer-field-label">Full Name</span>
+                    <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.full_name || '—'}</p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Phone Number</span>
-                    <p className="text-white mt-1"><CopyablePhone phone={formResponsesLead.phone_number} /></p>
+                    <span className="dialer-field-label">Phone Number</span>
+                    <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}><CopyablePhone phone={formResponsesLead.phone_number} /></p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">State</span>
-                    <p className="text-white mt-1">{formResponsesLead.state || '—'}</p>
+                    <span className="dialer-field-label">State</span>
+                    <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.state || '—'}</p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Facility</span>
-                    <p className="text-white mt-1">{formResponsesLead.facility_name || '—'}</p>
+                    <span className="dialer-field-label">Facility</span>
+                    <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.facility_name || '—'}</p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Sheet Name</span>
-                    <p className="text-white mt-1">{formResponsesLead.sheet_name || '—'}</p>
+                    <span className="dialer-field-label">Sheet Name</span>
+                    <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.sheet_name || '—'}</p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Platform</span>
-                    <p className="text-white mt-1">{formResponsesLead.platform || '—'}</p>
+                    <span className="dialer-field-label">Platform</span>
+                    <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.platform || '—'}</p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Created Time</span>
-                    <p className="text-white mt-1">
+                    <span className="dialer-field-label">Created Time</span>
+                    <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>
                       {formResponsesLead.created_time
                         ? new Date(formResponsesLead.created_time).toLocaleString()
                         : '—'}
                     </p>
                   </div>
                   <div>
-                    <span className="text-xs text-gray-500">Status</span>
-                    <p className="text-white mt-1">
-                      <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-                        formResponsesLead.status === 'new' ? 'bg-blue-500/20 text-blue-400' :
-                        formResponsesLead.status === 'queued' ? 'bg-yellow-500/20 text-yellow-400' :
-                        formResponsesLead.status === 'calling' ? 'bg-purple-500/20 text-purple-400' :
-                        formResponsesLead.status === 'contacted' ? 'bg-green-500/20 text-green-400' :
-                        formResponsesLead.status === 'claimed' ? 'bg-purple-500/20 text-purple-400' :
-                        formResponsesLead.status === 'blocked' ? 'bg-red-500/20 text-red-400' :
-                        'bg-gray-500/20 text-gray-400'
-                      }`}>
+                    <span className="dialer-field-label">Status</span>
+                    <p style={{ margin: '4px 0 0' }}>
+                      <span className={
+                        formResponsesLead.status === 'new' ? 'dialer-pill dialer-pill-accent' :
+                        formResponsesLead.status === 'queued' ? 'dialer-pill dialer-pill-warn' :
+                        formResponsesLead.status === 'calling' ? 'dialer-pill dialer-pill-rose' :
+                        formResponsesLead.status === 'contacted' ? 'dialer-pill dialer-pill-ok' :
+                        formResponsesLead.status === 'claimed' ? 'dialer-pill dialer-pill-rose' :
+                        formResponsesLead.status === 'blocked' ? 'dialer-pill dialer-pill-crit' :
+                        'dialer-pill dialer-pill-mute'
+                      }>
                         {formResponsesLead.status === 'claimed' ? 'Claimed' : formResponsesLead.status}
                       </span>
                     </p>
@@ -8050,30 +8063,30 @@ export const AutoDialer = () => {
               {/* Campaign/Ad Info */}
               {(formResponsesLead.campaign_name || formResponsesLead.adset_name || formResponsesLead.ad_name || formResponsesLead.form_name) && (
                 <div>
-                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Campaign Information</h4>
-                  <div className="grid grid-cols-2 gap-4 bg-navy-900/50 rounded-xl p-4">
+                  <div className="dialer-field-label" style={{ marginBottom: 10 }}>Campaign Information</div>
+                  <div className="dialer-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14, padding: 16 }}>
                     {formResponsesLead.campaign_name && (
                       <div>
-                        <span className="text-xs text-gray-500">Campaign</span>
-                        <p className="text-white mt-1">{formResponsesLead.campaign_name}</p>
+                        <span className="dialer-field-label">Campaign</span>
+                        <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.campaign_name}</p>
                       </div>
                     )}
                     {formResponsesLead.adset_name && (
                       <div>
-                        <span className="text-xs text-gray-500">Ad Set</span>
-                        <p className="text-white mt-1">{formResponsesLead.adset_name}</p>
+                        <span className="dialer-field-label">Ad Set</span>
+                        <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.adset_name}</p>
                       </div>
                     )}
                     {formResponsesLead.ad_name && (
                       <div>
-                        <span className="text-xs text-gray-500">Ad</span>
-                        <p className="text-white mt-1">{formResponsesLead.ad_name}</p>
+                        <span className="dialer-field-label">Ad</span>
+                        <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.ad_name}</p>
                       </div>
                     )}
                     {formResponsesLead.form_name && (
                       <div>
-                        <span className="text-xs text-gray-500">Form</span>
-                        <p className="text-white mt-1">{formResponsesLead.form_name}</p>
+                        <span className="dialer-field-label">Form</span>
+                        <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.form_name}</p>
                       </div>
                     )}
                   </div>
@@ -8083,19 +8096,34 @@ export const AutoDialer = () => {
               {/* Custom Data (form_responses) */}
               {formResponsesLead.form_responses && Object.keys(formResponsesLead.form_responses).length > 0 ? (
                 <div>
-                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Form Responses ({Object.keys(formResponsesLead.form_responses).length} questions)</h4>
-                  <div className="bg-navy-900/50 rounded-xl p-4 space-y-4">
-                    {Object.entries(formResponsesLead.form_responses).map(([key, value]) => {
-                      // Convert key to readable question format
+                  <div className="dialer-field-label" style={{ marginBottom: 10 }}>
+                    Form Responses ({Object.keys(formResponsesLead.form_responses).length} questions)
+                  </div>
+                  <div className="dialer-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    {Object.entries(formResponsesLead.form_responses).map(([key, value], idx, arr) => {
                       const question = key
                         .split('_')
                         .map(word => word.charAt(0).toUpperCase() + word.slice(1))
                         .join(' ')
 
                       return (
-                        <div key={key} className="pb-4 border-b border-navy-700 last:border-0 last:pb-0">
-                          <span className="text-sm font-medium text-cyan-400 block mb-1">{question}?</span>
-                          <p className="text-white text-base break-words bg-navy-800/50 rounded-lg p-3">
+                        <div
+                          key={key}
+                          style={{
+                            paddingBottom: idx === arr.length - 1 ? 0 : 14,
+                            borderBottom: idx === arr.length - 1 ? 'none' : '1px solid var(--hairline)',
+                          }}
+                        >
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent)', display: 'block', marginBottom: 4 }}>{question}?</span>
+                          <p style={{
+                            color: 'var(--ink)',
+                            fontSize: 14,
+                            wordBreak: 'break-word',
+                            background: 'var(--surface-2)',
+                            borderRadius: 8,
+                            padding: 12,
+                            margin: 0,
+                          }}>
                             {typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value || '—')}
                           </p>
                         </div>
@@ -8104,43 +8132,45 @@ export const AutoDialer = () => {
                   </div>
                 </div>
               ) : (
-                <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4">
-                  <div className="flex items-center gap-2 text-yellow-400">
-                    <AlertCircle className="w-5 h-5" />
-                    <p className="text-sm font-medium">No form responses available for this lead</p>
+                <div className="dialer-alert warn">
+                  <span className="dialer-alert-dot" />
+                  <div>
+                    <b>No form responses available for this lead</b>
+                    <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 4 }}>
+                      This lead may have been imported without form data, or the form questions were not captured.
+                    </div>
                   </div>
-                  <p className="text-xs text-gray-400 mt-2">This lead may have been imported without form data, or the form questions were not captured.</p>
                 </div>
               )}
 
               {/* Call Tracking Info */}
               {(formResponsesLead.attempts || formResponsesLead.last_call_at || formResponsesLead.last_outcome) && (
                 <div>
-                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Call History</h4>
-                  <div className="grid grid-cols-3 gap-4 bg-navy-900/50 rounded-xl p-4">
+                  <div className="dialer-field-label" style={{ marginBottom: 10 }}>Call History</div>
+                  <div className="dialer-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, padding: 16 }}>
                     {formResponsesLead.attempts !== undefined && (
                       <div>
-                        <span className="text-xs text-gray-500">Attempts</span>
-                        <p className="text-white mt-1">{formResponsesLead.attempts} / {formResponsesLead.max_attempts || 5}</p>
+                        <span className="dialer-field-label">Attempts</span>
+                        <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{formResponsesLead.attempts} / {formResponsesLead.max_attempts || 5}</p>
                       </div>
                     )}
                     {formResponsesLead.last_call_at && (
                       <div>
-                        <span className="text-xs text-gray-500">Last Call</span>
-                        <p className="text-white mt-1">{new Date(formResponsesLead.last_call_at).toLocaleString()}</p>
+                        <span className="dialer-field-label">Last Call</span>
+                        <p style={{ color: 'var(--ink)', margin: '4px 0 0', fontSize: 13 }}>{new Date(formResponsesLead.last_call_at).toLocaleString()}</p>
                       </div>
                     )}
                     {formResponsesLead.last_outcome && (
                       <div>
-                        <span className="text-xs text-gray-500">Last Outcome</span>
-                        <p className="text-white mt-1">
-                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-                            formResponsesLead.last_outcome === 'answered' ? 'bg-green-500/20 text-green-400' :
-                            formResponsesLead.last_outcome === 'voicemail' ? 'bg-blue-500/20 text-blue-400' :
-                            formResponsesLead.last_outcome === 'no-answer' ? 'bg-yellow-500/20 text-yellow-400' :
-                            formResponsesLead.last_outcome === 'busy' ? 'bg-orange-500/20 text-orange-400' :
-                            'bg-gray-500/20 text-gray-400'
-                          }`}>
+                        <span className="dialer-field-label">Last Outcome</span>
+                        <p style={{ margin: '4px 0 0' }}>
+                          <span className={
+                            formResponsesLead.last_outcome === 'answered' ? 'dialer-pill dialer-pill-ok' :
+                            formResponsesLead.last_outcome === 'voicemail' ? 'dialer-pill dialer-pill-accent' :
+                            formResponsesLead.last_outcome === 'no-answer' ? 'dialer-pill dialer-pill-warn' :
+                            formResponsesLead.last_outcome === 'busy' ? 'dialer-pill dialer-pill-warn' :
+                            'dialer-pill dialer-pill-mute'
+                          }>
                             {formResponsesLead.last_outcome}
                           </span>
                         </p>
@@ -8153,9 +8183,9 @@ export const AutoDialer = () => {
               {/* Raw JSON (for debugging) */}
               {formResponsesLead.form_responses && Object.keys(formResponsesLead.form_responses).length > 0 && (
                 <div>
-                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Raw Form Responses JSON</h4>
-                  <div className="bg-navy-900 rounded-xl p-4 overflow-x-auto">
-                    <pre className="text-xs text-gray-300 font-mono">
+                  <div className="dialer-field-label" style={{ marginBottom: 10 }}>Raw Form Responses JSON</div>
+                  <div className="dialer-card" style={{ padding: 16, overflowX: 'auto' }}>
+                    <pre style={{ fontSize: 12, color: 'var(--ink-soft)', fontFamily: 'var(--f-mono)', margin: 0 }}>
                       {JSON.stringify(formResponsesLead.form_responses, null, 2)}
                     </pre>
                   </div>
@@ -8163,11 +8193,11 @@ export const AutoDialer = () => {
               )}
             </div>
 
-            {/* Footer */}
-            <div className="p-6 border-t border-navy-600">
+            <div className="dialer-modal-foot">
               <button
+                type="button"
                 onClick={() => setShowFormResponsesModal(false)}
-                className="w-full px-4 py-3 bg-cyan-500 hover:bg-cyan-600 text-white font-medium rounded-xl transition-all"
+                className="dialer-btn-primary"
               >
                 Close
               </button>
@@ -8178,39 +8208,51 @@ export const AutoDialer = () => {
 
       {/* Connected Call Decision Modal (Phase 5) */}
       {showDecisionModal && pendingDecisionLead && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-navy-800 rounded-2xl shadow-xl p-6 max-w-md w-full mx-4 border border-navy-600">
-            <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-              <PhoneIncoming className="w-6 h-6 text-green-400" />
-              Call Connected!
-            </h2>
-            <div className="mb-4 space-y-2 bg-navy-900/50 rounded-xl p-4">
-              <p className="text-gray-300">
-                <span className="text-gray-500">Name:</span>{' '}
-                <span className="text-white font-medium">{pendingDecisionLead.first_name} {pendingDecisionLead.last_name}</span>
-              </p>
-              <p className="text-gray-300">
-                <span className="text-gray-500">Phone:</span>{' '}
-                <span className="text-white font-medium">{pendingDecisionLead.phone_number}</span>
-              </p>
-              <p className="text-gray-300">
-                <span className="text-gray-500">Facility:</span>{' '}
-                <span className="text-white font-medium">{pendingDecisionLead.facility_name}</span>
+        <div className="dialer-modal-overlay">
+          <div className="dialer-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="dialer-modal-head">
+              <div className="dialer-modal-title">
+                <PhoneIncoming size={16} style={{ color: 'var(--ok)' }} />
+                <span>Call Connected</span>
+              </div>
+            </div>
+
+            <div className="dialer-modal-body">
+              <div className="dialer-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <p style={{ margin: 0, fontSize: 13 }}>
+                  <span className="dialer-field-label" style={{ marginRight: 8 }}>Name</span>
+                  <span style={{ color: 'var(--ink)', fontWeight: 500 }}>
+                    {pendingDecisionLead.first_name} {pendingDecisionLead.last_name}
+                  </span>
+                </p>
+                <p style={{ margin: 0, fontSize: 13 }}>
+                  <span className="dialer-field-label" style={{ marginRight: 8 }}>Phone</span>
+                  <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{pendingDecisionLead.phone_number}</span>
+                </p>
+                <p style={{ margin: 0, fontSize: 13 }}>
+                  <span className="dialer-field-label" style={{ marginRight: 8 }}>Facility</span>
+                  <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{pendingDecisionLead.facility_name}</span>
+                </p>
+              </div>
+              <p style={{ color: 'var(--ink-soft)', margin: 0, fontSize: 13 }}>
+                What would you like to do with this lead?
               </p>
             </div>
-            <p className="text-gray-400 mb-6">What would you like to do with this lead?</p>
-            <div className="flex gap-3">
+
+            <div className="dialer-modal-foot">
               <button
-                onClick={() => submitLeadDecision('claim')}
-                className="flex-1 bg-purple-600 hover:bg-purple-700 text-white py-3 px-4 rounded-xl font-medium transition-colors"
-              >
-                Claim Lead
-              </button>
-              <button
+                type="button"
                 onClick={() => submitLeadDecision('keep_in_dialer')}
-                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-3 px-4 rounded-xl font-medium transition-colors"
+                className="dialer-btn-secondary"
               >
                 Keep in Dialer
+              </button>
+              <button
+                type="button"
+                onClick={() => submitLeadDecision('claim')}
+                className="dialer-btn-primary"
+              >
+                Claim Lead
               </button>
             </div>
           </div>
@@ -8653,38 +8695,57 @@ export const AutoDialer = () => {
 
               {/* Transfer Call — inside scrollable content area */}
               {isStandaloneMode && isCallActive && !decisionSubmitted && !warmTransferActive && (
-                <div id="transfer-panel-anchor" className="mt-4 pt-4 border-t border-navy-600/50">
+                <div
+                  id="transfer-panel-anchor"
+                  style={{
+                    marginTop: 16,
+                    paddingTop: 16,
+                    borderTop: '1px solid var(--hairline)',
+                  }}
+                >
                   <button
+                    type="button"
                     onClick={() => setTransferPanelOpen(!transferPanelOpen)}
-                    className="w-full py-2.5 px-4 rounded-xl font-medium transition-all flex items-center justify-center gap-2 bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500/20 text-sm"
+                    className="dialer-btn-secondary"
+                    style={{ width: '100%', justifyContent: 'center', gap: 8 }}
                   >
-                    <PhoneForwarded className="w-4 h-4" />
+                    <PhoneForwarded size={14} />
                     {transferPanelOpen ? 'Hide Transfer Options' : 'Transfer Call'}
                   </button>
 
                   {transferPanelOpen && (
-                    <div className="mt-3 p-3 rounded-xl border border-blue-500/20 bg-navy-900/40">
+                    <div
+                      className="dialer-card"
+                      style={{ marginTop: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}
+                    >
                       {/* Caller ID pill — lets the rep tell the destination
                           what inbound number to watch for. Shown only if the
                           backend included from_number in the claim payload. */}
                       {claimModalData?.from_number && (
-                        <div className="mb-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-xs">
-                          <PhoneIncoming className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
-                          <span className="text-gray-300">Destination will see incoming call from</span>
-                          <CopyablePhone phone={claimModalData.from_number} className="text-sm text-cyan-300 font-mono font-semibold" />
+                        <div className="dialer-alert info" style={{ padding: '8px 12px' }}>
+                          <PhoneIncoming size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                          <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span style={{ color: 'var(--ink-soft)' }}>Destination will see incoming call from</span>
+                            <CopyablePhone
+                              phone={claimModalData.from_number}
+                              className=""
+                            />
+                          </div>
                         </div>
                       )}
                       {/* Manual number input with Blind and Warm buttons */}
-                      <div className="mb-3">
+                      <div className="dialer-field">
+                        <label className="dialer-field-label">Transfer to</label>
                         <input
                           type="tel"
                           placeholder="+1 (555) 123-4567"
                           value={transferNumber}
                           onChange={(e) => setTransferNumber(e.target.value)}
-                          className="w-full bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 mb-2"
+                          className="dialer-input"
                         />
-                        <div className="flex gap-2">
+                        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                           <button
+                            type="button"
                             onClick={async () => {
                               if (!transferNumber.trim()) return
                               setTransferring(true)
@@ -8712,12 +8773,14 @@ export const AutoDialer = () => {
                               setTransferring(false)
                             }}
                             disabled={transferring || !transferNumber.trim()}
-                            className="flex-1 px-3 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
+                            className="dialer-btn-primary"
+                            style={{ flex: 1 }}
                             title="Stay on the call, introduce the lead"
                           >
                             Warm Transfer
                           </button>
                           <button
+                            type="button"
                             onClick={async () => {
                               if (!transferNumber.trim()) return
                               setTransferring(true)
@@ -8743,7 +8806,8 @@ export const AutoDialer = () => {
                               setTransferring(false)
                             }}
                             disabled={transferring || !transferNumber.trim()}
-                            className="flex-1 px-3 py-2 bg-navy-600 hover:bg-navy-500 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
+                            className="dialer-btn-secondary"
+                            style={{ flex: 1 }}
                             title="Blind transfer — rep drops immediately"
                           >
                             Blind Transfer
@@ -8753,12 +8817,13 @@ export const AutoDialer = () => {
 
                       {/* Facility transfer numbers */}
                       {facilitiesData.filter(f => f.external_transfer_number).length > 0 && (
-                        <>
-                          <div className="text-xs text-gray-400 uppercase tracking-wide mb-2">Facilities (Warm Transfer)</div>
-                          <div className="space-y-1 max-h-32 overflow-y-auto">
+                        <div>
+                          <div className="dialer-field-label" style={{ marginBottom: 8 }}>Facilities (Warm Transfer)</div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 128, overflowY: 'auto' }}>
                             {facilitiesData.filter(f => f.external_transfer_number).map(f => (
                               <button
                                 key={f.id}
+                                type="button"
                                 onClick={async () => {
                                   setTransferring(true)
                                   try {
@@ -8784,14 +8849,15 @@ export const AutoDialer = () => {
                                   setTransferring(false)
                                 }}
                                 disabled={transferring}
-                                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-navy-700/30 hover:bg-navy-600/50 transition-colors text-left"
+                                className="dialer-btn-secondary"
+                                style={{ width: '100%', justifyContent: 'space-between', textAlign: 'left' }}
                               >
-                                <span className="text-sm text-white">{f.name}</span>
-                                <span className="text-xs text-gray-400 font-mono">{f.external_transfer_number}</span>
+                                <span style={{ fontSize: 13, color: 'var(--ink)' }}>{f.name}</span>
+                                <span style={{ fontSize: 12, color: 'var(--ink-soft)', fontFamily: 'var(--f-mono)' }}>{f.external_transfer_number}</span>
                               </button>
                             ))}
                           </div>
-                        </>
+                        </div>
                       )}
                     </div>
                   )}
