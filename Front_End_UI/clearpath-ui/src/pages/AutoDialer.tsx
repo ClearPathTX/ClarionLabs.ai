@@ -60,6 +60,7 @@ import {
 import { API_BASE_URL } from '../config'
 import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
 import { useActiveCall } from '../contexts/ActiveCallContext'
+import { useTheme } from '../context/ThemeContext'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 import { FACILITY_NAMES } from '../data/facilityData'
@@ -95,6 +96,13 @@ const SalesforceIcon = ({ className = "w-4 h-4" }: { className?: string }) => (
     <path d="M10.05 3.75c1.07 0 2.07.36 2.88.97A5.08 5.08 0 0 1 16.87 3c2.68 0 4.88 2.07 5.1 4.7a3.75 3.75 0 0 1-.72 7.43h-.37a4.13 4.13 0 0 1-3.63 2.12 4.07 4.07 0 0 1-1.87-.45A4.5 4.5 0 0 1 11.25 19a4.5 4.5 0 0 1-3.38-1.52 4.88 4.88 0 0 1-1.62.27A4.88 4.88 0 0 1 1.5 12.5a4.88 4.88 0 0 1 3.18-4.57A5.25 5.25 0 0 1 10.05 3.75Z" />
   </svg>
 )
+
+// Resolve a CSS custom property value from :root for use in inline styles
+// (Recharts components don't read CSS variables directly).
+const resolveVar = (name: string): string => {
+  if (typeof window === 'undefined') return '#000'
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#000'
+}
 
 // Call Timer Component - shows elapsed time since call started
 const CallTimer = ({ startTime }: { startTime: string }) => {
@@ -453,7 +461,55 @@ export const AutoDialer = () => {
   const toast = useToast()
   const twilioDevice = useTwilioDeviceContext()
   const activeCall = useActiveCall()
+  const { theme } = useTheme()
   const isStandaloneMode = DIALER_MODE === 'standalone'
+
+  // Theme-aware palette for Recharts components. Recomputes when theme flips
+  // because var-resolved hex values differ between light/dark.
+  const chartPalette = useMemo(() => ({
+    grid: resolveVar('--hairline'),
+    tick: resolveVar('--ink-mute'),
+    tooltipBg: resolveVar('--surface'),
+    tooltipBorder: resolveVar('--hairline'),
+    tooltipInk: resolveVar('--ink'),
+    accent: resolveVar('--accent'),
+    accent2: resolveVar('--accent-2'),
+    ok: resolveVar('--ok'),
+    warn: resolveVar('--warn'),
+    crit: resolveVar('--crit'),
+    inkMute: resolveVar('--ink-mute'),
+    surface: resolveVar('--surface'),
+    surface2: resolveVar('--surface-2'),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [theme])
+
+  // Outcome → token color (used by PieChart cells, legend swatches, etc.)
+  const outcomePaletteOf = (outcome: string): string => {
+    switch (outcome) {
+      case 'Connected': return chartPalette.accent
+      case 'Voicemail': return chartPalette.warn
+      case 'Busy':      return chartPalette.accent2
+      case 'Screening': return chartPalette.warn
+      case 'Failed':    return chartPalette.crit
+      case 'Pending':   return chartPalette.inkMute
+      case 'No Answer':
+      default:          return chartPalette.inkMute
+    }
+  }
+  // Status → token color (lead funnel / status breakdown)
+  const statusPaletteOf = (status: string): string => {
+    switch (status) {
+      case 'new':            return chartPalette.accent
+      case 'queued':         return chartPalette.accent2
+      case 'calling':        return chartPalette.warn
+      case 'contacted':      return chartPalette.accent
+      case 'qualified':      return chartPalette.ok
+      case 'not_interested': return chartPalette.inkMute
+      case 'invalid':        return chartPalette.crit
+      case 'duplicate':      return chartPalette.warn
+      default:               return chartPalette.inkMute
+    }
+  }
 
   // Microphone permission state (standalone mode)
   const [micPermission, setMicPermission] = useState<'granted' | 'denied' | 'prompt' | 'checking'>('checking')
@@ -7847,6 +7903,7 @@ export const AutoDialer = () => {
               setDecisionSubmitted(false)
               setLastDecisionType(null)
             }}
+            onMinimize={() => activeCall.setClaimModalMinimized(true)}
           />
         </ClaimModalPortal>
       )}

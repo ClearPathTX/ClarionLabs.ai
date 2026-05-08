@@ -17,6 +17,7 @@ import {
   UserCheck,
   Check,
   X,
+  Minimize2,
 } from 'lucide-react'
 
 /* ----------------------------------------------------------------
@@ -208,6 +209,12 @@ export interface ClaimModalProps {
 
   // Close (used for the "Close" button after a successful claim)
   onClose: () => void
+
+  /** Optional: collapse the modal into the floating MiniCallBar without
+   *  ending the call or dispositioning the lead. The rep can re-expand
+   *  from MiniCallBar's expand button. If absent, the minimize affordance
+   *  is hidden. */
+  onMinimize?: () => void
 }
 
 /* ----------------------------------------------------------------
@@ -261,6 +268,7 @@ export const ClaimModal = ({
   onCancelWarmTransfer,
 
   onClose,
+  onMinimize,
 }: ClaimModalProps) => {
   const sr = submissionResult?.sync_results
   const anyFailed =
@@ -345,6 +353,18 @@ export const ClaimModal = ({
                 <CallTimer startTime={data.timestamp} />
               </div>
             </div>
+            {onMinimize && (
+              <button
+                type="button"
+                onClick={onMinimize}
+                className="dialer-modal-close"
+                aria-label="Minimize claim modal"
+                title="Minimize — keep the call live, collapse to the floating bar"
+                style={{ marginRight: 4 }}
+              >
+                <Minimize2 size={16} />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
