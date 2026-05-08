@@ -92,9 +92,22 @@ _CONCEPT_TABLE_MAP = {
 # and shouldn't be silently dropped.
 _LEAD_SOURCE_FILTERED_CONCEPTS = {"lead_source", "opp_lead_source"}
 
-# Tables that carry a source_salesforce_id discriminator distinguishing
-# native rows (NULL) from rows copied in by meta_lead_transfer_tasks (NOT NULL).
-_TRANSFER_AWARE_TABLES = {"organization_salesforce_leads"}
+# Tables on which the per-org `source_lead_sources` allowlist applies in the
+# wizard. For tables in _TRANSFER_DISCRIMINATOR_TABLES we additionally allow
+# values present on native (non-transferred) rows; for others (e.g. the
+# opportunities table, which has no source_salesforce_id column) the filter
+# degrades to allowlist-only — which is what we want, since there's no way
+# to tell a row that "really belongs to this org" from a row that bled in
+# via a shared SF connection.
+_PER_ORG_ALLOWLIST_TABLES = {
+    "organization_salesforce_leads",
+    "organization_salesforce_opportunities",
+}
+
+# Subset of _PER_ORG_ALLOWLIST_TABLES that carry a source_salesforce_id
+# discriminator distinguishing native rows (NULL) from rows copied in by
+# meta_lead_transfer_tasks (NOT NULL).
+_TRANSFER_DISCRIMINATOR_TABLES = {"organization_salesforce_leads"}
 
 
 def _get_transfer_allowed_lead_sources(db: Session, org_id: str) -> List[str]:
@@ -184,23 +197,33 @@ def _picklist_values_for_field(
             allowed_sources: List[str] = []
             if (
                 field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
-                and table in _TRANSFER_AWARE_TABLES
+                and table in _PER_ORG_ALLOWLIST_TABLES
             ):
                 allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
 
             if allowed_sources:
-                rows = db.execute(
-                    text(
-                        f"SELECT {expr} AS value, "
-                        f"BOOL_OR(source_salesforce_id IS NULL) AS has_native "
-                        f"FROM {table} "
-                        f"WHERE organization_id = :org_id AND {expr} IS NOT NULL "
-                        f"GROUP BY {expr}"
-                    ),
-                    {"org_id": str(org_id)},
-                ).fetchall()
-                for value, has_native in rows:
-                    if value and _value_passes_transfer_filter(value, bool(has_native), allowed_sources):
+                if table in _TRANSFER_DISCRIMINATOR_TABLES:
+                    rows = db.execute(
+                        text(
+                            f"SELECT {expr} AS value, "
+                            f"BOOL_OR(source_salesforce_id IS NULL) AS has_native "
+                            f"FROM {table} "
+                            f"WHERE organization_id = :org_id AND {expr} IS NOT NULL "
+                            f"GROUP BY {expr}"
+                        ),
+                        {"org_id": str(org_id)},
+                    ).fetchall()
+                    pairs = [(r[0], bool(r[1])) for r in rows]
+                else:
+                    # No source_salesforce_id column on this table → can't tell
+                    # native from drift. Filter degrades to allowlist-only.
+                    rows = db.execute(
+                        text(f"SELECT DISTINCT {expr} FROM {table} WHERE organization_id = :org_id AND {expr} IS NOT NULL"),
+                        {"org_id": str(org_id)},
+                    ).fetchall()
+                    pairs = [(r[0], False) for r in rows]
+                for value, has_native in pairs:
+                    if value and _value_passes_transfer_filter(value, has_native, allowed_sources):
                         seen.add(value)
             else:
                 rows = db.execute(
@@ -752,29 +775,33 @@ async def get_picklist_values(
     if (
         field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
         and source is not None
-        and source[0] in _TRANSFER_AWARE_TABLES
+        and source[0] in _PER_ORG_ALLOWLIST_TABLES
     ):
         allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
         if allowed_sources:
             allowed_set = set(allowed_sources)
             filter_active = True
-            try:
-                table, expr = source
-                native_rows = db.execute(
-                    text(
-                        f"SELECT DISTINCT {expr} FROM {table} "
-                        f"WHERE organization_id = :org_id "
-                        f"AND {expr} IS NOT NULL "
-                        f"AND source_salesforce_id IS NULL"
-                    ),
-                    {"org_id": str(org_id)},
-                ).fetchall()
-                native_value_set = {r[0] for r in native_rows if r[0]}
-            except Exception as e:
-                logger.warning(
-                    f"[SF-MAPPING] Could not query native values for "
-                    f"{field.mapped_to_standard} (org={org_id}): {e}"
-                )
+            table, expr = source
+            # Only tables with a transfer discriminator can identify "native"
+            # rows; opportunities has no source_salesforce_id, so the filter
+            # degrades to allowlist-only there.
+            if table in _TRANSFER_DISCRIMINATOR_TABLES:
+                try:
+                    native_rows = db.execute(
+                        text(
+                            f"SELECT DISTINCT {expr} FROM {table} "
+                            f"WHERE organization_id = :org_id "
+                            f"AND {expr} IS NOT NULL "
+                            f"AND source_salesforce_id IS NULL"
+                        ),
+                        {"org_id": str(org_id)},
+                    ).fetchall()
+                    native_value_set = {r[0] for r in native_rows if r[0]}
+                except Exception as e:
+                    logger.warning(
+                        f"[SF-MAPPING] Could not query native values for "
+                        f"{field.mapped_to_standard} (org={org_id}): {e}"
+                    )
 
     def _is_value_allowed(val: str) -> bool:
         if not filter_active:
@@ -1333,11 +1360,19 @@ async def get_lead_source_values(
             allowed_sources
             and field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
             and source is not None
-            and source[0] in _TRANSFER_AWARE_TABLES
+            and source[0] in _PER_ORG_ALLOWLIST_TABLES
         )
 
         native_value_set: set[str] = set()
-        if field_filter_active and source is not None:
+        # Only tables with a source_salesforce_id discriminator can resolve a
+        # native-row set; for opportunities (no discriminator) the filter
+        # degrades to allowlist-only, which is what we want — there's no way
+        # to tell a real-Flagler opp from a ClearPath bleed-through opp.
+        if (
+            field_filter_active
+            and source is not None
+            and source[0] in _TRANSFER_DISCRIMINATOR_TABLES
+        ):
             try:
                 table, expr = source
                 native_rows = db.execute(
