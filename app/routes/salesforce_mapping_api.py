@@ -1318,7 +1318,51 @@ async def get_lead_source_values(
             seen.add(val)
             all_values.append(val)
 
+    # Cross-org SF Lead Transfer allowlist. When this org receives leads from
+    # another org, hide every Lead Source value that isn't either (a) in its
+    # configured source_lead_sources allowlist, or (b) present on a native
+    # (non-transferred) row. Same logic as get_picklist_values — kept in sync
+    # because the wizard's Lead Source section calls THIS endpoint, not
+    # /picklist-values.
+    allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
+    allowed_set = set(allowed_sources)
+
     for field in source_fields:
+        source = _resolve_concept_data_source(field)
+        field_filter_active = bool(
+            allowed_sources
+            and field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
+            and source is not None
+            and source[0] in _TRANSFER_AWARE_TABLES
+        )
+
+        native_value_set: set[str] = set()
+        if field_filter_active and source is not None:
+            try:
+                table, expr = source
+                native_rows = db.execute(
+                    text(
+                        f"SELECT DISTINCT {expr} FROM {table} "
+                        f"WHERE organization_id = :org_id "
+                        f"AND {expr} IS NOT NULL "
+                        f"AND source_salesforce_id IS NULL"
+                    ),
+                    {"org_id": str(org_id)},
+                ).fetchall()
+                native_value_set = {r[0] for r in native_rows if r[0]}
+            except Exception as e:
+                logger.warning(
+                    f"[SF-MAPPING] lead-source-values: native-value lookup failed "
+                    f"for {field.field_api_name}: {e}"
+                )
+
+        def _allowed(val: Optional[str]) -> bool:
+            if not val:
+                return False
+            if not field_filter_active:
+                return True
+            return val in allowed_set or val in native_value_set
+
         # 1) Configured picklist values from SF describe (active + inactive).
         raw = field.picklist_values
         if isinstance(raw, str):
@@ -1330,14 +1374,17 @@ async def get_lead_source_values(
         if isinstance(raw, list):
             for v in raw:
                 if isinstance(v, dict):
-                    _add(v.get("value") or v.get("label"))
+                    candidate = v.get("value") or v.get("label")
                 elif isinstance(v, str):
-                    _add(v)
+                    candidate = v
+                else:
+                    candidate = None
+                if _allowed(candidate):
+                    _add(candidate)
 
         # 2) Distinct values present in synced rows — covers retired picklist
         # entries plus any values our user can map even though SF didn't list
         # them in describe (common for non-restricted picklists).
-        source = _resolve_concept_data_source(field)
         if source is None:
             continue
         table, expr = source
@@ -1347,7 +1394,8 @@ async def get_lead_source_values(
                 {"org_id": str(org_id)},
             ).fetchall()
             for row in data_vals:
-                _add(row[0])
+                if _allowed(row[0]):
+                    _add(row[0])
         except Exception as e:
             logger.warning(f"[SF-MAPPING] lead-source-values: could not query {table} for {field.field_api_name}: {e}")
 
