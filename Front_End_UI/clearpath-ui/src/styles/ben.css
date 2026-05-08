@@ -542,6 +542,13 @@
 .ben-pill-error    { color: var(--accent-2); background: var(--accent-2-soft); }
 .ben-pill-followup { color: var(--warn);     background: rgba(245, 165, 36, 0.12); }
 
+/* Policy ranking tiers — placement-friendliness, set by rep_admin */
+.ben-tier-1 { color: var(--accent);   background: var(--accent-soft); }
+.ben-tier-2 { color: var(--ink-soft); background: var(--surface-3); }
+.ben-tier-3 { color: var(--warn);     background: rgba(245, 165, 36, 0.12); }
+.ben-tier-4 { color: var(--warn);     background: rgba(245, 165, 36, 0.20); }
+.ben-tier-5 { color: var(--accent-2); background: var(--accent-2-soft); }
+
 /* Badge */
 .ben-badge {
   display: inline-flex;

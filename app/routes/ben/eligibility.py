@@ -14,13 +14,15 @@ Contains endpoints for:
 import re
 import uuid
 from datetime import datetime, date, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from loguru import logger
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.core.security import require_rep_admin
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_VIEW, ACTION_DELETE
 from app.models.sqlalchemy_models import (
     BenPatient,
@@ -926,6 +928,7 @@ async def list_eligibility_checks(
                     verified_by_id=check.requested_by,
                     verified_by_name=users_map.get(check.requested_by) if check.requested_by else None,
                     patient_state=None,
+                    policy_ranking=check.policy_ranking,
                 ))
                 continue
 
@@ -946,6 +949,7 @@ async def list_eligibility_checks(
                 verified_by_id=check.requested_by,
                 verified_by_name=users_map.get(check.requested_by) if check.requested_by else None,
                 patient_state=patient.state,
+                policy_ranking=check.policy_ranking,
             ))
         except Exception as row_err:
             # Don't let a single bad row (PII decryption failure, etc.) break the entire list
@@ -1018,6 +1022,66 @@ async def get_check_history(
     ).order_by(BenCheckHistory.created_at.desc()).all()
 
     return [CheckHistoryItem.model_validate(h) for h in history]
+
+
+# Allowed values for policy_ranking. NULL/None = unranked.
+PolicyRanking = Literal["tier_1", "tier_2", "tier_3", "tier_4", "tier_5"]
+
+
+class PolicyRankingUpdate(BaseModel):
+    policy_ranking: Optional[PolicyRanking] = None
+
+
+@router.patch("/eligibility/checks/{check_id}/ranking")
+async def set_policy_ranking(
+    check_id: str,
+    update: PolicyRankingUpdate,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+    _: User = Depends(require_rep_admin),
+):
+    """
+    Set the internal placement-friendliness ranking on a verification.
+
+    rep_admin role only. Pass policy_ranking=null to clear (mark unranked).
+    Logs a `policy_ranking_changed` BenCheckHistory entry on every change.
+    """
+    try:
+        uuid.UUID(check_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
+    check = db.query(BenEligibilityCheck).filter(
+        BenEligibilityCheck.id == check_id,
+        BenEligibilityCheck.organization_id == ctx.org_id,
+    ).first()
+    if not check:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
+    old_value = check.policy_ranking
+    new_value = update.policy_ranking
+
+    if old_value == new_value:
+        return {"id": check.id, "policy_ranking": new_value}
+
+    check.policy_ranking = new_value
+    check.last_activity_at = datetime.utcnow()
+
+    db.add(BenCheckHistory(
+        id=str(uuid.uuid4()),
+        check_id=check_id,
+        action="policy_ranking_changed",
+        performed_by=str(ctx.user.id) if ctx.user else None,
+        details={"from": old_value, "to": new_value},
+        organization_id=ctx.org_id,
+    ))
+    db.commit()
+
+    logger.info(
+        f"policy_ranking changed on check {check_id}: {old_value!r} -> {new_value!r} "
+        f"by user {ctx.user.id if ctx.user else 'unknown'}"
+    )
+    return {"id": check.id, "policy_ranking": new_value}
 
 
 @router.delete("/eligibility/checks/{check_id}", status_code=204)

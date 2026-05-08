@@ -312,6 +312,9 @@ interface EligibilityCheck {
   response_received_at?: string
   stedi_eligibility_search_id?: string
   error_message?: string
+  // Internal placement-friendliness ranking (rep_admin only writes; everyone reads).
+  // Allowed values: tier_1..tier_5, null = unranked.
+  policy_ranking?: string | null
 }
 
 interface EligibilityListItem {
@@ -331,6 +334,29 @@ interface EligibilityListItem {
   verified_by_name?: string
   verified_by_id?: string
   patient_state?: string
+  policy_ranking?: string | null
+}
+
+// Internal placement-friendliness ranking. rep_admin sets; everyone reads.
+const RANKING_OPTIONS = [
+  { value: 'tier_1', label: 'Tier 1', description: 'Top tier — can go anywhere' },
+  { value: 'tier_2', label: 'Tier 2', description: 'Average plans' },
+  { value: 'tier_3', label: 'Tier 3', description: 'HMO out-of-state benefits' },
+  { value: 'tier_4', label: 'Tier 4', description: 'HMO state-restricted' },
+  { value: 'tier_5', label: 'Tier 5', description: 'HMO limited / no SUD benefits' },
+] as const
+
+const RANKING_BADGE_CLASS: Record<string, string> = {
+  tier_1: 'ben-pill ben-tier-1',
+  tier_2: 'ben-pill ben-tier-2',
+  tier_3: 'ben-pill ben-tier-3',
+  tier_4: 'ben-pill ben-tier-4',
+  tier_5: 'ben-pill ben-tier-5',
+}
+
+const getRankingMeta = (value?: string | null) => {
+  if (!value) return null
+  return RANKING_OPTIONS.find(o => o.value === value) ?? null
 }
 
 // Filter options from backend
@@ -1428,6 +1454,31 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
       setEditError(err.message || 'Failed to update workflow')
     } finally {
       setEditLoading(false)
+    }
+  }
+
+  // ---- POLICY RANKING (rep_admin only) ----
+  const [rankingSaving, setRankingSaving] = useState(false)
+  const handleSetRanking = async (value: string | null) => {
+    if (!currentCheck?.id || rankingSaving) return
+    setRankingSaving(true)
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}/ranking`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ policy_ranking: value }),
+      })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.detail || 'Failed to set ranking')
+      }
+      setCurrentCheck(prev => (prev ? { ...prev, policy_ranking: value } : prev))
+      // Reflect in dashboard list without a full reload of the row
+      setRecentChecks(prev => prev.map(c => (c.id === currentCheck.id ? { ...c, policy_ranking: value ?? undefined } : c)))
+    } catch (err: any) {
+      setError(err.message || 'Failed to set ranking')
+    } finally {
+      setRankingSaving(false)
     }
   }
 
@@ -3528,6 +3579,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <th>Patient</th>
                   <th>Payer</th>
                   <th>Plan</th>
+                  <th>Tier</th>
                   <th>Facility</th>
                   <th>Coverage</th>
                   <th>Verified by</th>
@@ -3577,6 +3629,20 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                         </div>
                       </td>
                       <td>{check.plan_type ? <span className="ben-badge">{check.plan_type}</span> : <span style={{ color: 'var(--ink-mute)' }}>—</span>}</td>
+                      <td>
+                        {(() => {
+                          const meta = getRankingMeta(check.policy_ranking)
+                          if (!meta) return <span style={{ color: 'var(--ink-mute)' }}>—</span>
+                          return (
+                            <span
+                              className={RANKING_BADGE_CLASS[meta.value]}
+                              title={meta.description}
+                            >
+                              {meta.label}
+                            </span>
+                          )
+                        })()}
+                      </td>
                       <td><span style={{ color: 'var(--ink-soft)' }}>{check.facility_name || '—'}</span></td>
                       <td><span className={`ben-pill ${pillCls}`}>{pillLabel}</span></td>
                       <td><span style={{ color: 'var(--ink-soft)', fontSize: 12.5 }}>{check.verified_by_name || '—'}</span></td>
@@ -5986,6 +6052,40 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="text-right">
                     <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Verified</p>
                     <p className="text-sm text-white font-medium">{formatDate(currentCheck.created_at)}</p>
+                  </div>
+                  <div className="h-8 w-px bg-(--surface-2)" />
+                  <div className="text-right">
+                    <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Plan Tier</p>
+                    {authApi.isRepAdmin() ? (
+                      <select
+                        value={currentCheck.policy_ranking || ''}
+                        onChange={(e) => handleSetRanking(e.target.value || null)}
+                        disabled={rankingSaving}
+                        className="mt-0.5 bg-(--surface-2) text-white text-sm font-medium rounded-lg px-2.5 py-1 border border-(--hairline) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-60"
+                        title={getRankingMeta(currentCheck.policy_ranking)?.description || 'Set placement tier'}
+                      >
+                        <option value="">Unranked</option>
+                        {RANKING_OPTIONS.map(o => (
+                          <option key={o.value} value={o.value}>
+                            {o.label} — {o.description}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      (() => {
+                        const meta = getRankingMeta(currentCheck.policy_ranking)
+                        if (!meta) return <p className="text-sm text-(--ink-mute) font-medium">—</p>
+                        return (
+                          <span
+                            className={RANKING_BADGE_CLASS[meta.value]}
+                            title={meta.description}
+                            style={{ marginTop: 2, display: 'inline-flex' }}
+                          >
+                            {meta.label}
+                          </span>
+                        )
+                      })()
+                    )}
                   </div>
                 </div>
               </div>

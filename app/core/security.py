@@ -486,6 +486,22 @@ async def block_reps(
     return current_user
 
 
+async def require_rep_admin(
+    current_user: User = Depends(get_current_active_user)
+) -> User:
+    """Strictly require role == 'rep_admin'. Admin and platform_admin are NOT allowed.
+
+    Use for features the user has explicitly scoped to rep_admin only — e.g.,
+    setting B.E.N. policy rankings on verifications.
+    """
+    if getattr(current_user, 'role', None) != 'rep_admin':
+        raise HTTPException(
+            status_code=403,
+            detail="rep_admin role required"
+        )
+    return current_user
+
+
 async def get_current_clearpath_admin(
     current_user: User = Depends(get_current_active_user)
 ) -> User:
