@@ -272,34 +272,45 @@ async def receive_leadgen_webhook(
                     except Exception as e:
                         logger.warning(f"Redis idempotency check failed for {leadgen_id}: {e}")
 
-                # Look up which org owns this page
-                page_record = (
+                # Find every org with a live subscription claim on this page.
+                # The same Facebook Page can be connected by multiple orgs in
+                # our system (e.g. a SaaS customer's own org plus an internal
+                # org that runs their ads on their behalf). Each subscribed
+                # org should receive its own copy of the lead, so we fan the
+                # single webhook event out to one Celery task per org.
+                #
+                # is_subscribed=True is the source of truth for "this org owns
+                # an active webhook subscription contract" — legacy/stale rows
+                # (old polling-era connections, half-disconnected rows) won't
+                # match.
+                page_records = (
                     db.query(OrganizationMetaPage)
                     .filter(
                         OrganizationMetaPage.page_id == page_id,
                         OrganizationMetaPage.is_active.is_(True),
+                        OrganizationMetaPage.is_subscribed.is_(True),
                     )
-                    .first()
+                    .all()
                 )
 
-                if not page_record:
+                if not page_records:
                     logger.warning(f"Meta leadgen webhook: no active page for page_id={page_id}")
                     continue
 
-                # Dispatch Celery task for async lead fetching
                 from app.workers.meta_leads_webhook_tasks import fetch_and_store_meta_lead
-                fetch_and_store_meta_lead.delay(
-                    leadgen_id=leadgen_id,
-                    page_id=page_id,
-                    form_id=form_id,
-                    organization_id=page_record.organization_id,
-                    page_record_id=page_record.id,
-                )
-                dispatched += 1
-                logger.info(
-                    f"Dispatched meta lead fetch: leadgen_id={leadgen_id}, "
-                    f"org={page_record.organization_id}, page={page_id}"
-                )
+                for page_record in page_records:
+                    fetch_and_store_meta_lead.delay(
+                        leadgen_id=leadgen_id,
+                        page_id=page_id,
+                        form_id=form_id,
+                        organization_id=page_record.organization_id,
+                        page_record_id=page_record.id,
+                    )
+                    dispatched += 1
+                    logger.info(
+                        f"Dispatched meta lead fetch: leadgen_id={leadgen_id}, "
+                        f"org={page_record.organization_id}, page={page_id}"
+                    )
 
                 # Mark as processed in Redis
                 if redis_client:
