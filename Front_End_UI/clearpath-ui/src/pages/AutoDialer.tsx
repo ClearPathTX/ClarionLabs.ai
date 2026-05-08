@@ -3735,93 +3735,60 @@ export const AutoDialer = () => {
         ========================================================================= */}
         {activeTab === 'dialer' && (
           <>
-        {/* Real-time Call Transfer Notification - Shows instantly via WebSocket */}
-        {/* Hidden when claimModalData is shown as the new Claim Modal replaces this */}
+        {/* Real-time Call Transfer Notification — incoming-call HUD.
+            Hidden when claimModalData is shown (the Claim Modal replaces it). */}
         {transferredCallNotification && !claimModalData && (
-          <div className="mb-6 animate-pulse">
-            <div className="p-6 rounded-2xl bg-gradient-to-r from-green-600/50 via-emerald-500/50 to-teal-500/50 border-4 border-green-400 shadow-2xl shadow-green-500/50 relative overflow-hidden">
-              {/* Animated background */}
-              <div className="absolute inset-0 bg-gradient-to-r from-green-500/30 via-emerald-500/30 to-green-500/30 animate-pulse" />
-
-              {/* Content */}
-              <div className="relative z-10">
-                {/* Header */}
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-16 h-16 rounded-full bg-green-500/50 flex items-center justify-center animate-bounce">
-                      <PhoneIncoming className="w-8 h-8 text-white" />
-                    </div>
-                    <div>
-                      <div className="text-green-200 text-sm font-bold uppercase tracking-widest flex items-center gap-2">
-                        <span className="inline-block w-3 h-3 bg-green-400 rounded-full animate-ping" />
-                        INCOMING CALL - LEAD ANSWERED!
-                      </div>
-                      <div className="text-white text-xs mt-1">
-                        {isStandaloneMode ? 'Connecting to your browser now...' : 'Transferring to you now...'}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => setTransferredCallNotification(null)}
-                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 transition-colors"
-                  >
-                    <X className="w-5 h-5 text-white" />
-                  </button>
-                </div>
-
-                {/* Lead Info */}
-                <div className="bg-navy-900/60 rounded-xl p-5 border border-green-400/30">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {/* Lead Name */}
-                    <div className="md:col-span-2">
-                      <div className="text-green-300 text-xs font-medium uppercase tracking-wide mb-1">Caller</div>
-                      <div className="text-4xl font-bold text-white">
-                        {transferredCallNotification.lead_name || 'Unknown Caller'}
-                      </div>
-                      <div className="flex items-center gap-4 mt-2">
-                        <CopyablePhone phone={transferredCallNotification.lead_phone} className="text-xl text-cyan-300 font-mono" />
-                        {transferredCallNotification.lead_state && (
-                          <span className="px-3 py-1 bg-blue-500/30 text-blue-300 rounded-lg text-sm font-medium">
-                            {transferredCallNotification.lead_state}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Facility */}
-                    <div className="space-y-2">
-                      {transferredCallNotification.facility_name && (
-                        <div>
-                          <div className="text-green-300 text-xs uppercase">Facility</div>
-                          <div className="text-white font-medium text-lg">{transferredCallNotification.facility_name}</div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Form Responses Preview */}
-                  {transferredCallNotification.form_responses && Object.keys(transferredCallNotification.form_responses).length > 0 && (
-                    <div className="mt-4 pt-4 border-t border-green-400/20">
-                      <div className="text-green-300 text-xs font-medium uppercase tracking-wide mb-2">Lead Details:</div>
-                      <div className="flex flex-wrap gap-2">
-                        {Object.entries(transferredCallNotification.form_responses).slice(0, 4).map(([key, value]) => (
-                          <span key={key} className="px-3 py-1.5 bg-cyan-500/20 text-cyan-200 rounded-lg text-sm">
-                            <span className="text-cyan-400">{key}:</span> {String(value)}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
+          <div className="dialer-callbar" style={{ marginBottom: 24, borderColor: 'var(--ok-line)' }}>
+            <div className="dialer-callbar-icon" data-active="true" style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}>
+              <PhoneIncoming size={26} />
+            </div>
+            <div className="dialer-callbar-info" style={{ minWidth: 0 }}>
+              <span className="dialer-call-status live">
+                <span className="dot" />
+                Incoming Call — Lead Answered
+              </span>
+              <div className="dialer-callbar-name">
+                {transferredCallNotification.lead_name || 'Unknown Caller'}
               </div>
+              <div className="dialer-callbar-meta">
+                <CopyablePhone phone={transferredCallNotification.lead_phone} className="dialer-num" />
+                {transferredCallNotification.lead_state && (
+                  <span className="dialer-badge accent">{transferredCallNotification.lead_state}</span>
+                )}
+                {transferredCallNotification.facility_name && (
+                  <span style={{ color: 'var(--ink-soft)' }}>· {transferredCallNotification.facility_name}</span>
+                )}
+              </div>
+              {transferredCallNotification.form_responses && Object.keys(transferredCallNotification.form_responses).length > 0 && (
+                <div className="dialer-chip-row" style={{ marginTop: 8 }}>
+                  {Object.entries(transferredCallNotification.form_responses).slice(0, 4).map(([key, value]) => (
+                    <span key={key} className="dialer-chip" style={{ cursor: 'default' }}>
+                      <span style={{ color: 'var(--accent)', fontWeight: 600 }}>{key}:</span>&nbsp;{String(value).substring(0, 50)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div style={{ fontSize: 12, color: 'var(--ink-mute)', marginTop: 4 }}>
+                {isStandaloneMode ? 'Connecting to your browser now…' : 'Transferring to you now…'}
+              </div>
+            </div>
+            <div className="dialer-callbar-actions">
+              <button
+                type="button"
+                onClick={() => setTransferredCallNotification(null)}
+                className="dialer-btn-icon"
+                aria-label="Dismiss"
+              >
+                <X size={16} />
+              </button>
             </div>
           </div>
         )}
 
         {error && (
-          <div className="mb-6 p-4 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center gap-3">
-            <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0" />
-            <span className="text-red-400">{error}</span>
+          <div className="dialer-alert" style={{ background: 'var(--crit-soft)', borderColor: 'var(--crit-line)' }}>
+            <AlertCircle size={18} style={{ color: 'var(--crit)', flexShrink: 0 }} />
+            <span style={{ color: 'var(--crit)' }}>{error}</span>
           </div>
         )}
 
@@ -3844,120 +3811,71 @@ export const AutoDialer = () => {
               if (!repActiveCall) return null
 
               return (
-                <div className="mb-6 animate-pulse-slow">
-                  <div className="p-6 rounded-2xl bg-gradient-to-r from-purple-600/40 via-pink-500/40 to-red-500/40 border-4 border-purple-400 shadow-2xl shadow-purple-500/50 relative overflow-hidden">
-                    {/* Animated background glow */}
-                    <div className="absolute inset-0 bg-gradient-to-r from-purple-500/20 via-pink-500/20 to-purple-500/20 animate-pulse" />
-
-                    {/* Content */}
-                    <div className="relative z-10">
-                      {/* Header */}
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-16 h-16 rounded-full bg-purple-500/50 flex items-center justify-center animate-bounce">
-                            <PhoneCall className="w-8 h-8 text-white" />
-                          </div>
-                          <div>
-                            <div className="text-purple-200 text-sm font-bold uppercase tracking-widest flex items-center gap-2">
-                              <span className="inline-block w-3 h-3 bg-green-400 rounded-full animate-ping" />
-                              YOUR ACTIVE CALL
-                            </div>
-                            <div className="text-white text-xs mt-1">
-                              Connected to {repActiveCall.transfer_to_name || 'Rep'}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-4xl font-mono font-bold text-white">
-                            <CallTimer startTime={repActiveCall.created_at} />
-                          </div>
-                          <div className="text-purple-200 text-xs uppercase tracking-wide">Duration</div>
-                        </div>
-                      </div>
-
-                      {/* Lead Info - Large and Prominent */}
-                      <div className="bg-navy-900/60 rounded-xl p-5 border border-purple-400/30">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                          {/* Lead Name - Most Important */}
-                          <div className="md:col-span-2">
-                            <div className="text-purple-300 text-xs font-medium uppercase tracking-wide mb-1">Speaking With</div>
-                            <div className="text-4xl font-bold text-white">
-                              {repActiveLead?.full_name || repActiveLead?.name || repActiveCall.lead_name || 'Unknown Caller'}
-                            </div>
-                            <div className="flex items-center gap-4 mt-2">
-                              <CopyablePhone phone={repActiveCall.to_number} className="text-xl text-cyan-300 font-mono" />
-                              {repActiveLead?.state && (
-                                <span className="px-3 py-1 bg-blue-500/30 text-blue-300 rounded-lg text-sm font-medium">
-                                  {repActiveLead.state}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Quick Info */}
-                          <div className="space-y-2">
-                            {repActiveLead?.facility_name && (
-                              <div>
-                                <div className="text-purple-300 text-xs uppercase">Facility</div>
-                                <div className="text-white font-medium">{repActiveLead.facility_name}</div>
-                              </div>
-                            )}
-                            {repActiveCall.account_name && (
-                              <div>
-                                <div className="text-purple-300 text-xs uppercase">Account</div>
-                                <div className="text-cyan-300 font-medium">{repActiveCall.account_name}</div>
-                              </div>
-                            )}
-                            {repActiveLead?.attempts !== undefined && (
-                              <div>
-                                <div className="text-purple-300 text-xs uppercase">Call Attempt</div>
-                                <div className="text-white font-medium">#{(repActiveLead.attempts || 0) + 1}</div>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Key Form Response Preview - What they want */}
-                        {repActiveLead?.form_responses && Object.keys(repActiveLead.form_responses).length > 0 && (
-                          <div className="mt-4 pt-4 border-t border-purple-400/20">
-                            <div className="text-purple-300 text-xs font-medium uppercase tracking-wide mb-2">What They're Looking For:</div>
-                            <div className="flex flex-wrap gap-2">
-                              {Object.entries(repActiveLead.form_responses).slice(0, 3).map(([key, value]) => (
-                                <span key={key} className="px-3 py-1.5 bg-cyan-500/20 text-cyan-200 rounded-lg text-sm">
-                                  <span className="font-medium">{key.replace(/_/g, ' ')}:</span> {String(value).substring(0, 50)}
-                                </span>
-                              ))}
-                              {Object.keys(repActiveLead.form_responses).length > 3 && (
-                                <button
-                                  onClick={() => {
-                                    setFormResponsesLead(repActiveLead)
-                                    setShowFormResponsesModal(true)
-                                  }}
-                                  className="px-3 py-1.5 bg-purple-500/30 text-purple-200 rounded-lg text-sm hover:bg-purple-500/40 transition-colors"
-                                >
-                                  +{Object.keys(repActiveLead.form_responses).length - 3} more...
-                                </button>
-                              )}
-                            </div>
-                          </div>
+                <div className="dialer-callbar" style={{ marginBottom: 24, borderColor: 'var(--accent-2-line)' }}>
+                  <div className="dialer-callbar-icon" data-active="true" style={{ background: 'var(--accent-2-soft)', color: 'var(--accent-2)' }}>
+                    <PhoneCall size={26} />
+                  </div>
+                  <div className="dialer-callbar-info">
+                    <span className="dialer-call-status live">
+                      <span className="dot" />
+                      Your Active Call — Connected to {repActiveCall.transfer_to_name || 'Rep'}
+                    </span>
+                    <div className="dialer-callbar-name">
+                      {repActiveLead?.full_name || repActiveLead?.name || repActiveCall.lead_name || 'Unknown Caller'}
+                    </div>
+                    <div className="dialer-callbar-meta">
+                      <CopyablePhone phone={repActiveCall.to_number} className="dialer-num" />
+                      {repActiveLead?.state && (
+                        <span className="dialer-badge accent">{repActiveLead.state}</span>
+                      )}
+                      {repActiveLead?.facility_name && (
+                        <span style={{ color: 'var(--ink-soft)' }}>· {repActiveLead.facility_name}</span>
+                      )}
+                      {repActiveCall.account_name && (
+                        <span style={{ color: 'var(--accent)' }}>· {repActiveCall.account_name}</span>
+                      )}
+                      {repActiveLead?.attempts !== undefined && (
+                        <span style={{ color: 'var(--ink-mute)' }}>· Attempt #{(repActiveLead.attempts || 0) + 1}</span>
+                      )}
+                    </div>
+                    {repActiveLead?.form_responses && Object.keys(repActiveLead.form_responses).length > 0 && (
+                      <div className="dialer-chip-row" style={{ marginTop: 8 }}>
+                        {Object.entries(repActiveLead.form_responses).slice(0, 3).map(([key, value]) => (
+                          <span key={key} className="dialer-chip" style={{ cursor: 'default' }}>
+                            <span style={{ fontWeight: 600 }}>{key.replace(/_/g, ' ')}:</span>&nbsp;{String(value).substring(0, 50)}
+                          </span>
+                        ))}
+                        {Object.keys(repActiveLead.form_responses).length > 3 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormResponsesLead(repActiveLead)
+                              setShowFormResponsesModal(true)
+                            }}
+                            className="dialer-chip"
+                          >
+                            +{Object.keys(repActiveLead.form_responses).length - 3} more…
+                          </button>
                         )}
                       </div>
-
-                      {/* Action hint */}
-                      <div className="mt-4 text-center text-purple-200 text-sm">
-                        Click any card below to see more details • Scroll down for full lead information
-                      </div>
+                    )}
+                  </div>
+                  <div className="dialer-callbar-actions" style={{ flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+                    <div className="dialer-callbar-timer" style={{ fontSize: 28 }}>
+                      <CallTimer startTime={repActiveCall.created_at} />
                     </div>
+                    <span style={{ fontFamily: 'var(--f-mono)', fontSize: 10, fontWeight: 600, letterSpacing: '0.16em', textTransform: 'uppercase', color: 'var(--ink-mute)' }}>Duration</span>
                   </div>
                 </div>
               )
             })()}
 
             {/* Active Calls Grid */}
-            <div className="mb-4">
-              <h2 className="text-xl font-bold text-white mb-3 flex items-center gap-2">
-                <PhoneIncoming className="w-6 h-6 text-green-400" />
-                Active Calls ({activeCalls.length})
+            <div style={{ marginBottom: 16 }}>
+              <h2 className="dialer-h2" style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <PhoneIncoming size={20} style={{ color: 'var(--ok)' }} />
+                Active Calls
+                <span className="dialer-badge accent">{activeCalls.length}</span>
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                 {activeCalls.map((call) => {
@@ -3966,87 +3884,86 @@ export const AutoDialer = () => {
                   const isTransferred = call.status === 'answered' || call.status === 'in-progress'
                   const isRepActive = isTransferred && (call.transfer_to_name || call.transfer_to_number)
 
+                  const cardBorder = isRepActive
+                    ? 'var(--accent-2-line)'
+                    : isSelected
+                    ? 'var(--ok-line)'
+                    : 'var(--hairline)'
+                  const cardBg = isRepActive
+                    ? 'var(--accent-2-soft)'
+                    : isSelected
+                    ? 'var(--ok-soft)'
+                    : 'var(--surface)'
+
                   return (
                     <div
                       key={call.id}
                       onClick={() => setSelectedCallId(call.id)}
-                      className={`
-                        p-4 rounded-xl cursor-pointer transition-all relative
-                        ${isRepActive
-                          ? 'bg-gradient-to-br from-purple-500/40 via-pink-500/30 to-purple-600/40 border-2 border-purple-400 shadow-xl shadow-purple-500/40 ring-2 ring-purple-300/50'
-                          : isSelected
-                          ? 'bg-gradient-to-br from-green-500/30 via-emerald-500/30 to-cyan-500/30 border-2 border-green-400 shadow-lg shadow-green-500/30'
-                          : 'bg-navy-800/50 border border-navy-600/50 hover:border-green-500/50'
-                        }
-                      `}
+                      className="dialer-card"
+                      style={{
+                        padding: 16,
+                        cursor: 'pointer',
+                        position: 'relative',
+                        borderColor: cardBorder,
+                        background: cardBg,
+                        transition: '150ms',
+                      }}
                     >
                       {/* REP ACTIVE Badge - Only for transferred calls */}
                       {isRepActive && (
-                        <div className="absolute -top-2 -right-2 px-2 py-1 bg-purple-500 text-white text-xs font-bold rounded-lg shadow-lg animate-pulse flex items-center gap-1">
-                          <span className="w-2 h-2 bg-green-400 rounded-full animate-ping" />
-                          REP ACTIVE
+                        <div style={{ position: 'absolute', top: -8, right: -8 }}>
+                          <span className="dialer-pill dialer-pill-rose">REP ACTIVE</span>
                         </div>
                       )}
 
                       {/* Header: Agent Badge + Timer */}
-                      <div className="flex items-center justify-between mb-2">
-                        {/* Agent Badge */}
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                         {call.agent_name ? (
-                          <span className="text-xs px-2 py-0.5 bg-blue-500/30 border border-blue-500/50 rounded text-blue-300 font-bold">
-                            {call.agent_name.split(' - ')[0]}
-                          </span>
+                          <span className="dialer-badge accent">{call.agent_name.split(' - ')[0]}</span>
                         ) : (
-                          <span className="text-xs px-2 py-0.5 bg-gray-500/30 border border-gray-500/50 rounded text-gray-400">
-                            Agent
-                          </span>
+                          <span className="dialer-badge">Agent</span>
                         )}
-                        {/* Live Timer */}
-                        <div className={`flex items-center gap-1 ${isRepActive ? 'text-purple-300' : 'text-green-400'}`}>
-                          <Clock className="w-3 h-3" />
+                        <span className="dialer-callbar-timer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13, color: isRepActive ? 'var(--accent-2)' : 'var(--ok)' }}>
+                          <Clock size={12} />
                           <CallTimer startTime={call.created_at} />
-                        </div>
+                        </span>
                       </div>
 
                       {/* Call Status Badge */}
-                      <div className="flex items-center justify-between mb-2">
-                        <span className={`text-xs font-bold uppercase tracking-wider ${
-                          call.status === 'dialing' ? 'text-yellow-400' : isRepActive ? 'text-purple-300' : 'text-green-400'
-                        }`}>
-                          {call.status === 'dialing'
-                            ? <span className="flex items-center gap-1"><Phone className="w-3 h-3" /> Dialing</span>
-                            : isRepActive
-                            ? <span className="flex items-center gap-1"><Target className="w-3 h-3" /> WITH REP</span>
-                            : <span className="flex items-center gap-1"><CheckCircle className="w-3 h-3" /> Live</span>
-                          }
-                        </span>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                        {call.status === 'dialing' ? (
+                          <span className="dialer-call-status ringing"><span className="dot" /><Phone size={11} /> Dialing</span>
+                        ) : isRepActive ? (
+                          <span className="dialer-call-status live"><span className="dot" /><Target size={11} /> With Rep</span>
+                        ) : (
+                          <span className="dialer-call-status live"><span className="dot" /><CheckCircle size={11} /> Live</span>
+                        )}
                         {isRepActive && call.transfer_to_name && (
-                          <span className="text-xs px-2 py-0.5 bg-purple-500/50 border border-purple-400 rounded text-white font-bold">
-                            → {call.transfer_to_name}
-                          </span>
+                          <span className="dialer-pill dialer-pill-rose">→ {call.transfer_to_name}</span>
                         )}
                       </div>
 
                       {/* Lead Name */}
-                      <div className="text-lg font-bold text-white truncate">
+                      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {lead?.full_name || lead?.name || call.lead_name || 'Unknown'}
                       </div>
 
                       {/* Phone Number */}
-                      <div className="text-sm text-gray-300 mb-2">
-                        <CopyablePhone phone={call.to_number} className="text-gray-300" />
+                      <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginBottom: 8 }}>
+                        <CopyablePhone phone={call.to_number} className="dialer-num" />
                       </div>
 
                       {/* Account/Facility */}
                       {call.account_name && (
-                        <div className="text-xs text-cyan-400 truncate">
+                        <div style={{ fontSize: 12, color: 'var(--accent)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {call.account_name}
                         </div>
                       )}
 
                       {/* Click to expand hint */}
                       {isSelected && (
-                        <div className="text-xs text-green-400 mt-2 flex items-center gap-1">
-                          <Eye className="w-3 h-3" />
+                        <div style={{ fontSize: 12, color: 'var(--ok)', marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Eye size={12} />
                           Details below
                         </div>
                       )}
@@ -4247,127 +4164,133 @@ export const AutoDialer = () => {
             COCKPIT STATUS STRIP — sticky top, merges standalone banner,
             mic status, audio setup, dialer state, controls, and stats.
         ============================================================ */}
-        <div className="sticky top-0 z-30 -mx-4 px-4 py-2 mb-4 bg-navy-900/85 backdrop-blur-md border-b border-navy-600/40">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div
+          className="dialer-card"
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 30,
+            margin: '0 -16px 16px',
+            padding: '8px 16px',
+            borderRadius: 0,
+            background: 'color-mix(in oklab, var(--surface) 92%, transparent)',
+            backdropFilter: 'saturate(160%) blur(10px)',
+            borderTop: 'none',
+            borderLeft: 'none',
+            borderRight: 'none',
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 16, rowGap: 8 }}>
             {/* Dialer state pill */}
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm font-semibold ${
-              dialerState?.status === 'running' && !dialerState?.is_paused
-                ? 'bg-green-500/15 border-green-500/40 text-green-300'
-                : dialerState?.is_paused
-                ? 'bg-yellow-500/15 border-yellow-500/40 text-yellow-300'
-                : 'bg-navy-700/50 border-navy-500/50 text-gray-300'
+            <span className={`dialer-status-pill ${
+              dialerState?.status === 'running' && !dialerState?.is_paused ? 'running'
+              : dialerState?.is_paused ? 'paused'
+              : 'stopped'
             }`}>
-              <span className={`inline-block w-2 h-2 rounded-full ${
-                dialerState?.status === 'running' && !dialerState?.is_paused
-                  ? 'bg-green-400 animate-pulse'
-                  : dialerState?.is_paused
-                  ? 'bg-yellow-400'
-                  : 'bg-gray-500'
-              }`} />
               {dialerState?.status === 'running' && !dialerState?.is_paused
                 ? 'Running'
                 : dialerState?.is_paused
                 ? 'Paused'
                 : 'Stopped'}
-            </div>
+            </span>
 
             {/* Compact stat chips */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
-                <Users className="w-3.5 h-3.5 text-gray-400" />
-                <span className="text-gray-400">Queue</span>
-                <span className="text-white font-bold">{totalInQueue}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="dialer-chip" style={{ cursor: 'default' }}>
+                <Users size={13} style={{ color: 'var(--ink-mute)' }} />
+                <span style={{ color: 'var(--ink-mute)' }}>Queue</span>
+                <b style={{ color: 'var(--ink)', fontFamily: 'var(--f-mono)' }}>{totalInQueue}</b>
               </span>
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
-                <Phone className="w-3.5 h-3.5 text-cyan-400" />
-                <span className="text-gray-400">Dialed</span>
-                <span className="text-cyan-400 font-bold">{totalCalls}</span>
+              <span className="dialer-chip" style={{ cursor: 'default' }}>
+                <Phone size={13} style={{ color: 'var(--accent)' }} />
+                <span style={{ color: 'var(--ink-mute)' }}>Dialed</span>
+                <b style={{ color: 'var(--accent)', fontFamily: 'var(--f-mono)' }}>{totalCalls}</b>
               </span>
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
-                <CheckCircle className="w-3.5 h-3.5 text-green-400" />
-                <span className="text-gray-400">Conn</span>
-                <span className="text-green-400 font-bold">{dialerState?.transferred_today || 0}</span>
-                <span className="text-purple-300 text-xs">({connectRate}%)</span>
+              <span className="dialer-chip" style={{ cursor: 'default' }}>
+                <CheckCircle size={13} style={{ color: 'var(--ok)' }} />
+                <span style={{ color: 'var(--ink-mute)' }}>Conn</span>
+                <b style={{ color: 'var(--ok)', fontFamily: 'var(--f-mono)' }}>{dialerState?.transferred_today || 0}</b>
+                <span style={{ color: 'var(--accent-2)', fontSize: 11 }}>({connectRate}%)</span>
               </span>
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
-                <Voicemail className="w-3.5 h-3.5 text-yellow-400" />
-                <span className="text-gray-400">VM</span>
-                <span className="text-yellow-400 font-bold">{dialerState?.voicemails_today || 0}</span>
+              <span className="dialer-chip" style={{ cursor: 'default' }}>
+                <Voicemail size={13} style={{ color: 'var(--warn)' }} />
+                <span style={{ color: 'var(--ink-mute)' }}>VM</span>
+                <b style={{ color: 'var(--warn)', fontFamily: 'var(--f-mono)' }}>{dialerState?.voicemails_today || 0}</b>
               </span>
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
-                <PhoneMissed className="w-3.5 h-3.5 text-orange-400" />
-                <span className="text-gray-400">NA</span>
-                <span className="text-orange-400 font-bold">{dialerState?.no_answers_today || 0}</span>
+              <span className="dialer-chip" style={{ cursor: 'default' }}>
+                <PhoneMissed size={13} style={{ color: 'var(--warn)' }} />
+                <span style={{ color: 'var(--ink-mute)' }}>NA</span>
+                <b style={{ color: 'var(--warn)', fontFamily: 'var(--f-mono)' }}>{dialerState?.no_answers_today || 0}</b>
               </span>
             </div>
 
             {/* Spacer */}
-            <div className="flex-1 min-w-0" />
+            <div style={{ flex: 1, minWidth: 0 }} />
 
             {/* Standalone-only indicators */}
             {isStandaloneMode && (
-              <div className="flex items-center gap-2">
-                <span className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border ${
-                  twilioDevice?.isRegistered
-                    ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
-                    : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                }`} title={twilioDevice?.isRegistered ? 'Calls connect in browser' : 'Connecting to Twilio…'}>
-                  {twilioDevice?.isRegistered ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span
+                  className={`dialer-status-pill ${twilioDevice?.isRegistered ? 'running' : 'paused'}`}
+                  title={twilioDevice?.isRegistered ? 'Calls connect in browser' : 'Connecting to Twilio…'}
+                >
+                  {twilioDevice?.isRegistered ? <Wifi size={11} /> : <WifiOff size={11} />}
                   Standalone
                 </span>
                 {micPermission === 'granted' ? (
-                  <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-green-500/10 border border-green-500/30 text-green-400 text-xs" title="Microphone ready">
-                    <Mic className="w-3.5 h-3.5" /> Mic
+                  <span className="dialer-status-pill running" title="Microphone ready">
+                    <Mic size={11} /> Mic
                   </span>
                 ) : micPermission === 'denied' ? (
-                  <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-xs" title="Microphone blocked — click lock icon in address bar">
-                    <MicOff className="w-3.5 h-3.5" /> Blocked
+                  <span className="dialer-status-pill error" title="Microphone blocked — click lock icon in address bar">
+                    <MicOff size={11} /> Blocked
                   </span>
                 ) : (
                   <button
+                    type="button"
                     onClick={requestMicPermission}
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-xs transition-colors"
+                    className="dialer-status-pill paused"
+                    style={{ cursor: 'pointer', border: '1px solid var(--warn-line)', background: 'var(--warn-soft)', color: 'var(--warn)' }}
                   >
-                    <Mic className="w-3.5 h-3.5" /> Enable mic
+                    <Mic size={11} /> Enable mic
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={() => { setAudioTestOpen(!audioTestOpen); if (!audioTestOpen) twilioDevice?.refreshDevices() }}
-                  className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-xs transition-colors ${
-                    audioTestOpen
-                      ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
-                      : 'bg-navy-700/50 border-navy-500/50 text-gray-300 hover:bg-navy-600/50'
-                  }`}
+                  className="dialer-btn dialer-btn-secondary"
+                  aria-pressed={audioTestOpen}
                   title="Audio device setup"
+                  style={{ padding: '6px 10px', fontSize: 12 }}
                 >
-                  <Volume2 className="w-3.5 h-3.5" /> Audio
+                  <Volume2 size={13} /> Audio
                 </button>
 
                 {/* Active call mini-controls — prevents losing hang-up access during Chunk A */}
                 {twilioDevice?.activeCall && (
                   <>
-                    <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-green-500/15 border border-green-500/40 text-green-300 text-xs font-mono" title="Active call duration">
-                      <PhoneCall className="w-3.5 h-3.5 animate-pulse" />
+                    <span className="dialer-status-pill running" title="Active call duration" style={{ fontFamily: 'var(--f-mono)' }}>
+                      <PhoneCall size={11} />
                       {Math.floor(twilioDevice.callDuration / 60)}:{(twilioDevice.callDuration % 60).toString().padStart(2, '0')}
                     </span>
                     <button
+                      type="button"
                       onClick={twilioDevice.toggleMute}
-                      className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-xs transition-colors ${
-                        twilioDevice.isMuted
-                          ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                          : 'bg-navy-700/50 border-navy-500/50 text-gray-300 hover:bg-navy-600/50'
-                      }`}
+                      className={`dialer-btn ${twilioDevice.isMuted ? 'dialer-btn-warn' : 'dialer-btn-secondary'}`}
                       title={twilioDevice.isMuted ? 'Unmute' : 'Mute'}
+                      style={{ padding: '6px 10px', fontSize: 12 }}
                     >
-                      {twilioDevice.isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                      {twilioDevice.isMuted ? <MicOff size={13} /> : <Mic size={13} />}
                       {twilioDevice.isMuted ? 'Unmute' : 'Mute'}
                     </button>
                     <button
+                      type="button"
                       onClick={twilioDevice.disconnectCall}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 hover:bg-red-500/25 text-xs transition-colors"
+                      className="dialer-btn dialer-btn-danger"
                       title="Hang up"
+                      style={{ padding: '6px 10px', fontSize: 12 }}
                     >
-                      <PhoneOff className="w-3.5 h-3.5" /> Hang up
+                      <PhoneOff size={13} /> Hang up
                     </button>
                   </>
                 )}
@@ -4375,33 +4298,34 @@ export const AutoDialer = () => {
             )}
 
             {/* Dialer controls */}
-            <div className="flex items-center gap-2">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {dialerState?.status === 'stopped' ? (
                 <button
+                  type="button"
                   onClick={() => { setDialerStalled(false); handleStart() }}
                   disabled={queue.length === 0}
-                  className="flex items-center gap-1.5 px-4 py-1.5 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-green-500/25"
+                  className="dialer-btn dialer-btn-success"
                 >
-                  <Play className="w-4 h-4" />
-                  {dialerStalled ? 'Restart' : 'Start'}
+                  <Play size={14} />
+                  <span className="dialer-btn-label">{dialerStalled ? 'Restart' : 'Start'}</span>
                 </button>
               ) : (
                 <>
                   <button
+                    type="button"
                     onClick={handlePauseToggle}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 font-semibold rounded-lg text-sm transition-all ${
-                      dialerState?.is_paused
-                        ? 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white'
-                        : 'bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600 text-white'
-                    }`}
+                    className={`dialer-btn ${dialerState?.is_paused ? 'dialer-btn-success' : 'dialer-btn-warn'}`}
                   >
-                    {dialerState?.is_paused ? <><Play className="w-4 h-4" /> Resume</> : <><Pause className="w-4 h-4" /> Pause</>}
+                    {dialerState?.is_paused ? <Play size={14} /> : <Pause size={14} />}
+                    <span className="dialer-btn-label">{dialerState?.is_paused ? 'Resume' : 'Pause'}</span>
                   </button>
                   <button
+                    type="button"
                     onClick={handleStop}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white font-semibold rounded-lg text-sm transition-all"
+                    className="dialer-btn dialer-btn-danger"
                   >
-                    <Square className="w-4 h-4" /> Stop
+                    <Square size={14} />
+                    <span className="dialer-btn-label">Stop</span>
                   </button>
                 </>
               )}
@@ -4410,10 +4334,10 @@ export const AutoDialer = () => {
 
           {/* Subtitle + stall banner — thin row below the strip */}
           {(dialerStalled && dialerState?.status === 'stopped') || dialerState?.status === 'stopped' || dialerState?.is_paused ? (
-            <div className="mt-2 text-xs text-gray-400 flex items-center gap-2">
+            <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-mute)', display: 'flex', alignItems: 'center', gap: 8 }}>
               {dialerStalled && dialerState?.status === 'stopped' ? (
-                <span className="flex items-center gap-2 text-red-400">
-                  <AlertCircle className="w-3.5 h-3.5" /> Dialer connection lost — click Start to resume.
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--crit)' }}>
+                  <AlertCircle size={13} /> Dialer connection lost — click Start to resume.
                 </span>
               ) : dialerState?.is_paused ? (
                 <span>Click Resume to continue dialing.</span>
@@ -4422,7 +4346,7 @@ export const AutoDialer = () => {
               )}
             </div>
           ) : dialerState?.status === 'running' && !dialerState?.is_paused ? (
-            <div className="mt-2 text-xs text-gray-400">
+            <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-mute)' }}>
               {queue.length} leads remaining • Calling at {config?.calls_per_minute || 5}/min
             </div>
           ) : null}
@@ -4433,25 +4357,23 @@ export const AutoDialer = () => {
           <>
             {/* Audio Test Panel — expandable device selection and test */}
             {audioTestOpen && (
-              <div className="mb-4 p-5 rounded-xl border border-cyan-500/20 bg-navy-800/60">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                    <Volume2 className="w-4 h-4 text-cyan-400" />
+              <div className="dialer-panel" style={{ marginBottom: 16 }}>
+                <div className="dialer-panel-head">
+                  <div className="dialer-panel-title">
+                    <Volume2 size={16} style={{ color: 'var(--accent)' }} />
                     Audio Setup
-                  </h3>
-                  <button onClick={() => setAudioTestOpen(false)} className="text-gray-400 hover:text-white">
-                    <X className="w-4 h-4" />
+                  </div>
+                  <button type="button" onClick={() => setAudioTestOpen(false)} className="dialer-modal-close" aria-label="Close audio setup">
+                    <X size={16} />
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   {/* Input (Microphone) */}
-                  <div>
-                    <label className="text-xs text-gray-400 uppercase tracking-wide font-medium mb-2 block">
-                      Microphone (Input)
-                    </label>
+                  <div className="dialer-field">
+                    <label className="dialer-field-label">Microphone (Input)</label>
                     <select
-                      className="w-full bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white mb-3"
+                      className="dialer-select"
                       value={twilioDevice?.selectedInputId || ''}
                       onChange={async (e) => {
                         await twilioDevice?.setInputDevice(e.target.value)
@@ -4465,45 +4387,49 @@ export const AutoDialer = () => {
                     </select>
 
                     {/* Mic level meter */}
-                    <div className="flex items-center gap-3">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
                       <button
+                        type="button"
                         onClick={() => micTestActive ? stopMicTest() : startMicTest(twilioDevice?.selectedInputId || undefined)}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                          micTestActive
-                            ? 'bg-green-500/20 text-green-400 border border-green-500/30'
-                            : 'bg-navy-700/50 text-gray-300 border border-navy-500/50 hover:bg-navy-600/50'
-                        }`}
+                        className={`dialer-btn ${micTestActive ? 'dialer-btn-success' : 'dialer-btn-secondary'}`}
+                        style={{ padding: '6px 12px', fontSize: 12 }}
                       >
-                        <Mic className="w-3.5 h-3.5" />
+                        <Mic size={13} />
                         {micTestActive ? 'Stop' : 'Test Mic'}
                       </button>
-                      <div className="flex-1 h-3 bg-navy-700/50 rounded-full overflow-hidden border border-navy-500/30">
+                      <div style={{
+                        flex: 1,
+                        height: 8,
+                        borderRadius: 999,
+                        background: 'var(--surface-2)',
+                        border: '1px solid var(--hairline)',
+                        overflow: 'hidden',
+                      }}>
                         <div
-                          className={`h-full rounded-full transition-all duration-75 ${
-                            micLevel > 60 ? 'bg-green-500' : micLevel > 20 ? 'bg-cyan-500' : 'bg-gray-600'
-                          }`}
-                          style={{ width: `${micLevel}%` }}
+                          style={{
+                            height: '100%',
+                            borderRadius: 999,
+                            transition: 'all 75ms',
+                            background: micLevel > 60 ? 'var(--ok)' : micLevel > 20 ? 'var(--accent)' : 'var(--ink-mute)',
+                            width: `${micLevel}%`,
+                          }}
                         />
                       </div>
                     </div>
                     {micTestActive && (
-                      <p className="text-xs text-green-400 mt-1.5">
-                        {micLevel > 10 ? 'Mic is picking up audio' : 'Listening... speak to test'}
+                      <p style={{ fontSize: 12, color: 'var(--ok)', margin: '6px 0 0' }}>
+                        {micLevel > 10 ? 'Mic is picking up audio' : 'Listening… speak to test'}
                       </p>
                     )}
                   </div>
 
                   {/* Output (Speaker) */}
-                  <div>
-                    <label className="text-xs text-gray-400 uppercase tracking-wide font-medium mb-2 block">
-                      Speaker (Output)
-                    </label>
+                  <div className="dialer-field">
+                    <label className="dialer-field-label">Speaker (Output)</label>
                     <select
-                      className="w-full bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white mb-3"
+                      className="dialer-select"
                       value={twilioDevice?.selectedOutputId || ''}
-                      onChange={async (e) => {
-                        await twilioDevice?.setOutputDevice(e.target.value)
-                      }}
+                      onChange={async (e) => { await twilioDevice?.setOutputDevice(e.target.value) }}
                     >
                       <option value="">Default Speaker</option>
                       {twilioDevice?.outputDevices.map(d => (
@@ -4512,19 +4438,17 @@ export const AutoDialer = () => {
                     </select>
 
                     <button
+                      type="button"
                       onClick={() => playTestTone(twilioDevice?.selectedOutputId || undefined)}
                       disabled={testTonePlaying}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                        testTonePlaying
-                          ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                          : 'bg-navy-700/50 text-gray-300 border border-navy-500/50 hover:bg-navy-600/50'
-                      }`}
+                      className={`dialer-btn ${testTonePlaying ? 'dialer-btn-secondary' : 'dialer-btn-secondary'}`}
+                      style={{ padding: '6px 12px', fontSize: 12, marginTop: 6, color: testTonePlaying ? 'var(--accent)' : undefined, borderColor: testTonePlaying ? 'var(--accent-line)' : undefined, background: testTonePlaying ? 'var(--accent-soft)' : undefined }}
                     >
-                      <Volume2 className="w-3.5 h-3.5" />
-                      {testTonePlaying ? 'Playing...' : 'Play Test Tone'}
+                      <Volume2 size={13} />
+                      {testTonePlaying ? 'Playing…' : 'Play Test Tone'}
                     </button>
                     {testTonePlaying && (
-                      <p className="text-xs text-cyan-400 mt-1.5">You should hear a tone now</p>
+                      <p style={{ fontSize: 12, color: 'var(--accent)', margin: '6px 0 0' }}>You should hear a tone now</p>
                     )}
                   </div>
                 </div>
@@ -4546,8 +4470,9 @@ export const AutoDialer = () => {
 
             {/* Twilio Device error — shown inline during active call */}
             {twilioDevice?.activeCall && twilioDevice.error && (
-              <div className="mb-4 p-2 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs">
-                {twilioDevice.error}
+              <div className="dialer-alert" style={{ marginBottom: 16, background: 'var(--crit-soft)', borderColor: 'var(--crit-line)' }}>
+                <span className="dialer-alert-dot" style={{ background: 'var(--crit)' }} />
+                <span style={{ color: 'var(--crit)', fontSize: 12 }}>{twilioDevice.error}</span>
               </div>
             )}
           </>
@@ -4562,58 +4487,65 @@ export const AutoDialer = () => {
           {/* Right Rail — rendered first in DOM on narrow, repositioned via xl:order-2 */}
           <aside className="xl:order-2 space-y-4 xl:sticky xl:top-[88px] xl:self-start xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto">
             {/* Queue Rail — next 10 leads */}
-            <div className="bg-navy-800/50 rounded-2xl border border-purple-500/20 overflow-hidden">
-              <div className="px-4 py-2.5 bg-gradient-to-r from-purple-900/30 to-indigo-900/30 border-b border-purple-500/20 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-purple-400" />
-                  <h3 className="text-sm font-semibold text-gray-200">Next up</h3>
+            <div className="dialer-card">
+              <div style={{
+                padding: '10px 16px',
+                borderBottom: '1px solid var(--hairline)',
+                background: 'var(--surface-2)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Clock size={14} style={{ color: 'var(--accent-2)' }} />
+                  <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>Next up</h3>
                   {scheduledCalls.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 text-[10px] font-bold">
-                      {scheduledCalls.length}
-                    </span>
+                    <span className="dialer-badge accent">{scheduledCalls.length}</span>
                   )}
                 </div>
                 {readyNowCount > 0 ? (
-                  <span className="text-[10px] text-emerald-400 font-semibold animate-pulse">
+                  <span style={{ fontFamily: 'var(--f-mono)', fontSize: 10, fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--ok)' }}>
                     {readyNowCount} ready
                   </span>
                 ) : nextCallTime ? (
-                  <span className="text-[10px] text-gray-400">
-                    Next <CountdownTimer targetTime={nextCallTime} className="text-[10px]" />
+                  <span style={{ fontSize: 10, color: 'var(--ink-mute)' }}>
+                    Next <CountdownTimer targetTime={nextCallTime} className="dialer-num" />
                   </span>
                 ) : null}
               </div>
-              <div className="max-h-[420px] overflow-y-auto">
+              <div style={{ maxHeight: 420, overflowY: 'auto' }}>
                 {scheduledCalls.length === 0 ? (
-                  <div className="px-4 py-6 text-center">
-                    <Clock className="w-8 h-8 text-gray-600 mx-auto mb-2" />
-                    <p className="text-xs text-gray-500">No calls queued</p>
+                  <div className="dialer-empty" style={{ padding: '24px 16px' }}>
+                    <Clock size={22} style={{ color: 'var(--ink-mute)' }} />
+                    <p style={{ fontSize: 12, color: 'var(--ink-mute)', margin: 0 }}>No calls queued</p>
                   </div>
                 ) : (
-                  <ul className="divide-y divide-navy-700/50">
+                  <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column' }}>
                     {scheduledCalls.slice(0, 10).map((lead, index) => {
                       const isReadyNow = !lead.next_retry_at
                       const pct = Math.min(100, ((lead.attempts_today || 0) / (lead.daily_target || 1)) * 100)
                       return (
                         <li
                           key={lead.id}
-                          className={`px-3 py-2.5 hover:bg-purple-500/10 cursor-pointer transition-colors ${
-                            isReadyNow && index < 3 ? 'bg-emerald-500/5' : ''
-                          }`}
                           onClick={() => { setFormResponsesLead(lead); setShowFormResponsesModal(true) }}
+                          style={{
+                            padding: '10px 12px',
+                            cursor: 'pointer',
+                            borderBottom: '1px solid var(--hairline)',
+                            background: isReadyNow && index < 3 ? 'var(--ok-soft)' : 'transparent',
+                            transition: '120ms',
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--accent-2-soft)' }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = isReadyNow && index < 3 ? 'var(--ok-soft)' : 'transparent' }}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                              <span className={`flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                                index === 0 ? 'bg-emerald-500/20 text-emerald-400' :
-                                index < 3 ? 'bg-cyan-500/20 text-cyan-400' :
-                                'bg-gray-700/50 text-gray-400'
-                              }`}>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+                              <span className={`dialer-badge ${index === 0 ? 'ok' : index < 3 ? 'accent' : ''}`}>
                                 #{index + 1}
                               </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1">
-                                  <span className="text-xs font-medium text-gray-200 truncate">
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                  <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                     {lead.name || 'Unknown'}
                                   </span>
                                   {lead.salesforce_lead_id && lead.salesforce_instance_url && (
@@ -4621,7 +4553,7 @@ export const AutoDialer = () => {
                                       href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="text-[#00A1E0] hover:text-[#00A1E0]/80 flex-shrink-0"
+                                      style={{ color: 'var(--accent)', flexShrink: 0 }}
                                       title="View in Salesforce"
                                       onClick={(e) => e.stopPropagation()}
                                     >
@@ -4629,27 +4561,26 @@ export const AutoDialer = () => {
                                     </a>
                                   )}
                                 </div>
-                                <div className="text-[10px] text-gray-500 font-mono truncate">
+                                <div className="dialer-num" style={{ fontSize: 10, color: 'var(--ink-mute)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                   {lead.phone_number}
                                 </div>
                               </div>
                             </div>
-                            <span className="text-[10px] text-gray-500 flex-shrink-0">
+                            <span style={{ fontSize: 10, color: 'var(--ink-mute)', flexShrink: 0 }}>
                               {isReadyNow ? (
-                                <span className="text-emerald-400 font-semibold">ready</span>
+                                <span style={{ color: 'var(--ok)', fontWeight: 600 }}>ready</span>
                               ) : (
                                 <CountdownTimer targetTime={lead.next_retry_at || null} />
                               )}
                             </span>
                           </div>
-                          <div className="mt-1.5 flex items-center gap-2" title={`Lifetime: ${lead.attempts || 0}/${lead.max_attempts || 5}`}>
-                            <div className="flex-1 bg-navy-700 rounded-full h-1">
-                              <div
-                                className="bg-gradient-to-r from-cyan-500 to-blue-500 h-1 rounded-full transition-all"
-                                style={{ width: `${pct}%` }}
-                              />
+                          <div style={{ marginTop: 6 }} title={`Lifetime: ${lead.attempts || 0}/${lead.max_attempts || 5}`}>
+                            <div className="dialer-progress">
+                              <div className="dialer-progress-track" style={{ height: 4 }}>
+                                <div className="dialer-progress-fill" style={{ width: `${pct}%` }} />
+                              </div>
                             </div>
-                            <span className="text-[10px] text-gray-500 whitespace-nowrap">
+                            <span style={{ fontSize: 10, color: 'var(--ink-mute)', whiteSpace: 'nowrap' }}>
                               {lead.attempts_today || 0}/{lead.daily_target || 1}
                             </span>
                           </div>
@@ -4662,50 +4593,65 @@ export const AutoDialer = () => {
             </div>
 
             {/* Activity Rail — vertical stream */}
-            <div className="bg-navy-800/50 rounded-2xl border border-green-500/20 overflow-hidden">
-              <div className="px-4 py-2.5 bg-navy-900/40 border-b border-navy-600/50 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-green-400" />
-                  <h3 className="text-sm font-semibold text-gray-200">Live Activity</h3>
+            <div className="dialer-card">
+              <div style={{
+                padding: '10px 16px',
+                borderBottom: '1px solid var(--hairline)',
+                background: 'var(--surface-2)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Activity size={14} style={{ color: 'var(--ok)' }} />
+                  <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>Live Activity</h3>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSoundEnabled(!soundEnabled)}
-                  className={`p-1 rounded transition-colors ${
-                    soundEnabled ? 'bg-green-500/20 text-green-400' : 'bg-gray-500/20 text-gray-400'
-                  }`}
+                  className="dialer-btn-icon"
+                  aria-pressed={soundEnabled}
                   title={soundEnabled ? 'Sound On' : 'Sound Off'}
+                  style={{ width: 26, height: 26 }}
                 >
-                  {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  {soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
                 </button>
               </div>
-              <div className="h-64 overflow-y-auto px-3 py-2">
+              <div style={{ height: 256, overflowY: 'auto', padding: '8px 12px' }}>
                 {activityFeed.length === 0 ? (
-                  <div className="text-gray-500 text-xs py-2 text-center">Waiting for activity…</div>
+                  <div style={{ color: 'var(--ink-mute)', fontSize: 12, padding: '8px 0', textAlign: 'center' }}>Waiting for activity…</div>
                 ) : (
-                  <ul className="space-y-1.5">
-                    {activityFeed.slice(0, 30).map((item) => (
-                      <li
-                        key={item.id}
-                        className={`flex items-start gap-2 text-[11px] animate-fade-in rounded px-2 py-1.5 border ${
-                          item.type === 'connected'
-                            ? 'bg-green-500/10 text-green-400 border-green-500/20'
-                            : item.type === 'dialing'
-                            ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20'
-                            : item.type === 'voicemail'
-                            ? 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'
-                            : item.type === 'no_answer'
-                            ? 'bg-orange-500/10 text-orange-400 border-orange-500/20'
-                            : item.type === 'failed'
-                            ? 'bg-red-500/10 text-red-400 border-red-500/20'
-                            : 'bg-gray-500/10 text-gray-400 border-gray-500/20'
-                        }`}
-                      >
-                        <span className="opacity-60 font-mono flex-shrink-0">
-                          {item.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                        </span>
-                        <span className="break-words">{item.message}</span>
-                      </li>
-                    ))}
+                  <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {activityFeed.slice(0, 30).map((item) => {
+                      const tone =
+                        item.type === 'connected' ? { bg: 'var(--ok-soft)', color: 'var(--ok)', border: 'var(--ok-line)' } :
+                        item.type === 'dialing'   ? { bg: 'var(--accent-soft)', color: 'var(--accent)', border: 'var(--accent-line)' } :
+                        item.type === 'voicemail' ? { bg: 'var(--warn-soft)', color: 'var(--warn)', border: 'var(--warn-line)' } :
+                        item.type === 'no_answer' ? { bg: 'var(--warn-soft)', color: 'var(--warn)', border: 'var(--warn-line)' } :
+                        item.type === 'failed'    ? { bg: 'var(--crit-soft)', color: 'var(--crit)', border: 'var(--crit-line)' } :
+                                                     { bg: 'var(--surface-2)', color: 'var(--ink-mute)', border: 'var(--hairline)' }
+                      return (
+                        <li
+                          key={item.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: 8,
+                            fontSize: 11,
+                            borderRadius: 6,
+                            padding: '6px 8px',
+                            border: `1px solid ${tone.border}`,
+                            background: tone.bg,
+                            color: tone.color,
+                          }}
+                        >
+                          <span style={{ opacity: 0.6, fontFamily: 'var(--f-mono)', flexShrink: 0 }}>
+                            {item.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                          </span>
+                          <span style={{ wordBreak: 'break-word' }}>{item.message}</span>
+                        </li>
+                      )
+                    })}
                   </ul>
                 )}
               </div>
@@ -4820,78 +4766,79 @@ export const AutoDialer = () => {
 
         {/* Persistent Lead Queue + Recent Calls panel — lives in the main column,
             sharing horizontal space with the rails on the right. */}
-        <div className="bg-navy-800/40 rounded-2xl border border-navy-600/50 overflow-hidden">
+        <div className="dialer-card">
           {/* Panel header with tabs */}
-          <div className="flex items-center justify-between px-5 py-3 border-b border-navy-600/60 bg-navy-900/40">
-            <div className="flex items-center gap-1 bg-navy-900/60 rounded-lg p-1">
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '12px 20px',
+            borderBottom: '1px solid var(--hairline)',
+            background: 'var(--surface-2)',
+          }}>
+            <div className="dialer-tabs">
               <button
+                type="button"
                 onClick={() => setDrawerTab('queue')}
-                className={`flex items-center gap-2 px-4 py-1.5 rounded-md text-sm font-semibold transition-all ${
-                  drawerTab === 'queue'
-                    ? 'bg-cyan-500/20 text-cyan-300 shadow-sm'
-                    : 'text-gray-400 hover:text-gray-200'
-                }`}
+                className="dialer-tab"
+                aria-current={drawerTab === 'queue' ? 'page' : undefined}
               >
-                <Users className="w-4 h-4" />
+                <Users size={14} />
                 Lead Queue
-                <span className="px-1.5 py-0.5 bg-navy-700 text-gray-300 text-[10px] font-bold rounded">
+                <span className="dialer-tab-count">
                   {filteredLeads.length}{filteredLeads.length !== queue.length ? `/${queue.length}` : ''}
                 </span>
               </button>
               <button
+                type="button"
                 onClick={() => setDrawerTab('recent')}
-                className={`flex items-center gap-2 px-4 py-1.5 rounded-md text-sm font-semibold transition-all ${
-                  drawerTab === 'recent'
-                    ? 'bg-cyan-500/20 text-cyan-300 shadow-sm'
-                    : 'text-gray-400 hover:text-gray-200'
-                }`}
+                className="dialer-tab"
+                aria-current={drawerTab === 'recent' ? 'page' : undefined}
               >
-                <Clock className="w-4 h-4" />
+                <Clock size={14} />
                 Recent Calls
-                <span className="px-1.5 py-0.5 bg-navy-700 text-gray-300 text-[10px] font-bold rounded">
-                  {recentCalls.length}
-                </span>
+                <span className="dialer-tab-count">{recentCalls.length}</span>
               </button>
             </div>
-            <div className="flex items-center gap-2">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
+                type="button"
                 onClick={fetchStatus}
-                className="p-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors"
+                className="dialer-btn-icon"
                 title="Refresh leads from database"
               >
-                <RefreshCw className="w-4 h-4" />
+                <RefreshCw size={14} />
               </button>
-              <span className="text-xs text-gray-400 flex items-center gap-1.5">
-                <Database className="w-3.5 h-3.5" />
+              <span style={{ fontSize: 12, color: 'var(--ink-mute)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Database size={13} />
                 Live sync (1s)
               </span>
             </div>
           </div>
 
           {/* Panel body */}
-          <div className="p-4">
+          <div style={{ padding: 16 }}>
             {drawerTab === 'queue' ? (
             <div><>
 
             {/* Search and Filters */}
-            <div className="flex items-center gap-3 mb-4">
-              <div className="flex-1 relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-500" />
+            <div className="dialer-toolbar" style={{ padding: '0 0 16px' }}>
+              <div className="dialer-search">
+                <Search size={14} />
                 <input
                   type="text"
-                  placeholder="Search by name, phone, campaign, ad..."
+                  placeholder="Search by name, phone, campaign, ad…"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 bg-navy-700/50 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500"
                 />
               </div>
-              <div className="flex items-center gap-2">
-                <Filter className="w-4 h-4 text-gray-400" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Filter size={14} style={{ color: 'var(--ink-mute)' }} />
                 <Select
                   value={statusFilter}
                   onValueChange={(val) => setStatusFilter(val)}
                 >
-                  <SelectTrigger className="px-4 py-2 bg-navy-700/50 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500">
+                  <SelectTrigger className="dialer-select" style={{ width: 'auto', minWidth: 140 }}>
                     <SelectValue placeholder="All Status" />
                   </SelectTrigger>
                   <SelectContent>
@@ -4910,15 +4857,15 @@ export const AutoDialer = () => {
 
             {/* Pagination Controls */}
             {filteredLeads.length > 0 && (
-              <div className="flex items-center justify-between px-3 py-3 bg-navy-700/30 rounded-lg mb-4">
+              <div className="dialer-tfoot" style={{ background: 'var(--surface-2)', borderTop: 'none', borderRadius: 12, marginBottom: 16 }}>
                 {/* Left: Page size selector */}
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-gray-400">Show</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12, color: 'var(--ink-mute)' }}>Show</span>
                   <Select
                     value={pageSize.toString()}
                     onValueChange={(val) => { setPageSize(Number(val)); setCurrentPage(1); }}
                   >
-                    <SelectTrigger className="bg-navy-700 border border-navy-600 rounded px-2 py-1 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                    <SelectTrigger className="dialer-select" style={{ width: 'auto', padding: '4px 10px', fontSize: 12 }}>
                       <SelectValue placeholder="25" />
                     </SelectTrigger>
                     <SelectContent>
@@ -4927,45 +4874,43 @@ export const AutoDialer = () => {
                       <SelectItem value="100">100</SelectItem>
                     </SelectContent>
                   </Select>
-                  <span className="text-sm text-gray-400">per page</span>
+                  <span style={{ fontSize: 12, color: 'var(--ink-mute)' }}>per page</span>
                 </div>
 
                 {/* Center: Results count */}
-                <span className="text-sm text-gray-400">
+                <span style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
                   Showing {filteredLeads.length === 0 ? 0 : ((currentPage - 1) * pageSize) + 1}-{Math.min(currentPage * pageSize, filteredLeads.length)} of {filteredLeads.length} leads
                 </span>
 
                 {/* Right: Page navigation */}
-                <div className="flex items-center gap-1">
+                <div className="dialer-pager">
                   <button
+                    type="button"
                     onClick={() => setCurrentPage(1)}
                     disabled={currentPage === 1}
-                    className="p-1.5 rounded bg-navy-600 hover:bg-navy-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    aria-label="First page"
                   >
-                    <ChevronDown className="w-4 h-4 text-gray-300 rotate-90" />
-                    <ChevronDown className="w-4 h-4 text-gray-300 rotate-90 -ml-2" />
+                    «
                   </button>
                   <button
+                    type="button"
                     onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                     disabled={currentPage === 1}
-                    className="p-1.5 rounded bg-navy-600 hover:bg-navy-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    aria-label="Previous page"
                   >
-                    <ChevronDown className="w-4 h-4 text-gray-300 rotate-90" />
+                    ‹
                   </button>
 
                   {/* Page numbers */}
                   {getPageNumbers(currentPage, totalPages).map((page, idx) => (
                     page < 0 ? (
-                      <span key={`ellipsis-${idx}`} className="px-2 text-gray-500">...</span>
+                      <span key={`ellipsis-${idx}`} style={{ padding: '0 8px', color: 'var(--ink-mute)' }}>…</span>
                     ) : (
                       <button
                         key={page}
+                        type="button"
                         onClick={() => setCurrentPage(page)}
-                        className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
-                          page === currentPage
-                            ? 'bg-cyan-500 text-white'
-                            : 'bg-navy-600 text-gray-300 hover:bg-navy-500'
-                        }`}
+                        className={page === currentPage ? 'active' : ''}
                       >
                         {page}
                       </button>
@@ -4973,44 +4918,48 @@ export const AutoDialer = () => {
                   ))}
 
                   <button
+                    type="button"
                     onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                     disabled={currentPage === totalPages || totalPages === 0}
-                    className="p-1.5 rounded bg-navy-600 hover:bg-navy-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    aria-label="Next page"
                   >
-                    <ChevronDown className="w-4 h-4 text-gray-300 -rotate-90" />
+                    ›
                   </button>
                   <button
+                    type="button"
                     onClick={() => setCurrentPage(totalPages)}
                     disabled={currentPage === totalPages || totalPages === 0}
-                    className="p-1.5 rounded bg-navy-600 hover:bg-navy-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    aria-label="Last page"
                   >
-                    <ChevronDown className="w-4 h-4 text-gray-300 -rotate-90" />
-                    <ChevronDown className="w-4 h-4 text-gray-300 -rotate-90 -ml-2" />
+                    »
                   </button>
                 </div>
               </div>
             )}
 
             {filteredLeads.length === 0 ? (
-              <div className="text-center py-12">
+              <div className="dialer-empty">
+                <div className="dialer-empty-icon">
+                  {queue.length === 0 ? <Database size={20} /> : <Search size={20} />}
+                </div>
                 {queue.length === 0 ? (
                   <>
-                    <Database className="w-16 h-16 mx-auto mb-4 text-gray-600" />
-                    <p className="text-gray-500 mb-2">No leads in database</p>
-                    <p className="text-xs text-gray-600">
+                    <p className="dialer-empty-title">No leads in database</p>
+                    <p className="dialer-empty-sub">
                       Leads will appear here automatically when added to power_dialer_leads
                     </p>
                   </>
                 ) : (
                   <>
-                    <Search className="w-16 h-16 mx-auto mb-4 text-gray-600" />
-                    <p className="text-gray-500 mb-2">No leads match your filters</p>
+                    <p className="dialer-empty-title">No leads match your filters</p>
                     <button
+                      type="button"
                       onClick={() => {
                         setSearchTerm('')
                         setStatusFilter('all')
                       }}
-                      className="px-4 py-2 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors text-sm"
+                      className="dialer-btn dialer-btn-secondary"
+                      style={{ marginTop: 12 }}
                     >
                       Clear Filters
                     </button>
@@ -5018,179 +4967,175 @@ export const AutoDialer = () => {
                 )}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0 bg-navy-700/80 backdrop-blur-sm">
-                    <tr className="border-b border-navy-600">
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">#</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Name</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Phone</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">State</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Age</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Agent</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Attempts</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">SF Status</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Insurance</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Last Outcome</th>
-                      <th className="text-right px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="dialer-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Name</th>
+                      <th>Phone</th>
+                      <th>State</th>
+                      <th>Age</th>
+                      <th>Agent</th>
+                      <th>Status</th>
+                      <th>Attempts</th>
+                      <th>SF Status</th>
+                      <th>Insurance</th>
+                      <th>Created</th>
+                      <th>Last Outcome</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-navy-700/50">
+                  <tbody>
                     {paginatedLeads.map((lead, idx) => (
                       <tr
                         key={lead.id}
-                        className={`transition-colors ${
-                          idx === 0 && dialerState?.status === 'running'
-                            ? 'bg-cyan-500/10 hover:bg-cyan-500/20'
-                            : 'hover:bg-navy-700/30'
-                        }`}
+                        style={idx === 0 && dialerState?.status === 'running'
+                          ? { background: 'var(--accent-soft)' }
+                          : undefined}
                       >
-                        <td className="px-3 py-3">
-                          <span className="text-gray-500 text-xs font-medium">{(currentPage - 1) * pageSize + idx + 1}</span>
+                        <td className="num" style={{ color: 'var(--ink-mute)' }}>
+                          {(currentPage - 1) * pageSize + idx + 1}
                         </td>
-                        <td className="px-3 py-3">
-                          <div className="text-white font-medium">{lead.name || '—'}</div>
+                        <td>
+                          <div style={{ color: 'var(--ink)', fontWeight: 500 }}>{lead.name || '—'}</div>
                           {lead.account_name && (
-                            <div className="text-xs text-purple-400 mt-0.5">{lead.account_name}</div>
+                            <div style={{ fontSize: 11, color: 'var(--accent-2)', marginTop: 2 }}>{lead.account_name}</div>
                           )}
                         </td>
-                        <td className="px-3 py-3">
-                          <CopyablePhone phone={lead.phone_number} className="text-cyan-400 font-mono text-xs" />
+                        <td>
+                          <CopyablePhone phone={lead.phone_number} className="dialer-num" />
                         </td>
-                        <td className="px-3 py-3">
+                        <td>
                           {lead.state ? (
-                            <span className="inline-flex items-center px-2 py-1 rounded-md bg-blue-500/20 text-blue-400 text-xs font-medium">
-                              {lead.state}
-                            </span>
+                            <span className="dialer-badge accent">{lead.state}</span>
                           ) : (
-                            <span className="text-gray-600">—</span>
+                            <span style={{ color: 'var(--ink-mute)' }}>—</span>
                           )}
                         </td>
-                        <td className="px-3 py-3">
-                          <span className="text-white font-mono text-sm font-semibold">{getLeadAge(lead).display}</span>
-                        </td>
-                        <td className="px-3 py-3">
-                          {getAgeGroupBadge(lead)}
-                        </td>
-                        <td className="px-3 py-3">
-                          {getLeadStatusBadge(lead)}
-                        </td>
-                        <td className="px-3 py-3" title={`Lifetime: ${lead.attempts || 0}/${lead.max_attempts || 5}`}>
-                          <div className="flex items-center gap-1.5">
-                            <div className="flex-1 bg-navy-700 rounded-full h-1.5 w-16">
+                        <td className="num">{getLeadAge(lead).display}</td>
+                        <td>{getAgeGroupBadge(lead)}</td>
+                        <td>{getLeadStatusBadge(lead)}</td>
+                        <td title={`Lifetime: ${lead.attempts || 0}/${lead.max_attempts || 5}`}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <div className="dialer-progress-track" style={{ width: 64, height: 5 }}>
                               <div
-                                className={`h-full rounded-full transition-all ${
+                                className={`dialer-progress-fill ${
                                   (lead.attempts_today || 0) >= (lead.daily_target || 1)
-                                    ? 'bg-green-500'
-                                    : (lead.attempts_today || 0) > 0
-                                    ? 'bg-cyan-500'
-                                    : 'bg-gray-600'
+                                    ? ''
+                                    : (lead.attempts_today || 0) === 0
+                                    ? 'warn'
+                                    : ''
                                 }`}
-                                style={{ width: `${Math.min(100, ((lead.attempts_today || 0) / (lead.daily_target || 1)) * 100)}%` }}
+                                style={{
+                                  width: `${Math.min(100, ((lead.attempts_today || 0) / (lead.daily_target || 1)) * 100)}%`,
+                                  background: (lead.attempts_today || 0) >= (lead.daily_target || 1)
+                                    ? 'var(--ok)'
+                                    : (lead.attempts_today || 0) > 0
+                                    ? 'var(--accent)'
+                                    : 'var(--ink-mute)',
+                                }}
                               />
                             </div>
-                            <span className="text-gray-400 text-xs font-mono whitespace-nowrap">
+                            <span className="dialer-num" style={{ fontSize: 11, color: 'var(--ink-mute)', whiteSpace: 'nowrap' }}>
                               {lead.attempts_today || 0}/{lead.daily_target || 1} today
                             </span>
                           </div>
                         </td>
-                        <td className="px-3 py-3">
+                        <td>
                           {lead.sf_status_override ? (
-                            <div className="text-amber-400 text-xs truncate max-w-[140px]" title={lead.sf_status_override}>
+                            <div style={{ color: 'var(--warn)', fontSize: 11, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={lead.sf_status_override}>
                               {lead.sf_status_override}
                             </div>
                           ) : (
-                            <span className="text-gray-600">—</span>
+                            <span style={{ color: 'var(--ink-mute)' }}>—</span>
                           )}
                         </td>
-                        <td className="px-3 py-3">
+                        <td>
                           {(() => {
                             const status = getInsuranceStatus(lead)
-                            if (status === null) return <span className="text-gray-600">—</span>
+                            if (status === null) return <span style={{ color: 'var(--ink-mute)' }}>—</span>
                             return (
-                              <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium ${
-                                status === 'yes'
-                                  ? 'bg-green-500/20 text-green-400'
-                                  : 'bg-red-500/20 text-red-400'
-                              }`}>
+                              <span className={`dialer-badge ${status === 'yes' ? 'ok' : 'crit'}`}>
                                 {status === 'yes' ? 'Yes' : 'No'}
                               </span>
                             )
                           })()}
                         </td>
-                        <td className="px-3 py-3">
+                        <td>
                           {lead.custom_data?.created_at ? (
-                            <div className="text-xs text-gray-400 whitespace-nowrap">
+                            <div style={{ fontSize: 11, color: 'var(--ink-mute)', whiteSpace: 'nowrap' }}>
                               {new Date(lead.custom_data.created_at).toLocaleDateString()}
-                              <div className="text-[10px] text-gray-600">
+                              <div style={{ fontSize: 10, color: 'var(--ink-mute)' }}>
                                 {new Date(lead.custom_data.created_at).toLocaleTimeString()}
                               </div>
                             </div>
                           ) : (
-                            <span className="text-gray-600">—</span>
+                            <span style={{ color: 'var(--ink-mute)' }}>—</span>
                           )}
                         </td>
-                        <td className="px-3 py-3">
+                        <td>
                           {lead.last_outcome ? (
-                            <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium ${
-                              lead.last_outcome === 'answered' ? 'bg-green-500/20 text-green-400' :
-                              lead.last_outcome === 'voicemail' ? 'bg-yellow-500/20 text-yellow-400' :
-                              lead.last_outcome === 'no-answer' ? 'bg-orange-500/20 text-orange-400' :
-                              'bg-gray-500/20 text-gray-400'
-                            }`}>
+                            <span className={
+                              lead.last_outcome === 'answered' ? 'dialer-badge ok' :
+                              lead.last_outcome === 'voicemail' ? 'dialer-badge warn' :
+                              lead.last_outcome === 'no-answer' ? 'dialer-badge warn' :
+                              'dialer-badge'
+                            }>
                               {lead.last_outcome}
                             </span>
                           ) : (
-                            <span className="text-gray-600">—</span>
+                            <span style={{ color: 'var(--ink-mute)' }}>—</span>
                           )}
                         </td>
-                        <td className="px-3 py-3">
-                          <div className="flex items-center justify-end gap-1">
+                        <td>
+                          <div className="dialer-row-action" style={{ justifyContent: 'flex-end' }}>
                             {lead.salesforce_lead_id && lead.salesforce_instance_url && (
                               <a
                                 href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="p-1.5 bg-[#00A1E0]/20 hover:bg-[#00A1E0]/30 text-[#00A1E0] rounded transition-colors"
                                 title="View in Salesforce"
                                 onClick={(e) => e.stopPropagation()}
+                                style={{ display: 'inline-grid', placeItems: 'center', padding: 6, borderRadius: 8, color: 'var(--accent)' }}
                               >
                                 <SalesforceIcon className="w-3.5 h-3.5" />
                               </a>
                             )}
                             <button
+                              type="button"
                               onClick={() => handleViewFormResponses(lead)}
-                              className="p-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded transition-colors"
                               title="View Form Responses"
                             >
-                              <Eye className="w-3.5 h-3.5" />
+                              <Eye size={14} />
                             </button>
                             {lead.status !== 'blocked' && lead.status !== 'contacted' && lead.status !== 'claimed' ? (
                               <>
                                 <button
+                                  type="button"
                                   onClick={() => handleBlockLead(lead.id, 'manual')}
-                                  className="p-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded transition-colors"
                                   title="Block / Do Not Contact"
+                                  style={{ color: 'var(--crit)' }}
                                 >
-                                  <Ban className="w-3.5 h-3.5" />
+                                  <Ban size={14} />
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={() => handleBlockLead(lead.id, 'opt-out')}
-                                  className="p-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 rounded transition-colors"
                                   title="Opt-Out Request"
+                                  style={{ color: 'var(--warn)' }}
                                 >
-                                  <ShieldOff className="w-3.5 h-3.5" />
+                                  <ShieldOff size={14} />
                                 </button>
                               </>
                             ) : (
                               <button
+                                type="button"
                                 onClick={() => handleUnblockLead(lead.phone_number)}
-                                className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
                                 title="Unblock Lead"
+                                style={{ color: 'var(--ok)' }}
                               >
-                                <CheckCheck className="w-3.5 h-3.5" />
+                                <CheckCheck size={14} />
                               </button>
                             )}
                           </div>
@@ -5237,19 +5182,22 @@ export const AutoDialer = () => {
                   return true
                 })
 
-                const filterChip = (key: typeof recentCallsFilter, label: string, count: number, colorClass: string) => (
+                const filterChip = (key: typeof recentCallsFilter, label: string, count: number) => (
                   <button
+                    type="button"
                     onClick={() => setRecentCallsFilter(key)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all border ${
-                      recentCallsFilter === key
-                        ? `${colorClass} border-current`
-                        : 'bg-navy-700/40 text-gray-400 border-navy-600 hover:bg-navy-700/70'
-                    }`}
+                    className={`dialer-chip ${recentCallsFilter === key ? 'active' : ''}`}
                   >
                     {label}
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                      recentCallsFilter === key ? 'bg-white/10' : 'bg-navy-900/40'
-                    }`}>
+                    <span style={{
+                      padding: '1px 6px',
+                      borderRadius: 6,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      fontFamily: 'var(--f-mono)',
+                      background: recentCallsFilter === key ? 'rgba(0,0,0,0.18)' : 'var(--surface-2)',
+                      color: 'inherit',
+                    }}>
                       {count}
                     </span>
                   </button>
@@ -5258,117 +5206,118 @@ export const AutoDialer = () => {
                 return (
                   <>
                     {/* Filter + search bar */}
-                    <div className="flex items-center gap-2 flex-wrap mb-3 pb-3 border-b border-navy-700/50">
-                      {filterChip('all', 'All', counts.all, 'bg-cyan-500/20 text-cyan-300')}
-                      {filterChip('connected', 'Connected', counts.connected, 'bg-green-500/20 text-green-300')}
-                      {filterChip('voicemail', 'Voicemail', counts.voicemail, 'bg-yellow-500/20 text-yellow-300')}
-                      {filterChip('no_answer', 'No Answer', counts.no_answer, 'bg-orange-500/20 text-orange-300')}
-                      {filterChip('failed', 'Failed', counts.failed, 'bg-red-500/20 text-red-300')}
-                      <div className="flex-1 min-w-[180px] relative">
-                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12, paddingBottom: 12, borderBottom: '1px solid var(--hairline)' }}>
+                      {filterChip('all', 'All', counts.all)}
+                      {filterChip('connected', 'Connected', counts.connected)}
+                      {filterChip('voicemail', 'Voicemail', counts.voicemail)}
+                      {filterChip('no_answer', 'No Answer', counts.no_answer)}
+                      {filterChip('failed', 'Failed', counts.failed)}
+                      <div className="dialer-search" style={{ flex: 1, minWidth: 180, padding: '6px 10px' }}>
+                        <Search size={13} />
                         <input
                           type="text"
                           value={recentCallsSearch}
                           onChange={(e) => setRecentCallsSearch(e.target.value)}
-                          placeholder="Search name, phone, facility..."
-                          className="w-full bg-navy-900/50 border border-navy-700 text-white text-xs rounded-lg pl-8 pr-2 py-1.5 focus:outline-none focus:border-cyan-500/60"
+                          placeholder="Search name, phone, facility…"
                         />
                       </div>
                     </div>
 
                     {filtered.length === 0 ? (
-                      <div className="text-center py-12">
-                        <Phone className="w-16 h-16 mx-auto mb-4 text-gray-600" />
-                        <p className="text-gray-500">
+                      <div className="dialer-empty">
+                        <div className="dialer-empty-icon"><Phone size={20} /></div>
+                        <p className="dialer-empty-sub">
                           {recentCalls.length === 0 ? 'No calls yet today' : 'No calls match these filters'}
                         </p>
                       </div>
                     ) : (
-                      <div className="space-y-1.5 max-h-[600px] overflow-y-auto pr-2">
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 600, overflowY: 'auto', paddingRight: 8 }}>
                         {filtered.map((call) => {
                           // Look up the lead in the queue to get salesforce + extra info
                           const linkedLead = queue.find(l => l.id === call.lead_id)
-                          const statusColor =
-                            isConnected(call.status) ? 'text-green-400' :
-                            isVoicemail(call.status) ? 'text-yellow-400' :
-                            isNoAnswer(call.status) ? 'text-orange-400' :
-                            isFailed(call.status) ? 'text-red-400' :
-                            'text-gray-400'
-                          const statusBg =
-                            isConnected(call.status) ? 'bg-green-500/10 border-green-500/30' :
-                            isVoicemail(call.status) ? 'bg-yellow-500/10 border-yellow-500/30' :
-                            isNoAnswer(call.status) ? 'bg-orange-500/10 border-orange-500/30' :
-                            isFailed(call.status) ? 'bg-red-500/10 border-red-500/30' :
-                            'bg-navy-700/30 border-navy-600/50'
+                          const statusToken =
+                            isConnected(call.status) ? { color: 'var(--ok)',     bg: 'var(--ok-soft)',     border: 'var(--ok-line)' } :
+                            isVoicemail(call.status) ? { color: 'var(--warn)',   bg: 'var(--warn-soft)',   border: 'var(--warn-line)' } :
+                            isNoAnswer(call.status)  ? { color: 'var(--warn)',   bg: 'var(--warn-soft)',   border: 'var(--warn-line)' } :
+                            isFailed(call.status)    ? { color: 'var(--crit)',   bg: 'var(--crit-soft)',   border: 'var(--crit-line)' } :
+                                                       { color: 'var(--ink-mute)', bg: 'var(--surface-2)', border: 'var(--hairline)' }
 
                           return (
                             <div
                               key={call.id}
-                              className="group flex items-center gap-3 px-3 py-2 bg-navy-700/20 hover:bg-navy-700/40 rounded-lg border border-navy-700/50 transition-colors"
+                              className="group dialer-queue-row"
                             >
                               {/* Outcome badge */}
-                              <div className={`w-9 h-9 rounded-lg flex items-center justify-center border ${statusBg} flex-shrink-0`}>
+                              <div style={{
+                                width: 36,
+                                height: 36,
+                                borderRadius: 10,
+                                display: 'grid',
+                                placeItems: 'center',
+                                border: `1px solid ${statusToken.border}`,
+                                background: statusToken.bg,
+                                color: statusToken.color,
+                                flexShrink: 0,
+                              }}>
                                 {getCallStatusIcon(call.status)}
                               </div>
 
                               {/* Lead identity */}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-sm text-white font-medium truncate">
-                                    {call.lead_name || 'Unknown'}
-                                  </span>
-                                  {(() => {
-                                    // Prefer the live queue lead (always freshest SF ID), but
-                                    // fall back to the SF fields embedded on the call record
-                                    // itself for Recent Calls after the lead drops out of the
-                                    // active queue. Same pattern the form-responses button
-                                    // below uses.
-                                    const sfId = linkedLead?.salesforce_lead_id || call.salesforce_lead_id
-                                    const sfUrl = linkedLead?.salesforce_instance_url || call.salesforce_instance_url
-                                    if (!sfId || !sfUrl) return null
-                                    return (
-                                      <a
-                                        href={`${sfUrl}/lightning/r/Lead/${sfId}/view`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-[#00A1E0] hover:text-[#00A1E0]/80 flex-shrink-0"
-                                        title="View in Salesforce"
-                                        onClick={(e) => e.stopPropagation()}
-                                      >
-                                        <SalesforceIcon className="w-3.5 h-3.5" />
-                                      </a>
-                                    )
-                                  })()}
-                                </div>
-                                <div className="flex items-center gap-2 mt-0.5 text-xs text-gray-400">
-                                  <CopyablePhone phone={call.to_number} className="text-xs" showIcon={false} />
-                                  {call.account_name && (
-                                    <span className="truncate">• {call.account_name}</span>
-                                  )}
+                              <div className="dialer-queue-row-main" style={{ flex: 1 }}>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <span className="dialer-queue-row-name">
+                                      {call.lead_name || 'Unknown'}
+                                    </span>
+                                    {(() => {
+                                      const sfId = linkedLead?.salesforce_lead_id || call.salesforce_lead_id
+                                      const sfUrl = linkedLead?.salesforce_instance_url || call.salesforce_instance_url
+                                      if (!sfId || !sfUrl) return null
+                                      return (
+                                        <a
+                                          href={`${sfUrl}/lightning/r/Lead/${sfId}/view`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          style={{ color: 'var(--accent)', flexShrink: 0 }}
+                                          title="View in Salesforce"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <SalesforceIcon className="w-3.5 h-3.5" />
+                                        </a>
+                                      )
+                                    })()}
+                                  </div>
+                                  <div className="dialer-queue-row-sub" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                                    <CopyablePhone phone={call.to_number} className="dialer-num" showIcon={false} />
+                                    {call.account_name && (
+                                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>• {call.account_name}</span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
 
                               {/* AMD badge */}
                               {call.amd_result && (
-                                <span className="hidden md:inline-block px-2 py-0.5 bg-navy-900/50 text-gray-400 text-[10px] rounded font-mono uppercase tracking-wider flex-shrink-0">
+                                <span className="dialer-badge" style={{ flexShrink: 0 }}>
                                   {call.amd_result}
                                 </span>
                               )}
 
                               {/* Status pill */}
-                              <div className={`hidden sm:flex flex-col items-end flex-shrink-0 min-w-[90px]`}>
-                                <span className={`text-xs font-semibold capitalize ${statusColor}`}>
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0, minWidth: 90 }}>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: statusToken.color, textTransform: 'capitalize' }}>
                                   {call.status.replace('_', ' ').replace('-', ' ')}
                                 </span>
-                                <span className="text-[10px] text-gray-500">
+                                <span className="dialer-num" style={{ fontSize: 10, color: 'var(--ink-mute)' }}>
                                   {new Date(call.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                   {call.duration_seconds !== undefined && call.duration_seconds > 0 && ` • ${formatTime(call.duration_seconds)}`}
                                 </span>
                               </div>
 
-                              {/* Action buttons — visible on hover, always shown on mobile */}
-                              <div className="flex items-center gap-1 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                              {/* Action buttons */}
+                              <div className="dialer-row-action" style={{ flexShrink: 0 }}>
                                 <button
+                                  type="button"
                                   onClick={async () => {
                                     if (!call.lead_id) {
                                       toast.error('Cannot redial — no lead ID on this call')
@@ -5389,23 +5338,11 @@ export const AutoDialer = () => {
                                       toast.error('Redial failed')
                                     }
                                   }}
-                                  className="p-1.5 rounded bg-green-500/10 hover:bg-green-500/20 text-green-400 transition-colors"
                                   title="Redial this lead — counts as a real attempt"
+                                  style={{ color: 'var(--ok)' }}
                                 >
-                                  <Phone className="w-3.5 h-3.5" />
+                                  <Phone size={14} />
                                 </button>
-                                {/*
-                                  Form-responses button — always rendered so Recent
-                                  Calls matches the queue behavior. The modal handles
-                                  the empty-form-data case with its own "No form
-                                  responses available" banner, which is friendlier
-                                  than a disappearing button. Prefer the live queue
-                                  lead when available (freshest data), otherwise
-                                  synthesize a minimal DialerLead from the call record
-                                  so the modal still has identity + call context to
-                                  display. Only bail out if the call has no lead_id
-                                  at all (shouldn't happen in practice).
-                                */}
                                 {(() => {
                                   if (!linkedLead && !call.lead_id) return null
                                   const leadForModal: DialerLead = linkedLead ?? ({
@@ -5422,23 +5359,23 @@ export const AutoDialer = () => {
                                   } as DialerLead)
                                   return (
                                     <button
+                                      type="button"
                                       onClick={() => { setFormResponsesLead(leadForModal); setShowFormResponsesModal(true) }}
-                                      className="p-1.5 rounded bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 transition-colors"
                                       title="View lead form responses"
                                     >
-                                      <FileText className="w-3.5 h-3.5" />
+                                      <FileText size={14} />
                                     </button>
                                   )
                                 })()}
                                 <button
+                                  type="button"
                                   onClick={() => {
                                     navigator.clipboard.writeText(call.to_number)
                                     toast.success('Phone copied')
                                   }}
-                                  className="p-1.5 rounded bg-navy-600/30 hover:bg-navy-600/60 text-gray-300 transition-colors"
                                   title="Copy phone number"
                                 >
-                                  <Copy className="w-3.5 h-3.5" />
+                                  <Copy size={14} />
                                 </button>
                               </div>
                             </div>
@@ -6745,79 +6682,78 @@ export const AutoDialer = () => {
             REPORTS TAB CONTENT (rep_admin only)
         ========================================================================= */}
         {activeTab === 'reports' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
-          <div className="space-y-6">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 8 }}>
             {/* Header + Date Range */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center shadow-lg shadow-rose-500/30">
-                  <BarChart3 className="w-6 h-6 text-white" />
+            <div className="dialer-section-head" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
+              <div className="dialer-section-head" style={{ gap: 12 }}>
+                <div className="dialer-section-head-icon rose">
+                  <BarChart3 size={20} />
                 </div>
                 <div>
-                  <h2 className="text-xl font-bold text-white">Dialer Reports</h2>
-                  <p className="text-gray-400 text-sm">In-depth analytics &amp; performance metrics</p>
+                  <h2 className="dialer-section-head-title">Dialer Reports</h2>
+                  <p className="dialer-section-head-sub">In-depth analytics &amp; performance metrics</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                {[
-                  { label: 'Today', days: 0 },
-                  { label: '7d', days: 6 },
-                  { label: '30d', days: 29 },
-                  { label: '90d', days: 89 },
-                ].map(p => {
-                  const end = new Date().toISOString().slice(0, 10)
-                  const sd = new Date(); sd.setDate(sd.getDate() - p.days)
-                  const start = sd.toISOString().slice(0, 10)
-                  const isActive = reportStartDate === start && reportEndDate === end
-                  return (
-                    <button
-                      key={p.label}
-                      onClick={() => handleReportDateChange(start, end)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-xl border transition-all ${
-                        isActive
-                          ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
-                          : 'bg-navy-800/50 border-navy-600/30 text-gray-400 hover:border-rose-500/30 hover:text-rose-300'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  )
-                })}
-                <div className="flex items-center gap-2 ml-2">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div className="dialer-date-set">
+                  {[
+                    { label: 'Today', days: 0 },
+                    { label: '7d', days: 6 },
+                    { label: '30d', days: 29 },
+                    { label: '90d', days: 89 },
+                  ].map(p => {
+                    const end = new Date().toISOString().slice(0, 10)
+                    const sd = new Date(); sd.setDate(sd.getDate() - p.days)
+                    const start = sd.toISOString().slice(0, 10)
+                    const isActive = reportStartDate === start && reportEndDate === end
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => handleReportDateChange(start, end)}
+                        className={isActive ? 'active' : ''}
+                      >
+                        {p.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 8 }}>
                   <input
                     type="date"
                     value={reportStartDate}
                     onChange={e => handleReportDateChange(e.target.value, reportEndDate)}
-                    className="px-3 py-1.5 bg-navy-900/80 border border-cyan-500/20 text-white text-xs rounded-xl focus:border-cyan-500/50 focus:outline-none"
+                    className="dialer-input"
+                    style={{ width: 'auto', padding: '6px 10px', fontSize: 12 }}
                   />
-                  <span className="text-cyan-500/40 text-xs">to</span>
+                  <span style={{ color: 'var(--ink-mute)', fontSize: 12 }}>to</span>
                   <input
                     type="date"
                     value={reportEndDate}
                     onChange={e => handleReportDateChange(reportStartDate, e.target.value)}
-                    className="px-3 py-1.5 bg-navy-900/80 border border-cyan-500/20 text-white text-xs rounded-xl focus:border-cyan-500/50 focus:outline-none"
+                    className="dialer-input"
+                    style={{ width: 'auto', padding: '6px 10px', fontSize: 12 }}
                   />
                 </div>
               </div>
             </div>
 
             {/* Sub-tabs */}
-            <div className="flex items-center gap-1 bg-navy-900/60 rounded-2xl p-1 border border-cyan-500/10 w-fit">
+            <div className="dialer-tabs" style={{ alignSelf: 'flex-start' }}>
               {([
-                { key: 'overview' as ReportsSubTab, label: 'Overview', icon: <Activity className="w-4 h-4" /> },
-                { key: 'reps' as ReportsSubTab, label: 'Reps', icon: <Users className="w-4 h-4" /> },
-                { key: 'facilities' as ReportsSubTab, label: 'Facilities', icon: <Building2 className="w-4 h-4" /> },
-                { key: 'leads' as ReportsSubTab, label: 'Leads', icon: <Target className="w-4 h-4" /> },
+                { key: 'overview' as ReportsSubTab, label: 'Overview', icon: <Activity size={14} /> },
+                { key: 'reps' as ReportsSubTab, label: 'Reps', icon: <Users size={14} /> },
+                { key: 'facilities' as ReportsSubTab, label: 'Facilities', icon: <Building2 size={14} /> },
+                { key: 'leads' as ReportsSubTab, label: 'Leads', icon: <Target size={14} /> },
               ]).map(t => (
                 <button
                   key={t.key}
+                  type="button"
                   onClick={() => handleReportSubTabChange(t.key)}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
-                    reportSubTab === t.key
-                      ? 'bg-gradient-to-r from-navy-800 to-navy-700 text-white shadow-lg border border-rose-500/20'
-                      : 'text-gray-500 hover:text-gray-300 hover:bg-navy-800/40'
-                  }`}
+                  className="dialer-tab"
+                  aria-current={reportSubTab === t.key ? 'page' : undefined}
                 >
-                  <span className={reportSubTab === t.key ? 'text-rose-400' : ''}>{t.icon}</span>
+                  {t.icon}
                   {t.label}
                 </button>
               ))}
@@ -6825,9 +6761,11 @@ export const AutoDialer = () => {
 
             {/* Loading State */}
             {reportLoading && (
-              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/20 p-12 text-center">
-                <div className="w-10 h-10 rounded-full border-3 border-rose-500/30 border-t-rose-400 animate-spin mx-auto mb-3" />
-                <p className="text-cyan-100/70 text-sm">Loading report data...</p>
+              <div className="dialer-empty" style={{ padding: '48px 24px' }}>
+                <div className="dialer-empty-icon" style={{ background: 'var(--accent-2-soft)', color: 'var(--accent-2)' }}>
+                  <Loader2 className="animate-spin" size={20} />
+                </div>
+                <p className="dialer-empty-sub">Loading report data…</p>
               </div>
             )}
 
@@ -6835,92 +6773,93 @@ export const AutoDialer = () => {
             {reportSubTab === 'overview' && !reportLoading && reportSummary && (
               <>
                 {/* KPI Cards Row 1 */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="dialer-kpi-grid">
                   {[
-                    { label: 'Total Calls', value: reportSummary.total_calls.toLocaleString(), icon: <Phone className="w-3.5 h-3.5" />, gradient: 'from-blue-500 to-cyan-600', sub: `${reportSummary.active_reps} reps active` },
-                    { label: 'Truly Connected', value: reportSummary.truly_connected_calls.toLocaleString(), icon: <PhoneCall className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-teal-600', sub: `${reportSummary.true_connection_rate}% rate` },
-                    { label: 'No Answer', value: reportSummary.no_answers.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-slate-500 to-gray-600', sub: `${reportSummary.screening_detected} screening` },
-                    { label: 'Transfer Rate', value: `${reportSummary.transfer_rate}%`, icon: <PhoneForwarded className="w-3.5 h-3.5" />, gradient: 'from-violet-500 to-purple-600', sub: `${reportSummary.calls_transferred.toLocaleString()} transfers` },
+                    { label: 'Total Calls', value: reportSummary.total_calls.toLocaleString(), icon: <Phone className="dialer-kpi-icon" />, tone: '', sub: `${reportSummary.active_reps} reps active` },
+                    { label: 'Truly Connected', value: reportSummary.truly_connected_calls.toLocaleString(), icon: <PhoneCall className="dialer-kpi-icon" />, tone: 'ok', sub: `${reportSummary.true_connection_rate}% rate` },
+                    { label: 'No Answer', value: reportSummary.no_answers.toLocaleString(), icon: <VolumeX className="dialer-kpi-icon" />, tone: 'warn', sub: `${reportSummary.screening_detected} screening` },
+                    { label: 'Transfer Rate', value: `${reportSummary.transfer_rate}%`, icon: <PhoneForwarded className="dialer-kpi-icon" />, tone: 'alert', sub: `${reportSummary.calls_transferred.toLocaleString()} transfers` },
                   ].map(card => (
-                    <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[11px] text-gray-500 font-medium uppercase tracking-wider">{card.label}</span>
-                        <div className={`w-7 h-7 rounded-lg bg-gradient-to-br ${card.gradient} flex items-center justify-center`}>
-                          <span className="text-white">{card.icon}</span>
-                        </div>
+                    <div key={card.label} className={`dialer-kpi ${card.tone}`}>
+                      <div className="dialer-kpi-head">
+                        <span>{card.label}</span>
+                        {card.icon}
                       </div>
-                      <div className="text-2xl font-bold text-white tracking-tight">{card.value}</div>
-                      {card.sub && <div className="text-[11px] text-gray-500 mt-0.5">{card.sub}</div>}
+                      <div className="dialer-kpi-value">{card.value}</div>
+                      {card.sub && <div className="dialer-kpi-foot">{card.sub}</div>}
                     </div>
                   ))}
                 </div>
 
                 {/* KPI Cards Row 2 */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="dialer-kpi-grid">
                   {[
-                    { label: 'Avg Talk Time', value: `${reportSummary.avg_talk_time}s`, icon: <Clock className="w-3.5 h-3.5" />, gradient: 'from-amber-500 to-orange-600', sub: `${Math.round(reportSummary.total_talk_time / 60)} min total` },
-                    { label: 'Calls/Rep/Day', value: reportSummary.calls_per_rep_per_day.toString(), icon: <TrendingUp className="w-3.5 h-3.5" />, gradient: 'from-cyan-500 to-blue-600', sub: `${reportSummary.days_in_range} days` },
-                    { label: 'Lead Claim Rate', value: `${reportSummary.leads_claimed_rate}%`, icon: <CheckCircle className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-green-600', sub: `${reportSummary.leads_claimed} claimed / ${reportSummary.unique_leads_called} called` },
-                    { label: 'Utilization', value: `${reportSummary.utilization_rate}%`, icon: <Activity className="w-3.5 h-3.5" />, gradient: 'from-pink-500 to-rose-600', sub: `${Math.round(reportSummary.total_session_time / 3600)}h session time` },
+                    { label: 'Avg Talk Time', value: `${reportSummary.avg_talk_time}s`, icon: <Clock className="dialer-kpi-icon" />, tone: 'warn', sub: `${Math.round(reportSummary.total_talk_time / 60)} min total` },
+                    { label: 'Calls/Rep/Day', value: reportSummary.calls_per_rep_per_day.toString(), icon: <TrendingUp className="dialer-kpi-icon" />, tone: '', sub: `${reportSummary.days_in_range} days` },
+                    { label: 'Lead Claim Rate', value: `${reportSummary.leads_claimed_rate}%`, icon: <CheckCircle className="dialer-kpi-icon" />, tone: 'ok', sub: `${reportSummary.leads_claimed} claimed / ${reportSummary.unique_leads_called} called` },
+                    { label: 'Utilization', value: `${reportSummary.utilization_rate}%`, icon: <Activity className="dialer-kpi-icon" />, tone: 'alert', sub: `${Math.round(reportSummary.total_session_time / 3600)}h session time` },
                   ].map(card => (
-                    <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[11px] text-gray-500 font-medium uppercase tracking-wider">{card.label}</span>
-                        <div className={`w-7 h-7 rounded-lg bg-gradient-to-br ${card.gradient} flex items-center justify-center`}>
-                          <span className="text-white">{card.icon}</span>
-                        </div>
+                    <div key={card.label} className={`dialer-kpi ${card.tone}`}>
+                      <div className="dialer-kpi-head">
+                        <span>{card.label}</span>
+                        {card.icon}
                       </div>
-                      <div className="text-2xl font-bold text-white tracking-tight">{card.value}</div>
-                      {card.sub && <div className="text-[11px] text-gray-500 mt-0.5">{card.sub}</div>}
+                      <div className="dialer-kpi-value">{card.value}</div>
+                      {card.sub && <div className="dialer-kpi-foot">{card.sub}</div>}
                     </div>
                   ))}
                 </div>
 
                 {/* Daily Volume Trend Chart */}
-                <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                  <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Daily Call Volume</h3>
+                <div className="dialer-panel">
+                  <div className="dialer-panel-head">
+                    <div className="dialer-panel-title">Daily Call Volume</div>
+                  </div>
                   {reportTrends.length > 0 ? (
                     <ResponsiveContainer width="100%" height={280}>
                       <AreaChart data={reportTrends} margin={{ top: 5, right: 5, bottom: 0, left: 5 }}>
                         <defs>
                           <linearGradient id="gradConnected" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#22d3ee" stopOpacity={0.3} />
-                            <stop offset="100%" stopColor="#22d3ee" stopOpacity={0.02} />
+                            <stop offset="0%" stopColor={chartPalette.accent} stopOpacity={0.3} />
+                            <stop offset="100%" stopColor={chartPalette.accent} stopOpacity={0.02} />
                           </linearGradient>
                           <linearGradient id="gradVoicemail" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#f59e0b" stopOpacity={0.3} />
-                            <stop offset="100%" stopColor="#f59e0b" stopOpacity={0.02} />
+                            <stop offset="0%" stopColor={chartPalette.warn} stopOpacity={0.3} />
+                            <stop offset="100%" stopColor={chartPalette.warn} stopOpacity={0.02} />
                           </linearGradient>
                           <linearGradient id="gradNoAnswer" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#6b7280" stopOpacity={0.3} />
-                            <stop offset="100%" stopColor="#6b7280" stopOpacity={0.02} />
+                            <stop offset="0%" stopColor={chartPalette.inkMute} stopOpacity={0.3} />
+                            <stop offset="100%" stopColor={chartPalette.inkMute} stopOpacity={0.02} />
                           </linearGradient>
                         </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                        <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#6b7280' }} />
-                        <YAxis tick={{ fontSize: 10, fill: '#6b7280' }} width={40} />
+                        <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} />
+                        <XAxis dataKey="date" tick={{ fontSize: 10, fill: chartPalette.tick }} stroke={chartPalette.grid} />
+                        <YAxis tick={{ fontSize: 10, fill: chartPalette.tick }} width={40} stroke={chartPalette.grid} />
                         <Tooltip
-                          contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '12px', fontSize: '12px' }}
-                          labelStyle={{ color: '#94a3b8' }}
+                          contentStyle={{ background: chartPalette.tooltipBg, border: `1px solid ${chartPalette.tooltipBorder}`, borderRadius: '12px', fontSize: '12px', color: chartPalette.tooltipInk }}
+                          labelStyle={{ color: chartPalette.tooltipInk }}
+                          itemStyle={{ color: chartPalette.tooltipInk }}
                         />
-                        <Legend wrapperStyle={{ fontSize: '11px' }} />
-                        <Area type="monotone" dataKey="connected" name="Connected" stackId="1" stroke="#22d3ee" strokeWidth={2} fill="url(#gradConnected)" />
-                        <Area type="monotone" dataKey="voicemails" name="Voicemail" stackId="1" stroke="#f59e0b" strokeWidth={1.5} fill="url(#gradVoicemail)" />
-                        <Area type="monotone" dataKey="no_answers" name="No Answer" stackId="1" stroke="#6b7280" strokeWidth={1} fill="url(#gradNoAnswer)" />
+                        <Legend wrapperStyle={{ fontSize: '11px', color: chartPalette.tick }} />
+                        <Area type="monotone" dataKey="connected" name="Connected" stackId="1" stroke={chartPalette.accent} strokeWidth={2} fill="url(#gradConnected)" />
+                        <Area type="monotone" dataKey="voicemails" name="Voicemail" stackId="1" stroke={chartPalette.warn} strokeWidth={1.5} fill="url(#gradVoicemail)" />
+                        <Area type="monotone" dataKey="no_answers" name="No Answer" stackId="1" stroke={chartPalette.inkMute} strokeWidth={1} fill="url(#gradNoAnswer)" />
                       </AreaChart>
                     </ResponsiveContainer>
                   ) : (
-                    <p className="text-sm text-gray-600 text-center py-8">No data for selected range</p>
+                    <p style={{ fontSize: 13, color: 'var(--ink-mute)', textAlign: 'center', padding: '32px 0', margin: 0 }}>No data for selected range</p>
                   )}
                 </div>
 
                 {/* Outcome Distribution + Hourly Heatmap side by side */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="dialer-charts-grid-equal">
                   {/* Outcome Donut */}
-                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Call Outcomes</h3>
+                  <div className="dialer-panel">
+                    <div className="dialer-panel-head">
+                      <div className="dialer-panel-title">Call Outcomes</div>
+                    </div>
                     {outcomeDistribution && outcomeDistribution.outcomes.length > 0 ? (
-                      <div className="flex items-center gap-6">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
                         <ResponsiveContainer width="50%" height={200}>
                           <PieChart>
                             <Pie
@@ -6932,95 +6871,106 @@ export const AutoDialer = () => {
                               innerRadius={50}
                               outerRadius={80}
                               paddingAngle={2}
+                              stroke={chartPalette.surface}
                             >
-                              {outcomeDistribution.outcomes.map((entry, i) => {
-                                const colors: Record<string, string> = {
-                                  Connected: '#22d3ee', 'No Answer': '#6b7280',
-                                  Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444', Pending: '#475569',
-                                }
-                                return <Cell key={i} fill={colors[entry.outcome] || '#475569'} />
-                              })}
+                              {outcomeDistribution.outcomes.map((entry, i) => (
+                                <Cell key={i} fill={outcomePaletteOf(entry.outcome)} />
+                              ))}
                             </Pie>
-                            <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }} />
+                            <Tooltip
+                              contentStyle={{ background: chartPalette.tooltipBg, border: `1px solid ${chartPalette.tooltipBorder}`, borderRadius: '8px', fontSize: '12px', color: chartPalette.tooltipInk }}
+                              labelStyle={{ color: chartPalette.tooltipInk }}
+                              itemStyle={{ color: chartPalette.tooltipInk }}
+                            />
                           </PieChart>
                         </ResponsiveContainer>
-                        <div className="flex-1 space-y-2">
-                          {outcomeDistribution.outcomes.map(o => {
-                            const colors: Record<string, string> = {
-                              Connected: '#22d3ee', 'No Answer': '#6b7280',
-                              Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444',
-                            }
-                            return (
-                              <div key={o.outcome} className="flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                  <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors[o.outcome] || '#475569' }} />
-                                  <span className="text-xs text-gray-400">{o.outcome}</span>
-                                </div>
-                                <div className="flex items-center gap-3">
-                                  <span className="text-xs font-medium text-white">{o.count.toLocaleString()}</span>
-                                  <span className="text-xs text-gray-500 w-12 text-right">{o.percentage}%</span>
-                                </div>
+                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {outcomeDistribution.outcomes.map(o => (
+                            <div key={o.outcome} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div style={{ width: 10, height: 10, borderRadius: '50%', backgroundColor: outcomePaletteOf(o.outcome) }} />
+                                <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>{o.outcome}</span>
                               </div>
-                            )
-                          })}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                <span className="dialer-num" style={{ fontSize: 12, color: 'var(--ink)' }}>{o.count.toLocaleString()}</span>
+                                <span className="dialer-num" style={{ fontSize: 12, color: 'var(--ink-mute)', width: 48, textAlign: 'right' }}>{o.percentage}%</span>
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     ) : (
-                      <p className="text-sm text-gray-600 text-center py-8">No data</p>
+                      <p style={{ fontSize: 13, color: 'var(--ink-mute)', textAlign: 'center', padding: '32px 0', margin: 0 }}>No data</p>
                     )}
                   </div>
 
                   {/* Hourly Heatmap */}
-                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Calls by Hour (ET)</h3>
+                  <div className="dialer-panel">
+                    <div className="dialer-panel-head">
+                      <div className="dialer-panel-title">Calls by Hour (ET)</div>
+                    </div>
                     {hourlyHeatmap.length > 0 ? (
                       <ResponsiveContainer width="100%" height={200}>
                         <BarChart data={hourlyHeatmap.filter(h => h.total_calls > 0)} margin={{ top: 5, right: 5, bottom: 0, left: 5 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                          <CartesianGrid strokeDasharray="3 3" stroke={chartPalette.grid} />
                           <XAxis
                             dataKey="hour"
-                            tick={{ fontSize: 10, fill: '#6b7280' }}
+                            tick={{ fontSize: 10, fill: chartPalette.tick }}
+                            stroke={chartPalette.grid}
                             tickFormatter={(h: number) => `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`}
                           />
-                          <YAxis tick={{ fontSize: 10, fill: '#6b7280' }} width={30} />
+                          <YAxis tick={{ fontSize: 10, fill: chartPalette.tick }} width={30} stroke={chartPalette.grid} />
                           <Tooltip
-                            contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }}
+                            contentStyle={{ background: chartPalette.tooltipBg, border: `1px solid ${chartPalette.tooltipBorder}`, borderRadius: '8px', fontSize: '12px', color: chartPalette.tooltipInk }}
+                            labelStyle={{ color: chartPalette.tooltipInk }}
+                            itemStyle={{ color: chartPalette.tooltipInk }}
                             formatter={(val: number, name: string) => [val, name]}
                           />
-                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="connected_calls" name="Connected" fill={chartPalette.accent} radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     ) : (
-                      <p className="text-sm text-gray-600 text-center py-8">No data</p>
+                      <p style={{ fontSize: 13, color: 'var(--ink-mute)', textAlign: 'center', padding: '32px 0', margin: 0 }}>No data</p>
                     )}
                   </div>
                 </div>
 
                 {/* State Breakdown */}
                 {stateBreakdown.length > 0 && (
-                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Calls by State (Top 20)</h3>
-                    <div className="space-y-2">
+                  <div className="dialer-panel">
+                    <div className="dialer-panel-head">
+                      <div className="dialer-panel-title">Calls by State (Top 20)</div>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {stateBreakdown.map(s => {
                         const maxCalls = stateBreakdown[0]?.total_calls || 1
+                        const intensity = Math.min(100, Math.max(8, Math.round((s.connected / maxCalls) * 100)))
                         return (
-                          <div key={s.state} className="flex items-center gap-3">
-                            <div className="w-8 text-right">
-                              <span className="text-xs font-bold text-gray-300">{s.state}</span>
+                          <div key={s.state} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                            <div style={{ width: 32, textAlign: 'right' }}>
+                              <span className="dialer-num" style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink)' }}>{s.state}</span>
                             </div>
-                            <div className="flex-1 relative">
-                              <div className="h-7 rounded-lg bg-navy-900/60 overflow-hidden flex">
+                            <div style={{ flex: 1, position: 'relative' }}>
+                              <div style={{ height: 28, borderRadius: 8, background: 'var(--surface-2)', overflow: 'hidden', display: 'flex' }}>
                                 <div
-                                  className="h-full bg-cyan-500/30 border-l-2 border-cyan-400 flex items-center px-2 transition-all"
-                                  style={{ width: `${Math.max((s.connected / maxCalls) * 100, 1)}%` }}
+                                  style={{
+                                    height: '100%',
+                                    background: `color-mix(in oklab, var(--accent) ${intensity}%, transparent)`,
+                                    borderLeft: '2px solid var(--accent)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    padding: '0 8px',
+                                    transition: 'all 200ms',
+                                    width: `${Math.max((s.connected / maxCalls) * 100, 1)}%`,
+                                  }}
                                 >
-                                  {s.connected > 0 && <span className="text-[10px] font-medium text-white whitespace-nowrap">{s.connected}</span>}
+                                  {s.connected > 0 && <span className="dialer-num" style={{ fontSize: 10, fontWeight: 500, color: 'var(--ink)', whiteSpace: 'nowrap' }}>{s.connected}</span>}
                                 </div>
                               </div>
                             </div>
-                            <div className="w-20 text-right flex items-center justify-end gap-2">
-                              <span className="text-xs text-gray-400">{s.total_calls}</span>
-                              <span className="text-[10px] text-gray-500">({s.connection_rate}%)</span>
+                            <div style={{ width: 80, textAlign: 'right', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+                              <span className="dialer-num" style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{s.total_calls}</span>
+                              <span className="dialer-num" style={{ fontSize: 10, color: 'var(--ink-mute)' }}>({s.connection_rate}%)</span>
                             </div>
                           </div>
                         )
@@ -7033,13 +6983,15 @@ export const AutoDialer = () => {
 
             {/* ===== REPS SUB-TAB ===== */}
             {reportSubTab === 'reps' && !reportLoading && (
-              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Rep Leaderboard</h3>
+              <div className="dialer-panel">
+                <div className="dialer-panel-head">
+                  <div className="dialer-panel-title">Rep Leaderboard</div>
+                </div>
                 {sortedLeaderboard.length > 0 ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="dialer-table">
                       <thead>
-                        <tr className="border-b border-navy-700/40">
+                        <tr>
                           {[
                             { key: 'rep_name', label: 'Rep' },
                             { key: 'total_calls', label: 'Calls' },
@@ -7058,14 +7010,14 @@ export const AutoDialer = () => {
                             <th
                               key={col.key}
                               onClick={() => handleReportSort(col.key)}
-                              className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-3 cursor-pointer hover:text-cyan-400 transition-colors whitespace-nowrap"
+                              style={{ cursor: 'pointer' }}
                             >
-                              <div className="flex items-center gap-1">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                                 {col.label}
                                 {reportSortCol === col.key ? (
-                                  reportSortAsc ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />
+                                  reportSortAsc ? <ChevronUp size={11} /> : <ChevronDown size={11} />
                                 ) : (
-                                  <ArrowUpDown className="w-3 h-3 opacity-30" />
+                                  <ArrowUpDown size={11} style={{ opacity: 0.3 }} />
                                 )}
                               </div>
                             </th>
@@ -7074,93 +7026,101 @@ export const AutoDialer = () => {
                       </thead>
                       <tbody>
                         {sortedLeaderboard.map(rep => (
-                          <tr key={rep.rep_id} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors">
-                            <td className="py-2.5 pr-3 text-white font-medium whitespace-nowrap">{rep.rep_name}</td>
-                            <td className="py-2.5 pr-3 text-gray-300">{rep.total_calls}</td>
-                            <td className="py-2.5 pr-3">
-                              <span className="text-emerald-400 font-medium">{rep.connected_calls}</span>
-                            </td>
-                            <td className="py-2.5 pr-3">
-                              <span className={rep.voicemails > 0 ? 'text-amber-400' : 'text-gray-500'}>{rep.voicemails}</span>
-                            </td>
-                            <td className="py-2.5 pr-3 text-cyan-300">{rep.transfers}</td>
-                            <td className="py-2.5 pr-3">
-                              <span className={`font-medium ${rep.true_connection_rate >= 30 ? 'text-emerald-400' : rep.true_connection_rate >= 15 ? 'text-amber-400' : 'text-rose-400'}`}>
+                          <tr key={rep.rep_id}>
+                            <td style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>{rep.rep_name}</td>
+                            <td className="num">{rep.total_calls}</td>
+                            <td className="num" style={{ color: 'var(--ok)', fontWeight: 500 }}>{rep.connected_calls}</td>
+                            <td className="num" style={{ color: rep.voicemails > 0 ? 'var(--warn)' : 'var(--ink-mute)' }}>{rep.voicemails}</td>
+                            <td className="num" style={{ color: 'var(--accent)' }}>{rep.transfers}</td>
+                            <td className="num">
+                              <span style={{
+                                fontWeight: 500,
+                                color: rep.true_connection_rate >= 30 ? 'var(--ok)' : rep.true_connection_rate >= 15 ? 'var(--warn)' : 'var(--crit)',
+                              }}>
                                 {rep.true_connection_rate}%
                               </span>
                             </td>
-                            <td className="py-2.5 pr-3">
-                              <span className={`font-medium ${rep.transfer_rate >= 50 ? 'text-emerald-400' : rep.transfer_rate >= 25 ? 'text-amber-400' : 'text-rose-400'}`}>
+                            <td className="num">
+                              <span style={{
+                                fontWeight: 500,
+                                color: rep.transfer_rate >= 50 ? 'var(--ok)' : rep.transfer_rate >= 25 ? 'var(--warn)' : 'var(--crit)',
+                              }}>
                                 {rep.transfer_rate}%
                               </span>
                             </td>
-                            <td className="py-2.5 pr-3 text-gray-300">{rep.avg_talk_time}s</td>
-                            <td className="py-2.5 pr-3 text-cyan-300">{rep.leads_claimed}</td>
-                            <td className="py-2.5 pr-3">
-                              <span className={`font-medium ${rep.claim_rate >= 20 ? 'text-emerald-400' : rep.claim_rate >= 10 ? 'text-amber-400' : 'text-gray-400'}`}>
+                            <td className="num">{rep.avg_talk_time}s</td>
+                            <td className="num" style={{ color: 'var(--accent)' }}>{rep.leads_claimed}</td>
+                            <td className="num">
+                              <span style={{
+                                fontWeight: 500,
+                                color: rep.claim_rate >= 20 ? 'var(--ok)' : rep.claim_rate >= 10 ? 'var(--warn)' : 'var(--ink-mute)',
+                              }}>
                                 {rep.claim_rate}%
                               </span>
                             </td>
-                            <td className="py-2.5 pr-3 text-gray-300">{rep.calls_per_day}</td>
-                            <td className="py-2.5 pr-3">
-                              <span className={`font-medium ${rep.utilization_rate >= 70 ? 'text-emerald-400' : rep.utilization_rate >= 40 ? 'text-amber-400' : 'text-rose-400'}`}>
+                            <td className="num">{rep.calls_per_day}</td>
+                            <td className="num">
+                              <span style={{
+                                fontWeight: 500,
+                                color: rep.utilization_rate >= 70 ? 'var(--ok)' : rep.utilization_rate >= 40 ? 'var(--warn)' : 'var(--crit)',
+                              }}>
                                 {rep.utilization_rate}%
                               </span>
                             </td>
-                            <td className="py-2.5 pr-3 text-gray-400">{rep.days_active}</td>
+                            <td className="num" style={{ color: 'var(--ink-mute)' }}>{rep.days_active}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 ) : (
-                  <p className="text-sm text-gray-600 text-center py-8">No rep data for selected range</p>
+                  <p style={{ fontSize: 13, color: 'var(--ink-mute)', textAlign: 'center', padding: '32px 0', margin: 0 }}>No rep data for selected range</p>
                 )}
               </div>
             )}
 
             {/* ===== FACILITIES SUB-TAB ===== */}
             {reportSubTab === 'facilities' && !reportLoading && (
-              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Facility Performance</h3>
+              <div className="dialer-panel">
+                <div className="dialer-panel-head">
+                  <div className="dialer-panel-title">Facility Performance</div>
+                </div>
                 {facilityBreakdown.length > 0 ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="dialer-table">
                       <thead>
-                        <tr className="border-b border-navy-700/40">
+                        <tr>
                           {['Facility', 'Calls', 'Transfers', 'Transfer %', 'Total Leads', 'Claimed', 'Claim %', 'New Leads'].map(h => (
-                            <th key={h} className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4 whitespace-nowrap">{h}</th>
+                            <th key={h}>{h}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
                         {facilityBreakdown.map(fac => (
-                          <tr key={fac.facility_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors">
-                            <td className="py-2.5 pr-4 text-white font-medium max-w-[200px] truncate">{fac.facility_name}</td>
-                            <td className="py-2.5 pr-4 text-gray-300">{fac.total_calls.toLocaleString()}</td>
-                            <td className="py-2.5 pr-4 text-cyan-300">{fac.transfers.toLocaleString()}</td>
-                            <td className="py-2.5 pr-4">
-                              <div className="flex items-center gap-2">
-                                <div className="w-16 h-2 bg-navy-900/60 rounded-full overflow-hidden">
-                                  <div className="h-full bg-cyan-500/60 rounded-full" style={{ width: `${Math.min(fac.transfer_rate, 100)}%` }} />
+                          <tr key={fac.facility_name}>
+                            <td style={{ fontWeight: 500, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fac.facility_name}</td>
+                            <td className="num">{fac.total_calls.toLocaleString()}</td>
+                            <td className="num" style={{ color: 'var(--accent)' }}>{fac.transfers.toLocaleString()}</td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div className="dialer-progress-track" style={{ width: 64, height: 6 }}>
+                                  <div className="dialer-progress-fill" style={{ width: `${Math.min(fac.transfer_rate, 100)}%`, background: 'var(--accent)' }} />
                                 </div>
-                                <span className="text-xs text-gray-400">{fac.transfer_rate}%</span>
+                                <span className="dialer-num" style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{fac.transfer_rate}%</span>
                               </div>
                             </td>
-                            <td className="py-2.5 pr-4 text-gray-300">{fac.total_leads.toLocaleString()}</td>
-                            <td className="py-2.5 pr-4 text-emerald-400">{fac.claimed_leads.toLocaleString()}</td>
-                            <td className="py-2.5 pr-4">
-                              <div className="flex items-center gap-2">
-                                <div className="w-16 h-2 bg-navy-900/60 rounded-full overflow-hidden">
-                                  <div className="h-full bg-emerald-500/60 rounded-full" style={{ width: `${Math.min(fac.claim_rate, 100)}%` }} />
+                            <td className="num">{fac.total_leads.toLocaleString()}</td>
+                            <td className="num" style={{ color: 'var(--ok)' }}>{fac.claimed_leads.toLocaleString()}</td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div className="dialer-progress-track" style={{ width: 64, height: 6 }}>
+                                  <div className="dialer-progress-fill" style={{ width: `${Math.min(fac.claim_rate, 100)}%`, background: 'var(--ok)' }} />
                                 </div>
-                                <span className="text-xs text-gray-400">{fac.claim_rate}%</span>
+                                <span className="dialer-num" style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{fac.claim_rate}%</span>
                               </div>
                             </td>
-                            <td className="py-2.5 pr-4">
-                              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                                fac.new_leads > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-gray-800 text-gray-500'
-                              }`}>
+                            <td>
+                              <span className={fac.new_leads > 0 ? 'dialer-badge warn' : 'dialer-badge'}>
                                 {fac.new_leads}
                               </span>
                             </td>
@@ -7170,7 +7130,7 @@ export const AutoDialer = () => {
                     </table>
                   </div>
                 ) : (
-                  <p className="text-sm text-gray-600 text-center py-8">No facility data for selected range</p>
+                  <p style={{ fontSize: 13, color: 'var(--ink-mute)', textAlign: 'center', padding: '32px 0', margin: 0 }}>No facility data for selected range</p>
                 )}
               </div>
             )}
@@ -7179,40 +7139,47 @@ export const AutoDialer = () => {
             {reportSubTab === 'leads' && !reportLoading && leadFunnel && (
               <>
                 {/* Lead Funnel Visualization */}
-                <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                  <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Lead Funnel</h3>
-                  <div className="space-y-3">
+                <div className="dialer-panel">
+                  <div className="dialer-panel-head">
+                    <div className="dialer-panel-title">Lead Funnel</div>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     {(() => {
                       const stages = [
-                        { label: 'Total Leads', count: leadFunnel.total_leads, color: '#6366f1' },
-                        { label: 'Contacted', count: leadFunnel.contacted, color: '#3b82f6' },
-                        { label: 'Connected', count: leadFunnel.connected, color: '#22d3ee' },
-                        { label: 'Claimed', count: leadFunnel.claimed, color: '#10b981' },
-                        { label: 'Claimed (Period)', count: leadFunnel.claimed_in_range, color: '#34d399' },
+                        { label: 'Total Leads',     count: leadFunnel.total_leads,      color: chartPalette.accent2 },
+                        { label: 'Contacted',       count: leadFunnel.contacted,        color: chartPalette.accent },
+                        { label: 'Connected',       count: leadFunnel.connected,        color: chartPalette.accent },
+                        { label: 'Claimed',         count: leadFunnel.claimed,          color: chartPalette.ok },
+                        { label: 'Claimed (Period)', count: leadFunnel.claimed_in_range, color: chartPalette.ok },
                       ]
                       const maxCount = Math.max(...stages.map(s => s.count), 1)
                       return stages.map(s => (
-                        <div key={s.label} className="flex items-center gap-3">
-                          <div className="w-28 text-right">
-                            <span className="text-xs font-medium text-gray-300">{s.label}</span>
+                        <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          <div style={{ width: 112, textAlign: 'right' }}>
+                            <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-soft)' }}>{s.label}</span>
                           </div>
-                          <div className="flex-1 relative">
-                            <div className="h-9 rounded-lg bg-navy-900/60 overflow-hidden">
+                          <div style={{ flex: 1, position: 'relative' }}>
+                            <div style={{ height: 36, borderRadius: 8, background: 'var(--surface-2)', overflow: 'hidden' }}>
                               <div
-                                className="h-full rounded-lg transition-all duration-500 flex items-center px-3"
                                 style={{
+                                  height: '100%',
+                                  borderRadius: 8,
+                                  transition: 'all 500ms',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  padding: '0 12px',
                                   width: `${Math.max((s.count / maxCount) * 100, 2)}%`,
-                                  backgroundColor: s.color + '33',
+                                  background: `color-mix(in oklab, ${s.color} 22%, transparent)`,
                                   borderLeft: `3px solid ${s.color}`,
                                 }}
                               >
-                                <span className="text-sm font-bold text-white">{s.count.toLocaleString()}</span>
+                                <span className="dialer-num" style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{s.count.toLocaleString()}</span>
                               </div>
                             </div>
                           </div>
-                          <div className="w-14 text-right">
-                            <span className="text-xs text-gray-500">
-                              {maxCount > 0 ? ((s.count / stages[0].count) * 100).toFixed(1) : 0}%
+                          <div style={{ width: 56, textAlign: 'right' }}>
+                            <span className="dialer-num" style={{ fontSize: 11, color: 'var(--ink-mute)' }}>
+                              {maxCount > 0 && stages[0].count > 0 ? ((s.count / stages[0].count) * 100).toFixed(1) : 0}%
                             </span>
                           </div>
                         </div>
@@ -7222,61 +7189,66 @@ export const AutoDialer = () => {
                 </div>
 
                 {/* Funnel KPIs + Status Breakdown */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Key Metrics</h3>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Avg Attempts to Claim</div>
-                        <div className="text-2xl font-bold text-cyan-400">{leadFunnel.avg_attempts_to_claim}</div>
+                <div className="dialer-charts-grid-equal">
+                  <div className="dialer-panel">
+                    <div className="dialer-panel-head">
+                      <div className="dialer-panel-title">Key Metrics</div>
+                    </div>
+                    <div className="dialer-kpi-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+                      <div className="dialer-kpi">
+                        <div className="dialer-kpi-head"><span>Avg Attempts to Claim</span></div>
+                        <div className="dialer-kpi-value" style={{ color: 'var(--accent)' }}>{leadFunnel.avg_attempts_to_claim}</div>
                       </div>
-                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Exhausted Leads</div>
-                        <div className="text-2xl font-bold text-rose-400">{leadFunnel.exhausted.toLocaleString()}</div>
-                        <div className="text-[11px] text-gray-500">Max attempts reached, unclaimed</div>
+                      <div className="dialer-kpi crit">
+                        <div className="dialer-kpi-head"><span>Exhausted Leads</span></div>
+                        <div className="dialer-kpi-value" style={{ color: 'var(--crit)' }}>{leadFunnel.exhausted.toLocaleString()}</div>
+                        <div className="dialer-kpi-foot">Max attempts reached, unclaimed</div>
                       </div>
-                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Claim Rate (All Time)</div>
-                        <div className="text-2xl font-bold text-emerald-400">
+                      <div className="dialer-kpi ok">
+                        <div className="dialer-kpi-head"><span>Claim Rate (All Time)</span></div>
+                        <div className="dialer-kpi-value" style={{ color: 'var(--ok)' }}>
                           {leadFunnel.total_leads > 0 ? ((leadFunnel.claimed / leadFunnel.total_leads) * 100).toFixed(1) : 0}%
                         </div>
                       </div>
-                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
-                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Contact Rate</div>
-                        <div className="text-2xl font-bold text-blue-400">
+                      <div className="dialer-kpi">
+                        <div className="dialer-kpi-head"><span>Contact Rate</span></div>
+                        <div className="dialer-kpi-value" style={{ color: 'var(--accent)' }}>
                           {leadFunnel.total_leads > 0 ? ((leadFunnel.contacted / leadFunnel.total_leads) * 100).toFixed(1) : 0}%
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
-                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Lead Status Distribution</h3>
-                    <div className="space-y-2">
+                  <div className="dialer-panel">
+                    <div className="dialer-panel-head">
+                      <div className="dialer-panel-title">Lead Status Distribution</div>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {Object.entries(leadFunnel.status_breakdown)
                         .sort(([, a], [, b]) => b - a)
                         .map(([status, count]) => {
                           const maxVal = Math.max(...Object.values(leadFunnel.status_breakdown), 1)
-                          const statusColors: Record<string, string> = {
-                            new: '#3b82f6', queued: '#8b5cf6', calling: '#f59e0b',
-                            contacted: '#22d3ee', qualified: '#10b981', not_interested: '#6b7280',
-                            invalid: '#ef4444', duplicate: '#f97316',
-                          }
+                          const tone = statusPaletteOf(status)
                           return (
-                            <div key={status} className="flex items-center gap-3">
-                              <div className="w-24 text-right">
-                                <span className="text-xs text-gray-400 capitalize">{status.replace('_', ' ')}</span>
+                            <div key={status} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                              <div style={{ width: 96, textAlign: 'right' }}>
+                                <span style={{ fontSize: 12, color: 'var(--ink-soft)', textTransform: 'capitalize' }}>{status.replace('_', ' ')}</span>
                               </div>
-                              <div className="flex-1 h-6 bg-navy-900/60 rounded overflow-hidden">
+                              <div style={{ flex: 1, height: 24, background: 'var(--surface-2)', borderRadius: 4, overflow: 'hidden' }}>
                                 <div
-                                  className="h-full rounded flex items-center px-2 transition-all"
                                   style={{
+                                    height: '100%',
+                                    borderRadius: 4,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    padding: '0 8px',
+                                    transition: 'all 200ms',
                                     width: `${Math.max((count / maxVal) * 100, 2)}%`,
-                                    backgroundColor: (statusColors[status] || '#475569') + '44',
-                                    borderLeft: `2px solid ${statusColors[status] || '#475569'}`,
+                                    background: `color-mix(in oklab, ${tone} 26%, transparent)`,
+                                    borderLeft: `2px solid ${tone}`,
                                   }}
                                 >
-                                  <span className="text-[10px] font-medium text-white">{count.toLocaleString()}</span>
+                                  <span className="dialer-num" style={{ fontSize: 10, fontWeight: 500, color: 'var(--ink)' }}>{count.toLocaleString()}</span>
                                 </div>
                               </div>
                             </div>
@@ -7290,10 +7262,10 @@ export const AutoDialer = () => {
 
             {/* Empty state when no data loaded yet */}
             {!reportLoading && !reportSummary && reportSubTab === 'overview' && (
-              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/20 p-12 text-center">
-                <BarChart3 className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-                <h3 className="text-lg font-medium text-gray-400 mb-2">No Report Data</h3>
-                <p className="text-gray-500 text-sm">Select a date range to generate reports</p>
+              <div className="dialer-empty" style={{ padding: '48px 24px' }}>
+                <div className="dialer-empty-icon"><BarChart3 size={20} /></div>
+                <p className="dialer-empty-title">No Report Data</p>
+                <p className="dialer-empty-sub">Select a date range to generate reports</p>
               </div>
             )}
           </div>
