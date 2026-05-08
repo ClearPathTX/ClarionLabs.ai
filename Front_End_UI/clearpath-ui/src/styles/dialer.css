@@ -1,0 +1,1253 @@
+/* ============================================================
+ * Dialer — Power Dialer module
+ * ------------------------------------------------------------
+ * Component styles for the Dialer redesign. Mirrors the
+ * structure of ben.css: token-only colors, .dialer-* prefix,
+ * theme-aware via clarion-tokens.css. No hex literals.
+ *
+ * Sections:
+ *   1. base / shell / connection banner
+ *   2. tab strip (pill switch like ben-tab-set)
+ *   3. buttons + chips + icon buttons
+ *   4. cards / panels / sub-bar / toolbar
+ *   5. table + pills + status indicators
+ *   6. KPI grid + chart panels
+ *   7. dialer-specific: keypad, callbar, queue rows, rep rows
+ *   8. modals (overlay + shell)
+ *   9. mini-call-bar (relocated from mission-control.css)
+ *  10. responsive
+ * ============================================================ */
+
+/* ---------- 1. base / shell ---------- */
+.dialer-app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01', 'ss03';
+}
+.dialer-app button { font-family: inherit; cursor: pointer; }
+.dialer-app input, .dialer-app select, .dialer-app textarea { font-family: inherit; }
+.dialer-app ::selection { background: var(--accent-soft); color: var(--ink); }
+
+.dialer-shell {
+  max-width: 1800px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 0 24px;
+}
+
+/* Connection-lost banner */
+.dialer-conn-banner {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 24px;
+  background: var(--crit);
+  color: #ffffff;
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  font-weight: 600;
+}
+.dialer-conn-banner-msg {
+  font-weight: 400;
+  opacity: 0.95;
+  font-size: 12.5px;
+}
+.dialer-conn-banner-btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--crit);
+  font-weight: 700;
+  font-size: 12px;
+  border: none;
+  cursor: pointer;
+  transition: 150ms;
+}
+.dialer-conn-banner-btn:hover { filter: brightness(0.95); }
+
+/* Top status pill (in actions slot of GlobalNav) */
+.dialer-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+.dialer-status-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.dialer-status-pill.running  { color: var(--ok);   background: var(--ok-soft);   border-color: var(--ok-line); }
+.dialer-status-pill.paused   { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-line); }
+.dialer-status-pill.stopped  { color: var(--ink-mute); }
+.dialer-status-pill.error    { color: var(--crit); background: var(--crit-soft); border-color: var(--crit-line); }
+
+/* ---------- 2. tab strip (pill switch) ---------- */
+.dialer-tabs-row {
+  position: sticky;
+  top: 64px; /* sits just below GlobalNav */
+  z-index: 28;
+  background: color-mix(in oklab, var(--canvas) 90%, transparent);
+  backdrop-filter: saturate(160%) blur(14px);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  border-bottom: 1px solid var(--hairline);
+  padding: 12px 0;
+}
+.dialer-tabs-row-inner {
+  max-width: 1800px;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  justify-content: center;
+}
+.dialer-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+}
+.dialer-tab {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  transition: 150ms;
+  white-space: nowrap;
+}
+.dialer-tab:hover { color: var(--ink); }
+.dialer-tab[aria-current="page"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.mode-light .dialer-tab[aria-current="page"] { color: #ffffff; }
+.dialer-tab svg { width: 14px; height: 14px; }
+.dialer-tab-count {
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.18);
+  color: inherit;
+}
+.dialer-tab:not([aria-current="page"]) .dialer-tab-count {
+  background: var(--surface-2);
+  color: var(--ink-mute);
+}
+
+/* ---------- 3. buttons + chips + icon buttons ---------- */
+.dialer-btn {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  transition: 150ms;
+  white-space: nowrap;
+}
+.dialer-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dialer-btn:disabled { opacity: 0.5; cursor: not-allowed; pointer-events: none; }
+
+.dialer-btn-ghost { color: var(--ink-soft); }
+.dialer-btn-ghost:hover { color: var(--accent); background: var(--accent-soft); }
+
+.dialer-btn-secondary {
+  border: 1px solid var(--divider);
+  color: var(--ink);
+  background: transparent;
+}
+.dialer-btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+
+.dialer-btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.dialer-btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
+.dialer-btn-rose {
+  background: var(--accent-2);
+  color: #ffffff;
+  font-weight: 600;
+}
+.dialer-btn-rose:hover { filter: brightness(1.08); }
+
+.dialer-btn-danger {
+  background: var(--crit);
+  color: #ffffff;
+  font-weight: 600;
+}
+.dialer-btn-danger:hover { filter: brightness(1.08); }
+
+.dialer-btn-success {
+  background: var(--ok);
+  color: #ffffff;
+  font-weight: 600;
+}
+.dialer-btn-success:hover { filter: brightness(1.08); }
+
+.dialer-btn-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid var(--warn-line);
+  font-weight: 600;
+}
+.dialer-btn-warn:hover { filter: brightness(1.06); }
+
+.dialer-btn-icon {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--divider);
+  color: var(--ink-soft);
+  background: transparent;
+  cursor: pointer;
+  transition: 150ms;
+}
+.dialer-btn-icon:hover {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.dialer-btn-icon[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+/* Chips */
+.dialer-chip-row { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.dialer-chip {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  transition: 150ms;
+}
+.dialer-chip:hover { color: var(--ink); border-color: var(--divider); }
+.dialer-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+/* ---------- 4. cards / panels / sub-bar / toolbar ---------- */
+.dialer-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  overflow: hidden;
+}
+.dialer-panel {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.dialer-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dialer-panel-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.005em;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.dialer-panel-title .sub {
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.dialer-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px 0 16px;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.dialer-subbar-left {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.dialer-eyebrow {
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.dialer-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  animation: dialer-pulse 2s infinite;
+}
+@keyframes dialer-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.45; transform: scale(0.8); }
+}
+.dialer-h1 {
+  font-family: var(--f-body);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 4px 0 0;
+  color: var(--ink);
+}
+.dialer-h1 .dot { color: var(--accent-2); }
+.dialer-h2 {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+.dialer-subbar-meta {
+  font-family: var(--f-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.dialer-subbar-meta b { color: var(--ink); font-weight: 700; }
+
+.dialer-toolbar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0 16px;
+}
+.dialer-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  max-width: 480px;
+}
+.dialer-search:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.dialer-search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--ink);
+  font-size: 13.5px;
+}
+.dialer-search input::placeholder { color: var(--ink-mute); }
+.dialer-search svg { color: var(--ink-mute); flex-shrink: 0; }
+
+/* Form chrome (modals, settings) */
+.dialer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dialer-field-label {
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.dialer-input,
+.dialer-textarea,
+.dialer-select {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  color: var(--ink);
+  font-size: 13.5px;
+  outline: none;
+  transition: 150ms;
+}
+.dialer-input:focus,
+.dialer-textarea:focus,
+.dialer-select:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.dialer-input::placeholder,
+.dialer-textarea::placeholder { color: var(--ink-mute); }
+.dialer-textarea { resize: vertical; min-height: 88px; }
+
+/* Alert strip (warnings, info banners inside tabs) */
+.dialer-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--accent-2-soft);
+  border: 1px solid var(--accent-2-line);
+  color: var(--ink);
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+.dialer-alert.info {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.dialer-alert.warn {
+  background: var(--warn-soft);
+  border-color: var(--warn-line);
+}
+.dialer-alert-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  box-shadow: 0 0 12px var(--accent-2);
+  flex-shrink: 0;
+}
+.dialer-alert.info .dialer-alert-dot { background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+.dialer-alert.warn .dialer-alert-dot { background: var(--warn); box-shadow: 0 0 12px var(--warn); }
+.dialer-alert b {
+  color: var(--accent-2);
+  font-family: var(--f-mono);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.dialer-alert.info b { color: var(--accent); }
+.dialer-alert.warn b { color: var(--warn); }
+
+/* ---------- 5. table + pills + status indicators ---------- */
+.dialer-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.dialer-table thead th {
+  text-align: left;
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 14px 16px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+.dialer-table tbody td {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink);
+  vertical-align: middle;
+}
+.dialer-table tbody tr:last-child td { border-bottom: none; }
+.dialer-table tbody tr { transition: 120ms; }
+.dialer-table tbody tr.clickable { cursor: pointer; }
+.dialer-table tbody tr:hover {
+  background: color-mix(in oklab, var(--accent) 5%, transparent);
+}
+.mode-light .dialer-table tbody tr:hover {
+  background: color-mix(in oklab, var(--accent) 8%, transparent);
+}
+.dialer-table .num {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.dialer-table td.right { text-align: right; }
+.dialer-table .col-check { width: 36px; padding-right: 0; }
+
+.dialer-num {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* Status pills */
+.dialer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.dialer-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dialer-pill-ok      { color: var(--ok);       background: var(--ok-soft); }
+.dialer-pill-warn    { color: var(--warn);     background: var(--warn-soft); }
+.dialer-pill-crit    { color: var(--crit);     background: var(--crit-soft); }
+.dialer-pill-accent  { color: var(--accent);   background: var(--accent-soft); }
+.dialer-pill-rose    { color: var(--accent-2); background: var(--accent-2-soft); }
+.dialer-pill-mute    { color: var(--ink-mute); background: var(--surface-2); }
+
+/* Badge (no dot) */
+.dialer-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  border: 1px solid var(--hairline);
+}
+.dialer-badge.accent { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+.dialer-badge.warn   { color: var(--warn);   border-color: var(--warn-line);   background: var(--warn-soft); }
+.dialer-badge.crit   { color: var(--crit);   border-color: var(--crit-line);   background: var(--crit-soft); }
+.dialer-badge.ok     { color: var(--ok);     border-color: var(--ok-line);     background: var(--ok-soft); }
+
+/* Row actions */
+.dialer-row-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-mute);
+}
+.dialer-row-action button {
+  all: unset;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 8px;
+  color: var(--ink-mute);
+  display: grid;
+  place-items: center;
+  transition: 150ms;
+}
+.dialer-row-action button:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------- 6. KPI grid + chart panels ---------- */
+.dialer-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.dialer-kpi-grid-3 { grid-template-columns: repeat(3, 1fr); }
+.dialer-kpi-grid-5 { grid-template-columns: repeat(5, 1fr); }
+.dialer-kpi {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.dialer-kpi::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 18px;
+  bottom: 18px;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 0 4px 4px 0;
+}
+.dialer-kpi.alert::before { background: var(--accent-2); }
+.dialer-kpi.warn::before  { background: var(--warn); }
+.dialer-kpi.ok::before    { background: var(--ok); }
+.dialer-kpi.crit::before  { background: var(--crit); }
+.dialer-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.dialer-kpi-icon { width: 22px; height: 22px; color: var(--accent); }
+.dialer-kpi.alert .dialer-kpi-icon { color: var(--accent-2); }
+.dialer-kpi.warn  .dialer-kpi-icon { color: var(--warn); }
+.dialer-kpi.ok    .dialer-kpi-icon { color: var(--ok); }
+.dialer-kpi.crit  .dialer-kpi-icon { color: var(--crit); }
+.dialer-kpi-value {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 32px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.dialer-kpi-value .unit {
+  font-size: 16px;
+  color: var(--ink-mute);
+  margin-left: 4px;
+  font-weight: 500;
+}
+.dialer-kpi-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.dialer-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.dialer-delta.up   { color: var(--ok);       background: var(--ok-soft); }
+.dialer-delta.down { color: var(--accent-2); background: var(--accent-2-soft); }
+
+.dialer-charts-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.dialer-charts-grid-equal {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+/* Sparkline */
+.dialer-spark { width: 100%; height: 200px; display: block; }
+
+/* Bar rows */
+.dialer-bar-list { display: flex; flex-direction: column; gap: 14px; }
+.dialer-bar-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: center;
+}
+.dialer-bar-row .name {
+  font-size: 13px;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dialer-bar-row .name .swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.dialer-bar-track {
+  position: relative;
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.dialer-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+  border-radius: 999px;
+}
+.dialer-bar-row .val {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+/* ---------- 7. dialer-specific ---------- */
+
+/* Active call HUD card */
+.dialer-callbar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 24px;
+  align-items: center;
+  padding: 20px 24px;
+  border-radius: 18px;
+  background: linear-gradient(
+    135deg,
+    var(--surface) 0%,
+    color-mix(in oklab, var(--accent) 10%, var(--surface)) 100%
+  );
+  border: 1px solid var(--accent-line);
+  box-shadow: var(--shadow-md);
+}
+.dialer-callbar-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  position: relative;
+}
+.dialer-callbar-icon[data-active='true']::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 18px;
+  border: 2px solid var(--accent);
+  animation: dialer-call-ring 1.6s ease-in-out infinite;
+}
+@keyframes dialer-call-ring {
+  0%, 100% { opacity: 0.7; transform: scale(1); }
+  50%      { opacity: 0;   transform: scale(1.12); }
+}
+.dialer-callbar-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.dialer-callbar-name {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dialer-callbar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+.dialer-callbar-timer {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.04em;
+}
+.dialer-callbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Call status indicator (in queue rows etc.) */
+.dialer-call-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.dialer-call-status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+.dialer-call-status.live    { color: var(--ok); animation: dialer-pulse 1.6s infinite; }
+.dialer-call-status.ringing { color: var(--warn); animation: dialer-pulse 1.4s infinite; }
+.dialer-call-status.queued  { color: var(--ink-mute); }
+.dialer-call-status.failed  { color: var(--crit); }
+
+/* Keypad (test call modal, transfer panel) */
+.dialer-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  max-width: 280px;
+  margin: 0 auto;
+}
+.dialer-key {
+  all: unset;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  height: 56px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 600;
+  font-family: var(--f-body);
+  transition: 120ms;
+}
+.dialer-key:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+.dialer-key:active { transform: translateY(0); filter: brightness(0.95); }
+.dialer-key .sub {
+  font-family: var(--f-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--ink-mute);
+  margin-top: 2px;
+}
+
+/* Queue row (lead in queue, rep in admin list) */
+.dialer-queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  background: var(--surface-2);
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  transition: 120ms;
+}
+.dialer-queue-row:hover { border-color: var(--divider); }
+.dialer-queue-row.clickable { cursor: pointer; }
+.dialer-queue-row.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.dialer-queue-row-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.dialer-queue-row-name {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dialer-queue-row-sub {
+  font-family: var(--f-mono);
+  font-size: 11px;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+}
+
+/* Avatar (rep / lead initials) */
+.dialer-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  border: 1px solid var(--hairline);
+  font-family: var(--f-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.dialer-avatar.lg { width: 48px; height: 48px; font-size: 13px; border-radius: 12px; }
+
+/* Date range set (Reports tab time selector) */
+.dialer-date-set {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+.dialer-date-set button {
+  all: unset;
+  cursor: pointer;
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  transition: 150ms;
+}
+.dialer-date-set button:hover { color: var(--ink); }
+.dialer-date-set button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.mode-light .dialer-date-set button.active { color: #ffffff; }
+
+/* Empty state */
+.dialer-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 56px 24px;
+  text-align: center;
+  color: var(--ink-mute);
+}
+.dialer-empty-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  color: var(--ink-mute);
+  margin-bottom: 8px;
+}
+.dialer-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.dialer-empty-sub { font-size: 12.5px; }
+
+/* ---------- 8. modals ---------- */
+.dialer-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  animation: dialer-modal-fade var(--dur-fast) var(--ease);
+}
+.mode-light .dialer-modal-overlay { background: rgba(12, 26, 42, 0.45); }
+@keyframes dialer-modal-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.dialer-modal {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  box-shadow: var(--shadow-overlay);
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: dialer-modal-rise var(--dur-fast) var(--ease);
+}
+.dialer-modal.lg  { max-width: 720px; }
+.dialer-modal.xl  { max-width: 960px; }
+.dialer-modal.xxl { max-width: 1200px; }
+@keyframes dialer-modal-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.dialer-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--hairline);
+}
+.dialer-modal-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.005em;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dialer-modal-title-sub {
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.dialer-modal-close {
+  all: unset;
+  cursor: pointer;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-mute);
+  transition: 150ms;
+}
+.dialer-modal-close:hover { color: var(--ink); background: var(--surface-2); }
+.dialer-modal-body {
+  padding: 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dialer-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 22px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+.dialer-modal-foot.between { justify-content: space-between; }
+
+/* Dropdown panel (cheat-sheet, filter dropdowns floating from a button) */
+.dialer-dropdown {
+  position: absolute;
+  z-index: 40;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  box-shadow: var(--shadow-overlay);
+  padding: 6px;
+  min-width: 240px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.dialer-dropdown-item {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 16px);
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--ink);
+  transition: 120ms;
+}
+.dialer-dropdown-item:hover { background: var(--accent-soft); color: var(--accent); }
+.dialer-dropdown-divider {
+  height: 1px;
+  background: var(--hairline);
+  margin: 4px 0;
+}
+
+/* ---------- 9. legacy compatibility layer ----------
+ * The AutoDialer page body still uses legacy Tailwind classes
+ * (bg-navy-*, text-cyan-*, from-navy-*, etc.) across thousands of
+ * lines of JSX. Rather than retagging every line in one pass, we
+ * scope token-aware overrides to .dialer-app so the existing markup
+ * snaps onto the design system and re-themes for light/dark.
+ *
+ * This is a transitional layer — as tabs and modals migrate to
+ * .dialer-* classes, the corresponding overrides here can be removed.
+ * Selectors are kept loose (attribute matchers) so a stale className
+ * doesn't break the page. */
+
+/* Surfaces — every "dark navy panel" maps to var(--surface*). */
+.dialer-app [class*="bg-navy-900"],
+.dialer-app [class*="bg-navy-800"] { background: var(--surface) !important; }
+.dialer-app [class*="bg-navy-700"] { background: var(--surface-2) !important; }
+.dialer-app [class*="bg-navy-600"] { background: var(--surface-3) !important; }
+
+/* Page-wide gradient backgrounds → flat canvas. The dialer-app already
+ * paints the canvas on the root, so children that hardcoded a gradient
+ * become transparent. */
+.dialer-app [class*="from-navy-"],
+.dialer-app [class*="via-navy-"],
+.dialer-app [class*="to-navy-"] {
+  background-image: none !important;
+  background-color: transparent !important;
+}
+.dialer-app [class*="bg-gradient-to-br"][class*="navy"],
+.dialer-app [class*="bg-gradient-to-r"][class*="navy"] {
+  background: var(--surface) !important;
+}
+
+/* Borders — navy/cyan borders flatten to hairline. */
+.dialer-app [class*="border-navy-"],
+.dialer-app [class*="border-cyan-500/20"],
+.dialer-app [class*="border-cyan-500/30"] { border-color: var(--hairline) !important; }
+
+/* Text colors — common accents map onto tokens. */
+.dialer-app [class*="text-cyan-300"],
+.dialer-app [class*="text-cyan-400"]   { color: var(--accent) !important; }
+.dialer-app [class*="text-emerald-400"],
+.dialer-app [class*="text-green-400"]  { color: var(--ok) !important; }
+.dialer-app [class*="text-amber-400"],
+.dialer-app [class*="text-yellow-400"] { color: var(--warn) !important; }
+.dialer-app [class*="text-red-400"]    { color: var(--crit) !important; }
+.dialer-app [class*="text-blue-400"]   { color: var(--accent) !important; }
+.dialer-app [class*="text-purple-400"],
+.dialer-app [class*="text-pink-400"],
+.dialer-app [class*="text-rose-400"]   { color: var(--accent-2) !important; }
+.dialer-app [class*="text-gray-400"],
+.dialer-app [class*="text-gray-500"]   { color: var(--ink-soft) !important; }
+.dialer-app [class*="text-gray-300"],
+.dialer-app [class*="text-gray-200"]   { color: var(--ink) !important; }
+.dialer-app [class*="text-white"]      { color: var(--ink) !important; }
+
+/* Translucent accent fills (cyan-500/20, green-500/30, etc.) → soft
+ * accent variants that work in both modes. */
+.dialer-app [class*="bg-cyan-500/"],
+.dialer-app [class*="bg-blue-500/"]    { background-color: var(--accent-soft) !important; }
+.dialer-app [class*="bg-emerald-500/"],
+.dialer-app [class*="bg-green-500/"]   { background-color: var(--ok-soft) !important; }
+.dialer-app [class*="bg-amber-500/"],
+.dialer-app [class*="bg-yellow-500/"],
+.dialer-app [class*="bg-orange-500/"]  { background-color: var(--warn-soft) !important; }
+.dialer-app [class*="bg-red-500/"]     { background-color: var(--crit-soft) !important; }
+.dialer-app [class*="bg-purple-500/"],
+.dialer-app [class*="bg-pink-500/"],
+.dialer-app [class*="bg-rose-500/"]    { background-color: var(--accent-2-soft) !important; }
+
+/* Hover backgrounds (hover:bg-navy-700, hover:bg-navy-700/30) get a
+ * neutral soft fill. */
+.dialer-app [class*="hover:bg-navy"]:hover { background-color: var(--surface-3) !important; }
+
+/* Inputs / textareas / selects with hardcoded navy backgrounds. */
+.dialer-app input[class*="bg-navy"],
+.dialer-app textarea[class*="bg-navy"],
+.dialer-app select[class*="bg-navy"] {
+  background: var(--surface-2) !important;
+  color: var(--ink) !important;
+  border-color: var(--divider) !important;
+}
+.dialer-app input::placeholder,
+.dialer-app textarea::placeholder { color: var(--ink-mute) !important; }
+
+/* The whole dialer subtree should breathe with the canvas color in both
+ * modes. Tailwind's `min-h-screen` and friends still apply for layout. */
+
+/* ---------- 10. responsive ---------- */
+/* Note: MiniCallBar styles live in mission-control.css because it's a
+ * global surface mounted in App.tsx (visible from any route except the
+ * dialer page itself). Those classes (.mini-call-bar*) already read
+ * from clarion-tokens.css and are theme-correct in both modes — no
+ * relocation needed. */
+.dialer-btn-label { display: inline; }
+@media (max-width: 1320px) {
+  .dialer-btn-label { display: none; }
+  .dialer-btn { padding: 9px 11px; }
+}
+@media (max-width: 1100px) {
+  .dialer-kpi-grid,
+  .dialer-kpi-grid-3,
+  .dialer-kpi-grid-5 { grid-template-columns: repeat(2, 1fr); }
+  .dialer-charts-grid,
+  .dialer-charts-grid-equal { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .dialer-shell { padding: 0 16px; }
+  .dialer-tabs { flex-wrap: wrap; }
+  .dialer-callbar { grid-template-columns: 1fr; gap: 12px; }
+  .dialer-callbar-actions { justify-content: flex-end; }
+  .dialer-modal-overlay { padding: 12px; }
+}

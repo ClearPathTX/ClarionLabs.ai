@@ -4,104 +4,131 @@ interface ProfileTabProps {
   rep: RepSessionStatus
 }
 
+const StatusPill = ({ status }: { status: string | undefined }) => {
+  if (status === 'running') return <span className="dialer-pill dialer-pill-ok">Active</span>
+  if (status === 'paused')  return <span className="dialer-pill dialer-pill-warn">Paused</span>
+  return <span className="dialer-pill dialer-pill-mute">Stopped</span>
+}
+
 export const ProfileTab = ({ rep }: ProfileTabProps) => {
   const sessionDuration = rep.started_at
     ? Math.floor((new Date().getTime() - new Date(rep.started_at).getTime()) / 60000)
     : 0
-
   const hours = Math.floor(sessionDuration / 60)
   const minutes = sessionDuration % 60
 
   return (
-    <div className="space-y-6">
-      {/* Contact Info */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Contact Information</h3>
-        <div className="space-y-3">
-          <div className="flex justify-between items-center">
-            <span className="text-gray-500">Email:</span>
-            <span className="text-blue-400 font-mono">{rep.email || 'Not available'}</span>
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-gray-500">Transfer Phone:</span>
-            <span className="text-blue-400 font-mono">{rep.transfer_phone || 'Not set'}</span>
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-gray-500">Last Login:</span>
-            <span className="text-blue-400">
-              {rep.last_login ? new Date(rep.last_login).toLocaleString() : 'Never'}
-            </span>
-          </div>
+    <>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Contact Information</div>
         </div>
-      </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Row label="Email" value={rep.email || 'Not available'} mono />
+          <Row label="Transfer Phone" value={rep.transfer_phone || 'Not set'} mono />
+          <Row
+            label="Last Login"
+            value={rep.last_login ? new Date(rep.last_login).toLocaleString() : 'Never'}
+          />
+        </div>
+      </section>
 
-      {/* Assigned Facilities */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Assigned Facilities</h3>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Assigned Facilities</div>
+        </div>
         {rep.facilities && rep.facilities.length > 0 ? (
-          <div className="flex flex-wrap gap-2">
-            {rep.facilities.map(facility => (
-              <span
-                key={facility}
-                className="px-4 py-2 bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 rounded-full text-sm"
-              >
+          <div className="dialer-chip-row">
+            {rep.facilities.map((facility) => (
+              <span key={facility} className="dialer-chip active" style={{ cursor: 'default' }}>
                 {facility}
               </span>
             ))}
           </div>
         ) : (
-          <p className="text-gray-500">No facilities assigned</p>
+          <p style={{ color: 'var(--ink-mute)', margin: 0 }}>No facilities assigned</p>
         )}
-      </div>
+      </section>
 
-      {/* Session Info */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Session Information</h3>
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <p className="text-gray-500 text-sm mb-1">Status</p>
-            <p className="text-lg font-semibold">
-              {rep.dialer_status === 'running' ? (
-                <span className="text-green-400">🟢 Active</span>
-              ) : rep.dialer_status === 'paused' ? (
-                <span className="text-yellow-400">🟡 Paused</span>
-              ) : (
-                <span className="text-gray-400">⚫ Stopped</span>
-              )}
-            </p>
-          </div>
-          <div>
-            <p className="text-gray-500 text-sm mb-1">Session Duration</p>
-            <p className="text-lg font-semibold text-blue-400">
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Session Information</div>
+        </div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(2, 1fr)',
+            gap: 12,
+          }}
+        >
+          <MetaCell label="Status">
+            <StatusPill status={rep.dialer_status} />
+          </MetaCell>
+          <MetaCell label="Session Duration">
+            <span className="dialer-num" style={{ fontSize: 16, color: 'var(--ink)' }}>
               {hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`}
-            </p>
-          </div>
-          <div>
-            <p className="text-gray-500 text-sm mb-1">Login Status</p>
-            <p className="text-lg font-semibold text-green-400">
-              {rep.is_logged_in ? '✓ Logged In' : '✗ Logged Out'}
-            </p>
-          </div>
-          <div>
-            <p className="text-gray-500 text-sm mb-1">Availability</p>
-            <p className="text-lg font-semibold text-green-400">
-              {rep.is_available ? '✓ Available' : '✗ Unavailable'}
-            </p>
-          </div>
+            </span>
+          </MetaCell>
+          <MetaCell label="Login Status">
+            <span className={rep.is_logged_in ? 'dialer-pill dialer-pill-ok' : 'dialer-pill dialer-pill-mute'}>
+              {rep.is_logged_in ? 'Logged In' : 'Logged Out'}
+            </span>
+          </MetaCell>
+          <MetaCell label="Availability">
+            <span className={rep.is_available ? 'dialer-pill dialer-pill-ok' : 'dialer-pill dialer-pill-crit'}>
+              {rep.is_available ? 'Available' : 'Unavailable'}
+            </span>
+          </MetaCell>
           {rep.started_at && (
-            <div className="col-span-2">
-              <p className="text-gray-500 text-sm mb-1">Session Started</p>
-              <p className="text-blue-400">{new Date(rep.started_at).toLocaleString()}</p>
-            </div>
+            <MetaCell label="Session Started" full>
+              <span style={{ color: 'var(--ink)' }}>{new Date(rep.started_at).toLocaleString()}</span>
+            </MetaCell>
           )}
           {rep.stats_reset_at && (
-            <div className="col-span-2">
-              <p className="text-gray-500 text-sm mb-1">Stats Reset</p>
-              <p className="text-blue-400">{new Date(rep.stats_reset_at).toLocaleString()}</p>
-            </div>
+            <MetaCell label="Stats Reset" full>
+              <span style={{ color: 'var(--ink)' }}>{new Date(rep.stats_reset_at).toLocaleString()}</span>
+            </MetaCell>
           )}
         </div>
-      </div>
-    </div>
+      </section>
+    </>
   )
 }
+
+const Row = ({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) => (
+  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+    <span style={{ color: 'var(--ink-mute)', fontSize: 13 }}>{label}:</span>
+    <span
+      style={{
+        color: 'var(--ink)',
+        fontSize: 13,
+        fontFamily: mono ? 'var(--f-mono)' : 'var(--f-body)',
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      {value}
+    </span>
+  </div>
+)
+
+const MetaCell = ({
+  label,
+  children,
+  full = false,
+}: {
+  label: string
+  children: React.ReactNode
+  full?: boolean
+}) => (
+  <div
+    style={{
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 6,
+      gridColumn: full ? '1 / -1' : undefined,
+    }}
+  >
+    <span className="dialer-field-label">{label}</span>
+    {children}
+  </div>
+)

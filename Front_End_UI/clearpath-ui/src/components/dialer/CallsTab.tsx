@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import {
   BarChart,
   Bar,
+  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -9,169 +10,209 @@ import {
   ResponsiveContainer,
 } from 'recharts'
 import type { RepSessionStatus } from '../../services/dialerAdminApi'
+import { useTheme } from '../../context/ThemeContext'
 
 interface CallsTabProps {
   rep: RepSessionStatus
 }
 
-const CALL_STATUS_COLORS: Record<string, string> = {
-  dialing: '#06b6d4',    // cyan
-  ringing: '#3b82f6',    // blue
-  answered: '#10b981',   // green
-  transferred: '#22c55e', // green-600
-  completed: '#059669',  // green-700
-  failed: '#ef4444',     // red
-  no_answer: '#fbbf24',  // yellow
+// Token-driven status palette. Every entry resolves to a CSS variable
+// so the chart re-themes when the user flips light/dark.
+const callStatusVar = (status: string): string => {
+  switch (status) {
+    case 'dialing':     return 'var(--accent)'
+    case 'ringing':     return 'var(--warn)'
+    case 'answered':    return 'var(--ok)'
+    case 'transferred': return 'var(--ok)'
+    case 'completed':   return 'var(--ok)'
+    case 'failed':      return 'var(--crit)'
+    case 'no_answer':   return 'var(--warn)'
+    default:            return 'var(--ink-mute)'
+  }
+}
+
+// Recharts can't read CSS variables directly. We resolve them off the
+// document at render time so charts pick up the theme correctly.
+const resolveVar = (name: string): string => {
+  if (typeof window === 'undefined') return '#000'
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#000'
 }
 
 export const CallsTab = ({ rep }: CallsTabProps) => {
-  // Prepare call status breakdown data
+  const { theme } = useTheme()
+
+  // Re-resolved on every render so theme flips repaint chart colors.
+  // Cheap (a handful of getPropertyValue calls per re-render).
+  const chartTheme = useMemo(() => ({
+    grid: resolveVar('--hairline'),
+    tick: resolveVar('--ink-mute'),
+    tooltipBg: resolveVar('--surface'),
+    tooltipBorder: resolveVar('--hairline'),
+    tooltipInk: resolveVar('--ink'),
+    accent: resolveVar('--accent'),
+    ok: resolveVar('--ok'),
+    warn: resolveVar('--warn'),
+    crit: resolveVar('--crit'),
+    inkMute: resolveVar('--ink-mute'),
+  }), [theme])
+
   const callStatusData = useMemo(() => {
     if (!rep.call_status_breakdown) return []
     return Object.entries(rep.call_status_breakdown).map(([status, count]) => ({
       status: status
         .split('_')
-        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' '),
       count,
       originalStatus: status,
     }))
   }, [rep.call_status_breakdown])
 
-  // Prepare call duration stats
-  const callDurationStats = useMemo(() => {
-    if (!rep.call_duration_stats) {
-      return {
-        min: 0,
-        avg: 0,
-        max: 0,
-      }
-    }
-    return rep.call_duration_stats
-  }, [rep.call_duration_stats])
+  const callDurationStats = rep.call_duration_stats ?? { min: 0, avg: 0, max: 0 }
 
-  // Format duration in seconds to MM:SS format
   const formatDuration = (seconds: number): string => {
     const mins = Math.floor(seconds / 60)
     const secs = seconds % 60
     return `${mins}m ${secs}s`
   }
 
+  const statusFill = (originalStatus: string): string => {
+    const v = callStatusVar(originalStatus)
+    if (v.startsWith('var(')) {
+      const name = v.slice(4, -1).trim()
+      return chartTheme[name.replace('--', '') as keyof typeof chartTheme] as string ?? chartTheme.inkMute
+    }
+    return v
+  }
+
   return (
-    <div className="space-y-6">
-      {/* Active Calls Summary */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Active Calls</h3>
+    <>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Active Calls</div>
+        </div>
         {rep.active_calls && rep.active_calls > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-1">Current Calls</p>
-              <p className="text-3xl font-bold text-cyan-400">{rep.active_calls}</p>
-            </div>
+          <div className="dialer-kpi-grid dialer-kpi-grid-3">
+            <KPI label="Current Calls" value={rep.active_calls} accent="ok" />
             {rep.current_call && (
               <>
-                <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-                  <p className="text-gray-500 text-sm mb-1">To Number</p>
-                  <p className="text-lg font-mono text-blue-400">{rep.current_call.to_number || 'Unknown'}</p>
-                </div>
-                <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-                  <p className="text-gray-500 text-sm mb-1">Status</p>
-                  <p className="text-lg font-semibold text-green-400">In Progress</p>
-                </div>
+                <KPI
+                  label="To Number"
+                  value={rep.current_call.to_number || 'Unknown'}
+                  mono
+                />
+                <KPI label="Status" value="In Progress" accent="ok" />
               </>
             )}
           </div>
         ) : (
-          <div className="text-center py-8">
-            <p className="text-2xl font-semibold text-gray-400 mb-2">No Active Calls</p>
-            <p className="text-gray-500">Rep is not currently on a call</p>
+          <div className="dialer-empty">
+            <div className="dialer-empty-title">No Active Calls</div>
+            <div className="dialer-empty-sub">Rep is not currently on a call</div>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Call Status Breakdown Chart */}
       {callStatusData.length > 0 && (
-        <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-          <h3 className="text-lg font-semibold text-cyan-400 mb-4">Call Status Distribution</h3>
+        <section className="dialer-panel">
+          <div className="dialer-panel-head">
+            <div className="dialer-panel-title">Call Status Distribution</div>
+          </div>
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={callStatusData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+              <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
               <XAxis
                 dataKey="status"
-                tick={{ fontSize: 11 }}
-                stroke="#9ca3af"
+                tick={{ fontSize: 11, fill: chartTheme.tick }}
+                stroke={chartTheme.grid}
                 angle={-15}
                 textAnchor="end"
                 height={80}
               />
-              <YAxis stroke="#9ca3af" />
+              <YAxis
+                tick={{ fontSize: 11, fill: chartTheme.tick }}
+                stroke={chartTheme.grid}
+              />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#1f2937',
-                  border: '1px solid #374151',
-                  borderRadius: '8px',
-                  color: '#e5e7eb',
+                  backgroundColor: chartTheme.tooltipBg,
+                  border: `1px solid ${chartTheme.tooltipBorder}`,
+                  borderRadius: 10,
+                  color: chartTheme.tooltipInk,
                 }}
+                cursor={{ fill: 'transparent' }}
               />
               <Bar dataKey="count" radius={[8, 8, 0, 0]}>
-                {callStatusData.map(item => (
-                  <Bar
-                    key={item.originalStatus}
-                    dataKey="count"
-                    fill={CALL_STATUS_COLORS[item.originalStatus] || '#6b7280'}
-                  />
+                {callStatusData.map((item) => (
+                  <Cell key={item.originalStatus} fill={statusFill(item.originalStatus)} />
                 ))}
               </Bar>
             </BarChart>
           </ResponsiveContainer>
-        </div>
+        </section>
       )}
 
-      {/* Call Duration Statistics */}
-      <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-        <h3 className="text-lg font-semibold text-cyan-400 mb-4">Call Duration Statistics</h3>
-        <div className="grid grid-cols-3 gap-4">
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2">Minimum</p>
-            <p className="text-2xl font-bold text-blue-400">
-              {callDurationStats.min > 0 ? formatDuration(callDurationStats.min) : '—'}
-            </p>
-          </div>
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2">Average</p>
-            <p className="text-2xl font-bold text-cyan-400">
-              {callDurationStats.avg > 0 ? formatDuration(callDurationStats.avg) : '—'}
-            </p>
-          </div>
-          <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2">Maximum</p>
-            <p className="text-2xl font-bold text-green-400">
-              {callDurationStats.max > 0 ? formatDuration(callDurationStats.max) : '—'}
-            </p>
-          </div>
+      <section className="dialer-panel">
+        <div className="dialer-panel-head">
+          <div className="dialer-panel-title">Call Duration Statistics</div>
         </div>
-      </div>
+        <div className="dialer-kpi-grid dialer-kpi-grid-3">
+          <KPI
+            label="Minimum"
+            value={callDurationStats.min > 0 ? formatDuration(callDurationStats.min) : '—'}
+          />
+          <KPI
+            label="Average"
+            value={callDurationStats.avg > 0 ? formatDuration(callDurationStats.avg) : '—'}
+            accent="default"
+          />
+          <KPI
+            label="Maximum"
+            value={callDurationStats.max > 0 ? formatDuration(callDurationStats.max) : '—'}
+            accent="ok"
+          />
+        </div>
+      </section>
 
-      {/* Call Outcome Summary */}
       {rep.stats_today && (
-        <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-          <h3 className="text-lg font-semibold text-cyan-400 mb-4">Today's Call Summary</h3>
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-1">Completed</p>
-              <p className="text-2xl font-bold text-green-400">{rep.stats_today.completed || 0}</p>
-            </div>
-            <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-1">Transferred</p>
-              <p className="text-2xl font-bold text-blue-400">{rep.stats_today.transferred || 0}</p>
-            </div>
-            <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-1">No Answers</p>
-              <p className="text-2xl font-bold text-yellow-400">{rep.stats_today.no_answers || 0}</p>
-            </div>
+        <section className="dialer-panel">
+          <div className="dialer-panel-head">
+            <div className="dialer-panel-title">Today's Call Summary</div>
           </div>
-        </div>
+          <div className="dialer-kpi-grid dialer-kpi-grid-3">
+            <KPI label="Completed" value={rep.stats_today.completed || 0} accent="ok" />
+            <KPI label="Transferred" value={rep.stats_today.transferred || 0} />
+            <KPI label="No Answers" value={rep.stats_today.no_answers || 0} accent="warn" />
+          </div>
+        </section>
       )}
+    </>
+  )
+}
+
+const KPI = ({
+  label,
+  value,
+  accent,
+  mono = false,
+}: {
+  label: string
+  value: string | number
+  accent?: 'ok' | 'warn' | 'crit' | 'alert' | 'default'
+  mono?: boolean
+}) => {
+  const klass = accent && accent !== 'default' ? `dialer-kpi ${accent}` : 'dialer-kpi'
+  return (
+    <div className={klass}>
+      <div className="dialer-kpi-head">
+        <span>{label}</span>
+      </div>
+      <div
+        className="dialer-kpi-value"
+        style={mono ? { fontSize: 18, letterSpacing: '0.04em' } : undefined}
+      >
+        {value}
+      </div>
     </div>
   )
 }
