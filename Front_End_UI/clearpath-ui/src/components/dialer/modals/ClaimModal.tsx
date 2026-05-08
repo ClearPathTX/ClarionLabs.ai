@@ -353,6 +353,12 @@ export const ClaimModal = ({
                 <CallTimer startTime={data.timestamp} />
               </div>
             </div>
+            {/* Minimize is the ONLY header action while a call is in
+             *  progress. There's deliberately no X close — the rep can
+             *  only exit the modal by dispositioning (Claim Lead /
+             *  Keep in Dialer) or hanging up. The post-submit success
+             *  state still has its own "Close" button (line ~1020) for
+             *  legitimate dismissal once the call is fully resolved. */}
             {onMinimize && (
               <button
                 type="button"
@@ -360,19 +366,10 @@ export const ClaimModal = ({
                 className="dialer-modal-close"
                 aria-label="Minimize claim modal"
                 title="Minimize — keep the call live, collapse to the floating bar"
-                style={{ marginRight: 4 }}
               >
                 <Minimize2 size={16} />
               </button>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="dialer-modal-close"
-              aria-label="Close"
-            >
-              <X size={16} />
-            </button>
           </div>
         </div>
 
@@ -784,7 +781,10 @@ export const ClaimModal = ({
 
           {/* Transfer call panel */}
           {isStandaloneMode && isCallActive && !decisionSubmitted && !warmTransferActive && (
-            <div id="transfer-panel-anchor">
+            <div
+              id="transfer-panel-anchor"
+              className="dialer-modal-secondary-actions"
+            >
               <button
                 type="button"
                 onClick={() => onTransferPanelToggle(!transferPanelOpen)}
@@ -925,16 +925,20 @@ export const ClaimModal = ({
             )}
           </div>
 
-          {/* Hangup — always visible in standalone mode */}
+          {/* Hangup — always visible in standalone mode. Sized smaller
+           *  than the disposition CTAs below: hanging up without
+           *  dispositioning is the unhappy path, the rep should be
+           *  visually steered toward Claim/Keep instead. The danger
+           *  variant is preserved (red) so it remains unmistakable. */}
           {isStandaloneMode && (
             <button
               type="button"
               onClick={onHangup}
-              className={`dialer-btn dialer-btn-block ${
+              className={`dialer-btn dialer-btn-sm dialer-btn-block ${
                 isCallActive ? 'dialer-btn-danger' : 'dialer-btn-secondary'
               }`}
             >
-              <PhoneOff size={16} />
+              <PhoneOff size={14} />
               {isCallActive ? 'Hang Up Call' : 'End Call & Disconnect Audio'}
             </button>
           )}
@@ -979,23 +983,27 @@ export const ClaimModal = ({
             </div>
           )}
 
-          {/* Action Buttons */}
+          {/* Disposition CTAs — sticky to the bottom of the modal so the
+           *  rep can always reach them without scrolling.  Claim Lead and
+           *  Keep in Dialer are the two legitimate exits from this modal
+           *  (the X has been removed; the only other exit is Minimize in
+           *  the header). They are sized larger and visually dominant. */}
           {!decisionSubmitted && !submissionResult ? (
-            <div className="flex gap-3">
+            <div className="dialer-modal-cta-foot">
               <button
                 type="button"
                 onClick={() => onSubmitDecision('claim')}
                 disabled={isSubmittingDecision}
-                className="dialer-btn dialer-btn-primary dialer-btn-lg flex-1"
+                className="dialer-btn dialer-btn-primary dialer-btn-cta"
               >
                 {isSubmittingDecision ? (
                   <>
-                    <RefreshCw size={16} className="animate-spin" />
+                    <RefreshCw size={18} className="animate-spin" />
                     Saving...
                   </>
                 ) : (
                   <>
-                    <UserCheck size={16} />
+                    <UserCheck size={18} />
                     Claim Lead
                   </>
                 )}
@@ -1004,30 +1012,32 @@ export const ClaimModal = ({
                 type="button"
                 onClick={() => onSubmitDecision('keep_in_dialer')}
                 disabled={isSubmittingDecision}
-                className="dialer-btn dialer-btn-secondary dialer-btn-lg flex-1"
+                className="dialer-btn dialer-btn-cta dialer-btn-cta-secondary"
               >
                 {isSubmittingDecision ? (
                   <>
-                    <RefreshCw size={16} className="animate-spin" />
+                    <RefreshCw size={18} className="animate-spin" />
                     Saving...
                   </>
                 ) : (
                   <>
-                    <RefreshCw size={16} />
+                    <RefreshCw size={18} />
                     Keep in Dialer
                   </>
                 )}
               </button>
             </div>
           ) : lastDecisionType === 'claim' ? (
-            <button
-              type="button"
-              onClick={onClose}
-              className="dialer-btn dialer-btn-ghost dialer-btn-block dialer-btn-lg"
-            >
-              <X size={16} />
-              Close
-            </button>
+            <div className="dialer-modal-cta-foot">
+              <button
+                type="button"
+                onClick={onClose}
+                className="dialer-btn dialer-btn-ghost dialer-btn-cta dialer-btn-block"
+              >
+                <X size={16} />
+                Close
+              </button>
+            </div>
           ) : (
             <div
               className="text-center text-sm"

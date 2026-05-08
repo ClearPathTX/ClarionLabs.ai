@@ -436,22 +436,64 @@
   width: 100%;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--surface);
+  /* Use surface-2 (a step lighter than the modal's --surface body) so
+   * inputs visibly read as interactive controls inside modals — they
+   * were blending into the modal background before. */
+  background: var(--surface-2);
   border: 1px solid var(--divider);
   color: var(--ink);
   font-size: 13.5px;
   outline: none;
   transition: 150ms;
 }
+.dialer-input:hover:not(:focus):not(:disabled),
+.dialer-textarea:hover:not(:focus):not(:disabled),
+.dialer-select:hover:not(:focus):not(:disabled) {
+  border-color: var(--hairline-2);
+  background: var(--surface-3);
+}
 .dialer-input:focus,
 .dialer-textarea:focus,
 .dialer-select:focus {
   border-color: var(--accent-line);
   box-shadow: 0 0 0 4px var(--accent-soft);
+  background: var(--surface-2);
 }
 .dialer-input::placeholder,
 .dialer-textarea::placeholder { color: var(--ink-mute); }
 .dialer-textarea { resize: vertical; min-height: 88px; }
+/* Native select indicator color — Chromium/Safari pick this up via
+ * appearance + accent-color so the chevron isn't invisible on dark. */
+.dialer-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-soft) 50%),
+    linear-gradient(135deg, var(--ink-soft) 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) 50%,
+    calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 32px;
+}
+.dialer-select:focus {
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--accent) 50%),
+    linear-gradient(135deg, var(--accent) 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) 50%,
+    calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+/* Native option list — color the popped-up options. Chrome respects
+ * the parent select's color in dark themes; Firefox uses the OS theme
+ * for now. */
+.dialer-select option {
+  background: var(--surface);
+  color: var(--ink);
+}
 
 /* Alert strip (warnings, info banners inside tabs) */
 .dialer-alert {
@@ -1253,6 +1295,93 @@
   background: var(--surface-2);
 }
 .dialer-modal-foot.between { justify-content: space-between; }
+
+/* CTA foot — sticky disposition row at the bottom of the claim modal.
+ * Sits visually anchored, has stronger separator + slight gradient
+ * lift, and lives outside the scrolling modal-body so reps always
+ * see Claim / Keep without scrolling. */
+.dialer-modal-cta-foot {
+  position: sticky;
+  bottom: 0;
+  margin: 16px -22px -22px;
+  padding: 16px 22px 22px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface) 80%, transparent) 0%,
+    var(--surface) 30%
+  );
+  border-top: 1px solid var(--hairline);
+  z-index: 2;
+}
+.dialer-modal-cta-foot:has(> .dialer-btn-block:only-child) {
+  grid-template-columns: 1fr;
+}
+
+/* Secondary actions block (Transfer Call panel toggle).
+ * Adds breathing room above the Hang Up button so the cluster doesn't
+ * crowd the disposition CTAs that follow. */
+.dialer-modal-secondary-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 6px;
+  margin-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* CTA button — bigger than dialer-btn-lg, used only in the modal CTA
+ * footer for the dominant Claim / Keep / Close actions. */
+.dialer-btn-cta {
+  padding: 14px 20px;
+  font-size: 15px;
+  font-weight: 700;
+  border-radius: 12px;
+  letter-spacing: -0.005em;
+  gap: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  transition: 150ms var(--ease);
+}
+.dialer-btn.dialer-btn-cta { /* override base padding */
+  padding: 14px 20px;
+}
+.dialer-btn-primary.dialer-btn-cta {
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--accent) 30%, transparent),
+    0 6px 24px color-mix(in oklab, var(--accent) 28%, transparent);
+}
+.dialer-btn-primary.dialer-btn-cta:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 8px 28px color-mix(in oklab, var(--accent) 36%, transparent);
+}
+/* Secondary CTA — visually weighty enough to balance the primary,
+ * but tonally subordinate (border + ink, no fill). */
+.dialer-btn-cta-secondary {
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid var(--divider);
+}
+.dialer-btn-cta-secondary:hover {
+  background: var(--surface-3);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+.dialer-btn-cta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+  transform: none !important;
+  box-shadow: none !important;
+}
 
 /* Dropdown panel (cheat-sheet, filter dropdowns floating from a button) */
 .dialer-dropdown {
