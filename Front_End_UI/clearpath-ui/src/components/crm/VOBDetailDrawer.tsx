@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
-  X, Shield, CheckCircle2, XCircle, AlertTriangle, Clock,
-  Upload, Trash2, FileText, Loader2, ExternalLink, User,
+  X, Shield, CheckCircle2, XCircle, AlertTriangle,
+  Upload, Trash2, FileText, Loader2, User,
 } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
-import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, LeadInsuranceContext } from '../../services/crmApi'
+import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary } from '../../services/crmApi'
 import { CollapsibleSection } from './CollapsibleSection'
 
 /* ------------------------------------------------------------------ */
