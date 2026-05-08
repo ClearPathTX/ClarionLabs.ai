@@ -2961,17 +2961,6 @@ export const AutoDialer = () => {
     return matchesSearch && matchesFilter
   })
 
-  // Get facility card styling based on status
-  const getFacilityCardStyle = (facility: FacilityDetail) => {
-    if (!facility.is_active) {
-      return 'bg-gray-500/10 border-gray-500/30 hover:bg-gray-500/20'
-    }
-    if (facility.rep_count === 0) {
-      return 'bg-amber-500/10 border-amber-500/30 hover:bg-amber-500/20'
-    }
-    return 'bg-green-500/10 border-green-500/30 hover:bg-green-500/20'
-  }
-
   // Get rep status indicator color
   const getRepStatusColor = (status: string) => {
     switch (status) {
@@ -5429,137 +5418,150 @@ export const AutoDialer = () => {
             ADMIN TAB CONTENT
         ========================================================================= */}
         {activeTab === 'admin' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
-          <div className="space-y-6">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
             {/* System Statistics */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-navy-800/50 rounded-xl border border-cyan-500/30 p-5">
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-10 h-10 rounded-lg bg-cyan-500/20 flex items-center justify-center">
-                    <Phone className="w-5 h-5 text-cyan-400" />
-                  </div>
-                  <div className="text-sm text-gray-400">Total Calls Today</div>
+            <div className="dialer-kpi-grid">
+              <div className="dialer-kpi">
+                <div className="dialer-kpi-head">
+                  <span>Total Calls Today</span>
+                  <Phone className="dialer-kpi-icon" />
                 </div>
-                <div className="text-3xl font-bold text-cyan-400">{adminStats.totalCallsToday}</div>
+                <div className="dialer-kpi-value">{adminStats.totalCallsToday}</div>
               </div>
 
-              <div className="bg-navy-800/50 rounded-xl border border-purple-500/30 p-5">
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center">
-                    <Users className="w-5 h-5 text-purple-400" />
-                  </div>
-                  <div className="text-sm text-gray-400">Total Leads</div>
+              <div className="dialer-kpi alert">
+                <div className="dialer-kpi-head">
+                  <span>Total Leads</span>
+                  <Users className="dialer-kpi-icon" />
                 </div>
-                <div className="text-3xl font-bold text-purple-400">{adminStats.totalLeads}</div>
+                <div className="dialer-kpi-value">{adminStats.totalLeads}</div>
               </div>
 
-              <div className="bg-navy-800/50 rounded-xl border border-green-500/30 p-5">
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center">
-                    <TrendingUp className="w-5 h-5 text-green-400" />
-                  </div>
-                  <div className="text-sm text-gray-400">Conversion Rate</div>
+              <div className="dialer-kpi ok">
+                <div className="dialer-kpi-head">
+                  <span>Conversion Rate</span>
+                  <TrendingUp className="dialer-kpi-icon" />
                 </div>
-                <div className="text-3xl font-bold text-green-400">{adminStats.conversionRate}%</div>
+                <div className="dialer-kpi-value">
+                  {adminStats.conversionRate}
+                  <span className="unit">%</span>
+                </div>
               </div>
 
-              <div className="bg-navy-800/50 rounded-xl border border-amber-500/30 p-5">
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center">
-                    <Activity className="w-5 h-5 text-amber-400" />
-                  </div>
-                  <div className="text-sm text-gray-400">Active Reps</div>
+              <div className="dialer-kpi warn">
+                <div className="dialer-kpi-head">
+                  <span>Active Reps</span>
+                  <Activity className="dialer-kpi-icon" />
                 </div>
-                <div className="text-3xl font-bold text-amber-400">{adminStats.activeReps}</div>
+                <div className="dialer-kpi-value">{adminStats.activeReps}</div>
               </div>
             </div>
 
             {/* Rep Status Monitoring */}
-            <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <Activity className="w-5 h-5 text-cyan-400" />
+            <section className="dialer-panel">
+              <div className="dialer-panel-head">
+                <div className="dialer-panel-title">
                   Rep Status Monitoring
-                  <span className="text-sm text-gray-400 font-normal ml-2">
-                    ({adminData?.total_active_calls || 0} active calls)
-                  </span>
-                </h2>
+                  <span className="sub">{adminData?.total_active_calls || 0} active calls</span>
+                </div>
                 <button
+                  type="button"
                   onClick={fetchAdminDashboard}
-                  className="flex items-center gap-2 px-3 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors text-sm"
+                  className="dialer-btn dialer-btn-secondary"
                 >
                   <RefreshCw className="w-4 h-4" />
-                  Refresh
+                  <span className="dialer-btn-label">Refresh</span>
                 </button>
               </div>
 
               {adminLoading ? (
-                <div className="flex items-center justify-center py-12">
-                  <Loader2 className="w-8 h-8 text-cyan-500 animate-spin" />
+                <div className="dialer-empty">
+                  <Loader2 className="w-8 h-8 animate-spin" style={{ color: 'var(--accent)' }} />
+                </div>
+              ) : (!adminData?.reps || adminData.reps.length === 0) ? (
+                <div className="dialer-empty">
+                  <div className="dialer-empty-icon">
+                    <Activity className="w-5 h-5" />
+                  </div>
+                  <div className="dialer-empty-title">No reps found</div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {adminData?.reps.map((rep) => (
-                    <div
-                      key={rep.rep_id}
-                      className={`p-4 rounded-xl border transition-all ${
-                        rep.dialer_status === 'running'
-                          ? 'bg-green-500/10 border-green-500/30'
-                          : rep.dialer_status === 'paused'
-                          ? 'bg-yellow-500/10 border-yellow-500/30'
-                          : 'bg-navy-700/50 border-navy-600'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-3">
-                        <span className="font-medium text-white">{rep.rep_name}</span>
-                        <span className={`px-2 py-1 text-xs font-medium rounded-full ${
-                          rep.dialer_status === 'running'
-                            ? 'bg-green-500/20 text-green-400'
-                            : rep.dialer_status === 'paused'
-                            ? 'bg-yellow-500/20 text-yellow-400'
-                            : 'bg-gray-500/20 text-gray-400'
-                        }`}>
-                          {rep.dialer_status.toUpperCase()}
-                        </span>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+                    gap: 12,
+                  }}
+                >
+                  {adminData.reps.map((rep) => {
+                    const statusPillClass =
+                      rep.dialer_status === 'running'
+                        ? 'dialer-pill-ok'
+                        : rep.dialer_status === 'paused'
+                        ? 'dialer-pill-warn'
+                        : 'dialer-pill-mute'
+                    return (
+                      <div key={rep.rep_id} className="dialer-queue-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
+                        <div className="dialer-queue-row-main" style={{ justifyContent: 'space-between', width: '100%' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                            <div className="dialer-avatar">
+                              {rep.rep_name.split(' ').map(p => p[0]).slice(0, 2).join('').toUpperCase()}
+                            </div>
+                            <div className="dialer-queue-row-name">{rep.rep_name}</div>
+                          </div>
+                          <span className={`dialer-pill ${statusPillClass}`}>
+                            {rep.dialer_status}
+                          </span>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12.5 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: '50%',
+                                background: rep.is_available ? 'var(--ok)' : 'var(--ink-mute)',
+                                boxShadow: rep.is_available ? '0 0 8px var(--ok)' : 'none',
+                              }}
+                            />
+                            <span style={{ color: 'var(--ink-soft)' }}>
+                              {rep.is_available ? 'Available' : 'Unavailable'}
+                            </span>
+                          </div>
+                          <div style={{ textAlign: 'right' }}>
+                            <span className="dialer-num" style={{ color: 'var(--accent)' }}>{rep.active_calls}</span>
+                            <span style={{ color: 'var(--ink-mute)', marginLeft: 4 }}>active</span>
+                          </div>
+                          <div>
+                            <span className="dialer-num" style={{ color: 'var(--ok)' }}>{rep.transferred_today}</span>
+                            <span style={{ color: 'var(--ink-mute)', marginLeft: 4 }}>transfers</span>
+                          </div>
+                          <div style={{ textAlign: 'right' }}>
+                            <span className="dialer-num" style={{ color: 'var(--warn)' }}>{rep.no_answers_today}</span>
+                            <span style={{ color: 'var(--ink-mute)', marginLeft: 4 }}>no answer</span>
+                          </div>
+                        </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-2 text-sm">
-                        <div className="flex items-center gap-2">
-                          <div className={`w-2 h-2 rounded-full ${rep.is_available ? 'bg-green-400' : 'bg-gray-400'}`} />
-                          <span className="text-gray-400">{rep.is_available ? 'Available' : 'Unavailable'}</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-cyan-400 font-medium">{rep.active_calls}</span>
-                          <span className="text-gray-500 ml-1">active</span>
-                        </div>
-                        <div>
-                          <span className="text-green-400 font-medium">{rep.transferred_today}</span>
-                          <span className="text-gray-500 ml-1">transfers</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-orange-400 font-medium">{rep.no_answers_today}</span>
-                          <span className="text-gray-500 ml-1">no answer</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                  {(!adminData?.reps || adminData.reps.length === 0) && (
-                    <div className="col-span-full text-center py-8 text-gray-400">
-                      No reps found
-                    </div>
-                  )}
+                    )
+                  })}
                 </div>
               )}
-            </div>
+            </section>
 
             {/* Rep Management Section */}
-            <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <Users className="w-5 h-5 text-amber-400" />
+            <section className="dialer-card">
+              <div
+                className="dialer-panel-head"
+                style={{ padding: '20px 22px', borderBottom: '1px solid var(--hairline)' }}
+              >
+                <div className="dialer-panel-title">
                   Rep Management
-                </h2>
+                  <span className="sub">{repsList.length} total</span>
+                </div>
                 <button
+                  type="button"
                   onClick={() => setShowCreateRepModal(true)}
-                  className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-medium rounded-lg transition-all"
+                  className="dialer-btn dialer-btn-primary"
                 >
                   <UserPlus className="w-4 h-4" />
                   Add Rep
@@ -5567,83 +5569,79 @@ export const AutoDialer = () => {
               </div>
 
               {repsListLoading ? (
-                <div className="flex items-center justify-center py-12">
-                  <Loader2 className="w-8 h-8 text-amber-500 animate-spin" />
+                <div className="dialer-empty">
+                  <Loader2 className="w-8 h-8 animate-spin" style={{ color: 'var(--accent)' }} />
+                </div>
+              ) : repsList.length === 0 ? (
+                <div className="dialer-empty">
+                  <div className="dialer-empty-icon">
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <div className="dialer-empty-title">No reps found</div>
+                  <div className="dialer-empty-sub">Click "Add Rep" to create one.</div>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-navy-700/50">
-                      <tr className="border-b border-navy-600">
-                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Name</th>
-                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Email</th>
-                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Role</th>
-                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
-                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
-                        <th className="text-right px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="dialer-table">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Created</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-navy-700/50">
+                    <tbody>
                       {repsList.map((rep) => (
-                        <tr key={rep.id} className="hover:bg-navy-700/30 transition-colors">
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center text-white font-bold text-sm">
+                        <tr key={rep.id}>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <div className="dialer-avatar">
                                 {(rep.full_name || rep.email).charAt(0).toUpperCase()}
                               </div>
-                              <span className="text-white font-medium">{rep.full_name || '-'}</span>
+                              <span style={{ fontWeight: 600 }}>{rep.full_name || '-'}</span>
                             </div>
                           </td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-2 text-gray-300">
-                              <Mail className="w-4 h-4 text-gray-500" />
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ink-soft)' }}>
+                              <Mail className="w-4 h-4" style={{ color: 'var(--ink-mute)' }} />
                               {rep.email}
                             </div>
                           </td>
-                          <td className="px-4 py-3">
-                            <span className={`px-2 py-1 text-xs font-medium rounded-full ${
-                              rep.role === 'rep_admin'
-                                ? 'bg-amber-500/20 text-amber-400'
-                                : 'bg-blue-500/20 text-blue-400'
-                            }`}>
+                          <td>
+                            <span className={`dialer-badge ${rep.role === 'rep_admin' ? 'warn' : 'accent'}`}>
                               {rep.role === 'rep_admin' ? 'Admin' : 'Rep'}
                             </span>
                           </td>
-                          <td className="px-4 py-3">
-                            <span className={`px-2 py-1 text-xs font-medium rounded-full ${
-                              rep.is_active
-                                ? 'bg-green-500/20 text-green-400'
-                                : 'bg-red-500/20 text-red-400'
-                            }`}>
+                          <td>
+                            <span className={`dialer-pill ${rep.is_active ? 'dialer-pill-ok' : 'dialer-pill-crit'}`}>
                               {rep.is_active ? 'Active' : 'Inactive'}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-gray-400 text-sm">
+                          <td className="dialer-num" style={{ color: 'var(--ink-soft)' }}>
                             {new Date(rep.created_at).toLocaleDateString()}
                           </td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center justify-end gap-2">
+                          <td>
+                            <div className="dialer-row-action" style={{ justifyContent: 'flex-end' }}>
                               <button
+                                type="button"
                                 onClick={() => openEditRepModal(rep)}
-                                className="p-2 bg-blue-500/20 hover:bg-blue-500/30 text-blue-400 rounded-lg transition-colors"
                                 title="Edit"
                               >
                                 <Edit className="w-4 h-4" />
                               </button>
                               <button
+                                type="button"
                                 onClick={() => handleToggleRepActive(rep)}
-                                className={`p-2 rounded-lg transition-colors ${
-                                  rep.is_active
-                                    ? 'bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-400'
-                                    : 'bg-green-500/20 hover:bg-green-500/30 text-green-400'
-                                }`}
                                 title={rep.is_active ? 'Deactivate' : 'Activate'}
                               >
                                 {rep.is_active ? <Ban className="w-4 h-4" /> : <CheckCircle className="w-4 h-4" />}
                               </button>
                               <button
+                                type="button"
                                 onClick={() => handleDeleteRep(rep)}
-                                className="p-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg transition-colors"
                                 title="Delete"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -5652,54 +5650,67 @@ export const AutoDialer = () => {
                           </td>
                         </tr>
                       ))}
-                      {repsList.length === 0 && (
-                        <tr>
-                          <td colSpan={6} className="px-4 py-12 text-center text-gray-400">
-                            No reps found. Click "Add Rep" to create one.
-                          </td>
-                        </tr>
-                      )}
                     </tbody>
                   </table>
                 </div>
               )}
-            </div>
+            </section>
 
             {/* Activity Logs (Simplified) */}
-            <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-purple-400" />
+            <section className="dialer-panel">
+              <div className="dialer-panel-head">
+                <div className="dialer-panel-title">
                   Activity Logs
-                </h2>
+                  <span className="sub">{adminActivityLogs.length} entries</span>
+                </div>
               </div>
-              <div className="max-h-[300px] overflow-y-auto space-y-2">
+              <div style={{ maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {adminActivityLogs.length === 0 ? (
-                  <div className="text-center py-8 text-gray-400">
-                    No recent activity
+                  <div className="dialer-empty">
+                    <div className="dialer-empty-icon">
+                      <FileText className="w-5 h-5" />
+                    </div>
+                    <div className="dialer-empty-title">No recent activity</div>
                   </div>
                 ) : (
-                  adminActivityLogs.map((log) => (
-                    <div key={log.id} className="flex items-center gap-4 p-3 bg-navy-700/30 rounded-lg">
-                      <div className="text-xs text-gray-500 whitespace-nowrap">
-                        {log.time.toLocaleTimeString()}
+                  adminActivityLogs.map((log) => {
+                    const action = log.action
+                    const badgeClass =
+                      action.includes('Created') || action.includes('Activated')
+                        ? 'ok'
+                        : action.includes('Updated')
+                        ? 'accent'
+                        : action.includes('Deleted')
+                        ? 'crit'
+                        : action.includes('Deactivated')
+                        ? 'warn'
+                        : ''
+                    return (
+                      <div
+                        key={log.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 14,
+                          padding: '10px 12px',
+                          background: 'var(--surface-2)',
+                          borderRadius: 10,
+                          border: '1px solid var(--hairline)',
+                        }}
+                      >
+                        <div className="dialer-num" style={{ fontSize: 11, color: 'var(--ink-mute)', whiteSpace: 'nowrap' }}>
+                          {log.time.toLocaleTimeString()}
+                        </div>
+                        <span className={`dialer-badge${badgeClass ? ' ' + badgeClass : ''}`}>
+                          {log.action}
+                        </span>
+                        <div style={{ flex: 1, color: 'var(--ink-soft)', fontSize: 13 }}>{log.details}</div>
                       </div>
-                      <div className={`px-2 py-1 text-xs font-medium rounded ${
-                        log.action.includes('Created') ? 'bg-green-500/20 text-green-400' :
-                        log.action.includes('Updated') ? 'bg-blue-500/20 text-blue-400' :
-                        log.action.includes('Deleted') ? 'bg-red-500/20 text-red-400' :
-                        log.action.includes('Activated') ? 'bg-green-500/20 text-green-400' :
-                        log.action.includes('Deactivated') ? 'bg-yellow-500/20 text-yellow-400' :
-                        'bg-gray-500/20 text-gray-400'
-                      }`}>
-                        {log.action}
-                      </div>
-                      <div className="text-sm text-gray-300 flex-1">{log.details}</div>
-                    </div>
-                  ))
+                    )
+                  })
                 )}
               </div>
-            </div>
+            </section>
           </div>
         )}
 
@@ -5707,235 +5718,394 @@ export const AutoDialer = () => {
             FACILITIES TAB CONTENT
         ========================================================================= */}
         {activeTab === 'facilities' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
-          <div className="space-y-6">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
             {/* Header Section */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/30">
-                  <Building2 className="w-6 h-6 text-white" />
+            <div className="dialer-toolbar" style={{ gridTemplateColumns: '1fr auto', alignItems: 'center', padding: 0 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div className="dialer-eyebrow">
+                  <Building2 className="w-3 h-3" />
+                  Facilities
                 </div>
-                <div>
-                  <h2 className="text-2xl font-bold text-white">Facilities</h2>
-                  <p className="text-sm text-gray-400">{filteredFacilities.length} facilities found</p>
+                <div className="dialer-h2">
+                  {filteredFacilities.length}
+                  <span style={{ marginLeft: 8, color: 'var(--ink-mute)', fontWeight: 500, fontSize: 14 }}>
+                    {filteredFacilities.length === 1 ? 'facility' : 'facilities'} found
+                  </span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
                 {/* Search Input */}
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                <div className="dialer-search" style={{ width: 260 }}>
+                  <Search className="w-4 h-4" />
                   <input
                     type="text"
                     placeholder="Search facilities..."
                     value={facilitySearchTerm}
                     onChange={(e) => setFacilitySearchTerm(e.target.value)}
-                    className="w-64 pl-10 pr-4 py-2.5 bg-navy-700/50 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
                   />
                 </div>
 
-                {/* Filter Dropdown */}
-                <Select
-                  value={facilityFilter}
-                  onValueChange={(val) => setFacilityFilter(val as 'all' | 'active' | 'inactive')}
-                >
-                  <SelectTrigger className="px-4 py-2.5 bg-navy-700/50 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-purple-500 cursor-pointer transition-colors">
-                    <SelectValue placeholder="All Status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Status</SelectItem>
-                    <SelectItem value="active">Active Only</SelectItem>
-                    <SelectItem value="inactive">Inactive Only</SelectItem>
-                  </SelectContent>
-                </Select>
+                {/* Filter chips */}
+                <div className="dialer-chip-row">
+                  <button
+                    type="button"
+                    onClick={() => setFacilityFilter('all')}
+                    className={`dialer-chip${facilityFilter === 'all' ? ' active' : ''}`}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFacilityFilter('active')}
+                    className={`dialer-chip${facilityFilter === 'active' ? ' active' : ''}`}
+                  >
+                    Active
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFacilityFilter('inactive')}
+                    className={`dialer-chip${facilityFilter === 'inactive' ? ' active' : ''}`}
+                  >
+                    Inactive
+                  </button>
+                </div>
 
                 {/* Refresh Button */}
                 <button
+                  type="button"
                   onClick={fetchFacilitiesData}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-navy-700/50 hover:bg-navy-700 border border-navy-600 text-gray-300 hover:text-white rounded-xl transition-colors"
+                  className="dialer-btn dialer-btn-secondary"
                 >
                   <RefreshCw className="w-4 h-4" />
-                  Refresh
+                  <span className="dialer-btn-label">Refresh</span>
                 </button>
-
               </div>
             </div>
 
             {/* Facilities Grid */}
             {facilitiesLoading ? (
-              <div className="flex items-center justify-center py-20">
-                <div className="text-center">
-                  <Loader2 className="w-8 h-8 text-purple-400 animate-spin mx-auto mb-3" />
-                  <p className="text-gray-400">Loading facilities...</p>
-                </div>
+              <div className="dialer-empty">
+                <Loader2 className="w-8 h-8 animate-spin" style={{ color: 'var(--accent)' }} />
+                <div className="dialer-empty-sub">Loading facilities...</div>
               </div>
             ) : filteredFacilities.length === 0 ? (
-              <div className="text-center py-20">
-                <Building2 className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-white mb-2">No facilities found</h3>
-                <p className="text-gray-400 mb-6">
+              <div className="dialer-empty">
+                <div className="dialer-empty-icon">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div className="dialer-empty-title">No facilities found</div>
+                <div className="dialer-empty-sub">
                   {facilitySearchTerm || facilityFilter !== 'all'
                     ? 'Try adjusting your search or filter'
                     : 'Facilities are automatically created from leads data'}
-                </p>
+                </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredFacilities.map((facility) => (
-                  <div
-                    key={facility.id}
-                    className={`rounded-2xl border p-5 transition-all hover:shadow-lg ${getFacilityCardStyle(facility)}`}
-                  >
-                    {/* Card Header */}
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                          facility.is_active ? 'bg-purple-500/20' : 'bg-gray-500/20'
-                        }`}>
-                          <Building2 className={`w-5 h-5 ${
-                            facility.is_active ? 'text-purple-400' : 'text-gray-400'
-                          }`} />
-                        </div>
-                        <div>
-                          <h3 className="font-semibold text-white">{facility.name}</h3>
-                          {facility.npi && (
-                            <div className="flex items-center gap-1 text-xs text-gray-400">
-                              <Hash className="w-3 h-3" />
-                              NPI: {facility.npi}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                  gap: 16,
+                }}
+              >
+                {filteredFacilities.map((facility) => {
+                  const statusKind: 'ok' | 'warn' | 'mute' = !facility.is_active
+                    ? 'mute'
+                    : facility.rep_count === 0
+                    ? 'warn'
+                    : 'ok'
+                  const statusLabel =
+                    statusKind === 'mute'
+                      ? 'Inactive'
+                      : statusKind === 'warn'
+                      ? 'No reps'
+                      : 'Active'
+                  const statusPillClass =
+                    statusKind === 'ok'
+                      ? 'dialer-pill-ok'
+                      : statusKind === 'warn'
+                      ? 'dialer-pill-warn'
+                      : 'dialer-pill-mute'
+                  return (
+                    <div
+                      key={facility.id}
+                      className="dialer-panel"
+                      style={{ gap: 14 }}
+                    >
+                      {/* Card Header */}
+                      <div className="dialer-panel-head">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                          <div className="dialer-avatar lg" style={{ color: facility.is_active ? 'var(--accent)' : 'var(--ink-mute)' }}>
+                            <Building2 className="w-5 h-5" />
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="dialer-panel-title" style={{ fontSize: 14 }}>
+                              {facility.name}
                             </div>
-                          )}
+                            {facility.npi && (
+                              <div
+                                className="dialer-num"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  fontSize: 11,
+                                  color: 'var(--ink-mute)',
+                                  marginTop: 2,
+                                }}
+                              >
+                                <Hash className="w-3 h-3" />
+                                NPI: {facility.npi}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <span className={`dialer-pill ${statusPillClass}`}>{statusLabel}</span>
+                      </div>
+
+                      {/* Stats Row */}
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                        <div
+                          style={{
+                            background: 'var(--surface-2)',
+                            border: '1px solid var(--hairline)',
+                            borderRadius: 10,
+                            padding: '10px 8px',
+                            textAlign: 'center',
+                          }}
+                        >
+                          <div className="dialer-num" style={{ fontSize: 18, color: 'var(--ink)' }}>
+                            {facility.lead_count}
+                          </div>
+                          <div
+                            style={{
+                              fontFamily: 'var(--f-mono)',
+                              fontSize: 9,
+                              fontWeight: 700,
+                              letterSpacing: '0.16em',
+                              textTransform: 'uppercase',
+                              color: 'var(--ink-mute)',
+                              marginTop: 2,
+                            }}
+                          >
+                            Leads
+                          </div>
+                        </div>
+                        <div
+                          style={{
+                            background: 'var(--surface-2)',
+                            border: '1px solid var(--hairline)',
+                            borderRadius: 10,
+                            padding: '10px 8px',
+                            textAlign: 'center',
+                          }}
+                        >
+                          <div className="dialer-num" style={{ fontSize: 18, color: 'var(--ink)' }}>
+                            {facility.rep_count}
+                          </div>
+                          <div
+                            style={{
+                              fontFamily: 'var(--f-mono)',
+                              fontSize: 9,
+                              fontWeight: 700,
+                              letterSpacing: '0.16em',
+                              textTransform: 'uppercase',
+                              color: 'var(--ink-mute)',
+                              marginTop: 2,
+                            }}
+                          >
+                            Reps
+                          </div>
+                        </div>
+                        <div
+                          style={{
+                            background: 'var(--surface-2)',
+                            border: '1px solid var(--hairline)',
+                            borderRadius: 10,
+                            padding: '10px 8px',
+                            textAlign: 'center',
+                          }}
+                        >
+                          <div className="dialer-num" style={{ fontSize: 18, color: 'var(--ink)' }}>
+                            {facility.calls_today}
+                          </div>
+                          <div
+                            style={{
+                              fontFamily: 'var(--f-mono)',
+                              fontSize: 9,
+                              fontWeight: 700,
+                              letterSpacing: '0.16em',
+                              textTransform: 'uppercase',
+                              color: 'var(--ink-mute)',
+                              marginTop: 2,
+                            }}
+                          >
+                            Calls
+                          </div>
                         </div>
                       </div>
 
-                    </div>
-
-                    {/* Stats Row */}
-                    <div className="grid grid-cols-3 gap-3 mb-4">
-                      <div className="bg-navy-900/40 rounded-lg p-2.5 text-center">
-                        <div className="text-lg font-bold text-white">{facility.lead_count}</div>
-                        <div className="text-xs text-gray-500">Leads</div>
-                      </div>
-                      <div className="bg-navy-900/40 rounded-lg p-2.5 text-center">
-                        <div className="text-lg font-bold text-white">{facility.rep_count}</div>
-                        <div className="text-xs text-gray-500">Reps</div>
-                      </div>
-                      <div className="bg-navy-900/40 rounded-lg p-2.5 text-center">
-                        <div className="text-lg font-bold text-white">{facility.calls_today}</div>
-                        <div className="text-xs text-gray-500">Calls</div>
-                      </div>
-                    </div>
-
-                    {/* Transfer Number */}
-                    <div className="flex items-center gap-2 mb-4 text-sm min-h-[28px]">
-                      {editingTransferFacility === facility.name ? (
-                        <>
-                          <Phone className="w-4 h-4 text-gray-500" />
-                          <input
-                            type="text"
-                            value={transferNumberInput}
-                            onChange={(e) => setTransferNumberInput(e.target.value)}
-                            placeholder="+18441234567"
-                            className="flex-1 bg-navy-800 border border-cyan-500/30 rounded px-2 py-1 text-cyan-400 font-mono text-sm focus:outline-none focus:border-cyan-500"
-                            autoFocus
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleSaveTransferNumber(facility.name)
-                              if (e.key === 'Escape') { setEditingTransferFacility(null); setTransferNumberInput('') }
-                            }}
-                          />
-                          <button
-                            onClick={() => handleSaveTransferNumber(facility.name)}
-                            disabled={savingTransferNumber}
-                            className="p-1 text-green-400 hover:text-green-300 transition-colors"
-                          >
-                            {savingTransferNumber ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                          </button>
-                          <button
-                            onClick={() => { setEditingTransferFacility(null); setTransferNumberInput('') }}
-                            className="p-1 text-gray-400 hover:text-gray-300 transition-colors"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <Phone className="w-4 h-4 text-gray-500" />
-                          <span className="text-gray-400">CTM:</span>
-                          {facility.transfer_number ? (
-                            <span className="text-cyan-400 font-mono">{formatPhoneDisplay(facility.transfer_number)}</span>
-                          ) : (
-                            <span className="text-gray-600 italic">Not set</span>
-                          )}
-                          <button
-                            onClick={() => {
-                              setEditingTransferFacility(facility.name)
-                              setTransferNumberInput(facility.transfer_number || '')
-                            }}
-                            className="ml-auto p-1 text-gray-500 hover:text-cyan-400 transition-colors"
-                            title="Edit CTM number"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    {/* External Transfer Number */}
-                    <div className="flex items-center gap-2 text-sm mb-4">
-                      <PhoneForwarded className="w-4 h-4 text-blue-500" />
-                      <span className="text-gray-400">Transfer:</span>
-                      {facility.external_transfer_number ? (
-                        <span className="text-blue-400 font-mono">{formatPhoneDisplay(facility.external_transfer_number)}</span>
-                      ) : (
-                        <span className="text-gray-600 italic">Not set</span>
-                      )}
-                    </div>
-
-                    {/* Assigned Reps Preview */}
-                    {facility.assigned_reps.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mb-4">
-                        {facility.assigned_reps.slice(0, 3).map((rep) => (
-                          <span
-                            key={rep.rep_id}
-                            className="px-2 py-1 text-xs font-medium rounded-full bg-cyan-500/20 text-cyan-400"
-                          >
-                            {rep.rep_name}
-                          </span>
-                        ))}
-                        {facility.assigned_reps.length > 3 && (
-                          <span className="px-2 py-1 text-xs font-medium rounded-full bg-navy-600 text-gray-400">
-                            +{facility.assigned_reps.length - 3} more
-                          </span>
+                      {/* Transfer Number (CTM) */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          fontSize: 13,
+                          minHeight: 28,
+                        }}
+                      >
+                        {editingTransferFacility === facility.name ? (
+                          <>
+                            <Phone className="w-4 h-4" style={{ color: 'var(--ink-mute)' }} />
+                            <input
+                              type="text"
+                              value={transferNumberInput}
+                              onChange={(e) => setTransferNumberInput(e.target.value)}
+                              placeholder="+18441234567"
+                              className="dialer-input"
+                              style={{ flex: 1, padding: '6px 10px', fontSize: 12.5, fontFamily: 'var(--f-mono)', color: 'var(--accent)' }}
+                              autoFocus
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveTransferNumber(facility.name)
+                                if (e.key === 'Escape') {
+                                  setEditingTransferFacility(null)
+                                  setTransferNumberInput('')
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveTransferNumber(facility.name)}
+                              disabled={savingTransferNumber}
+                              className="dialer-btn-icon"
+                              style={{ width: 32, height: 32, color: 'var(--ok)' }}
+                              title="Save"
+                            >
+                              {savingTransferNumber ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTransferFacility(null)
+                                setTransferNumberInput('')
+                              }}
+                              className="dialer-btn-icon"
+                              style={{ width: 32, height: 32 }}
+                              title="Cancel"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <Phone className="w-4 h-4" style={{ color: 'var(--ink-mute)' }} />
+                            <span style={{ color: 'var(--ink-mute)', fontFamily: 'var(--f-mono)', fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+                              CTM
+                            </span>
+                            {facility.transfer_number ? (
+                              <span className="dialer-num" style={{ color: 'var(--accent)' }}>
+                                {formatPhoneDisplay(facility.transfer_number)}
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--ink-mute)', fontStyle: 'italic' }}>Not set</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTransferFacility(facility.name)
+                                setTransferNumberInput(facility.transfer_number || '')
+                              }}
+                              className="dialer-btn-icon"
+                              style={{ width: 28, height: 28, marginLeft: 'auto' }}
+                              title="Edit CTM number"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                          </>
                         )}
                       </div>
-                    )}
 
-                    {/* Action Buttons */}
-                    <div className="flex gap-2 pt-3 border-t border-navy-600/50">
-                      <button
-                        onClick={() => handleOpenRepAssignment(facility)}
-                        className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 hover:text-purple-300 rounded-lg transition-colors text-sm"
-                      >
-                        <UserPlus className="w-4 h-4" />
-                        Assign Reps
-                      </button>
+                      {/* External Transfer Number */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                        <PhoneForwarded className="w-4 h-4" style={{ color: 'var(--accent-2)' }} />
+                        <span style={{ color: 'var(--ink-mute)', fontFamily: 'var(--f-mono)', fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+                          Transfer
+                        </span>
+                        {facility.external_transfer_number ? (
+                          <span className="dialer-num" style={{ color: 'var(--accent-2)' }}>
+                            {formatPhoneDisplay(facility.external_transfer_number)}
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--ink-mute)', fontStyle: 'italic' }}>Not set</span>
+                        )}
+                      </div>
+
+                      {/* Assigned Reps Preview */}
+                      {facility.assigned_reps.length > 0 && (
+                        <div className="dialer-chip-row">
+                          {facility.assigned_reps.slice(0, 3).map((rep) => (
+                            <span key={rep.rep_id} className="dialer-chip active" style={{ cursor: 'default' }}>
+                              {rep.rep_name}
+                            </span>
+                          ))}
+                          {facility.assigned_reps.length > 3 && (
+                            <span className="dialer-chip" style={{ cursor: 'default' }}>
+                              +{facility.assigned_reps.length - 3} more
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Action Buttons */}
+                      <div style={{ display: 'flex', gap: 8, paddingTop: 12, borderTop: '1px solid var(--hairline)' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenRepAssignment(facility)}
+                          className="dialer-btn dialer-btn-primary"
+                          style={{ flex: 1, justifyContent: 'center' }}
+                        >
+                          <UserPlus className="w-4 h-4" />
+                          Assign Reps
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
 
             {/* Legend */}
-            <div className="flex flex-wrap items-center gap-6 text-sm text-gray-400 pt-4 border-t border-navy-700/50">
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-green-500/50 border border-green-500/30" />
-                <span>Active with reps</span>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: 20,
+                fontSize: 12.5,
+                color: 'var(--ink-soft)',
+                paddingTop: 12,
+                borderTop: '1px solid var(--hairline)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="dialer-pill dialer-pill-ok" style={{ padding: '2px 8px', fontSize: 9 }}>
+                  Active
+                </span>
+                <span>with reps</span>
               </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-amber-500/50 border border-amber-500/30" />
-                <span>No reps assigned</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="dialer-pill dialer-pill-warn" style={{ padding: '2px 8px', fontSize: 9 }}>
+                  No reps
+                </span>
+                <span>assigned</span>
               </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-gray-500/50 border border-gray-500/30" />
-                <span>Inactive</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="dialer-pill dialer-pill-mute" style={{ padding: '2px 8px', fontSize: 9 }}>
+                  Inactive
+                </span>
+                <span>facility disabled</span>
               </div>
             </div>
           </div>
