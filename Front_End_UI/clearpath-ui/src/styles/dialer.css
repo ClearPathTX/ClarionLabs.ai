@@ -985,6 +985,154 @@
 }
 .mode-light .dialer-date-set button.active { color: #ffffff; }
 
+/* Pager (table pagination — mirrors .ben-pager) */
+.dialer-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dialer-pager button {
+  all: unset;
+  cursor: pointer;
+  min-width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  font-family: var(--f-mono);
+  font-weight: 600;
+  padding: 0 8px;
+}
+.dialer-pager button:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
+.dialer-pager button.active { background: var(--accent); color: var(--accent-ink); }
+.mode-light .dialer-pager button.active { color: #ffffff; }
+.dialer-pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.dialer-tfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--ink-mute);
+  flex-wrap: wrap;
+}
+
+/* Cards grid (history) */
+.dialer-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+.dialer-history-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  padding: 16px;
+  transition: 150ms;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dialer-history-card:hover { border-color: var(--divider); }
+.dialer-history-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dialer-history-card-name {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.dialer-history-card-phone {
+  font-family: var(--f-mono);
+  font-size: 12px;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+}
+.dialer-history-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.dialer-history-card-meta .icon { width: 12px; height: 12px; flex-shrink: 0; }
+
+.dialer-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dialer-progress-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.dialer-progress-label b { color: var(--ink); font-weight: 700; }
+.dialer-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.dialer-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 200ms;
+}
+.dialer-progress-fill.warn { background: var(--warn); }
+.dialer-progress-fill.crit { background: var(--crit); }
+
+/* Section header (small icon + title block) */
+.dialer-section-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dialer-section-head-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.dialer-section-head-icon.rose { background: var(--accent-2-soft); color: var(--accent-2); }
+.dialer-section-head-icon.ok   { background: var(--ok-soft);       color: var(--ok); }
+.dialer-section-head-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+.dialer-section-head-sub {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  margin: 0;
+}
+
 /* Empty state */
 .dialer-empty {
   display: flex;
