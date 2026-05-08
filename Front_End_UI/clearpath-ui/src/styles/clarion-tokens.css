@@ -49,15 +49,17 @@
  * DARK MODE — default
  * ============================================================ */
 .mode-dark {
-  /* Surfaces — tuned 2026-05-08 to match the Mission Control recipe so
-   * cards visibly lift off the canvas in every module (BEN, dialer,
-   * widget). Previously canvas/surface were too close and panels blended
-   * into the page; the MC-style values give an explicit ~6% luminance
-   * step between canvas → surface → surface-2 → surface-3. */
-  --canvas:    #060d1a;
-  --surface:   #16263d;
-  --surface-2: #1d3149;
-  --surface-3: #243a55;
+  /* Surfaces — tuned 2026-05-08 (round 2). Round 1 adopted the Mission
+   * Control recipe (--canvas #060d1a) which fixed the "cards blend into
+   * the page" complaint but went too dark — the canvas read as nearly
+   * black. This round lifts the canvas back toward navy and lifts each
+   * surface step proportionally so the visible separation between
+   * canvas → surface → surface-2 → surface-3 stays at MC level (~6%
+   * luminance per step) without the page itself feeling like a void. */
+  --canvas:    #0e1d36;
+  --surface:   #1c2e4a;
+  --surface-2: #243958;
+  --surface-3: #2c4366;
 
   /* Ink */
   --ink:       #ffffff;

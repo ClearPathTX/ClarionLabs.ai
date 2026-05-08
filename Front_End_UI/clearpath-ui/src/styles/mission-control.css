@@ -12,12 +12,16 @@
 .mode-dark .mc-shell {
   /* Canvas pushed darker, surface lifted lighter — widens the
    * contrast gap so cards read as discrete elevations against
-   * the page rather than vanishing into it. */
-  --canvas:        #060d1a;
-  --canvas-2:      #03070f;
-  --surface:       #16263d;
-  --surface-2:     #1d3149;
-  --surface-3:     #243a55;
+   * the page rather than vanishing into it.
+   *
+   * Tuned 2026-05-08 (round 2): the previous values (--canvas #060d1a)
+   * read as nearly black on most monitors. Lifted to navy so the page
+   * feels alive while preserving the canvas → surface elevation step. */
+  --canvas:        #0a182d;
+  --canvas-2:      #050c19;
+  --surface:       #1c2e4a;
+  --surface-2:     #243958;
+  --surface-3:     #2c4366;
 
   --ink:           #ffffff;
   --ink-soft:      rgba(240,246,255,0.72);
