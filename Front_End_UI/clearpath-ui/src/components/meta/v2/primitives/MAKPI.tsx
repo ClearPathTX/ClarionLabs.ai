@@ -9,6 +9,10 @@ interface MAKPIProps {
   delta?: string
   dir?: DeltaDir
   icon?: LucideIcon
+  /** Override the per-tile accent color. Defaults to the Clarion teal
+   *  via `var(--accent)` so KPI tiles flip with the theme. Pass an
+   *  explicit color (token or hex) when a tile needs a unique hue
+   *  (e.g. a status-red CPL tile inside an otherwise-teal row). */
   accent?: string
   spark?: number[]
   sparkColor?: string
@@ -20,7 +24,7 @@ export const MAKPI = ({
   delta,
   dir = 'none',
   icon: Icon,
-  accent = '#0080ff',
+  accent = 'var(--accent)',
   spark,
   sparkColor,
 }: MAKPIProps) => {
@@ -40,8 +44,8 @@ export const MAKPI = ({
             className="ma-kpi-icon"
             style={{
               color: accent,
-              borderColor: accent + '55',
-              background: accent + '1A',
+              borderColor: 'var(--accent-line)',
+              background: 'var(--accent-soft)',
             }}
           >
             <Icon size={14} />

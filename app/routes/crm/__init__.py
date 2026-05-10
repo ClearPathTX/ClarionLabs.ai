@@ -18,7 +18,6 @@ from .analytics import router as analytics_router
 from .exports import router as exports_router
 from .notes import router as notes_router
 from .tasks import router as tasks_router
-from .sms import router as sms_router
 from .contacts import router as contacts_router
 from .list_views import router as list_views_router
 from .custom_fields import router as custom_fields_router
@@ -32,6 +31,11 @@ from .workflows import router as workflows_router
 from .ctm_lead_sync import router as ctm_lead_sync_router
 from .team_groups import router as team_groups_router
 from .pre_screen import router as pre_screen_router
+from .opportunities import router as opportunities_router
+from .prospects import router as prospects_router
+from .followers import router as followers_router
+from .lead_messenger import router as lead_messenger_router
+from .my_facilities import router as my_facilities_router
 
 # Create main router with prefix
 router = APIRouter(prefix="/crm", tags=["CRM"])
@@ -45,7 +49,6 @@ router.include_router(analytics_router)
 router.include_router(exports_router)
 router.include_router(notes_router)
 router.include_router(tasks_router)
-router.include_router(sms_router)
 router.include_router(contacts_router)
 router.include_router(list_views_router)
 router.include_router(custom_fields_router)
@@ -59,3 +62,8 @@ router.include_router(workflows_router)
 router.include_router(ctm_lead_sync_router)
 router.include_router(team_groups_router)
 router.include_router(pre_screen_router)
+router.include_router(prospects_router)
+router.include_router(opportunities_router)
+router.include_router(followers_router)
+router.include_router(lead_messenger_router)
+router.include_router(my_facilities_router)

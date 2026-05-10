@@ -2,30 +2,30 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   X, Check, ChevronRight, Shield, Link2, Users,
-  RefreshCw, CreditCard, UserCheck, Activity, Sparkles,
+  CreditCard, UserCheck, Activity, Sparkles,
 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { OnboardingDashboardStatus, OnboardingChecklistItem } from '../../services/saasApi'
+import { useTour } from '../../contexts/TourContext'
 
 const STEP_ICONS: Record<string, React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>> = {
   account_created: UserCheck,
   baa_accepted: Shield,
   platform_connected: Link2,
   team_invited: Users,
-  first_sync_completed: RefreshCw,
   subscription_active: CreditCard,
 }
 
 interface OnboardingChecklistProps {
   onDismiss: () => void
-  onStartTour?: () => void
 }
 
 /* OnboardingChecklist — page-chrome card rendered above the Mission Control
  * hero via the topBanners slot. All colors come from Clarion tokens so the
  * card adapts to dark/light mode without per-rule overrides. */
-export const OnboardingChecklist = ({ onDismiss, onStartTour }: OnboardingChecklistProps) => {
+export const OnboardingChecklist = ({ onDismiss }: OnboardingChecklistProps) => {
   const navigate = useNavigate()
+  const tour = useTour()
   const [data, setData] = useState<OnboardingDashboardStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [dismissing, setDismissing] = useState(false)
@@ -112,8 +112,8 @@ export const OnboardingChecklist = ({ onDismiss, onStartTour }: OnboardingCheckl
             key={item.id}
             item={item}
             onNavigate={(url) => {
-              if (item.id === 'explore_dashboard' && onStartTour) {
-                onStartTour()
+              if (item.id === 'explore_dashboard') {
+                tour.start('welcome')
                 return
               }
               navigate(url)

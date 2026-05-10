@@ -1570,3 +1570,73 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+
+# =============================================================================
+# PYTEST-COMPATIBLE ROUTING TESTS (Workstream C — bugs 2a, 6, 10)
+# These verify intent/metric-focus routing deterministically, without any
+# live Claude API calls. They complement the scenario-based tests above.
+# =============================================================================
+
+import os
+os.environ.setdefault("SECRET_KEY", "test-secret-key-minimum-32-chars-long-for-testing")
+os.environ.setdefault("ENVIRONMENT", "development")
+os.environ.setdefault("POSTGRES_PASSWORD", "test")
+os.environ.setdefault("POSTGRES_SERVER", "localhost")
+os.environ.setdefault("POSTGRES_DB", "test_db")
+
+import unittest.mock as _mock  # noqa: E402
+
+
+def _tables_for(metrics):
+    """Invoke EnhancedDataFetcher._determine_tables_needed without a real DB session."""
+    with _mock.patch("app.llm.data_fetcher.EnhancedDataFetcher.__init__", return_value=None):
+        from app.llm.data_fetcher import EnhancedDataFetcher
+        fetcher = EnhancedDataFetcher.__new__(EnhancedDataFetcher)
+        return fetcher._determine_tables_needed(metrics)
+
+
+def _intent_for(metrics):
+    from app.llm.data_budget import _infer_intent
+    return _infer_intent(metrics)
+
+
+# --- Bug 2a — "What states are generating Google Ads leads?" -----------------
+
+def test_states_question_routes_to_geographic_analysis_intent():
+    """'state' (and variants) map to geographic_analysis, not call_analysis."""
+    assert _intent_for(["state"]) == "geographic_analysis"
+    assert _intent_for(["states"]) == "geographic_analysis"
+    assert _intent_for(["geographic"]) == "geographic_analysis"
+
+
+def test_states_question_metrics_focus_includes_geographic():
+    """When the analyst passes metrics_focus=['geographic'], geographic_performance is in tables."""
+    tables = _tables_for(["geographic"])
+    assert "geographic_performance" in tables
+
+
+# --- Bug 6 — "Show me daily Google Ads performance for the past 2 weeks" -----
+
+def test_daily_question_routes_to_daily_analysis_intent():
+    assert _intent_for(["daily"]) == "daily_analysis"
+    assert _intent_for(["daily_breakdown"]) == "daily_analysis"
+
+
+def test_daily_metrics_focus_queries_campaign_daily_breakdown_table():
+    tables = _tables_for(["daily_breakdown"])
+    assert "campaign_daily_breakdown" in tables
+
+
+# --- Bug 10 — "How many active campaigns?" ------------------------------------
+
+def test_active_campaign_count_metrics_focus_uses_campaign_catalog():
+    """metrics_focus=['campaign_catalog'] must query campaign_catalog (the authoritative source)."""
+    tables = _tables_for(["campaign_catalog"])
+    assert "campaign_catalog" in tables
+
+
+def test_active_campaign_count_focus_does_not_force_campaign_performance():
+    """campaign_catalog is a narrow intent — must not pull in campaign_performance (bug 10)."""
+    tables = _tables_for(["campaign_catalog"])
+    assert "campaign_performance" not in tables

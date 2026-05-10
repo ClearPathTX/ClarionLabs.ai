@@ -18,6 +18,7 @@ from sqlalchemy import func, desc, and_, or_, Integer
 from sqlalchemy.sql.expression import cast
 
 from app.core.pii_encryption import decrypt_pii
+from app.core.pii_masking import mask_phone
 from app.db.session import get_db
 from app.models.sqlalchemy_models import LeadMessage, PowerDialerLead
 from app.models.messenger_schemas import (

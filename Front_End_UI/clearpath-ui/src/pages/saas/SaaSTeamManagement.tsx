@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Users, Mail, Shield, Crown, Eye, Trash2, UserPlus, ArrowLeft, Clock, XCircle } from 'lucide-react'
+import { Users, Mail, Shield, Crown, Eye, Trash2, UserPlus, ArrowLeft, Clock, XCircle, Headset } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 
@@ -28,6 +28,7 @@ const ROLE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
   owner: { icon: Crown, color: 'text-(--warn)', label: 'Owner' },
   admin: { icon: Shield, color: 'text-(--accent)', label: 'Admin' },
   member: { icon: Users, color: 'text-(--accent)', label: 'Member' },
+  rep: { icon: Headset, color: 'text-blue-400', label: 'Rep' },
   viewer: { icon: Eye, color: 'text-(--ink-mute)', label: 'Viewer' },
 }
 
@@ -150,6 +151,7 @@ export const TeamPanel = () => {
           >
             <option value="member">Member</option>
             <option value="admin">Admin</option>
+            <option value="rep">Rep</option>
             <option value="viewer">Viewer</option>
           </select>
           <button
@@ -199,6 +201,7 @@ export const TeamPanel = () => {
                       >
                         <option value="admin">Admin</option>
                         <option value="member">Member</option>
+                        <option value="rep">Rep</option>
                         <option value="viewer">Viewer</option>
                       </select>
                       <button

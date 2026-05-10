@@ -126,7 +126,7 @@ export const ContactImport = () => {
       ]}
     >
         {/* Stepper */}
-        <div className="flex items-center justify-between bg-navy-800/50 border border-navy-700/50 rounded-xl px-6 py-4">
+        <div className="flex items-center justify-between bg-(--surface-2) border border-(--hairline-2) rounded-xl px-6 py-4">
           {[
             { n: 1 as Step, label: 'Choose data' },
             { n: 2 as Step, label: 'Edit mapping' },
@@ -136,22 +136,22 @@ export const ContactImport = () => {
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium border ${
                   step >= s.n
-                    ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
-                    : 'border-navy-700/50 text-gray-400'
+                    ? 'bg-(--accent-soft) border-(--accent)/60 text-(--accent)'
+                    : 'border-(--hairline-2) text-(--ink-soft)'
                 }`}
               >
                 {step > s.n ? <CheckCircle2 className="w-4 h-4" /> : s.n}
               </div>
-              <div className={`text-sm ${step >= s.n ? 'text-white' : 'text-gray-500'}`}>
+              <div className={`text-sm ${step >= s.n ? 'text-(--ink)' : 'text-(--ink-mute)'}`}>
                 {s.label}
               </div>
-              {idx < 2 && <div className="flex-1 h-px bg-navy-700 mx-2" />}
+              {idx < 2 && <div className="flex-1 h-px bg-(--surface-3) mx-2" />}
             </div>
           ))}
         </div>
 
         {error && (
-          <div className="flex items-start gap-2 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">
+          <div className="flex items-start gap-2 p-3 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-sm text-(--accent-2)">
             <AlertTriangle className="w-4 h-4 mt-0.5" /> {error}
           </div>
         )}
@@ -159,7 +159,7 @@ export const ContactImport = () => {
         {step === 1 && (
           <Card>
             <h2 className="text-base font-semibold mb-1">Import your Data into ClarionLabs</h2>
-            <p className="text-xs text-gray-400 mb-5">
+            <p className="text-xs text-(--ink-soft) mb-5">
               You can import up to 50,000 records at a time.
             </p>
 
@@ -171,15 +171,15 @@ export const ContactImport = () => {
                 tip="Pick the object you want to load records into"
               >
                 {/* tabs */}
-                <div className="flex border-b border-navy-700/50 mb-3 -mt-1">
+                <div className="flex border-b border-(--hairline-2) mb-3 -mt-1">
                   {(['standard', 'custom'] as ObjectTab[]).map((t) => (
                     <button
                       key={t}
                       onClick={() => setObjectTab(t)}
                       className={`px-3 py-2 text-xs font-medium border-b-2 transition ${
                         objectTab === t
-                          ? 'border-cyan-400 text-cyan-200'
-                          : 'border-transparent text-gray-400 hover:text-gray-200'
+                          ? 'border-(--accent) text-(--accent)'
+                          : 'border-transparent text-(--ink-soft) hover:text-(--ink)'
                       }`}
                     >
                       {t === 'standard' ? 'Standard objects' : 'Custom objects'}
@@ -199,7 +199,7 @@ export const ContactImport = () => {
                     ))}
                   </div>
                 ) : (
-                  <div className="text-xs text-gray-500 py-3 px-1">
+                  <div className="text-xs text-(--ink-mute) py-3 px-1">
                     No custom objects yet. Define them in Setup → Object Manager.
                   </div>
                 )}
@@ -264,24 +264,24 @@ export const ContactImport = () => {
             {dataSource === 'csv' && (
               <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div className="lg:col-span-2">
-                  <label className="block border-2 border-dashed border-navy-700/50 rounded-xl p-8 text-center cursor-pointer hover:border-cyan-500/40 hover:bg-navy-800/30 transition">
+                  <label className="block border-2 border-dashed border-(--hairline-2) rounded-xl p-8 text-center cursor-pointer hover:border-(--accent-line) hover:bg-(--surface-2) transition">
                     <input
                       type="file"
                       accept=".csv,text/csv"
                       className="hidden"
                       onChange={(e) => e.target.files?.[0] && onFileChosen(e.target.files[0])}
                     />
-                    <Upload className="w-7 h-7 text-cyan-300 mx-auto mb-2" />
+                    <Upload className="w-7 h-7 text-(--accent) mx-auto mb-2" />
                     <div className="text-sm">
                       {file ? (
-                        <span className="text-white">
+                        <span className="text-(--ink)">
                           <FileText className="inline w-4 h-4 mr-1 -mt-0.5" />
                           {file.name} ({(file.size / 1024).toFixed(1)} KB)
                         </span>
                       ) : (
                         <>
-                          <span className="text-gray-200">Click to choose a CSV file</span>
-                          <div className="text-xs text-gray-500 mt-1">or drag and drop</div>
+                          <span className="text-(--ink)">Click to choose a CSV file</span>
+                          <div className="text-xs text-(--ink-mute) mt-1">or drag and drop</div>
                         </>
                       )}
                     </div>
@@ -311,17 +311,17 @@ export const ContactImport = () => {
               </div>
             )}
 
-            <div className="flex justify-between mt-8 pt-4 border-t border-navy-700/30">
+            <div className="flex justify-between mt-8 pt-4 border-t border-(--hairline)">
               <button
                 onClick={() => navigate(`${crmBase}/contacts`)}
-                className="px-4 py-2 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50"
+                className="px-4 py-2 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3)"
               >
                 Cancel
               </button>
               <button
                 disabled={!step1Ready}
                 onClick={() => setStep(2)}
-                className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-md border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-40"
+                className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-md border border-(--accent-line) bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft) disabled:opacity-40"
               >
                 Next <ArrowRight className="w-4 h-4" />
               </button>
@@ -332,16 +332,16 @@ export const ContactImport = () => {
         {step === 2 && (
           <Card>
             <h2 className="text-base font-semibold mb-1">Map your columns</h2>
-            <p className="text-xs text-gray-400 mb-4">
+            <p className="text-xs text-(--ink-soft) mb-4">
               Match each column from your file to a contact field. Unmapped columns are ignored.
               {mode === 'update' && ' Mode: Update only (rows without a match are skipped).'}
               {mode === 'upsert' && ' Mode: Upsert (existing rows merged; new rows created).'}
               {mode === 'insert' && ' Mode: Insert only (duplicates skipped).'}
             </p>
 
-            <div className="rounded-lg border border-navy-700/50 overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-navy-900/60 text-xs uppercase tracking-wide text-gray-400">
+            <div className="rounded-lg border border-(--hairline-2) overflow-x-auto">
+              <table className="w-full text-sm min-w-[500px]">
+                <thead className="bg-(--surface) text-xs uppercase tracking-wide text-(--ink-soft)">
                   <tr>
                     <th className="p-3 text-left">CSV column</th>
                     <th className="p-3 text-left">Sample</th>
@@ -350,9 +350,9 @@ export const ContactImport = () => {
                 </thead>
                 <tbody>
                   {headers.map((h, i) => (
-                    <tr key={h + i} className="border-t border-navy-700/30">
-                      <td className="p-3 text-white font-medium">{h}</td>
-                      <td className="p-3 text-gray-400 truncate max-w-xs">
+                    <tr key={h + i} className="border-t border-(--hairline)">
+                      <td className="p-3 text-(--ink) font-medium">{h}</td>
+                      <td className="p-3 text-(--ink-soft) truncate max-w-xs">
                         {previewRows[0]?.[i] || '—'}
                       </td>
                       <td className="p-3">
@@ -379,7 +379,7 @@ export const ContactImport = () => {
             </div>
 
             {!mappedRequiredOk && (
-              <div className="mt-3 text-xs text-cyan-300">
+              <div className="mt-3 text-xs text-(--accent)">
                 You must map at least one column to <code>Last Name</code>.
               </div>
             )}
@@ -387,14 +387,14 @@ export const ContactImport = () => {
             <div className="flex justify-between mt-6">
               <button
                 onClick={() => setStep(1)}
-                className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50"
+                className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3)"
               >
                 <ArrowLeft className="w-4 h-4" /> Previous
               </button>
               <button
                 disabled={!mappedRequiredOk || importing}
                 onClick={runImport}
-                className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-md border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-40"
+                className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-md border border-(--accent-line) bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft) disabled:opacity-40"
               >
                 {importing ? 'Importing…' : 'Start Import'} <ArrowRight className="w-4 h-4" />
               </button>
@@ -405,10 +405,10 @@ export const ContactImport = () => {
         {step === 3 && summary && (
           <Card>
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="w-6 h-6 text-emerald-400 mt-0.5" />
+              <CheckCircle2 className="w-6 h-6 text-(--ok) mt-0.5" />
               <div className="flex-1">
                 <h2 className="text-base font-semibold">Import complete</h2>
-                <p className="text-xs text-gray-400 mt-1">
+                <p className="text-xs text-(--ink-soft) mt-1">
                   {summary.created} created • {summary.updated} updated •{' '}
                   {summary.skipped_duplicates} skipped • {summary.errors.length} error
                   {summary.errors.length === 1 ? '' : 's'}
@@ -417,9 +417,9 @@ export const ContactImport = () => {
             </div>
 
             {summary.errors.length > 0 && (
-              <div className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3">
-                <div className="text-xs font-medium text-rose-200 mb-2">Errors (first 50):</div>
-                <ul className="text-xs text-rose-100 space-y-1 max-h-48 overflow-auto">
+              <div className="mt-4 rounded-lg border border-(--accent-2-line) bg-(--accent-2-soft) p-3">
+                <div className="text-xs font-medium text-(--accent-2) mb-2">Errors (first 50):</div>
+                <ul className="text-xs text-(--accent-2) space-y-1 max-h-48 overflow-auto">
                   {summary.errors.map((e, i) => (
                     <li key={i}>• {e}</li>
                   ))}
@@ -438,13 +438,13 @@ export const ContactImport = () => {
                   setMode(null)
                   setDataSource(null)
                 }}
-                className="px-4 py-2 text-sm rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50"
+                className="px-4 py-2 text-sm rounded-md border border-(--hairline-2) text-(--ink) hover:bg-(--surface-3)"
               >
                 Import Another
               </button>
               <button
                 onClick={() => navigate(`${crmBase}/contacts`)}
-                className="px-4 py-2 text-sm rounded-md border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
+                className="px-4 py-2 text-sm rounded-md border border-(--accent-line) bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft)"
               >
                 Go to Contacts
               </button>
@@ -456,7 +456,7 @@ export const ContactImport = () => {
 }
 
 const Card = ({ children }: { children: React.ReactNode }) => (
-  <div className="rounded-xl border border-navy-700/50 bg-navy-800/50 p-6">{children}</div>
+  <div className="rounded-xl border border-(--hairline-2) bg-(--surface-2) p-6">{children}</div>
 )
 
 const Panel = ({
@@ -471,15 +471,15 @@ const Panel = ({
   children: React.ReactNode
 }) => (
   <div
-    className={`rounded-lg border border-navy-700/50 bg-navy-900/40 p-3 ${
+    className={`rounded-lg border border-(--hairline-2) bg-(--surface) p-3 ${
       disabled ? 'opacity-50 pointer-events-none' : ''
     }`}
   >
     <div className="flex items-start gap-1.5 mb-2">
-      <div className="text-xs font-medium text-gray-200 flex-1">{title}</div>
+      <div className="text-xs font-medium text-(--ink) flex-1">{title}</div>
       {tip && (
         <div title={tip}>
-          <HelpCircle className="w-3.5 h-3.5 text-gray-500" />
+          <HelpCircle className="w-3.5 h-3.5 text-(--ink-mute)" />
         </div>
       )}
     </div>
@@ -506,21 +506,21 @@ const PanelOption = ({
     onClick={onClick}
     className={`w-full text-left px-3 py-2 rounded-md border text-xs transition ${
       selected
-        ? 'border-cyan-400/60 bg-cyan-500/10 text-cyan-100'
-        : 'border-navy-700/50 text-gray-200 hover:border-navy-700/50 hover:bg-navy-700/50'
+        ? 'border-(--accent)/60 bg-(--accent-soft) text-(--accent)'
+        : 'border-(--hairline-2) text-(--ink) hover:border-(--hairline-2) hover:bg-(--surface-3)'
     } ${disabled ? 'opacity-50 cursor-not-allowed hover:bg-transparent' : ''}`}
   >
     <div className="font-medium">{label}</div>
-    {sub && <div className="text-gray-500 text-[11px] mt-0.5">{sub}</div>}
+    {sub && <div className="text-(--ink-mute) text-[11px] mt-0.5">{sub}</div>}
   </button>
 )
 
 const inputCls =
-  'w-full px-3 py-1.5 rounded-md bg-navy-900/60 border border-navy-700/50 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50'
+  'w-full px-3 py-1.5 rounded-md bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)/50'
 
 const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <label className="block text-xs">
-    <span className="text-gray-400">{label}</span>
+    <span className="text-(--ink-soft)">{label}</span>
     <div className="mt-1">{children}</div>
   </label>
 )

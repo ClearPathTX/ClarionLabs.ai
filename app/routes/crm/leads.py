@@ -35,7 +35,7 @@ from .schemas import (
     CallDetail,
     DataCompleteness,
 )
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role, apply_facility_filter, check_facility_access
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
@@ -44,7 +44,7 @@ from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW, ACTION_EXPORT
 
 
-router = APIRouter(tags=["CRM - Leads"])
+router = APIRouter(tags=["CRM - Prospects"])
 
 
 # =============================================================================
@@ -153,6 +153,9 @@ async def get_leads(
         # Exclude raw CTM call-only records — these are bulk-synced by CPTS Backend
         # and contain no usable CRM data (no name, email, assignee, or VOB).
         query = query.filter(CRMLead.status != "call_only")
+
+        # Facility scoping (non-admin users see only assigned facilities)
+        query = apply_facility_filter(query, user, db, CRMLead)
 
         # Apply filters
         if status:
@@ -287,7 +290,7 @@ async def get_leads(
 
     except Exception as e:
         logger.error(f"Error fetching leads: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error fetching leads: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching prospects: {str(e)}")
 
 
 @router.get("/leads/deleted", response_model=LeadsListResponse)
@@ -343,7 +346,7 @@ async def get_deleted_leads(
 
     except Exception as e:
         logger.error(f"Error fetching deleted leads: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error fetching deleted leads: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching deleted prospects: {str(e)}")
 
 
 # =============================================================================
@@ -436,7 +439,6 @@ async def get_my_leads(
             filters.append(or_(
                 CRMLead.lead_owner_user_id == user.id,
                 CRMLead.assigned_to_user_id == user.id,
-                CRMLead.created_by_user_id == user.id,
             ))
         days = _CREATED_RANGES.get(created, 90)
         if days is not None:
@@ -496,7 +498,7 @@ async def get_my_leads(
         raise
     except Exception as e:
         logger.error(f"Error in /leads/my: {e}")
-        raise HTTPException(status_code=500, detail=f"Error loading My Leads: {e}")
+        raise HTTPException(status_code=500, detail=f"Error loading My Prospects: {e}")
 
 
 # =============================================================================
@@ -890,7 +892,7 @@ async def get_lead_by_id(
         raise
     except Exception as e:
         logger.error(f"Error fetching lead {lead_id}: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error fetching lead: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching prospect: {str(e)}")
 
 
 @router.post("/leads", response_model=LeadDetail)
@@ -976,7 +978,7 @@ async def create_lead(
     except Exception as e:
         logger.error(f"Error creating lead: {str(e)}")
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error creating lead: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error creating prospect: {str(e)}")
 
 
 @router.post("/leads/bulk-update", response_model=BulkUpdateResponse)
@@ -995,10 +997,10 @@ async def bulk_update_leads(
         org_id = get_org_id_for_user(user, app_db)
 
         if len(bulk_data.lead_ids) > 100:
-            raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk update")
+            raise HTTPException(status_code=400, detail="Maximum 100 prospects per bulk update")
 
         if len(bulk_data.lead_ids) == 0:
-            raise HTTPException(status_code=400, detail="No lead IDs provided")
+            raise HTTPException(status_code=400, detail="No prospect IDs provided")
 
         updated_count = 0
         failed_ids = []
@@ -1093,7 +1095,7 @@ async def bulk_delete_leads(
         require_role(user, org_id, app_db, 'admin')  # RBAC: bulk delete requires admin
 
         if len(bulk_data.lead_ids) > 100:
-            raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk delete")
+            raise HTTPException(status_code=400, detail="Maximum 100 prospects per bulk delete")
 
         updated_count = 0
         failed_ids = []
@@ -1164,7 +1166,7 @@ async def delete_lead(
         lead = get_lead_or_403(lead_id, org_id, db)
 
         if lead.is_deleted:
-            raise HTTPException(status_code=400, detail="Lead is already deleted")
+            raise HTTPException(status_code=400, detail="Prospect is already deleted")
 
         lead.is_deleted = True
         lead.deleted_at = datetime.now()
@@ -1177,14 +1179,14 @@ async def delete_lead(
 
         logger.info(f"Soft deleted lead {lead_id} by user {user.id if user else 'API'}")
 
-        return {"message": "Lead deleted successfully", "lead_id": lead_id}
+        return {"message": "Prospect deleted successfully", "lead_id": lead_id}
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error deleting lead {lead_id}: {str(e)}")
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error deleting lead: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error deleting prospect: {str(e)}")
 
 
 @router.post("/leads/{lead_id}/restore", response_model=LeadDetail)
@@ -1203,7 +1205,7 @@ async def restore_lead(
         lead = get_lead_or_403(lead_id, org_id, db)
 
         if not lead.is_deleted:
-            raise HTTPException(status_code=400, detail="Lead is not deleted")
+            raise HTTPException(status_code=400, detail="Prospect is not deleted")
 
         lead.is_deleted = False
         lead.deleted_at = None
@@ -1225,7 +1227,7 @@ async def restore_lead(
     except Exception as e:
         logger.error(f"Error restoring lead {lead_id}: {str(e)}")
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error restoring lead: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error restoring prospect: {str(e)}")
 
 
 def _create_system_notes(db: Session, lead, update_data, user):
@@ -1337,7 +1339,7 @@ async def update_lead_status(
 
         # Check if lead is soft-deleted
         if lead.is_deleted:
-            raise HTTPException(status_code=400, detail="Cannot update a deleted lead")
+            raise HTTPException(status_code=400, detail="Cannot update a deleted prospect")
 
         # Pre-admit validation gate: block transition to "admitted" if readiness not met
         if update_data.status and update_data.status.lower() == 'admitted':
@@ -1347,7 +1349,7 @@ async def update_lead_status(
                 raise HTTPException(
                     status_code=422,
                     detail={
-                        "message": "Lead has not met all pre-admit requirements",
+                        "message": "Prospect has not met all pre-admit requirements",
                         "unmet": unmet,
                         "readiness": readiness.model_dump(),
                     },
@@ -1463,7 +1465,7 @@ async def update_lead_status(
             if update_data.status is not None and lead.assigned_to_user_id:
                 notify_crm_event(
                     db, org_id, "status_changed", lead.assigned_to_user_id,
-                    title=f"Lead Status Changed",
+                    title=f"Prospect Status Changed",
                     message=f"{lead_name} status changed to {update_data.status}",
                     extra_data={"lead_id": lead.id, "new_status": update_data.status},
                 )
@@ -1472,9 +1474,23 @@ async def update_lead_status(
             if update_data.assigned_to_user_id is not None and update_data.assigned_to_user_id != (user.id if user else None):
                 notify_crm_event(
                     db, org_id, "lead_assigned", update_data.assigned_to_user_id,
-                    title="Lead Assigned to You",
+                    title="Prospect Assigned to You",
                     message=f"You were assigned {lead_name}",
                     extra_data={"lead_id": lead.id},
+                )
+
+            # Follower notifications — notify everyone following this lead
+            from app.routes.crm.followers import notify_lead_followers
+            changed_fields = [k for k, v in update_data.model_dump(exclude_unset=True).items() if v is not None]
+            if changed_fields:
+                summary = ", ".join(changed_fields[:3])
+                if len(changed_fields) > 3:
+                    summary += f" +{len(changed_fields) - 3} more"
+                notify_lead_followers(
+                    db, lead.id, user.id if user else 0,
+                    title=f"Prospect Updated: {lead_name}",
+                    message=f"Fields changed: {summary}",
+                    extra_data={"lead_id": lead.id, "changed_fields": changed_fields},
                 )
 
             db.commit()
@@ -1488,7 +1504,7 @@ async def update_lead_status(
     except Exception as e:
         logger.error(f"Error updating lead {lead_id}: {str(e)}")
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error updating lead: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error updating prospect: {str(e)}")
 
 
 @router.get("/leads/{lead_id}/calls", response_model=List[CallDetail])
@@ -1559,7 +1575,7 @@ async def send_lead_email(
 
     email = lead.contact_email
     if not email:
-        raise HTTPException(status_code=400, detail="Lead has no email address")
+        raise HTTPException(status_code=400, detail="Prospect has no email address")
 
     try:
         from app.services.email_service import EmailService

@@ -78,10 +78,21 @@ class EnhancedDataFetcher(
     - ChangeFetcherMixin: change events, conversion actions
     """
 
-    def __init__(self, db: Session, organization_id: Optional[str] = None):
-        """Initialize the data fetcher."""
+    def __init__(
+        self,
+        db: Session,
+        organization_id: Optional[str] = None,
+        org_timezone: Optional[str] = None,
+    ):
+        """Initialize the data fetcher.
+
+        ``org_timezone`` is the IANA name of the organization's configured
+        timezone; mixin methods that filter TIMESTAMP columns use it to
+        convert YYYY-MM-DD date strings into UTC datetime bounds.
+        """
         self.db = db
         self.organization_id = organization_id
+        self.org_timezone = org_timezone
         logger.info("EnhancedDataFetcher initialized")
 
     async def fetch_comprehensive_data(
@@ -191,8 +202,21 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, limit=kw_limit
             )
             kw_result = kw_result or []
-            kw_data, kw_total = kw_result if isinstance(kw_result, tuple) else (kw_result, len(kw_result))
+            # fetch_keyword_performance may return (results, total) legacy or
+            # (results, total, rankings) new — handle both for robustness.
+            kw_rankings: Dict = {}
+            if isinstance(kw_result, tuple):
+                if len(kw_result) == 3:
+                    kw_data, kw_total, kw_rankings = kw_result
+                elif len(kw_result) == 2:
+                    kw_data, kw_total = kw_result
+                else:
+                    kw_data, kw_total = [], 0
+            else:
+                kw_data, kw_total = kw_result, len(kw_result)
             result['keyword_performance'] = kw_data
+            if kw_rankings:
+                result['keyword_performance_rankings'] = kw_rankings
             # Record now with true total so truncation message says "150 of 4,988" not "row limit reached"
             data_budget.record_actual('keyword_performance', len(kw_data), kw_total if kw_total > len(kw_data) else 0)
 
@@ -202,11 +226,22 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, limit=10000  # fetch full set for pre-aggregation
             )
             st_result = st_result or []
-            raw_search_terms, st_true_total = st_result if isinstance(st_result, tuple) else (st_result, len(st_result))
+            st_rankings: Dict = {}
+            if isinstance(st_result, tuple):
+                if len(st_result) == 3:
+                    raw_search_terms, st_true_total, st_rankings = st_result
+                elif len(st_result) == 2:
+                    raw_search_terms, st_true_total = st_result
+                else:
+                    raw_search_terms, st_true_total = [], 0
+            else:
+                raw_search_terms, st_true_total = st_result, len(st_result)
             aggregated, original_count, _ = pre_aggregate_search_terms(
                 raw_search_terms, budget_rows=st_limit
             )
             result['search_term_performance'] = aggregated
+            if st_rankings:
+                result['search_term_performance_rankings'] = st_rankings
             # Use st_true_total (true DB unique count) rather than original_count (capped at 10k)
             data_budget.record_actual('search_term_performance', len(aggregated), st_true_total or original_count)
 
@@ -267,6 +302,14 @@ class EnhancedDataFetcher(
         if 'geographic_performance' in tables_needed:
             result['geographic_performance'] = await self.fetch_geographic_performance(
                 campaign_ids, start_date, end_date, customer_ids=customer_ids
+            )
+
+        if 'campaign_daily_breakdown' in tables_needed:
+            daily_limit = data_budget.get_row_limit('campaign_daily_breakdown')
+            result['campaign_daily_breakdown'] = await self.fetch_google_daily_breakdown(
+                campaign_ids, start_date, end_date,
+                customer_ids=customer_ids,
+                limit=max(daily_limit, 200),  # floor at 200 rows so 14-day queries fit
             )
 
         # Salesforce data
@@ -477,6 +520,10 @@ class EnhancedDataFetcher(
             'ad_to_revenue': ['cross_attribution', 'salesforce_data', 'campaign_performance'],
             # Campaign catalog (all campaigns regardless of activity)
             'campaign_catalog': ['campaign_catalog'],
+            # Per-day campaign breakdown (one row per date per campaign)
+            'daily_breakdown': ['campaign_daily_breakdown'],
+            'daily_trends': ['campaign_daily_breakdown'],
+            'daily': ['campaign_daily_breakdown'],
         }
 
         for metric in metrics_focus:
@@ -496,6 +543,9 @@ class EnhancedDataFetcher(
             'tracking_sources', 'tracking_numbers', 'call_sources',
             # Campaign catalog is metadata-only, no performance tables needed
             'campaign_catalog',
+            # Daily breakdown is its own self-contained table (not narrow by default,
+            # but don't force base tables when daily_breakdown is the ONLY focus)
+            'daily_breakdown', 'daily_trends', 'daily',
         }
         is_narrow = all(m in narrow_intents for m in metrics_focus)
 
@@ -533,6 +583,43 @@ class EnhancedDataFetcher(
                 summary['overall_roas'] = round(summary['total_conversion_value'] / summary['total_cost'], 2)
             if summary['total_conversions'] > 0:
                 summary['overall_cpa'] = round(summary['total_cost'] / summary['total_conversions'], 2)
+
+        # Google Ads "lead" count — sum of conversion_actions whose category is
+        # considered a lead action (configurable via GOOGLE_ADS_LEAD_ACTION_CATEGORIES).
+        # Fixes PR #183 §3.1: prior cross-platform CPL treated Google leads as
+        # PHONE_CALL_LEAD only, excluding SUBMIT_LEAD_FORM.
+        conv_actions = data.get('conversion_actions')
+        if conv_actions:
+            try:
+                from app.core.config import settings as _settings
+                allowed = set(_settings.google_ads_lead_action_categories)
+            except Exception:
+                allowed = {"PHONE_CALL_LEAD", "SUBMIT_LEAD_FORM"}
+
+            # conv_actions from change_fetcher is a dict with 'daily_rows'
+            rows = []
+            if isinstance(conv_actions, dict):
+                rows = conv_actions.get('daily_rows') or []
+            elif isinstance(conv_actions, list):
+                rows = conv_actions
+
+            total_leads = 0.0
+            lead_breakdown: Dict[str, float] = {}
+            for r in rows:
+                cat = (r.get('conversion_action_category') or '').upper()
+                if cat in allowed:
+                    val = float(r.get('all_conversions') or 0)
+                    total_leads += val
+                    lead_breakdown[cat] = lead_breakdown.get(cat, 0.0) + val
+
+            if rows:
+                summary['total_leads'] = round(total_leads, 2)
+                summary['lead_action_categories'] = sorted(allowed)
+                summary['leads_by_category'] = {
+                    k: round(v, 2) for k, v in lead_breakdown.items()
+                }
+                if summary.get('total_cost', 0) > 0 and total_leads > 0:
+                    summary['overall_cpl'] = round(summary['total_cost'] / total_leads, 2)
 
         # Call metrics
         if 'call_data' in data and data['call_data']:

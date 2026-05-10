@@ -64,6 +64,130 @@ export interface LeadsListResponse {
   total_pages: number
 }
 
+// ---------------------------------------------------------------------------
+// Opportunity types
+// ---------------------------------------------------------------------------
+
+export interface OpportunityItem {
+  id: string
+  organization_id: string
+  lead_id: number | null
+  contact_id: string | null
+  account_id: string | null
+  name: string
+  stage_name: string | null
+  amount: number | null
+  probability: number | null
+  expected_revenue: number | null
+  close_date: string | null
+  is_closed: boolean
+  is_won: boolean
+  opportunity_type: string | null
+  lead_source: string | null
+  next_step: string | null
+  description: string | null
+  contact_name: string | null
+  contact_phone: string | null
+  contact_email: string | null
+  facility_name: string | null
+  gclid: string | null
+  utm_source: string | null
+  utm_medium: string | null
+  utm_campaign: string | null
+  salesforce_id: string | null
+  source_crm: string | null
+  custom_fields: Record<string, unknown>
+  owner_user_id: number | null
+  created_by_user_id: number | null
+  is_deleted: boolean
+  deleted_at: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface OpportunitiesListResponse {
+  opportunities: OpportunityItem[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface ContactRoleItem {
+  id: string
+  opportunity_id: string
+  contact_id: string
+  relationship_type: string
+  is_primary: boolean
+  notes: string | null
+  contact_name: string | null
+  contact_phone: string | null
+  contact_email: string | null
+  created_at: string
+}
+
+// Prospects (same shape as opportunities but no pipeline stages)
+export interface ProspectsListResponse {
+  prospects: OpportunityItem[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface ProspectsFilters {
+  page?: number
+  page_size?: number
+  search?: string
+  lead_source?: string
+  owner_user_id?: number
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
+}
+
+export interface OpportunitiesFilters {
+  page?: number
+  page_size?: number
+  search?: string
+  stage_name?: string
+  is_closed?: boolean
+  is_won?: boolean
+  lead_source?: string
+  owner_user_id?: number
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
+}
+
+export interface OpportunityCreate {
+  name: string
+  stage_name?: string
+  amount?: number
+  probability?: number
+  expected_revenue?: number
+  close_date?: string
+  is_closed?: boolean
+  is_won?: boolean
+  opportunity_type?: string
+  lead_source?: string
+  next_step?: string
+  description?: string
+  contact_name?: string
+  contact_phone?: string
+  contact_email?: string
+  facility_name?: string
+  owner_user_id?: number
+}
+
+export interface OpportunityUpdate extends Partial<OpportunityCreate> {
+  custom_fields?: Record<string, unknown>
+}
+
+export interface OppStageStats {
+  stage_name: string
+  count: number
+  total_amount: number
+}
+
 export interface LeadsFilters {
   page?: number
   page_size?: number
@@ -127,6 +251,7 @@ export interface LeadDetail {
   // Lead Scoring (Feature 1.5)
   lead_score: number
   score_breakdown: Record<string, number> | null
+  probability: number | null
   // Salesforce-like Fields
   closer_user_id: number | null
   lead_owner_user_id: number | null
@@ -187,6 +312,7 @@ export interface LeadDetail {
   sec_insurance_provider: string | null
   sec_subscriber_name: string | null
   sec_member_id: string | null
+  sec_subscriber_relationship: string | null
   sec_group_number: string | null
   sec_subscriber_employer: string | null
   sec_subscriber_dob: string | null
@@ -196,6 +322,15 @@ export interface LeadDetail {
   // VOB flags — JSONB keyed by facility slug
   facility_vob_flags?: Record<string, boolean> | null
   assessment_status: string | null
+
+  // VOB workflow fields
+  rx_bin: string | null
+  rx_pcn: string | null
+  rx_group: string | null
+  vob_pulled_by_user_id: number | null
+  vob_priority: string | null
+  vob_working: boolean | null
+  vob_pulled_date: string | null
 
   // Financials
   deductible: number | null
@@ -224,6 +359,18 @@ export interface LeadDetail {
   flight_confirmation: string | null
   arrival_city_state: string | null
   departure_city_state: string | null
+
+  // Travel (Phase 2 — migration 162)
+  guest_phone: string | null
+  travel_description: string | null
+  website_booked_on: string | null
+  travel_close_date: string | null
+  confirmation_number: string | null
+  ct_paid_for_travel: boolean | null
+  booked_date: string | null
+  travel_cost: number | null
+  promissory_note: string | null
+  travel_admit_alert: boolean | null
 
   // Admit Alert
   first_name_last_initial: string | null
@@ -601,12 +748,28 @@ export interface RunVobCheckResponse {
   coverage_status?: string
   payer_name?: string
   plan_name?: string
+  plan_type?: string
+  subscriber_name?: string
   ind_deductible_remaining?: number
   ind_oop_remaining?: number
   copay_amount?: number
   coinsurance_percent?: number
+  ind_deductible_oon_remaining?: number
+  ind_oop_oon_remaining?: number
+  fam_deductible_oon_remaining?: number
+  fam_oop_oon_remaining?: number
+  copay_oon_amount?: number
+  coinsurance_oon_percent?: number
   prior_auth_required?: boolean
   error_message?: string
+  // Payer AAA rejection (set when coverage_status === 'Payer Rejected'). The
+  // user_message is a short agent-facing string derived from the AAA code.
+  payer_error_code?: string | null
+  payer_error_description?: string | null
+  payer_error_resolution?: string | null
+  payer_error_location?: string | null
+  payer_error_user_message?: string | null
+  vob_record_id?: string
 }
 
 export interface LeadUpdateRequest {
@@ -617,6 +780,7 @@ export interface LeadUpdateRequest {
   vob_status?: string
   rate?: number
   notes?: string
+  probability?: number
   lead_source?: string
   how_did_you_hear?: string
   // Contact Information (Feature 1.7)
@@ -687,6 +851,7 @@ export interface LeadUpdateRequest {
   sec_insurance_provider?: string
   sec_subscriber_name?: string
   sec_member_id?: string
+  sec_subscriber_relationship?: string
   sec_group_number?: string
   sec_subscriber_employer?: string
   sec_subscriber_dob?: string
@@ -694,6 +859,15 @@ export interface LeadUpdateRequest {
   sec_provider_phone?: string
 
   assessment_status?: string
+
+  // VOB workflow fields
+  rx_bin?: string
+  rx_pcn?: string
+  rx_group?: string
+  vob_pulled_by_user_id?: number
+  vob_priority?: string
+  vob_working?: boolean
+  vob_pulled_date?: string
 
   // Financials
   deductible?: number
@@ -934,7 +1108,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch leads')
+      throw new Error('Failed to fetch prospects')
     }
 
     return response.json()
@@ -977,8 +1151,8 @@ class CRMApiService {
       headers: this.getHeaders(),
     })
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to load My Leads' }))
-      throw new Error(error.detail || 'Failed to load My Leads')
+      const error = await response.json().catch(() => ({ detail: 'Failed to load My Prospects' }))
+      throw new Error(error.detail || 'Failed to load My Prospects')
     }
     return response.json()
   }
@@ -1118,8 +1292,8 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to create lead' }))
-      throw new Error(error.detail || 'Failed to create lead')
+      const error = await response.json().catch(() => ({ detail: 'Failed to create prospect' }))
+      throw new Error(error.detail || 'Failed to create prospect')
     }
 
     return response.json()
@@ -1136,8 +1310,8 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to bulk update leads' }))
-      throw new Error(error.detail || 'Failed to bulk update leads')
+      const error = await response.json().catch(() => ({ detail: 'Failed to bulk update prospects' }))
+      throw new Error(error.detail || 'Failed to bulk update prospects')
     }
 
     return response.json()
@@ -1153,7 +1327,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to delete lead')
+      throw new Error('Failed to delete prospect')
     }
   }
 
@@ -1168,7 +1342,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to bulk delete leads')
+      throw new Error('Failed to bulk delete prospects')
     }
 
     return response.json()
@@ -1184,7 +1358,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to restore lead')
+      throw new Error('Failed to restore prospect')
     }
 
     return response.json()
@@ -1199,7 +1373,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch lead details')
+      throw new Error('Failed to fetch prospect details')
     }
 
     return response.json()
@@ -1216,7 +1390,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to update lead')
+      throw new Error('Failed to update prospect')
     }
 
     return response.json()
@@ -1231,7 +1405,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch lead calls')
+      throw new Error('Failed to fetch prospect calls')
     }
 
     return response.json()
@@ -1342,7 +1516,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch lead statuses')
+      throw new Error('Failed to fetch prospect statuses')
     }
 
     return response.json()
@@ -1357,7 +1531,7 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch lead sources')
+      throw new Error('Failed to fetch prospect sources')
     }
 
     return response.json()
@@ -1375,6 +1549,222 @@ class CRMApiService {
       throw new Error('Failed to fetch call outcomes')
     }
 
+    return response.json()
+  }
+
+  // =========================================================================
+  // OPPORTUNITIES
+  // =========================================================================
+
+  async getOpportunities(filters: OpportunitiesFilters = {}): Promise<OpportunitiesListResponse> {
+    const params = new URLSearchParams()
+    if (filters.page) params.append('page', String(filters.page))
+    if (filters.page_size) params.append('page_size', String(filters.page_size))
+    if (filters.search) params.append('search', filters.search)
+    if (filters.stage_name) params.append('stage_name', filters.stage_name)
+    if (filters.is_closed !== undefined) params.append('is_closed', String(filters.is_closed))
+    if (filters.is_won !== undefined) params.append('is_won', String(filters.is_won))
+    if (filters.lead_source) params.append('lead_source', filters.lead_source)
+    if (filters.owner_user_id) params.append('owner_user_id', String(filters.owner_user_id))
+    if (filters.sort_by) params.append('sort_by', filters.sort_by)
+    if (filters.sort_order) params.append('sort_order', filters.sort_order)
+    const response = await apiFetch(`${this.baseUrl}/opportunities/?${params}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to fetch opportunities: ${response.status}`)
+    return response.json()
+  }
+
+  async createOpportunity(body: OpportunityCreate): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error(err?.detail || `Failed to create opportunity: ${response.status}`)
+    }
+    return response.json()
+  }
+
+  async getOpportunity(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error(err?.detail || `Failed to load opportunity: ${response.status}`)
+    }
+    return response.json()
+  }
+
+  async updateOpportunity(id: string, body: OpportunityUpdate): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`Failed to update opportunity: ${response.status}`)
+    return response.json()
+  }
+
+  async deleteOpportunity(id: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to delete opportunity: ${response.status}`)
+  }
+
+  async restoreOpportunity(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${id}/restore`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to restore opportunity: ${response.status}`)
+    return response.json()
+  }
+
+  // =========================================================================
+  // OPPORTUNITY CONTACT ROLES
+  // =========================================================================
+
+  async getContactRoles(oppId: string): Promise<ContactRoleItem[]> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
+    const data = await response.json()
+    return data.contact_roles || []
+  }
+
+  async addContactRole(oppId: string, body: { contact_id: string; relationship_type: string; is_primary?: boolean; notes?: string }): Promise<ContactRoleItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error(err.detail || `Failed to add contact role: ${response.status}`)
+    }
+    return response.json()
+  }
+
+  async updateContactRole(oppId: string, roleId: string, body: { relationship_type?: string; is_primary?: boolean; notes?: string }): Promise<ContactRoleItem> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles/${roleId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`Failed to update contact role: ${response.status}`)
+    return response.json()
+  }
+
+  async removeContactRole(oppId: string, roleId: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/${oppId}/contact-roles/${roleId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to remove contact role: ${response.status}`)
+  }
+
+  async getOpportunitiesByStage(): Promise<OppStageStats[]> {
+    const response = await apiFetch(`${this.baseUrl}/opportunities/stats/by-stage`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
+    return response.json()
+  }
+
+  // =========================================================================
+  // PROSPECTS
+  // =========================================================================
+
+  async getProspects(filters: ProspectsFilters = {}): Promise<ProspectsListResponse> {
+    const params = new URLSearchParams()
+    if (filters.page) params.set('page', String(filters.page))
+    if (filters.page_size) params.set('page_size', String(filters.page_size))
+    if (filters.search) params.set('search', filters.search)
+    if (filters.lead_source) params.set('lead_source', filters.lead_source)
+    if (filters.owner_user_id) params.set('owner_user_id', String(filters.owner_user_id))
+    if (filters.sort_by) params.set('sort_by', filters.sort_by)
+    if (filters.sort_order) params.set('sort_order', filters.sort_order)
+    const response = await apiFetch(`${this.baseUrl}/prospects/?${params}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to fetch prospects: ${response.status}`)
+    return response.json()
+  }
+
+  async createProspect(body: Record<string, unknown>): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to create prospect')
+    }
+    return response.json()
+  }
+
+  async getProspect(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to fetch prospect: ${response.status}`)
+    return response.json()
+  }
+
+  async updateProspect(id: string, body: OpportunityUpdate): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`Failed to update prospect: ${response.status}`)
+    return response.json()
+  }
+
+  async deleteProspect(id: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to delete prospect: ${response.status}`)
+  }
+
+  async restoreProspect(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}/restore`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(`Failed to restore prospect: ${response.status}`)
+    return response.json()
+  }
+
+  async convertProspectToOpportunity(id: string): Promise<OpportunityItem> {
+    const response = await apiFetch(`${this.baseUrl}/prospects/${id}/convert`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to convert prospect')
+    }
+    return response.json()
+  }
+
+  // ── Facility Access ────────────────────────────────────────────────────
+
+  async getMyFacilities(): Promise<string[]> {
+    const response = await apiFetch(`${this.baseUrl}/my-facilities`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
     return response.json()
   }
 
@@ -1508,7 +1898,7 @@ class CRMApiService {
   async getLeadGeographic(dateFrom: string, dateTo: string): Promise<LeadGeographicAnalytics> {
     const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo })
     const response = await apiFetch(`${this.baseUrl}/analytics/lead-geographic?${params}`, { headers: this.getHeaders() })
-    if (!response.ok) throw new Error('Failed to fetch lead geographic analytics')
+    if (!response.ok) throw new Error('Failed to fetch prospect geographic analytics')
     return response.json()
   }
 
@@ -1725,6 +2115,147 @@ class CRMApiService {
   }
 
   // =========================================================================
+  // PRE-SCREEN RECORDS
+  // =========================================================================
+
+  async getLeadPreScreens(leadId: number): Promise<PreScreenRecord[]> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch pre-screens')
+    return response.json()
+  }
+
+  async createLeadPreScreen(leadId: number, data: PreScreenCreateRequest): Promise<PreScreenRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to create pre-screen')
+    }
+    return response.json()
+  }
+
+  async updateLeadPreScreen(leadId: number, prescreenId: string, data: PreScreenUpdateRequest): Promise<PreScreenRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens/${prescreenId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to update pre-screen')
+    }
+    return response.json()
+  }
+
+  async sendPreScreenToClinical(leadId: number, prescreenId: string, assignedClinicalUserId: number): Promise<PreScreenRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens/${prescreenId}/send-to-clinical`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ assigned_clinical_user_id: assignedClinicalUserId }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to send to clinical')
+    }
+    return response.json()
+  }
+
+  async clearPreScreen(leadId: number, prescreenId: string): Promise<PreScreenRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/pre-screens/${prescreenId}/clear`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to clear pre-screen')
+    }
+    return response.json()
+  }
+
+  // =========================================================================
+  // LEAD FOLLOWERS (Follow / Unfollow)
+  // =========================================================================
+
+  async followLead(leadId: number): Promise<FollowStatusResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/follow`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to follow prospect')
+    return response.json()
+  }
+
+  async unfollowLead(leadId: number): Promise<FollowStatusResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/follow`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to unfollow prospect')
+    return response.json()
+  }
+
+  async getFollowStatus(leadId: number): Promise<FollowStatusResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/follow/status`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to get follow status')
+    return response.json()
+  }
+
+  // =========================================================================
+  // INTERNAL MESSENGER (Lead-scoped chat rooms)
+  // =========================================================================
+
+  async getOrCreateLeadChatRoom(leadId: number): Promise<LeadChatRoomResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/messenger/room`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to get/create chat room')
+    return response.json()
+  }
+
+  async getLeadMessages(leadId: number, opts?: { limit?: number; beforeId?: number }): Promise<MessengerMessage[]> {
+    const params = new URLSearchParams()
+    if (opts?.limit) params.set('limit', String(opts.limit))
+    if (opts?.beforeId) params.set('before_id', String(opts.beforeId))
+    const qs = params.toString() ? `?${params}` : ''
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/messenger/messages${qs}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch messages')
+    return response.json()
+  }
+
+  async sendLeadMessage(leadId: number, content: string): Promise<MessengerMessage> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/messenger/messages`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ content }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to send message')
+    }
+    return response.json()
+  }
+
+  async addLeadMessengerMembers(leadId: number, userIds: number[]): Promise<{ added: number; member_count: number }> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/messenger/room/members`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ user_ids: userIds }),
+    })
+    if (!response.ok) throw new Error('Failed to add member')
+    return response.json()
+  }
+
+  // =========================================================================
   // VOB QUEUE DASHBOARD
   // =========================================================================
 
@@ -1756,6 +2287,14 @@ class CRMApiService {
       headers: this.getHeaders(),
     })
     if (!response.ok) throw new Error('Failed to fetch VOB queue')
+    return response.json()
+  }
+
+  async getVOBDetail(vobId: string): Promise<VOBDetailResponse> {
+    const response = await apiFetch(`${this.baseUrl}/vob-queue/${vobId}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch VOB detail')
     return response.json()
   }
 
@@ -1962,23 +2501,6 @@ class CRMApiService {
     return response.json()
   }
 
-  // =========================================================================
-  // SMS
-  // =========================================================================
-
-  async sendSMS(leadId: number, data: { message: string; to_phone?: string }): Promise<SMSSendResponse> {
-    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/sms`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}))
-      throw new Error(error.detail || 'Failed to send SMS')
-    }
-    return response.json()
-  }
-
   async sendLeadEmail(leadId: number, data: { subject: string; body: string }): Promise<{ success: boolean; note_id?: string; error?: string }> {
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/email`, {
       method: 'POST',
@@ -2086,13 +2608,13 @@ class CRMApiService {
     const response = await apiFetch(`${this.baseUrl}/leads/export/csv?${params.toString()}`, {
       headers: this.getHeaders(),
     })
-    if (!response.ok) throw new Error('Failed to export leads')
+    if (!response.ok) throw new Error('Failed to export prospects')
 
     const blob = await response.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `leads_export_${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `prospects_export_${new Date().toISOString().slice(0, 10)}.csv`
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -2156,14 +2678,6 @@ export interface NotesListResponse {
   notes: LeadNote[]
   total: number
   has_more: boolean
-}
-
-// Types for SMS
-export interface SMSSendResponse {
-  success: boolean
-  message_sid: string | null
-  error: string | null
-  note_id: string | null
 }
 
 // Workflow Rules
@@ -2272,6 +2786,7 @@ export interface FieldHistoryResponse {
 export interface VOBRecord {
   id: string
   lead_id: number
+  ben_eligibility_check_id: string | null
   pulled_by_user_id: number | null
   pulled_at: string | null
   insurance_provider: string | null
@@ -2347,6 +2862,7 @@ export interface VOBUpdateRequest extends Partial<VOBCreateRequest> {
 export interface VOBQueueItem {
   id: string
   lead_id: number
+  ben_eligibility_check_id: string | null
   lead_name: string | null
   lead_phone: string | null
   lead_status: string | null
@@ -2362,6 +2878,9 @@ export interface VOBQueueItem {
   pa_approval_status: string | null
   program: string | null
   notes: string | null
+  deductible: number | null
+  out_of_pocket_max: number | null
+  is_active: boolean | null
   created_at: string
   updated_at: string | null
 }
@@ -2379,6 +2898,321 @@ export interface VOBQueueResponse {
   page: number
   page_size: number
   metrics: VOBQueueMetrics
+}
+
+// VOB Detail Drawer types
+export interface BenEligibilitySummary {
+  check_id: string
+  check_date: string | null
+  is_active: boolean | null
+  coverage_status: string | null
+  payer_name: string | null
+  plan_name: string | null
+  plan_type: string | null
+  ind_deductible_total: number | null
+  ind_deductible_met: number | null
+  ind_deductible_remaining: number | null
+  ind_oop_max: number | null
+  ind_oop_met: number | null
+  ind_oop_remaining: number | null
+  copay_amount: number | null
+  coinsurance_percent: number | null
+  ind_deductible_oon_remaining: number | null
+  ind_oop_oon_remaining: number | null
+  fam_deductible_oon_remaining: number | null
+  fam_oop_oon_remaining: number | null
+  copay_oon_amount: number | null
+  coinsurance_oon_percent: number | null
+  mh_copay: number | null
+  mh_coinsurance_percent: number | null
+  mh_inpatient_days_remaining: number | null
+  sa_copay: number | null
+  sa_coinsurance_percent: number | null
+  sa_detox_days_remaining: number | null
+  residential_days_remaining: number | null
+  prior_auth_required: boolean | null
+  prior_auth_phone: string | null
+  payer_notes: string | null
+  subscriber_name: string | null
+}
+
+export interface LeadInsuranceContext {
+  contact_name: string | null
+  contact_phone: string | null
+  contact_email: string | null
+  patient_dob: string | null
+  patient_gender: string | null
+  patient_name: string | null
+  insurance_name: string | null
+  insurance_picklist: string | null
+  policy_number: string | null
+  group_id: string | null
+  primary_subscriber: string | null
+  subscriber_dob: string | null
+  subscriber_employer: string | null
+  sec_insurance_provider: string | null
+  sec_member_id: string | null
+  sec_group_number: string | null
+  facility_name: string | null
+}
+
+export interface VOBDetailResponse extends VOBRecord {
+  lead_name: string | null
+  lead_phone: string | null
+  lead_status: string | null
+  lead_context: LeadInsuranceContext | null
+  ben_eligibility: BenEligibilitySummary | null
+}
+
+// Pre-Screen types
+export interface PreScreenRecord {
+  id: string
+  organization_id: string
+  lead_id: number
+  submitted_by_user_id: number | null
+  submitted_by_name: string | null
+  assigned_clinical_user_id: number | null
+  assigned_clinical_name: string | null
+  status: 'draft' | 'submitted' | 'in_review' | 'cleared' | 'rejected'
+  // Original 7
+  substance_history: string | null
+  mental_health_history: string | null
+  current_medications: string | null
+  medical_conditions: string | null
+  prior_treatment: string | null
+  suicide_risk_level: string | null
+  clinical_notes: string | null
+  // Section 1: Identity
+  pre_screen_name: string | null
+  first_name_last_initial: string | null
+  age: number | null
+  bmi: number | null
+  ps_insurance_provider: string | null
+  created_date_custom: string | null
+  // Section 2: Consequences
+  consequences_contributing_factors: string | null
+  // Section 3: Alcohol
+  alcohol_use: boolean | null
+  alcohol_last_use: string | null
+  alcohol_amount: string | null
+  alcohol_frequency: string | null
+  alcohol_length_of_use: string | null
+  // Section 4: Substances
+  substance_1_name: string | null
+  substance_1_dolu: string | null
+  substance_1_amount: string | null
+  substance_1_frequency: string | null
+  substance_1_length_of_use: string | null
+  substance_2_name: string | null
+  substance_2_dolu: string | null
+  substance_2_amount: string | null
+  substance_2_frequency: string | null
+  substance_2_length_of_use: string | null
+  substance_3_name: string | null
+  substance_3_dolu: string | null
+  substance_3_amount: string | null
+  substance_3_frequency: string | null
+  substance_3_length_of_use: string | null
+  other_substances: string | null
+  // Section 5: Overdose / Withdrawal
+  ever_overdosed: string | null
+  seizures_blackouts_dts: string | null
+  current_past_withdrawal: string | null
+  other_addictions: string | null
+  withdrawal_symptoms_checklist: Record<string, boolean> | null
+  // Section 6: Treatment History
+  been_to_treatment: string | null
+  treatment_times: number | null
+  last_3_treatment_centers: string | null
+  loc_length_of_stay: string | null
+  twelve_step_involvement: string | null
+  longest_sobriety: string | null
+  // Section 7: Mental Health
+  mh_conditions_checklist: Record<string, boolean> | null
+  // Section 8: Risk Assessment
+  suicide_risk_assessment: string | null
+  helplessness_hopelessness: string | null
+  abuse_history: string | null
+  paranoia_hallucinations: string | null
+  traumatic_events: string | null
+  self_harm_history: string | null
+  eating_disorder: string | null
+  sex_offender_registry: string | null
+  fire_history: string | null
+  // Section 9: ADLs / Social
+  adl_impact: string | null
+  marital_problems: string | null
+  currently_employed: string | null
+  occupation_jeopardy: string | null
+  short_term_disability_fmla: string | null
+  living_situation: string | null
+  children: string | null
+  family_support: string | null
+  family_addiction_mh_history: string | null
+  // Section 10: Legal
+  legal_history: string | null
+  pending_court_cases: string | null
+  // Section 11: Pregnancy / Hospitalization
+  is_pregnant: string | null
+  recent_hospitalizations: string | null
+  nicotine_use: string | null
+  when_why_hospitalized: string | null
+  // Section 12: Physical
+  pt_height: string | null
+  pt_weight: string | null
+  physical_conditions_checklist: Record<string, boolean> | null
+  physical_other_details: string | null
+  prescription_medications_detail: string | null
+  known_allergies: string | null
+  prescribed_medication_history: string | null
+  dietary_restrictions: string | null
+  willing_to_change_medications: string | null
+  // Section 13: Completion / Approval
+  pre_screen_complete: boolean | null
+  ps_program: string | null
+  ps_approval_status: string | null
+  clinical_info_needed: string | null
+  pa_reviewed_by_name: string | null
+  medical_info_needed: string | null
+  // Workflow
+  cleared_at: string | null
+  cleared_by_user_id: number | null
+  cleared_by_name: string | null
+  created_at: string
+  updated_at: string | null
+}
+
+export interface PreScreenCreateRequest {
+  // Original 7
+  substance_history?: string
+  mental_health_history?: string
+  current_medications?: string
+  medical_conditions?: string
+  prior_treatment?: string
+  suicide_risk_level?: string
+  clinical_notes?: string
+  // Section 1: Identity
+  pre_screen_name?: string
+  first_name_last_initial?: string
+  age?: number
+  bmi?: number
+  ps_insurance_provider?: string
+  created_date_custom?: string
+  // Section 2
+  consequences_contributing_factors?: string
+  // Section 3: Alcohol
+  alcohol_use?: boolean
+  alcohol_last_use?: string
+  alcohol_amount?: string
+  alcohol_frequency?: string
+  alcohol_length_of_use?: string
+  // Section 4: Substances
+  substance_1_name?: string
+  substance_1_dolu?: string
+  substance_1_amount?: string
+  substance_1_frequency?: string
+  substance_1_length_of_use?: string
+  substance_2_name?: string
+  substance_2_dolu?: string
+  substance_2_amount?: string
+  substance_2_frequency?: string
+  substance_2_length_of_use?: string
+  substance_3_name?: string
+  substance_3_dolu?: string
+  substance_3_amount?: string
+  substance_3_frequency?: string
+  substance_3_length_of_use?: string
+  other_substances?: string
+  // Section 5: Overdose / Withdrawal
+  ever_overdosed?: string
+  seizures_blackouts_dts?: string
+  current_past_withdrawal?: string
+  other_addictions?: string
+  withdrawal_symptoms_checklist?: Record<string, boolean>
+  // Section 6: Treatment History
+  been_to_treatment?: string
+  treatment_times?: number
+  last_3_treatment_centers?: string
+  loc_length_of_stay?: string
+  twelve_step_involvement?: string
+  longest_sobriety?: string
+  // Section 7: Mental Health
+  mh_conditions_checklist?: Record<string, boolean>
+  // Section 8: Risk Assessment
+  suicide_risk_assessment?: string
+  helplessness_hopelessness?: string
+  abuse_history?: string
+  paranoia_hallucinations?: string
+  traumatic_events?: string
+  self_harm_history?: string
+  eating_disorder?: string
+  sex_offender_registry?: string
+  fire_history?: string
+  // Section 9: ADLs / Social
+  adl_impact?: string
+  marital_problems?: string
+  currently_employed?: string
+  occupation_jeopardy?: string
+  short_term_disability_fmla?: string
+  living_situation?: string
+  children?: string
+  family_support?: string
+  family_addiction_mh_history?: string
+  // Section 10: Legal
+  legal_history?: string
+  pending_court_cases?: string
+  // Section 11: Pregnancy / Hospitalization
+  is_pregnant?: string
+  recent_hospitalizations?: string
+  nicotine_use?: string
+  when_why_hospitalized?: string
+  // Section 12: Physical
+  pt_height?: string
+  pt_weight?: string
+  physical_conditions_checklist?: Record<string, boolean>
+  physical_other_details?: string
+  prescription_medications_detail?: string
+  known_allergies?: string
+  prescribed_medication_history?: string
+  dietary_restrictions?: string
+  willing_to_change_medications?: string
+  // Section 13: Completion / Approval
+  pre_screen_complete?: boolean
+  ps_program?: string
+  ps_approval_status?: string
+  clinical_info_needed?: string
+  pa_reviewed_by_name?: string
+  medical_info_needed?: string
+}
+
+export interface PreScreenUpdateRequest extends PreScreenCreateRequest {
+  status?: string
+}
+
+// Internal Messenger
+export interface LeadChatRoomResponse {
+  room_id: number
+  room_name: string
+  lead_id: number
+  member_count: number
+  created_at: string
+}
+
+export interface MessengerMessage {
+  id: number
+  room_id: number
+  sender_id: number | null
+  sender_name: string | null
+  content: string
+  created_at: string
+  edited_at: string | null
+  is_deleted: boolean
+}
+
+// Follow status
+export interface FollowStatusResponse {
+  is_following: boolean
+  follower_count: number
 }
 
 // File attachment types
@@ -2980,6 +3814,38 @@ export interface ImportJobStatus {
   results: ImportExecuteResponse | null
 }
 
+export interface ImportJobSummary {
+  id: string
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  source_crm: string | null
+  original_filename: string | null
+  rows_processed: number
+  rows_total: number
+  error_message: string | null
+  results: ImportExecuteResponse | null
+  created_at: string | null
+  started_at: string | null
+  completed_at: string | null
+}
+
+export interface ImportJobsResponse {
+  jobs: ImportJobSummary[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface MappingTemplate {
+  id: string
+  name: string
+  source_crm: string | null
+  // keyed by object_type → ConfirmedFieldMapping[]
+  mappings: Record<string, ConfirmedFieldMapping[]>
+  created_at: string | null
+  updated_at: string | null
+}
+
 export const importWizardApi = {
   /**
    * Upload a ZIP/CSV file and poll for analysis results.
@@ -3069,7 +3935,7 @@ export const importWizardApi = {
       xhr.ontimeout = () => reject(new Error('Upload timed out'))
 
       xhr.open('POST', `${API_BASE_URL}/crm/import-wizard/analyze`)
-      xhr.timeout = 120000 // 2 min for the upload phase only; polling is separate
+      xhr.timeout = 0 // no timeout — upload speed is the only constraint; nginx/ALB handle server-side limits
       xhr.setRequestHeader('Authorization', token ? `Bearer ${token}` : '')
       xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
       xhr.send(formData)
@@ -3084,7 +3950,11 @@ export const importWizardApi = {
     })
     if (!r.ok) {
       const err = await r.json().catch(() => ({}))
-      throw new Error(err.detail || 'Import failed')
+      const detail = err.detail
+      if (Array.isArray(detail)) {
+        throw new Error(detail.map((d: any) => d.msg || JSON.stringify(d)).join('; '))
+      }
+      throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail) || 'Import failed')
     }
     return r.json()
   },
@@ -3106,6 +3976,55 @@ export const importWizardApi = {
     })
     if (!r.ok) return []
     return r.json()
+  },
+
+  // ---------------------------------------------------------------------------
+  // Job history
+  // ---------------------------------------------------------------------------
+
+  async listJobs(page = 1, pageSize = 20): Promise<ImportJobsResponse> {
+    const r = await apiFetch(
+      `${API_BASE_URL}/crm/import-wizard/jobs?page=${page}&page_size=${pageSize}`,
+      { headers: _authHeaders() },
+    )
+    if (!r.ok) return { jobs: [], total: 0, page, page_size: pageSize, total_pages: 0 }
+    return r.json()
+  },
+
+  // ---------------------------------------------------------------------------
+  // Mapping templates
+  // ---------------------------------------------------------------------------
+
+  async listTemplates(): Promise<MappingTemplate[]> {
+    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates`, {
+      headers: _authHeaders(),
+    })
+    if (!r.ok) return []
+    return r.json()
+  },
+
+  async saveTemplate(
+    name: string,
+    sourceCrm: string | null,
+    mappings: Record<string, ConfirmedFieldMapping[]>,
+  ): Promise<MappingTemplate> {
+    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates`, {
+      method: 'POST',
+      headers: _authHeaders(),
+      body: JSON.stringify({ name, source_crm: sourceCrm, mappings }),
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to save template')
+    }
+    return r.json()
+  },
+
+  async deleteTemplate(templateId: string): Promise<void> {
+    await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates/${templateId}`, {
+      method: 'DELETE',
+      headers: _authHeaders(),
+    })
   },
 }
 

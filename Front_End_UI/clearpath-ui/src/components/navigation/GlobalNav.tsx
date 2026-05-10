@@ -9,6 +9,7 @@ import {
 } from '../../config/modules'
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
 import { ModuleSwitcher } from './ModuleSwitcher'
+import { GlobalNavThemeToggle } from './GlobalNavThemeToggle'
 
 /* ============================================================
  * GlobalNav — the unified header that sits at the top of every
@@ -55,6 +56,10 @@ export interface GlobalNavProps {
   /** Override the right-side profile slot. Default picks the
    *  variant by route prefix. */
   profileSlot?: ReactNode
+  /** Hide the built-in sun/moon theme toggle. Mission Control already
+   *  renders its own canonical toggle in `<McHeader/>`, so set this
+   *  true on pages that mount McHeader to avoid two toggles in view. */
+  hideThemeToggle?: boolean
   /** Optional extra class on the `<header>` root. */
   className?: string
 }
@@ -64,6 +69,7 @@ export function GlobalNav({
   trailing,
   actions,
   profileSlot,
+  hideThemeToggle = false,
   className = '',
 }: GlobalNavProps) {
   const navigate = useNavigate()
@@ -140,6 +146,10 @@ export function GlobalNav({
 
         {/* Page-specific actions slot */}
         {actions && <div className="global-nav-actions">{actions}</div>}
+
+        {/* Theme toggle — sun/moon. Available on every page that mounts
+            GlobalNav so the user can flip the theme from anywhere. */}
+        {!hideThemeToggle && <GlobalNavThemeToggle />}
 
         {/* Profile (right-aligned) */}
         <div className="global-nav-profile">{resolvedProfile}</div>

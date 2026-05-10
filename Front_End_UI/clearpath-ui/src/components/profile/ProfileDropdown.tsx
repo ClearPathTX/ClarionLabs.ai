@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { authApi } from '../../services/authApi'
 import { saasApi, type SaaSUser } from '../../services/saasApi'
+import { useTour } from '../../contexts/TourContext'
 
 /* ============================================================
  * ProfileDropdown — unified avatar + menu used by both the
@@ -30,9 +31,6 @@ export type ProfileVariant = 'staff' | 'saas'
 
 export interface ProfileDropdownProps {
   variant: ProfileVariant
-  /** SaaS-only: fired when the user picks "Take a Tour". When omitted,
-   *  the menu item is hidden. */
-  onStartTour?: () => void
   /** SaaS-only data-* attribute for product tour anchoring. */
   tourTarget?: boolean
 }
@@ -45,10 +43,10 @@ interface DisplayUser {
 
 export function ProfileDropdown({
   variant,
-  onStartTour,
   tourTarget = false,
 }: ProfileDropdownProps) {
   const navigate = useNavigate()
+  const tour = useTour()
   const [isOpen, setIsOpen] = useState(false)
   const [user, setUser] = useState<DisplayUser | null>(null)
   const [dropdownPosition, setDropdownPosition] = useState({ top: 0, right: 0 })
@@ -141,7 +139,7 @@ export function ProfileDropdown({
 
   const startTour = () => {
     setIsOpen(false)
-    onStartTour?.()
+    tour.start('welcome')
   }
 
   const logout = async () => {
@@ -216,7 +214,7 @@ export function ProfileDropdown({
           </button>
         )}
 
-        {variant === 'saas' && onStartTour && (
+        {variant === 'saas' && (
           <button
             type="button"
             className="clarion-pf-item"

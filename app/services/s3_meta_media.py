@@ -344,6 +344,30 @@ def get_thumbnail_url_cached(account_id: str, video_id: str) -> Optional[str]:
     return None
 
 
+def get_creative_thumbnail_url_cached(s3_path: str) -> Optional[str]:
+    """
+    Presign a creative-thumbnail S3 path with caching.
+
+    Unlike `get_image_url_cached` / `get_thumbnail_url_cached`, this helper
+    takes the literal S3 key the Pipeline wrote into
+    `meta_ads_creatives.thumbnail_s3_path` rather than reconstructing one
+    from account_id + asset id. The Pipeline owns the path format
+    (typically `creative-thumbnails/{account_id}/{creative_id}.jpg`); we
+    just presign whatever's there.
+
+    Returns None if the object is missing or the path is empty.
+    """
+    if not s3_path:
+        return None
+    cache_key = f"creative-thumb:{s3_path}"
+    cached = _get_cached_url(cache_key)
+    if cached is not None:
+        return cached if cached != "" else None
+    url = _get_presigned_url(s3_path)
+    _set_cached_url(cache_key, url or "")
+    return url
+
+
 def get_video_url_cached(account_id: str, video_id: str) -> Optional[str]:
     """
     Get presigned URL for a video with caching.

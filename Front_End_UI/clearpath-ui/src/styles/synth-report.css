@@ -553,6 +553,285 @@
 }
 
 /* =========================================================================
+ * STAGE CARDS — colored card row with arrows for funnel/pipeline.
+ * ============================================================ */
+.syn-stage-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  align-items: stretch;
+  padding: 4px 2px;
+}
+.syn-stage-cards-cell {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 0;
+  min-width: 140px;
+}
+.syn-stage-card {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow: hidden;
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    border-color 180ms ease,
+    filter 180ms ease;
+  outline: none;
+}
+.syn-stage-card[data-clickable="true"] {
+  cursor: pointer;
+}
+.syn-stage-card[data-clickable="true"]:hover,
+.syn-stage-card[data-clickable="true"]:focus-visible {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.25);
+  filter: saturate(1.15) brightness(1.03);
+}
+.syn-stage-card[data-clickable="true"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.syn-stage-card-accent {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  border-top-left-radius: 10px;
+  border-bottom-left-radius: 10px;
+}
+.syn-stage-card-chevron {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--ink-mute);
+  opacity: 0.55;
+  transition: opacity 180ms ease, transform 180ms ease, color 180ms ease;
+  pointer-events: none;
+}
+.syn-stage-card[data-clickable="true"]:hover .syn-stage-card-chevron,
+.syn-stage-card[data-clickable="true"]:focus-visible .syn-stage-card-chevron {
+  opacity: 1;
+  color: var(--ink);
+  transform: translateX(2px);
+}
+.syn-stage-card-count {
+  font-family: 'Inter', sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+.syn-stage-card-value {
+  font-size: 11px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+.syn-stage-card-label {
+  margin-top: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.syn-stage-card-rate {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+.syn-stage-card-hint {
+  margin-top: 6px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.syn-stage-card[data-clickable="true"]:hover .syn-stage-card-hint,
+.syn-stage-card[data-clickable="true"]:focus-visible .syn-stage-card-hint {
+  opacity: 0.85;
+}
+.syn-stage-cards-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  font-size: 18px;
+  color: var(--ink-mute);
+  opacity: 0.55;
+  user-select: none;
+}
+
+.syn-stage-cards-nonfunnel {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--hairline);
+}
+
+.syn-stage-cards-nonfunnel-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-mute);
+  margin-bottom: 8px;
+}
+
+.syn-stage-cards-no-arrows .syn-stage-cards-arrow {
+  display: none;
+}
+
+.syn-stage-cards-arrow-incoming {
+  /* Same look as the trailing arrow but flows INTO the next card. */
+}
+
+/* Sibling-branch arrow: dashed + tinted to signal that the next card is
+ * a parallel branch off an earlier ancestor, NOT a linear next step.
+ * Combined with the .syn-stage-card-branch-ribbon ribbon on the card, this
+ * makes the tree topology readable at a glance. */
+.syn-stage-cards-arrow-branch {
+  border-top: 1px dashed var(--warn);
+  color: var(--warn);
+  opacity: 0.85;
+}
+
+.syn-stage-cards-cell-branch {
+  /* Subtle vertical offset on branch cells so the eye registers them as
+   * "off the main line". Stays compact; doesn't reflow the row. */
+  align-self: flex-end;
+}
+
+.syn-stage-card-branch-ribbon {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, transparent);
+  border-radius: 4px;
+  padding: 2px 6px;
+  margin-bottom: 4px;
+  display: inline-block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+@media (max-width: 720px) {
+  .syn-stage-cards {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .syn-stage-cards-cell {
+    flex: 1 1 45%;
+  }
+  .syn-stage-cards-arrow {
+    display: none;
+  }
+}
+
+/* =========================================================================
+ * STAGE CARDS — TREE-GRID LAYOUT
+ * Used when the funnel has branching topology (e.g. Pending VOB →
+ * {Viable VOB, Referred Out}). One column per tree depth; siblings stack
+ * vertically inside their column. Connectors drawn from each child's left
+ * edge over to its parent's right edge.
+ * ============================================================ */
+.syn-stage-cards-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.syn-stage-tree-grid {
+  display: grid;
+  gap: 12px 32px;            /* vertical 12px, horizontal 32px (room for connectors) */
+  align-items: stretch;
+  position: relative;
+}
+
+.syn-stage-tree-cell {
+  display: flex;
+  align-items: center;
+  /* When a parent spans multiple rows (because it has stacking children),
+   * center the parent vertically against the middle of its children's
+   * combined height. */
+  justify-content: stretch;
+  position: relative;
+  z-index: 1;
+}
+
+.syn-stage-tree-cell .syn-stage-card {
+  width: 100%;
+}
+
+/* Connectors: a horizontal line from the LEFT edge of each child cell out
+ * to the column boundary, drawn via a pseudo-element on a transparent
+ * overlay cell so it sits BEHIND the actual card cell but in the same
+ * grid coordinates. Vertical jog is implicit in how siblings stack. */
+.syn-stage-tree-connector {
+  pointer-events: none;
+  position: relative;
+  z-index: 0;
+}
+
+.syn-stage-tree-connector::before {
+  content: '';
+  position: absolute;
+  left: -16px;             /* spans the gap to the left column */
+  top: 50%;
+  width: 16px;
+  height: 1px;
+  background: var(--hairline-2, rgba(255, 255, 255, 0.16));
+}
+
+/* When two or more siblings stack under a single parent, draw a vertical
+ * spine connecting them so the user reads them as alternative branches.
+ * Implemented per-cell so each sibling carries its own segment. */
+.syn-stage-tree-connector::after {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline-2, rgba(255, 255, 255, 0.16));
+}
+
+@media (max-width: 720px) {
+  .syn-stage-tree-grid {
+    /* On narrow viewports flatten the grid back to a single column,
+     * stacking everything top-to-bottom. Connectors hide via the
+     * collapsed grid-template. */
+    grid-template-columns: 1fr !important;
+    grid-template-rows: auto !important;
+  }
+  .syn-stage-tree-cell {
+    grid-column: 1 !important;
+  }
+  .syn-stage-tree-connector {
+    display: none;
+  }
+}
+
+/* =========================================================================
  * STAGE-TO-STAGE CONVERSION RATES (4 cells)
  * ============================================================ */
 .syn-conv-grid {

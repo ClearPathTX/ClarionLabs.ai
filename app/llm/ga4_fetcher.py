@@ -11,11 +11,15 @@ organization_id → property_mapping_ids via organization_ga4_accounts.
 
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.llm.account_resolver import AccountResolver
+
+_DEFAULT_TZ = "America/New_York"
 
 
 class GA4DataFetcher:
@@ -32,9 +36,11 @@ class GA4DataFetcher:
         db: Session,
         organization_id: Optional[str] = None,
         resolver: Optional[AccountResolver] = None,
+        org_timezone: Optional[str] = None,
     ):
         self.db = db
         self.organization_id = organization_id
+        self.org_timezone = org_timezone
         self.resolver = resolver or AccountResolver(db, organization_id)
 
     def _default_dates(
@@ -43,9 +49,20 @@ class GA4DataFetcher:
         end_date: Optional[datetime],
         days: int = 30,
     ):
-        """Return (start_date, end_date) with defaults filled in."""
+        """Return (start_date, end_date) with defaults filled in.
+
+        "Today" is anchored to the org's configured timezone so that the
+        default lookback window matches what the user means by "last 30
+        days" rather than UTC's last 30 days. The helpers downstream
+        compare against naive timestamps, so we strip tzinfo before
+        returning.
+        """
         if not end_date:
-            end_date = datetime.now()
+            try:
+                tz = ZoneInfo(self.org_timezone or _DEFAULT_TZ)
+            except ZoneInfoNotFoundError:
+                tz = ZoneInfo(_DEFAULT_TZ)
+            end_date = datetime.now(tz).replace(tzinfo=None)
         if not start_date:
             start_date = end_date - timedelta(days=days)
         return start_date, end_date

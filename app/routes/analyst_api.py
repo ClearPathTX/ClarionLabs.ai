@@ -750,6 +750,7 @@ async def analyst_chat_stream(
     _org_id = ctx.org_id
     _user_type = current_user.user_type
     _is_rep_admin = current_user.role in ("admin", "rep_admin")
+    _org_timezone = (ctx.organization.settings or {}).get("timezone") or "America/New_York"
 
     # Get accessible Meta accounts for org-scoping
     accessible_meta = _get_accessible_meta_accounts(current_user, db)
@@ -762,6 +763,7 @@ async def analyst_chat_stream(
         accessible_meta_accounts=accessible_meta,
         user_type=_user_type,
         is_rep_admin=_is_rep_admin,
+        org_timezone=_org_timezone,
         # Phase 4 Track B — pass active conversation so
         # recall_project_thread can resolve the project for semantic
         # search over prior threads.
@@ -1011,6 +1013,7 @@ async def analyst_chat_stream(
                 organization_id=_org_id,
                 conversation_id=request.conversation_id,
                 request_type="analyst_agentic_stream",
+                org_timezone=_org_timezone,
             ):
                 if isinstance(event, dict):
                     # Tool execution event from ClaudeService

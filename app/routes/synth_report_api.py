@@ -14,8 +14,9 @@ Data sources:
 - Meta leads/funnel:       organization_salesforce_leads filtered by fbclid/lead_source
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -24,8 +25,14 @@ from pydantic import BaseModel
 from sqlalchemy import and_, case, cast, Date, func, or_, text
 from sqlalchemy.orm import Session
 
+from app.core.security import block_reps
 from app.core.tenant import TenantContext, get_tenant_context
 from app.db.session import get_db
+from app.services.timezone_service import (
+    get_org_tz_name,
+    parse_org_date_range_to_utc,
+    today_in_org_tz,
+)
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
     ConversionAction,
@@ -50,7 +57,7 @@ from app.models.sqlalchemy_models import (
     LeadStageTransition,
     OppStageTransition,
 )
-from app.constants.salesforce_mapping import SYNTH_FUNNEL_STAGES, STAGE_TO_FUNNEL, CUMULATIVE_STAGE_INCLUDES
+from app.constants.salesforce_mapping import SYNTH_FUNNEL_STAGES, STAGE_TO_FUNNEL
 from sqlalchemy import literal_column
 from sqlalchemy.sql.expression import ColumnElement
 
@@ -69,15 +76,34 @@ def _get_lead_status_field_id(db, org_id: str) -> Optional[int]:
     return field.id if field else None
 
 
-def _lead_stage_filter_clause(db, org_id, stage):
+def _lead_stage_filter_clause(db, org_id, stage, ctx=None):
     """Return a filter clause for lead stage filtering based on the mapped lead_status field.
 
-    Uses the org's lead_status field mapping to scope stage lookups, and filters
-    on the `status` column (the SF Status field that lead_status maps to).
+    Tree-aware: when `ctx` is supplied, the stage_key is resolved through the
+    org's pipeline-stage tree (predefined + custom buckets) and the filter
+    captures every raw SF picklist value mapped into that stage's subtree.
+    Falls back to the legacy STAGE_TO_FUNNEL-driven lookup when no ctx is
+    available (analyst tools).
     """
-    if not stage or stage not in SYNTH_FUNNEL_STAGES or stage == "new":
+    if not stage or stage == "new":
         return None
 
+    # Tree-aware path — works for both predefined and custom stage_keys.
+    if ctx is not None:
+        descendants = ctx.descendants_of(stage, "Lead")
+        # Custom standalone (non-funnel) buckets aren't in descendants_of's
+        # output but should still filter on the literal stage_key.
+        if not descendants:
+            descendants = {stage}
+        vals = [sv for sv, sk in ctx.lead_value_to_stage_key.items() if sk in descendants]
+        if vals:
+            return ctx.lead_status_col().in_(vals)
+        return None
+
+    # Legacy fallback (no ctx) — relies on the predefined SYNTH_FUNNEL_STAGES
+    # constant. Kept for backwards compatibility with analyst-side callers.
+    if stage not in SYNTH_FUNNEL_STAGES:
+        return None
     stage_info = SYNTH_FUNNEL_STAGES[stage]
     lead_field_id = _get_lead_status_field_id(db, org_id)
 
@@ -96,7 +122,6 @@ def _lead_stage_filter_clause(db, org_id, stage):
     )
     if mapped_values:
         vals = [m.source_value for m in mapped_values]
-        # Filter on `status` column — that's where the mapped lead_status field data lives
         return OrganizationSalesforceLead.status.in_(vals)
     return None
 
@@ -110,9 +135,17 @@ from app.services.sf_mapping_context import (
     OrgSFContext as _OrgSFContext,
     apply_cumulative_funnel as _apply_cumulative_funnel,
     apply_cumulative_funnel_with_amounts as _apply_cumulative_funnel_with_amounts,
+    apply_cumulative_funnel_tree as _apply_cumulative_funnel_tree,
+    apply_cumulative_funnel_tree_with_amounts as _apply_cumulative_funnel_tree_with_amounts,
+    stage_definitions_payload as _stage_definitions_payload,
+    stage_to_stage_rates_payload as _stage_to_stage_rates_payload,
 )
 
-router = APIRouter(prefix="/synth-report", tags=["SynthReport"])
+router = APIRouter(
+    prefix="/synth-report",
+    tags=["SynthReport"],
+    dependencies=[Depends(block_reps)],
+)
 
 # ---------------------------------------------------------------------------
 # Salesforce stage_status sets for funnel attribution
@@ -134,26 +167,40 @@ from app.constants.salesforce_mapping import (
 )
 
 
-def _get_org_stage_values(db: Session, org_id: str, stage_group: set) -> tuple:
+def _get_org_stage_values(db: Session, org_id: str, stage_group: set, source_field_id: Optional[int] = None) -> tuple:
     """
     Look up org-specific stage_status values from organization_stage_mappings.
 
     For each standard_stage in the given group, returns the raw SF picklist
     values that map to it. Falls back to hardcoded defaults if no mappings exist.
+
+    When `source_field_id` is provided, only mappings tied to that field are
+    considered — required when the org has both `lead_status` and `opp_stage`
+    mapped (otherwise their picklists would be mixed).
     """
-    mappings = db.query(OrganizationStageMapping.source_value).filter(
+    q = db.query(OrganizationStageMapping.source_value).filter(
         OrganizationStageMapping.organization_id == org_id,
         OrganizationStageMapping.standard_stage.in_(list(stage_group)),
         OrganizationStageMapping.is_active == True,  # noqa: E712
-    ).all()
+    )
+    if source_field_id is not None:
+        q = q.filter(OrganizationStageMapping.source_field_id == source_field_id)
+    mappings = q.all()
 
     if mappings:
         return tuple(m.source_value for m in mappings)
     return None  # Signal to use defaults
 
 
-def get_stage_statuses(db: Session, org_id: str, group: str) -> tuple:
-    """Get the stage_status values for a funnel group, org-aware with fallback."""
+def get_stage_statuses(db: Session, org_id: str, group: str, source_field_id: Optional[int] = None) -> tuple:
+    """Get the stage values for a funnel group, org-aware with fallback.
+
+    When the caller knows which side of the mapping it cares about (Lead vs
+    Opp), it should pass `source_field_id` (typically `ctx.lead_field_id` or
+    `ctx.opp_field_id`) to avoid pulling rows tied to the other object's
+    field — otherwise the returned tuple mixes Lead and Opp picklists for
+    orgs whose value sets overlap differently per object.
+    """
     group_map = {
         "vob": (VOB_STARTED_STAGES, _DEFAULT_VOB_STAGE_STATUSES),
         "viable_vob": (VIABLE_VOB_STAGES, _DEFAULT_VIABLE_VOB_STATUSES),
@@ -161,7 +208,7 @@ def get_stage_statuses(db: Session, org_id: str, group: str) -> tuple:
         "admit": (ADMIT_STAGES, _DEFAULT_ADMIT_STAGE_STATUSES),
     }
     standard_stages, defaults = group_map.get(group, (ADMIT_STAGES, _DEFAULT_ADMIT_STAGE_STATUSES))
-    org_values = _get_org_stage_values(db, org_id, standard_stages)
+    org_values = _get_org_stage_values(db, org_id, standard_stages, source_field_id=source_field_id)
     return org_values if org_values is not None else defaults
 
 
@@ -229,6 +276,26 @@ class FunnelStage(BaseModel):
     conversion_rate: Optional[float]
 
 
+class StageDefinition(BaseModel):
+    """One pipeline bucket (predefined or custom) for synth-report rendering.
+
+    The frontend reconstructs the funnel tree from parent_stage_key so it can
+    draw arrows along parent→child edges and render non-funnel buckets as a
+    standalone row below the funnel."""
+    key: str
+    label: str
+    color: str
+    display_order: int
+    is_funnel_stage: bool
+    parent_stage_key: Optional[str] = None
+    is_predefined: bool
+
+
+class StageDefinitionsResponse(BaseModel):
+    lead: List[StageDefinition]
+    opp: List[StageDefinition]
+
+
 class DailyPoint(BaseModel):
     date: str
     spend: float
@@ -244,6 +311,9 @@ class KPIResponse(BaseModel):
     funnel: List[FunnelStage]
     daily_trend: List[DailyPoint]
     available_data: Dict[str, bool]
+    # Per-org stage tree for the SF Leads / SF Opps tabs. Optional for
+    # backward compat — clients that don't read this still work.
+    stage_definitions: Optional[StageDefinitionsResponse] = None
 
 
 class CampaignRow(BaseModel):
@@ -455,36 +525,80 @@ def _channel_kpis(
     )
 
 
-def _g_vob_case(sf_stage_col):
-    """SQL CASE expression: 1 if the SF stage_status indicates any VOB."""
-    return case((sf_stage_col.in_(VOB_STAGE_STATUSES), 1), else_=0)
+def _g_vob_case(sf_stage_col, values=None):
+    """SQL CASE expression: 1 if the SF stage value indicates any VOB.
+
+    `values` is the org-mapped tuple of source-of-truth values for this
+    funnel group (resolved via get_stage_statuses()). When omitted, falls
+    back to the hardcoded defaults — preserves legacy behavior so callers
+    that haven't been migrated to pass the per-org values still work."""
+    return case((sf_stage_col.in_(tuple(values) if values is not None else VOB_STAGE_STATUSES), 1), else_=0)
 
 
-def _g_viable_vob_case(sf_stage_col):
-    """SQL CASE expression: 1 if the SF stage_status indicates a viable VOB."""
-    return case((sf_stage_col.in_(VIABLE_VOB_STATUSES), 1), else_=0)
+def _g_viable_vob_case(sf_stage_col, values=None):
+    """SQL CASE expression: 1 if the SF stage value indicates a viable VOB."""
+    return case((sf_stage_col.in_(tuple(values) if values is not None else VIABLE_VOB_STATUSES), 1), else_=0)
 
 
-def _g_pitched_case(sf_stage_col):
-    """SQL CASE expression: 1 if the SF stage_status indicates pitched."""
-    return case((sf_stage_col.in_(PITCHED_STATUSES), 1), else_=0)
+def _g_pitched_case(sf_stage_col, values=None):
+    """SQL CASE expression: 1 if the SF stage value indicates pitched."""
+    return case((sf_stage_col.in_(tuple(values) if values is not None else PITCHED_STATUSES), 1), else_=0)
 
 
-def _g_admit_case(sf_stage_col):
-    """SQL CASE expression: 1 if the SF stage_status indicates admitted."""
-    return case((sf_stage_col.in_(ADMIT_STAGE_STATUSES), 1), else_=0)
+def _g_admit_case(sf_stage_col, values=None):
+    """SQL CASE expression: 1 if the SF stage value indicates admitted."""
+    return case((sf_stage_col.in_(tuple(values) if values is not None else ADMIT_STAGE_STATUSES), 1), else_=0)
 
 
-def _is_google_lead():
-    """Filter: OrganizationSalesforceLead came from Google Ads."""
+def _is_google_lead(ctx=None):
+    """Filter: OrganizationSalesforceLead came from Google Ads.
+
+    Mapping-aware: when an OrgSFContext is supplied AND the org has at
+    least one lead_source value mapped to the `google_ads` group, the
+    filter uses the user-mapped value list. Falls back to the heuristic
+    substring + gclid check otherwise so legacy callers (and orgs that
+    haven't completed the lead-source mapping wizard) keep working.
+    """
+    if ctx is not None:
+        google_values = [
+            v for v, g in ctx.source_value_to_group.items() if g == "google_ads"
+        ]
+        if google_values:
+            return or_(
+                OrganizationSalesforceLead.gclid.isnot(None),
+                ctx.lead_source_col().in_(google_values),
+            )
+        # Fall through to heuristic when the org hasn't mapped sources yet
+        return or_(
+            OrganizationSalesforceLead.gclid.isnot(None),
+            ctx.lead_source_col().ilike("%google%"),
+        )
     return or_(
         OrganizationSalesforceLead.gclid.isnot(None),
         OrganizationSalesforceLead.lead_source.ilike("%google%"),
     )
 
 
-def _is_meta_lead():
-    """Filter: OrganizationSalesforceLead came from Meta / Facebook Ads."""
+def _is_meta_lead(ctx=None):
+    """Filter: OrganizationSalesforceLead came from Meta / Facebook Ads.
+
+    Same shape as _is_google_lead — prefers the user-mapped meta_ads
+    bucket, falls back to the substring/fbclid heuristic.
+    """
+    if ctx is not None:
+        meta_values = [
+            v for v, g in ctx.source_value_to_group.items() if g == "meta_ads"
+        ]
+        if meta_values:
+            return or_(
+                OrganizationSalesforceLead.fbclid.isnot(None),
+                ctx.lead_source_col().in_(meta_values),
+            )
+        return or_(
+            OrganizationSalesforceLead.fbclid.isnot(None),
+            ctx.lead_source_col().ilike("%meta%"),
+            ctx.lead_source_col().ilike("%facebook%"),
+        )
     return or_(
         OrganizationSalesforceLead.fbclid.isnot(None),
         OrganizationSalesforceLead.lead_source.ilike("%meta%"),
@@ -492,16 +606,55 @@ def _is_meta_lead():
     )
 
 
-def _parse_dates(start_date: Optional[str], end_date: Optional[str]):
-    """Return (start, end) as date objects, defaulting to last 30 days."""
+def _parse_dates(
+    start_date: Optional[str],
+    end_date: Optional[str],
+    db: Session,
+    org_id: str,
+):
+    """Return (start, end, start_utc, end_utc, tz_name) for the requested window.
+
+    `start` / `end` remain naive `date` objects, used to filter platform-day
+    columns (CampaignPerformance.date, MetaAdsInsightsDaily.date, etc.) where
+    the date *is* a calendar day in the ad account's reporting TZ.
+
+    `start_utc` / `end_utc` are half-open UTC datetime bounds derived from
+    the org's configured timezone — use them when filtering UTC-stored
+    timestamp columns (Salesforce / Meta lead created_date). Defaults the
+    window to "today and 29 days back" in the org's TZ.
+
+    `tz_name` is the IANA name used to bucket UTC-stored timestamps into
+    org-local calendar days for `GROUP BY` / `date_trunc` expressions —
+    wrap the column in `func.timezone(tz_name, col)` before casting to
+    Date or truncating, otherwise Postgres groups in UTC and the daily /
+    weekly trends smear at midnight boundaries.
+    """
+    org = _load_org_for_tz(db, org_id)
     try:
-        end = date.fromisoformat(end_date) if end_date else date.today()
+        end = date.fromisoformat(end_date) if end_date else today_in_org_tz(org)
         start = date.fromisoformat(start_date) if start_date else end - timedelta(days=29)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
     if start > end:
         raise HTTPException(status_code=400, detail="start_date must be before end_date.")
-    return start, end
+    start_utc, end_utc = parse_org_date_range_to_utc(start, end, org)
+    tz_name = get_org_tz_name(org)
+    return start, end, start_utc, end_utc, tz_name
+
+
+def _load_org_for_tz(db: Session, org_id: str):
+    """Cheap lookup of an org row used only by `parse_org_date_range_to_utc`.
+
+    The TZ helpers read `org.settings["timezone"]` and accept either an ORM
+    object or any duck-typed `.settings` carrier. Raises 404 if the row
+    is missing — silently falling back to the default TZ would mis-bucket
+    dates without anyone noticing.
+    """
+    from app.models.sqlalchemy_models import Organization
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return org
 
 
 def _detect_available_data(db: Session, org_id: str) -> dict:
@@ -557,8 +710,55 @@ def _detect_available_data(db: Session, org_id: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Pipeline-stage tree → response payload
+# ---------------------------------------------------------------------------
+
+
+def _ctx_to_stage_definitions(ctx: _OrgSFContext) -> StageDefinitionsResponse:
+    """Snapshot the org's per-scope pipeline stage tree for the frontend.
+
+    Includes only enabled buckets — disabled stages are hidden entirely from
+    the synth report (per design decision).
+    """
+    def _pack(stages):
+        return [
+            StageDefinition(
+                key=s.key,
+                label=s.label,
+                color=s.color,
+                display_order=s.display_order,
+                is_funnel_stage=s.is_funnel_stage,
+                parent_stage_key=s.parent_stage_key,
+                is_predefined=s.is_predefined,
+            )
+            for s in stages
+            if s.is_enabled
+        ]
+    return StageDefinitionsResponse(
+        lead=_pack(ctx.lead_pipeline_stages),
+        opp=_pack(ctx.opp_pipeline_stages),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+
+
+@router.get("/stage-definitions", response_model=StageDefinitionsResponse)
+async def get_stage_definitions(
+    tenant: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Return the org's pipeline stage tree for both Lead and Opportunity scopes.
+
+    Used by the synth report frontend to render dynamic stage cards. Seeds
+    the 5 predefined defaults on first call (lazy initialization in
+    OrgSFContext)."""
+    ctx = _OrgSFContext(db, tenant.org_id)
+    db.commit()  # persist any seeded predefined rows
+    return _ctx_to_stage_definitions(ctx)
+
 
 @router.get("/kpis", response_model=KPIResponse)
 async def get_kpis(
@@ -572,12 +772,26 @@ async def get_kpis(
     Broken down by Google Ads and Meta Ads channels plus daily trend.
     Dynamically adapts based on available data sources.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
     data = _detect_available_data(db, org_id)
+
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
+    vob_values = get_stage_statuses(db, org_id, "vob", source_field_id=ctx.lead_field_id)
+    viable_values = get_stage_statuses(db, org_id, "viable_vob", source_field_id=ctx.lead_field_id)
+    pitched_values = get_stage_statuses(db, org_id, "pitched", source_field_id=ctx.lead_field_id)
+    admit_values = get_stage_statuses(db, org_id, "admit", source_field_id=ctx.lead_field_id)
 
     # ---- Google Ads spend + impressions + clicks -------------------------
     g_spend = 0.0
@@ -639,17 +853,17 @@ async def get_kpis(
         g_leads_agg = (
             db.query(
                 func.count(OrganizationSalesforceLead.id),
-                func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)),
-                func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)),
-                func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)),
-                func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)),
+                func.sum(_g_vob_case(lead_status_expr, vob_values)),
+                func.sum(_g_viable_vob_case(lead_status_expr, viable_values)),
+                func.sum(_g_pitched_case(lead_status_expr, pitched_values)),
+                func.sum(_g_admit_case(lead_status_expr, admit_values)),
             )
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
-                _is_google_lead(),
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
+                _is_google_lead(ctx),
             )
             .one()
         )
@@ -698,8 +912,8 @@ async def get_kpis(
             db.query(func.count(OrganizationMetaLead.id))
             .filter(
                 OrganizationMetaLead.organization_id == org_id,
-                OrganizationMetaLead.created_at >= start_dt,
-                OrganizationMetaLead.created_at <= end_dt,
+                OrganizationMetaLead.created_at >= start_utc,
+                OrganizationMetaLead.created_at < end_utc,
             )
             .scalar()
         ) or 0
@@ -711,17 +925,17 @@ async def get_kpis(
         m_leads_agg = (
             db.query(
                 func.count(OrganizationSalesforceLead.id),
-                func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)),
-                func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)),
-                func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)),
-                func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)),
+                func.sum(_g_vob_case(lead_status_expr, vob_values)),
+                func.sum(_g_viable_vob_case(lead_status_expr, viable_values)),
+                func.sum(_g_pitched_case(lead_status_expr, pitched_values)),
+                func.sum(_g_admit_case(lead_status_expr, admit_values)),
             )
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
-                _is_meta_lead(),
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
+                _is_meta_lead(ctx),
             )
             .one()
         )
@@ -770,19 +984,19 @@ async def get_kpis(
     if data["google_ads"] and data["salesforce"]:
         g_daily_leads = (
             db.query(
-                cast(OrganizationSalesforceLead.created_date, Date).label("day"),
+                cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
                 func.count(OrganizationSalesforceLead.id).label("leads"),
-                func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)).label("vobs"),
-                func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)).label("admits"),
+                func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
+                func.sum(_g_admit_case(lead_status_expr, admit_values)).label("admits"),
             )
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
-                _is_google_lead(),
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
+                _is_google_lead(ctx),
             )
-            .group_by(cast(OrganizationSalesforceLead.created_date, Date))
+            .group_by(cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date))
             .all()
         )
         for row in g_daily_leads:
@@ -812,19 +1026,19 @@ async def get_kpis(
     if data["meta_ads"] and data["salesforce"]:
         m_daily_leads = (
             db.query(
-                cast(OrganizationSalesforceLead.created_date, Date).label("day"),
+                cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
                 func.count(OrganizationSalesforceLead.id).label("leads"),
-                func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)).label("vobs"),
-                func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)).label("admits"),
+                func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
+                func.sum(_g_admit_case(lead_status_expr, admit_values)).label("admits"),
             )
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
-                _is_meta_lead(),
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
+                _is_meta_lead(ctx),
             )
-            .group_by(cast(OrganizationSalesforceLead.created_date, Date))
+            .group_by(cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date))
             .all()
         )
         for row in m_daily_leads:
@@ -836,15 +1050,15 @@ async def get_kpis(
         # No Salesforce: show meta lead counts from organization_meta_leads
         m_daily_meta_leads = (
             db.query(
-                cast(OrganizationMetaLead.created_at, Date).label("day"),
+                cast(func.timezone(tz_name, OrganizationMetaLead.created_at), Date).label("day"),
                 func.count(OrganizationMetaLead.id).label("leads"),
             )
             .filter(
                 OrganizationMetaLead.organization_id == org_id,
-                OrganizationMetaLead.created_at >= start_dt,
-                OrganizationMetaLead.created_at <= end_dt,
+                OrganizationMetaLead.created_at >= start_utc,
+                OrganizationMetaLead.created_at < end_utc,
             )
-            .group_by(cast(OrganizationMetaLead.created_at, Date))
+            .group_by(cast(func.timezone(tz_name, OrganizationMetaLead.created_at), Date))
             .all()
         )
         for row in m_daily_meta_leads:
@@ -908,6 +1122,7 @@ async def get_kpis(
         ],
         daily_trend=trend,
         available_data=data,
+        stage_definitions=_ctx_to_stage_definitions(ctx),
     )
 
 
@@ -923,13 +1138,27 @@ async def get_campaigns(
     Campaign-level breakdown: spend, leads, VOBs, admissions, CPL, CPVOB, CPA.
     Dynamically adapts based on available data sources.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     rows: List[CampaignRow] = []
 
     data = _detect_available_data(db, org_id)
+
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
+    vob_values = get_stage_statuses(db, org_id, "vob", source_field_id=ctx.lead_field_id)
+    viable_values = get_stage_statuses(db, org_id, "viable_vob", source_field_id=ctx.lead_field_id)
+    pitched_values = get_stage_statuses(db, org_id, "pitched", source_field_id=ctx.lead_field_id)
+    admit_values = get_stage_statuses(db, org_id, "admit", source_field_id=ctx.lead_field_id)
 
     if channel in (None, "all", "google") and data["google_ads"]:
         # Google: aggregate campaign_performance by campaign_id
@@ -962,10 +1191,10 @@ async def get_campaigns(
                 db.query(
                     CRMEnhancement.campaign_id,
                     func.count(OrganizationSalesforceLead.id).label("leads"),
-                    func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)).label("vobs"),
-                    func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)).label("viable_vobs"),
-                    func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)).label("pitched"),
-                    func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)).label("admits"),
+                    func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
+                    func.sum(_g_viable_vob_case(lead_status_expr, viable_values)).label("viable_vobs"),
+                    func.sum(_g_pitched_case(lead_status_expr, pitched_values)).label("pitched"),
+                    func.sum(_g_admit_case(lead_status_expr, admit_values)).label("admits"),
                 )
                 .select_from(OrganizationSalesforceLead)
                 .outerjoin(
@@ -978,9 +1207,9 @@ async def get_campaigns(
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
-                    _is_google_lead(),
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
+                    _is_google_lead(ctx),
                 )
                 .group_by(CRMEnhancement.campaign_id)
                 .all()
@@ -1091,8 +1320,8 @@ async def get_campaigns(
                 )
                 .filter(
                     OrganizationMetaLead.organization_id == org_id,
-                    OrganizationMetaLead.created_at >= start_dt,
-                    OrganizationMetaLead.created_at <= end_dt,
+                    OrganizationMetaLead.created_at >= start_utc,
+                    OrganizationMetaLead.created_at < end_utc,
                 )
                 .group_by(OrganizationMetaLead.campaign_id)
                 .all()
@@ -1108,17 +1337,17 @@ async def get_campaigns(
             m_sf_lead_rows = (
                 db.query(
                     func.count(OrganizationSalesforceLead.id).label("leads"),
-                    func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)).label("vobs"),
-                    func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)).label("viable_vobs"),
-                    func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)).label("pitched"),
-                    func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)).label("admits"),
+                    func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
+                    func.sum(_g_viable_vob_case(lead_status_expr, viable_values)).label("viable_vobs"),
+                    func.sum(_g_pitched_case(lead_status_expr, pitched_values)).label("pitched"),
+                    func.sum(_g_admit_case(lead_status_expr, admit_values)).label("admits"),
                 )
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
-                    _is_meta_lead(),
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
+                    _is_meta_lead(ctx),
                 )
                 .one()
             )
@@ -1181,13 +1410,25 @@ async def get_leads(
     Returns links to CRM for full lead profiles.
     Falls back to organization_meta_leads when Salesforce is not available.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     all_leads: List[LeadRow] = []
 
     data = _detect_available_data(db, org_id)
+
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
+    vob_values = get_stage_statuses(db, org_id, "vob", source_field_id=ctx.lead_field_id)
+    admit_values = get_stage_statuses(db, org_id, "admit", source_field_id=ctx.lead_field_id)
 
     # Google leads require Salesforce data (SF is source of truth for Google leads)
     if channel in (None, "google") and data["salesforce"]:
@@ -1204,9 +1445,9 @@ async def get_leads(
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
                 OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
-                _is_google_lead(),
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
+                _is_google_lead(ctx),
             )
         )
         if campaign_id:
@@ -1215,15 +1456,16 @@ async def get_leads(
             except ValueError:
                 pass
         if stage == "vob":
-            q = q.filter(OrganizationSalesforceLead.stage_status.in_(VOB_STAGE_STATUSES))
+            q = q.filter(lead_status_expr.in_(vob_values))
         elif stage == "admission":
-            q = q.filter(OrganizationSalesforceLead.stage_status.in_(ADMIT_STAGE_STATUSES))
+            q = q.filter(lead_status_expr.in_(admit_values))
 
         for sf_lead, crm in (
             q.add_columns(CRMEnhancement)
             .order_by(OrganizationSalesforceLead.created_date.desc())
             .all()
         ):
+            mapped_status = ctx.resolve_lead_status(sf_lead)
             all_leads.append(LeadRow(
                 id=sf_lead.id,
                 channel="google",
@@ -1231,9 +1473,9 @@ async def get_leads(
                 phone=sf_lead.phone or sf_lead.mobile_phone,
                 campaign_name=crm.campaign_name if crm else None,
                 created_at=sf_lead.created_date.isoformat() if sf_lead.created_date else None,
-                vob_verified=bool(sf_lead.stage_status and sf_lead.stage_status in VOB_STAGE_STATUSES),
-                admitted=bool(sf_lead.stage_status and sf_lead.stage_status in ADMIT_STAGE_STATUSES),
-                status=sf_lead.stage_status or sf_lead.status,
+                vob_verified=bool(mapped_status and mapped_status in vob_values),
+                admitted=bool(mapped_status and mapped_status in admit_values),
+                status=mapped_status,
                 crm_url=f"/crm/leads/{crm.id}" if crm else None,
             ))
 
@@ -1246,17 +1488,18 @@ async def get_leads(
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
-                    _is_meta_lead(),
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
+                    _is_meta_lead(ctx),
                 )
             )
             if stage == "vob":
-                mq = mq.filter(OrganizationSalesforceLead.stage_status.in_(VOB_STAGE_STATUSES))
+                mq = mq.filter(lead_status_expr.in_(vob_values))
             elif stage == "admission":
-                mq = mq.filter(OrganizationSalesforceLead.stage_status.in_(ADMIT_STAGE_STATUSES))
+                mq = mq.filter(lead_status_expr.in_(admit_values))
 
             for sf_lead in mq.order_by(OrganizationSalesforceLead.created_date.desc()).all():
+                mapped_status = ctx.resolve_lead_status(sf_lead)
                 all_leads.append(LeadRow(
                     id=sf_lead.id,
                     channel="meta",
@@ -1264,9 +1507,9 @@ async def get_leads(
                     phone=sf_lead.phone or sf_lead.mobile_phone,
                     campaign_name=None,
                     created_at=sf_lead.created_date.isoformat() if sf_lead.created_date else None,
-                    vob_verified=bool(sf_lead.stage_status and sf_lead.stage_status in VOB_STAGE_STATUSES),
-                    admitted=bool(sf_lead.stage_status and sf_lead.stage_status in ADMIT_STAGE_STATUSES),
-                    status=sf_lead.stage_status or sf_lead.status,
+                    vob_verified=bool(mapped_status and mapped_status in vob_values),
+                    admitted=bool(mapped_status and mapped_status in admit_values),
+                    status=mapped_status,
                     crm_url=None,
                 ))
         elif data["meta_leads"]:
@@ -1275,8 +1518,8 @@ async def get_leads(
                 db.query(OrganizationMetaLead)
                 .filter(
                     OrganizationMetaLead.organization_id == org_id,
-                    OrganizationMetaLead.created_at >= start_dt,
-                    OrganizationMetaLead.created_at <= end_dt,
+                    OrganizationMetaLead.created_at >= start_utc,
+                    OrganizationMetaLead.created_at < end_utc,
                 )
             )
             if campaign_id:
@@ -1319,12 +1562,26 @@ async def get_weekly(
     Weeks start on Monday (ISO week). Rows are sorted oldest → newest.
     Dynamically adapts based on available data sources.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
     data = _detect_available_data(db, org_id)
+
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
+    vob_values = get_stage_statuses(db, org_id, "vob", source_field_id=ctx.lead_field_id)
+    viable_values = get_stage_statuses(db, org_id, "viable_vob", source_field_id=ctx.lead_field_id)
+    pitched_values = get_stage_statuses(db, org_id, "pitched", source_field_id=ctx.lead_field_id)
+    admit_values = get_stage_statuses(db, org_id, "admit", source_field_id=ctx.lead_field_id)
 
     # Accumulator keyed by week-start (Monday) date
     weekly: Dict[Any, Dict] = defaultdict(lambda: {
@@ -1336,7 +1593,7 @@ async def get_weekly(
     })
 
     week_trunc_cp = func.date_trunc("week", CampaignPerformance.date).label("week_start")
-    week_trunc_sf = func.date_trunc("week", OrganizationSalesforceLead.created_date).label("week_start")
+    week_trunc_sf = func.date_trunc("week", func.timezone(tz_name, OrganizationSalesforceLead.created_date)).label("week_start")
     week_trunc_meta = func.date_trunc("week", MetaAdsInsightsDaily.date).label("week_start")
 
     if channel in (None, "all", "google") and data["google_ads"]:
@@ -1363,17 +1620,17 @@ async def get_weekly(
                 db.query(
                     week_trunc_sf,
                     func.count(OrganizationSalesforceLead.id),
-                    func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)),
-                    func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)),
-                    func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)),
-                    func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)),
+                    func.sum(_g_vob_case(lead_status_expr, vob_values)),
+                    func.sum(_g_viable_vob_case(lead_status_expr, viable_values)),
+                    func.sum(_g_pitched_case(lead_status_expr, pitched_values)),
+                    func.sum(_g_admit_case(lead_status_expr, admit_values)),
                 )
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
-                    _is_google_lead(),
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
+                    _is_google_lead(ctx),
                 )
                 .group_by(week_trunc_sf)
                 .all()
@@ -1430,17 +1687,17 @@ async def get_weekly(
                 db.query(
                     week_trunc_sf,
                     func.count(OrganizationSalesforceLead.id),
-                    func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)),
-                    func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)),
-                    func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)),
-                    func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)),
+                    func.sum(_g_vob_case(lead_status_expr, vob_values)),
+                    func.sum(_g_viable_vob_case(lead_status_expr, viable_values)),
+                    func.sum(_g_pitched_case(lead_status_expr, pitched_values)),
+                    func.sum(_g_admit_case(lead_status_expr, admit_values)),
                 )
                 .filter(
                     OrganizationSalesforceLead.organization_id == org_id,
                     OrganizationSalesforceLead.is_deleted != True,
-                    OrganizationSalesforceLead.created_date >= start_dt,
-                    OrganizationSalesforceLead.created_date <= end_dt,
-                    _is_meta_lead(),
+                    OrganizationSalesforceLead.created_date >= start_utc,
+                    OrganizationSalesforceLead.created_date < end_utc,
+                    _is_meta_lead(ctx),
                 )
                 .group_by(week_trunc_sf)
                 .all()
@@ -1453,7 +1710,7 @@ async def get_weekly(
                 weekly[wk]["m_admits"] += int(row[5] or 0)
         elif data["meta_leads"]:
             # Fallback: meta lead counts from organization_meta_leads
-            week_trunc_ml = func.date_trunc("week", OrganizationMetaLead.created_at).label("week_start")
+            week_trunc_ml = func.date_trunc("week", func.timezone(tz_name, OrganizationMetaLead.created_at)).label("week_start")
             for row in (
                 db.query(
                     week_trunc_ml,
@@ -1461,8 +1718,8 @@ async def get_weekly(
                 )
                 .filter(
                     OrganizationMetaLead.organization_id == org_id,
-                    OrganizationMetaLead.created_at >= start_dt,
-                    OrganizationMetaLead.created_at <= end_dt,
+                    OrganizationMetaLead.created_at >= start_utc,
+                    OrganizationMetaLead.created_at < end_utc,
                 )
                 .group_by(week_trunc_ml)
                 .all()
@@ -1578,14 +1835,34 @@ async def get_overview(
     db: Session = Depends(get_db),
 ):
     """Combined executive overview pulling data from all 4 report sources."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
 
     available = _detect_available_data(db, org_id)
     ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
+    vob_values = get_stage_statuses(db, org_id, "vob", source_field_id=ctx.lead_field_id)
+    viable_values = get_stage_statuses(db, org_id, "viable_vob", source_field_id=ctx.lead_field_id)
+    pitched_values = get_stage_statuses(db, org_id, "pitched", source_field_id=ctx.lead_field_id)
+    admit_values = get_stage_statuses(db, org_id, "admit", source_field_id=ctx.lead_field_id)
+
+    # Tree-aware bucket key sets — replaces hardcoded SYNTH_FUNNEL_STAGES references.
+    _lead_funnel_keys = [s.key for s in ctx.funnel_stages_for("Lead")]
+    _lead_standalone_keys = [s.key for s in ctx.non_funnel_stages_for("Lead")]
+    _lead_all_bucket_keys = _lead_funnel_keys + _lead_standalone_keys
+    _opp_funnel_keys = [s.key for s in ctx.funnel_stages_for("Opportunity")]
+    _opp_standalone_keys = [s.key for s in ctx.non_funnel_stages_for("Opportunity")]
+    _opp_all_bucket_keys = _opp_funnel_keys + _opp_standalone_keys
+    _lead_pred_keys = {s.key for s in ctx.funnel_stages_for("Lead") if s.is_predefined}
 
     # ── Ad Spend (Google + Meta) ──
     google_spend = 0.0
@@ -1651,23 +1928,23 @@ async def get_overview(
     meta_leads = 0
     other_leads = 0
     admitted_count = 0
-    lead_funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
+    lead_funnel = {k: 0 for k in _lead_all_bucket_keys}
     lead_source_data = defaultdict(lambda: {"total": 0, "admitted": 0})
     owner_lead_data = defaultdict(lambda: {"total": 0, "admitted": 0})
 
     if available["salesforce"]:
         lead_base = [
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         ]
 
         # Main lead aggregation: by lead_source, stage_status, owner
         owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
         lead_rows = (
             db.query(
-                OrganizationSalesforceLead.lead_source,
-                OrganizationSalesforceLead.stage_status,
+                lead_source_expr.label("lead_source"),
+                lead_status_expr.label("stage_status"),
                 OrganizationSalesforceLead.gclid,
                 OrganizationSalesforceLead.fbclid,
                 owner_col.label("owner_label"),
@@ -1675,8 +1952,8 @@ async def get_overview(
             )
             .filter(*lead_base)
             .group_by(
-                OrganizationSalesforceLead.lead_source,
-                OrganizationSalesforceLead.stage_status,
+                lead_source_expr,
+                lead_status_expr,
                 OrganizationSalesforceLead.gclid,
                 OrganizationSalesforceLead.fbclid,
                 owner_col,
@@ -1687,20 +1964,30 @@ async def get_overview(
         # Channel attribution counts (using gclid/fbclid + lead_source)
         g_count = (
             db.query(func.count(OrganizationSalesforceLead.id))
-            .filter(*lead_base, _is_google_lead())
+            .filter(*lead_base, _is_google_lead(ctx))
             .scalar()
         ) or 0
         m_count = (
             db.query(func.count(OrganizationSalesforceLead.id))
-            .filter(*lead_base, _is_meta_lead())
+            .filter(*lead_base, _is_meta_lead(ctx))
             .scalar()
         ) or 0
 
         for row in lead_rows:
             total_leads += row.cnt
+            # Bucket by literal stage_key (custom-aware), fall back to funnel mapping.
+            # Bucket "new" too — leaving it out and seeding lead_funnel["new"] =
+            # total_leads after the loop double-counts in the tree roll-up
+            # (since "new" is the root and its subtree already covers every
+            # downstream stage).
+            bucket_key = ctx.lead_value_to_stage_key.get(row.stage_status)
             fs = ctx.lead_value_to_funnel.get(row.stage_status)
-            if fs and fs != "new":
-                lead_funnel[fs] += row.cnt
+            if bucket_key:
+                lead_funnel[bucket_key] = lead_funnel.get(bucket_key, 0) + row.cnt
+            else:
+                # Lead's status doesn't map to any bucket — counts as "new" so
+                # the funnel total still reflects every lead in the window.
+                lead_funnel["new"] = lead_funnel.get("new", 0) + row.cnt
 
             # Source group breakdown
             group = ctx.source_value_to_group.get(row.lead_source, "other")
@@ -1719,20 +2006,35 @@ async def get_overview(
         if other_leads < 0:
             other_leads = 0  # Overlap between gclid + lead_source filters
 
-        # Cumulative funnel
-        lead_funnel["new"] = total_leads
-        _apply_cumulative_funnel(lead_funnel)
+        # Cumulative funnel — tree-aware. Subtree sum at "new" reproduces the
+        # legacy total_leads number for linear funnels and stays correct under
+        # branching trees; no need to seed lead_funnel["new"] here.
+        lead_funnel = _apply_cumulative_funnel_tree(lead_funnel, ctx, "Lead")
         admitted_count = lead_funnel.get("admitted", 0)
 
-        # Build funnel result
+        # Build funnel result — iterate org's funnel + standalone stages
         funnel_result = []
-        for key, info in SYNTH_FUNNEL_STAGES.items():
+        for stage_def in ctx.funnel_stages_for("Lead"):
             funnel_result.append({
-                "stage": key,
-                "label": info["label"],
-                "color": info["color"],
-                "count": lead_funnel[key],
-                "rate": _safe_div(lead_funnel[key] * 100, total_leads),
+                "stage": stage_def.key,
+                "label": stage_def.label,
+                "color": stage_def.color,
+                "count": lead_funnel.get(stage_def.key, 0),
+                "rate": _safe_div(lead_funnel.get(stage_def.key, 0) * 100, total_leads),
+                "is_funnel_stage": stage_def.is_funnel_stage,
+                "parent_stage_key": stage_def.parent_stage_key,
+                "is_predefined": stage_def.is_predefined,
+            })
+        for stage_def in ctx.non_funnel_stages_for("Lead"):
+            funnel_result.append({
+                "stage": stage_def.key,
+                "label": stage_def.label,
+                "color": stage_def.color,
+                "count": lead_funnel.get(stage_def.key, 0),
+                "rate": _safe_div(lead_funnel.get(stage_def.key, 0) * 100, total_leads),
+                "is_funnel_stage": False,
+                "parent_stage_key": None,
+                "is_predefined": stage_def.is_predefined,
             })
     else:
         funnel_result = []
@@ -1746,27 +2048,43 @@ async def get_overview(
     opp_admitted = 0
     opp_source_data = defaultdict(lambda: {"total": 0, "amount": 0.0, "admitted": 0})
     owner_opp_data = defaultdict(lambda: {"total": 0, "amount": 0.0})
+    # Raw per-stage opp counts keyed by literal stage_key — fed into the
+    # tree-aware cumulative roll-up so the Overview's Opp funnel honours the
+    # org's pipeline shape (custom branches like Referred Out, etc.).
+    opp_funnel_raw = {
+        s.key: 0 for s in ctx.funnel_stages_for("Opportunity")
+    }
+    opp_funnel_raw.update(
+        {s.key: 0 for s in ctx.non_funnel_stages_for("Opportunity")}
+    )
+    opp_funnel_result: list = []
+    opp_stage_to_stage_rates: list = []
 
     if available["sf_opportunities"]:
         opp_base = [
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         ]
 
+        # Resolve user-mapped lead_source / stage columns. For orgs whose
+        # opp_lead_source / opp_stage point at custom SF fields, these are
+        # JSONB key paths instead of the standard top-level columns.
+        opp_lead_source_expr = ctx.opp_lead_source_col()
+        opp_stage_expr = ctx.opp_stage_col()
         opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
         opp_rows = (
             db.query(
-                OrganizationSalesforceOpportunity.lead_source,
-                OrganizationSalesforceOpportunity.stage_name,
+                opp_lead_source_expr.label("lead_source"),
+                opp_stage_expr.label("stage_name"),
                 opp_owner_col.label("owner_label"),
                 func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
                 func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
             )
             .filter(*opp_base)
             .group_by(
-                OrganizationSalesforceOpportunity.lead_source,
-                OrganizationSalesforceOpportunity.stage_name,
+                opp_lead_source_expr,
+                opp_stage_expr,
                 opp_owner_col,
             )
             .all()
@@ -1777,6 +2095,14 @@ async def get_overview(
             amt = float(row.amt or 0)
             opp_amount += amt
             fs = ctx.opp_value_to_funnel.get(row.stage_name)
+            bucket_key = ctx.opp_value_to_stage_key.get(row.stage_name)
+            # Bucket the row into its literal stage_key — including "new".
+            # Don't pre-seed opp_funnel_raw["new"] = opp_total later: the tree
+            # subtree-sum at the root would double-count downstream stages.
+            if bucket_key:
+                opp_funnel_raw[bucket_key] = opp_funnel_raw.get(bucket_key, 0) + row.cnt
+            else:
+                opp_funnel_raw["new"] = opp_funnel_raw.get("new", 0) + row.cnt
 
             group = ctx.source_value_to_group.get(row.lead_source, "other")
             opp_source_data[group]["total"] += row.cnt
@@ -1794,6 +2120,37 @@ async def get_overview(
             .filter(*opp_base, OrganizationSalesforceOpportunity.is_closed == False)  # noqa: E712
             .scalar() or 0
         )
+
+        # Cumulative funnel — tree-aware. The row loop has already bucketed
+        # every opp into its literal stage_key (including "new"); subtree sum
+        # at the root will reproduce opp_total without double-counting.
+        opp_funnel_cumulative = _apply_cumulative_funnel_tree(opp_funnel_raw, ctx, "Opportunity")
+
+        # Build funnel_result in the same shape as the lead side so the
+        # frontend can hand both arrays to StageCards uniformly.
+        for stage_def in ctx.funnel_stages_for("Opportunity"):
+            opp_funnel_result.append({
+                "stage": stage_def.key,
+                "label": stage_def.label,
+                "color": stage_def.color,
+                "count": opp_funnel_cumulative.get(stage_def.key, 0),
+                "rate": _safe_div(opp_funnel_cumulative.get(stage_def.key, 0) * 100, opp_total),
+                "is_funnel_stage": stage_def.is_funnel_stage,
+                "parent_stage_key": stage_def.parent_stage_key,
+                "is_predefined": stage_def.is_predefined,
+            })
+        for stage_def in ctx.non_funnel_stages_for("Opportunity"):
+            opp_funnel_result.append({
+                "stage": stage_def.key,
+                "label": stage_def.label,
+                "color": stage_def.color,
+                "count": opp_funnel_cumulative.get(stage_def.key, 0),
+                "rate": _safe_div(opp_funnel_cumulative.get(stage_def.key, 0) * 100, opp_total),
+                "is_funnel_stage": False,
+                "parent_stage_key": None,
+                "is_predefined": stage_def.is_predefined,
+            })
+        opp_stage_to_stage_rates = _stage_to_stage_rates_payload(opp_funnel_cumulative, ctx, "Opportunity")
 
     win_rate = _safe_div(opp_admitted * 100, opp_total)
 
@@ -1889,8 +2246,8 @@ async def get_overview(
             )
             .filter(
                 OrganizationSalesforceLead.organization_id == org_id,
-                OrganizationSalesforceLead.created_date >= start_dt,
-                OrganizationSalesforceLead.created_date <= end_dt,
+                OrganizationSalesforceLead.created_date >= start_utc,
+                OrganizationSalesforceLead.created_date < end_utc,
             )
             .group_by("bucket")
             .all()
@@ -1939,6 +2296,7 @@ async def get_overview(
             "pipeline_value": round(opp_pipeline, 2),
             "win_rate": win_rate,
             "admitted_count": opp_admitted,
+            "funnel": opp_funnel_result,
         },
         "efficiency": {
             "overall_cpl": round(overall_cpl, 2),
@@ -1952,6 +2310,13 @@ async def get_overview(
         "channel_comparison": channel_comparison,
         "staleness": staleness,
         "top_owners": top_owners,
+        # Tree-aware stage metadata for the dynamic funnel — Lead scope is the
+        # primary surface for the Overview, but we expose both so the frontend
+        # can render either side without an extra request.
+        "stage_definitions": _stage_definitions_payload(ctx, "Lead"),
+        "stage_to_stage_rates": _stage_to_stage_rates_payload(lead_funnel, ctx, "Lead"),
+        "opp_stage_definitions": _stage_definitions_payload(ctx, "Opportunity"),
+        "opp_stage_to_stage_rates": opp_stage_to_stage_rates,
     }
 
 
@@ -1968,8 +2333,13 @@ async def get_google_summary(
 ):
     """Google Ads executive summary: spend, clicks, impressions, CPC, CTR, ROAS
     + conversion goals + campaign summary + daily trend."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2135,8 +2505,13 @@ async def get_meta_summary(
 ):
     """Meta Ads executive summary: spend, clicks, impressions, CPC, CTR, CPM, leads
     + campaign summary + daily trend."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2165,8 +2540,8 @@ async def get_meta_summary(
         db.query(func.count(OrganizationMetaLead.id))
         .filter(
             OrganizationMetaLead.organization_id == org_id,
-            OrganizationMetaLead.created_at >= start_dt,
-            OrganizationMetaLead.created_at <= end_dt,
+            OrganizationMetaLead.created_at >= start_utc,
+            OrganizationMetaLead.created_at < end_utc,
         )
         .scalar()
     ) or 0
@@ -2220,8 +2595,8 @@ async def get_meta_summary(
             .filter(
                 OrganizationMetaLead.organization_id == org_id,
                 OrganizationMetaLead.campaign_id.in_(camp_ids),
-                OrganizationMetaLead.created_at >= start_dt,
-                OrganizationMetaLead.created_at <= end_dt,
+                OrganizationMetaLead.created_at >= start_utc,
+                OrganizationMetaLead.created_at < end_utc,
             )
             .group_by(OrganizationMetaLead.campaign_id)
             .all()
@@ -2296,8 +2671,13 @@ async def get_meta_demographics(
     db: Session = Depends(get_db),
 ):
     """Meta Ads audience demographics — age and gender breakdown."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2358,8 +2738,13 @@ async def get_meta_creatives(
     db: Session = Depends(get_db),
 ):
     """Top Meta Ads creatives by spend with performance metrics."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2415,8 +2800,8 @@ async def get_meta_creatives(
         .filter(
             OrganizationMetaLead.organization_id == org_id,
             OrganizationMetaLead.ad_id.in_(ad_ids),
-            OrganizationMetaLead.created_at >= start_dt,
-            OrganizationMetaLead.created_at <= end_dt,
+            OrganizationMetaLead.created_at >= start_utc,
+            OrganizationMetaLead.created_at < end_utc,
         )
         .group_by(OrganizationMetaLead.ad_id)
         .all()
@@ -2474,8 +2859,13 @@ async def get_meta_quality_rankings(
     db: Session = Depends(get_db),
 ):
     """Meta Ads quality ranking distribution across ads."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2516,8 +2906,13 @@ async def get_google_keywords(
     db: Session = Depends(get_db),
 ):
     """Top keywords by spend with performance metrics."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2577,8 +2972,13 @@ async def get_google_search_terms(
     db: Session = Depends(get_db),
 ):
     """Top search terms by spend — what people actually search."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2628,24 +3028,25 @@ async def get_google_search_terms(
 # SF Leads Tab
 # ---------------------------------------------------------------------------
 
-def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
+def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt, ctx=None):
     """Count SF leads per synth funnel stage using org-specific stage mappings."""
     # CPTS-created SF tables use 'app.organization_id' in RLS policies,
     # while our activate_rls() only sets 'app.current_org_id'. Set both.
     db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
 
+    if ctx is None:
+        ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+
     # Find the lead_status field to scope mappings correctly
-    lead_status_field = db.query(OrganizationSalesforceField).filter(
-        OrganizationSalesforceField.organization_id == org_id,
-        OrganizationSalesforceField.mapped_to_standard == "lead_status",
-    ).first()
+    lead_status_field_id = ctx.lead_field_id
 
     mapping_filter = [
         OrganizationStageMapping.organization_id == org_id,
         OrganizationStageMapping.is_active == True,  # noqa: E712
     ]
-    if lead_status_field:
-        mapping_filter.append(OrganizationStageMapping.source_field_id == lead_status_field.id)
+    if lead_status_field_id:
+        mapping_filter.append(OrganizationStageMapping.source_field_id == lead_status_field_id)
 
     mappings = db.query(
         OrganizationStageMapping.source_value,
@@ -2671,47 +3072,64 @@ def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
     # Query lead stage counts
     stage_counts = (
         db.query(
-            OrganizationSalesforceLead.stage_status,
+            lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id),
         )
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
-        .group_by(OrganizationSalesforceLead.stage_status)
+        .group_by(lead_status_expr)
         .all()
     )
 
-    # Roll up into funnel stages
-    funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
+    # Roll up into funnel stages — tree-aware, custom-bucket-aware
+    _all_bucket_keys = (
+        [s.key for s in ctx.funnel_stages_for("Lead")]
+        + [s.key for s in ctx.non_funnel_stages_for("Lead")]
+    )
+    funnel = {k: 0 for k in _all_bucket_keys}
     total = 0
     for stage_val, cnt in stage_counts:
         total += cnt
-        funnel_key = value_to_funnel.get(stage_val)
-        if funnel_key and funnel_key != "new":
-            funnel[funnel_key] += cnt
+        # Bucket by literal stage_key (supports custom branches like "Referred Out").
+        # Bucket "new" too — under tree-cumulative the root's subtree-sum already
+        # produces the total, so seeding funnel["new"] = total after the loop
+        # would double-count downstream stages.
+        bucket_key = ctx.lead_value_to_stage_key.get(stage_val)
+        if bucket_key:
+            funnel[bucket_key] = funnel.get(bucket_key, 0) + cnt
+        else:
+            # Unmapped → counts as "new" so the funnel total still ties out.
+            funnel["new"] = funnel.get("new", 0) + cnt
 
-    # "New" = total count — every lead is new regardless of current stage
-    funnel["new"] = total
-
-    # Cumulative: each stage includes leads that reached it or progressed beyond.
-    # Funnel: new → pending_vob → viable_vob → pitched → admitted
-    raw = {k: v for k, v in funnel.items()}
-    funnel["pitched"] = raw["pitched"] + raw["admitted"]
-    funnel["viable_vob"] = raw["viable_vob"] + funnel["pitched"]
-    # pending_vob includes viable_vob path
-    funnel["pending_vob"] = raw["pending_vob"] + funnel["viable_vob"]
+    # Cumulative funnel — tree-aware (handles custom branches)
+    funnel = _apply_cumulative_funnel_tree(funnel, ctx, "Lead")
     unmapped_count = 0  # No longer relevant; all leads are counted
 
     result = []
-    for key, info in SYNTH_FUNNEL_STAGES.items():
+    for stage_def in ctx.funnel_stages_for("Lead"):
         result.append({
-            "stage": key,
-            "label": info["label"],
-            "color": info["color"],
-            "count": funnel[key],
-            "rate": _safe_div(funnel[key] * 100, total),
+            "stage": stage_def.key,
+            "label": stage_def.label,
+            "color": stage_def.color,
+            "count": funnel.get(stage_def.key, 0),
+            "rate": _safe_div(funnel.get(stage_def.key, 0) * 100, total),
+            "is_funnel_stage": stage_def.is_funnel_stage,
+            "parent_stage_key": stage_def.parent_stage_key,
+            "is_predefined": stage_def.is_predefined,
+        })
+    for stage_def in ctx.non_funnel_stages_for("Lead"):
+        result.append({
+            "stage": stage_def.key,
+            "label": stage_def.label,
+            "color": stage_def.color,
+            "count": funnel.get(stage_def.key, 0),
+            "rate": _safe_div(funnel.get(stage_def.key, 0) * 100, total),
+            "is_funnel_stage": False,
+            "parent_stage_key": None,
+            "is_predefined": stage_def.is_predefined,
         })
 
     return result, total, unmapped_count
@@ -2725,18 +3143,27 @@ async def get_sf_leads_summary(
     db: Session = Depends(get_db),
 ):
     """SF Leads 5-stage funnel summary."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
-    funnel, total, unmapped = _get_funnel_counts(db, org_id, start_dt, end_dt)
+    ctx = _OrgSFContext(db, org_id)
+    funnel, total, unmapped = _get_funnel_counts(db, org_id, start_dt, end_dt, ctx=ctx)
 
-    # Compute conversion metrics from funnel counts
+    # Compute conversion metrics from funnel counts — only emit predefined-key
+    # KPIs when the org actually has those stages enabled. Frontend hides tiles
+    # for None values; computing 0/total when the key is missing would lie.
     funnel_map = {f["stage"]: f["count"] for f in funnel}
-    vob_rate = _safe_div(funnel_map.get("pending_vob", 0) * 100, total)
-    viable_rate = _safe_div(funnel_map.get("viable_vob", 0) * 100, total)
-    admit_rate = _safe_div(funnel_map.get("admitted", 0) * 100, total)
+    _pred_keys = {s.key for s in ctx.funnel_stages_for("Lead") if s.is_predefined}
+    vob_rate = _safe_div(funnel_map.get("pending_vob", 0) * 100, total) if "pending_vob" in _pred_keys else None
+    viable_rate = _safe_div(funnel_map.get("viable_vob", 0) * 100, total) if "viable_vob" in _pred_keys else None
+    admit_rate = _safe_div(funnel_map.get("admitted", 0) * 100, total) if "admitted" in _pred_keys else None
 
     return {
         "period": {"start": str(start), "end": str(end)},
@@ -2748,6 +3175,8 @@ async def get_sf_leads_summary(
             "viable_rate": viable_rate,
             "admit_rate": admit_rate,
         },
+        "stage_definitions": _stage_definitions_payload(ctx, "Lead"),
+        "stage_to_stage_rates": _stage_to_stage_rates_payload(funnel_map, ctx, "Lead"),
     }
 
 
@@ -2766,15 +3195,25 @@ async def get_sf_leads_list(
     db: Session = Depends(get_db),
 ):
     """Paginated SF lead list with optional filters."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
     db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
 
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
+
     # Build stage mapping lookup scoped to the lead_status field
-    lead_field_id = _get_lead_status_field_id(db, org_id)
+    lead_field_id = ctx.lead_field_id
     mapping_filter = [
         OrganizationStageMapping.organization_id == org_id,
         OrganizationStageMapping.is_active == True,  # noqa: E712
@@ -2793,8 +3232,8 @@ async def get_sf_leads_list(
 
     q = db.query(OrganizationSalesforceLead).filter(
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     )
 
     # Filter by lead source group
@@ -2810,12 +3249,12 @@ async def get_sf_leads_list(
         )
         vals = [sv.source_value for sv in source_values]
         if vals:
-            q = q.filter(OrganizationSalesforceLead.lead_source.in_(vals))
+            q = q.filter(lead_source_expr.in_(vals))
         else:
-            q = q.filter(OrganizationSalesforceLead.lead_source == source_group)
+            q = q.filter(lead_source_expr == source_group)
 
     # Filter by funnel stage — uses the mapped lead_status field
-    stage_clause = _lead_stage_filter_clause(db, org_id, stage)
+    stage_clause = _lead_stage_filter_clause(db, org_id, stage, ctx=ctx)
     if stage_clause is not None:
         q = q.filter(stage_clause)
 
@@ -2831,8 +3270,8 @@ async def get_sf_leads_list(
     sort_col_map = {
         "created_date": OrganizationSalesforceLead.created_date,
         "owner_name": owner_col,
-        "stage_status": OrganizationSalesforceLead.stage_status,
-        "lead_source": OrganizationSalesforceLead.lead_source,
+        "stage_status": lead_status_expr,
+        "lead_source": lead_source_expr,
     }
     sort_column = sort_col_map.get(sort_by, OrganizationSalesforceLead.created_date)
     order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
@@ -2855,9 +3294,9 @@ async def get_sf_leads_list(
                 "id": l.id,
                 "salesforce_id": l.salesforce_id,
                 "name": f"{l.first_name or ''} {l.last_name or ''}".strip() or None,
-                "stage_status": l.stage_status,
-                "funnel_stage": value_to_funnel.get(l.status) or value_to_funnel.get(l.stage_status),
-                "lead_source": l.lead_source,
+                "stage_status": ctx.resolve_lead_status(l),
+                "funnel_stage": value_to_funnel.get(ctx.resolve_lead_status(l)),
+                "lead_source": ctx.resolve_lead_source(l),
                 "owner_name": l.owner_name or l.owner_id or "Unassigned",
                 "company": l.company,
                 "created_date": str(l.created_date) if l.created_date else None,
@@ -2878,10 +3317,20 @@ async def get_sf_leads_source_breakdown(
     db: Session = Depends(get_db),
 ):
     """Lead source breakdown table: rows = source groups, cols = funnel stage counts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
+
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
 
     # Get source value → group mapping
     source_mappings = (
@@ -2912,39 +3361,44 @@ async def get_sf_leads_source_breakdown(
     # Query all leads in period
     lead_rows = (
         db.query(
-            OrganizationSalesforceLead.lead_source,
-            OrganizationSalesforceLead.stage_status,
+            lead_source_expr.label("lead_source"),
+            lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
         .group_by(
-            OrganizationSalesforceLead.lead_source,
-            OrganizationSalesforceLead.stage_status,
+            lead_source_expr,
+            lead_status_expr,
         )
         .all()
     )
 
+    # Tree-aware bucket key set
+    _all_bucket_keys = (
+        [s.key for s in ctx.funnel_stages_for("Lead")]
+        + [s.key for s in ctx.non_funnel_stages_for("Lead")]
+    )
+
     # Build breakdown: group → {stage → raw count}
-    breakdown = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
+    breakdown = defaultdict(lambda: {k: 0 for k in _all_bucket_keys})
     group_totals = defaultdict(int)
     for row in lead_rows:
         group = value_to_group.get(row.lead_source, "other")
         group_totals[group] += row.cnt
-        funnel_stage = value_to_funnel_stage.get(row.stage_status)
-        if funnel_stage and funnel_stage != "new":
-            breakdown[group][funnel_stage] += row.cnt
+        # Bucket by literal stage_key to support custom branches
+        bucket_key = ctx.lead_value_to_stage_key.get(row.stage_status)
+        if bucket_key and bucket_key != "new":
+            breakdown[group][bucket_key] = breakdown[group].get(bucket_key, 0) + row.cnt
 
-    # Apply cumulative funnel + auto "new" = total per group
-    for group in breakdown:
-        raw = {k: v for k, v in breakdown[group].items()}
-        breakdown[group]["new"] = group_totals[group]
-        breakdown[group]["pitched"] = raw["pitched"] + raw["admitted"]
-        breakdown[group]["viable_vob"] = raw["viable_vob"] + breakdown[group]["pitched"]
-        breakdown[group]["pending_vob"] = raw["pending_vob"] + breakdown[group]["viable_vob"]
+    # Apply tree-aware cumulative funnel + auto "new" = total per group
+    for group in list(breakdown.keys()):
+        if "new" in breakdown[group]:
+            breakdown[group]["new"] = group_totals[group]
+        breakdown[group] = _apply_cumulative_funnel_tree(breakdown[group], ctx, "Lead")
     # Format response
     result = []
     for group_name, stages in breakdown.items():
@@ -2957,7 +3411,11 @@ async def get_sf_leads_source_breakdown(
         })
     result.sort(key=lambda r: r["total"], reverse=True)
 
-    return {"period": {"start": str(start), "end": str(end)}, "breakdown": result}
+    return {
+        "period": {"start": str(start), "end": str(end)},
+        "breakdown": result,
+        "stage_definitions": _stage_definitions_payload(ctx, "Lead"),
+    }
 
 
 @router.get("/sf-leads/filter-options")
@@ -2968,8 +3426,13 @@ async def get_sf_leads_filter_options(
     db: Session = Depends(get_db),
 ):
     """Return available filter options for SF Leads tab."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -2991,11 +3454,12 @@ async def get_sf_leads_filter_options(
     )
     source_groups = [{"value": m.group_name, "label": m.group_label} for m in source_mappings]
 
-    # Funnel stages
+    # Funnel stages — pull from org's pipeline config (predefined + custom)
+    ctx_filter = _OrgSFContext(db, org_id)
     funnel_stages = [
-        {"value": k, "label": v["label"]}
-        for k, v in SYNTH_FUNNEL_STAGES.items()
-        if k != "new"  # "new" = all leads, not a useful filter
+        {"value": s.key, "label": s.label}
+        for s in ctx_filter.funnel_stages_for("Lead")
+        if s.key != "new"  # "new" = all leads, not a useful filter
     ]
 
     # Owners — use COALESCE(owner_name, owner_id) since owner_name may be NULL
@@ -3004,8 +3468,8 @@ async def get_sf_leads_filter_options(
         db.query(owner_col.label("owner_label"))
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
         .distinct()
         .order_by(owner_col)
@@ -3030,17 +3494,26 @@ async def get_sf_leads_trend(
     db: Session = Depends(get_db),
 ):
     """Daily lead creation trend with optional filters."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
     db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
 
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_source_expr = ctx.lead_source_col()
+
     filters = [
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     ]
 
     if source_group:
@@ -3055,9 +3528,9 @@ async def get_sf_leads_trend(
         )
         vals = [sv.source_value for sv in source_values]
         if vals:
-            filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
+            filters.append(lead_source_expr.in_(vals))
 
-    stage_clause = _lead_stage_filter_clause(db, org_id, stage)
+    stage_clause = _lead_stage_filter_clause(db, org_id, stage, ctx=ctx)
     if stage_clause is not None:
         filters.append(stage_clause)
 
@@ -3069,7 +3542,7 @@ async def get_sf_leads_trend(
 
     rows = (
         db.query(
-            cast(OrganizationSalesforceLead.created_date, Date).label("day"),
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
             func.count(OrganizationSalesforceLead.id).label("count"),
         )
         .filter(*filters)
@@ -3094,12 +3567,22 @@ async def get_sf_leads_owner_breakdown(
     db: Session = Depends(get_db),
 ):
     """Per-owner lead breakdown with funnel stage counts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
     db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
+
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
 
     # Build stage mapping lookup
     stage_maps = db.query(
@@ -3117,8 +3600,8 @@ async def get_sf_leads_owner_breakdown(
 
     filters = [
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     ]
 
     if source_group:
@@ -3133,9 +3616,9 @@ async def get_sf_leads_owner_breakdown(
         )
         vals = [sv.source_value for sv in source_values]
         if vals:
-            filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
+            filters.append(lead_source_expr.in_(vals))
 
-    stage_clause = _lead_stage_filter_clause(db, org_id, stage)
+    stage_clause = _lead_stage_filter_clause(db, org_id, stage, ctx=ctx)
     if stage_clause is not None:
         filters.append(stage_clause)
 
@@ -3143,37 +3626,46 @@ async def get_sf_leads_owner_breakdown(
     rows = (
         db.query(
             owner_col.label("owner_label"),
-            OrganizationSalesforceLead.stage_status,
+            lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*filters)
-        .group_by(owner_col, OrganizationSalesforceLead.stage_status)
+        .group_by(owner_col, lead_status_expr)
         .all()
     )
 
+    # Tree-aware bucket key set
+    _all_bucket_keys = (
+        [s.key for s in ctx.funnel_stages_for("Lead")]
+        + [s.key for s in ctx.non_funnel_stages_for("Lead")]
+    )
+
     # Aggregate by owner
-    owner_data = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
+    owner_data = defaultdict(lambda: {k: 0 for k in _all_bucket_keys})
     owner_totals = defaultdict(int)
     for row in rows:
         owner = row.owner_label or "Unassigned"
         owner_totals[owner] += row.cnt
-        funnel_stage = value_to_funnel_stage.get(row.stage_status)
-        if funnel_stage and funnel_stage != "new":
-            owner_data[owner][funnel_stage] += row.cnt
+        # Bucket by literal stage_key (supports custom branches). Bucket "new"
+        # too; unmapped statuses fall back to "new" so the row count rolls up
+        # correctly via tree subtree-sum.
+        bucket_key = ctx.lead_value_to_stage_key.get(row.stage_status) or "new"
+        owner_data[owner][bucket_key] = owner_data[owner].get(bucket_key, 0) + row.cnt
 
-    # Apply cumulative funnel
-    for owner in owner_data:
-        raw = {k: v for k, v in owner_data[owner].items()}
-        owner_data[owner]["new"] = owner_totals[owner]
-        owner_data[owner]["pitched"] = raw["pitched"] + raw["admitted"]
-        owner_data[owner]["viable_vob"] = raw["viable_vob"] + owner_data[owner]["pitched"]
-        owner_data[owner]["pending_vob"] = raw["pending_vob"] + owner_data[owner]["viable_vob"]
+    # Apply tree-aware cumulative funnel — no "new" seeding; row loop already
+    # produced raw counts that subtree-sum correctly.
+    for owner in list(owner_data.keys()):
+        owner_data[owner] = _apply_cumulative_funnel_tree(owner_data[owner], ctx, "Lead")
     result = []
     for owner_name, stages in owner_data.items():
         result.append({"owner_name": owner_name, "total": owner_totals[owner_name], **stages})
     result.sort(key=lambda r: r["total"], reverse=True)
 
-    return {"period": {"start": str(start), "end": str(end)}, "breakdown": result}
+    return {
+        "period": {"start": str(start), "end": str(end)},
+        "breakdown": result,
+        "stage_definitions": _stage_definitions_payload(ctx, "Lead"),
+    }
 
 
 @router.get("/sf-leads/stage-distribution")
@@ -3184,12 +3676,21 @@ async def get_sf_leads_stage_distribution(
     db: Session = Depends(get_db),
 ):
     """Raw SF stage_status distribution — every unique status with count."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
     db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
+
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
 
     # Stage mappings for coloring
     stage_maps = db.query(
@@ -3207,15 +3708,15 @@ async def get_sf_leads_stage_distribution(
 
     rows = (
         db.query(
-            OrganizationSalesforceLead.stage_status,
+            lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("count"),
         )
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
-        .group_by(OrganizationSalesforceLead.stage_status)
+        .group_by(lead_status_expr)
         .order_by(func.count(OrganizationSalesforceLead.id).desc())
         .all()
     )
@@ -3244,12 +3745,22 @@ async def get_sf_leads_source_performance(
     db: Session = Depends(get_db),
 ):
     """Source group performance — total, admitted, admit rate per source group."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
     db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
+
+    # Org-aware context + field-aware lead column expressions
+    ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
 
     # Source and stage mappings
     source_mappings = (
@@ -3263,22 +3774,20 @@ async def get_sf_leads_source_performance(
     value_to_group = {m.source_value: m.group_name for m in source_mappings}
     group_labels = {m.group_name: m.group_label for m in source_mappings}
 
-    admit_values = _get_org_stage_values(db, org_id, ADMIT_STAGES)
-    if admit_values is None:
-        admit_values = _DEFAULT_ADMIT_STAGE_STATUSES
+    admit_values = get_stage_statuses(db, org_id, "admit", source_field_id=ctx.lead_field_id)
 
     rows = (
         db.query(
-            OrganizationSalesforceLead.lead_source,
-            OrganizationSalesforceLead.stage_status,
+            lead_source_expr.label("lead_source"),
+            lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
-            OrganizationSalesforceLead.created_date >= start_dt,
-            OrganizationSalesforceLead.created_date <= end_dt,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
-        .group_by(OrganizationSalesforceLead.lead_source, OrganizationSalesforceLead.stage_status)
+        .group_by(lead_source_expr, lead_status_expr)
         .all()
     )
 
@@ -3313,12 +3822,20 @@ async def get_sf_opps_stage_distribution(
     db: Session = Depends(get_db),
 ):
     """Raw SF stage_name distribution for opportunities."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
-    db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
+    # Use OrgSFContext to resolve the user's mapped opp_stage column —
+    # could be the standard `stage_name` or a JSONB key on a custom field.
+    ctx = _OrgSFContext(db, org_id)
+    opp_stage_expr = ctx.opp_stage_col()
 
     stage_maps = db.query(
         OrganizationStageMapping.source_value,
@@ -3335,16 +3852,16 @@ async def get_sf_opps_stage_distribution(
 
     rows = (
         db.query(
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id).label("count"),
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amount"),
         )
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         )
-        .group_by(OrganizationSalesforceOpportunity.stage_name)
+        .group_by(opp_stage_expr)
         .order_by(func.count(OrganizationSalesforceOpportunity.id).desc())
         .all()
     )
@@ -3372,9 +3889,10 @@ async def get_sf_opps_stage_distribution(
 
 def _get_opp_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
     """Count SF opportunities per synth funnel stage."""
-    # CPTS-created SF tables use 'app.organization_id' in RLS policies,
-    # while our activate_rls() only sets 'app.current_org_id'. Set both.
-    db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
+    # Build OrgSFContext so the SQL respects the user's opp_stage field
+    # mapping (standard column vs custom JSONB key).
+    ctx = _OrgSFContext(db, org_id)
+    opp_stage_expr = ctx.opp_stage_col()
 
     # Find the opp_stage field to scope mappings correctly
     opp_stage_field = db.query(OrganizationSalesforceField).filter(
@@ -3411,56 +3929,77 @@ def _get_opp_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
 
     stage_counts = (
         db.query(
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id),
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0),
         )
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         )
-        .group_by(OrganizationSalesforceOpportunity.stage_name)
+        .group_by(opp_stage_expr)
         .all()
     )
 
-    funnel_counts = {k: 0 for k in SYNTH_FUNNEL_STAGES}
-    funnel_amounts = {k: 0.0 for k in SYNTH_FUNNEL_STAGES}
+    # Tree-aware bucket key set (predefined + custom, funnel + standalone)
+    _all_bucket_keys = (
+        [s.key for s in ctx.funnel_stages_for("Opportunity")]
+        + [s.key for s in ctx.non_funnel_stages_for("Opportunity")]
+    )
+    funnel_counts = {k: 0 for k in _all_bucket_keys}
+    funnel_amounts = {k: 0.0 for k in _all_bucket_keys}
     total = 0
+    raw_amount_total = 0.0
     for stage_val, cnt, amt in stage_counts:
         total += cnt
-        funnel_key = value_to_funnel.get(stage_val)
-        if funnel_key and funnel_key != "new":
-            funnel_counts[funnel_key] += cnt
-            funnel_amounts[funnel_key] += float(amt or 0)
+        amt_f = float(amt or 0)
+        raw_amount_total += amt_f
+        # Bucket by literal stage_key — supports custom branches.
+        # Bucket "new" too: the tree subtree-sum at root reproduces the total
+        # without needing post-loop seeding (see lead-side fix above).
+        bucket_key = ctx.opp_value_to_stage_key.get(stage_val)
+        if bucket_key:
+            funnel_counts[bucket_key] = funnel_counts.get(bucket_key, 0) + cnt
+            funnel_amounts[bucket_key] = funnel_amounts.get(bucket_key, 0.0) + amt_f
+        else:
+            funnel_counts["new"] = funnel_counts.get("new", 0) + cnt
+            funnel_amounts["new"] = funnel_amounts.get("new", 0.0) + amt_f
 
-    # "New" = total count — every opportunity is counted as new
-    funnel_counts["new"] = total
-
-    # Cumulative: new → pending_vob → viable_vob → pitched → admitted
-    raw_c = {k: v for k, v in funnel_counts.items()}
-    raw_a = {k: v for k, v in funnel_amounts.items()}
-    funnel_counts["pitched"] = raw_c["pitched"] + raw_c["admitted"]
-    funnel_amounts["pitched"] = raw_a["pitched"] + raw_a["admitted"]
-    funnel_counts["viable_vob"] = raw_c["viable_vob"] + funnel_counts["pitched"]
-    funnel_amounts["viable_vob"] = raw_a["viable_vob"] + funnel_amounts["pitched"]
-    funnel_counts["pending_vob"] = raw_c["pending_vob"] + funnel_counts["viable_vob"]
-    funnel_amounts["pending_vob"] = raw_a["pending_vob"] + funnel_amounts["viable_vob"]
+    # Tree-aware cumulative roll-up
+    funnel_counts, funnel_amounts = _apply_cumulative_funnel_tree_with_amounts(
+        funnel_counts, funnel_amounts, ctx, "Opportunity"
+    )
     unmapped_count = 0
-    total_amount = sum(raw_a.values())
+    total_amount = raw_amount_total
 
     result = []
-    for key, info in SYNTH_FUNNEL_STAGES.items():
+    for stage_def in ctx.funnel_stages_for("Opportunity"):
         result.append({
-            "stage": key,
-            "label": info["label"],
-            "color": info["color"],
-            "count": funnel_counts[key],
-            "amount": round(funnel_amounts[key], 2),
-            "rate": _safe_div(funnel_counts[key] * 100, total),
+            "stage": stage_def.key,
+            "label": stage_def.label,
+            "color": stage_def.color,
+            "count": funnel_counts.get(stage_def.key, 0),
+            "amount": round(funnel_amounts.get(stage_def.key, 0.0), 2),
+            "rate": _safe_div(funnel_counts.get(stage_def.key, 0) * 100, total),
+            "is_funnel_stage": stage_def.is_funnel_stage,
+            "parent_stage_key": stage_def.parent_stage_key,
+            "is_predefined": stage_def.is_predefined,
+        })
+    for stage_def in ctx.non_funnel_stages_for("Opportunity"):
+        result.append({
+            "stage": stage_def.key,
+            "label": stage_def.label,
+            "color": stage_def.color,
+            "count": funnel_counts.get(stage_def.key, 0),
+            "amount": round(funnel_amounts.get(stage_def.key, 0.0), 2),
+            "rate": _safe_div(funnel_counts.get(stage_def.key, 0) * 100, total),
+            "is_funnel_stage": False,
+            "parent_stage_key": None,
+            "is_predefined": stage_def.is_predefined,
         })
 
-    return result, total, total_amount, unmapped_count
+    return result, total, total_amount, unmapped_count, ctx, funnel_counts
 
 
 @router.get("/sf-opps/summary")
@@ -3471,25 +4010,34 @@ async def get_sf_opps_summary(
     db: Session = Depends(get_db),
 ):
     """SF Opportunities 5-stage funnel summary with amounts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
-    funnel, total, total_amount, unmapped = _get_opp_funnel_counts(db, org_id, start_dt, end_dt)
+    funnel, total, total_amount, unmapped, ctx, funnel_counts = _get_opp_funnel_counts(
+        db, org_id, start_dt, end_dt
+    )
 
-    # Conversion metrics
+    # Conversion metrics — admit-derived KPIs only emit when "admitted" is in
+    # the org's predefined enabled funnel; otherwise leave None for the FE.
     funnel_map = {f["stage"]: f for f in funnel}
     admitted = funnel_map.get("admitted", {})
-    win_rate = _safe_div((admitted.get("count", 0)) * 100, total)
+    _pred_keys = {s.key for s in ctx.funnel_stages_for("Opportunity") if s.is_predefined}
+    win_rate = _safe_div((admitted.get("count", 0)) * 100, total) if "admitted" in _pred_keys else None
     avg_deal_size = _safe_div(total_amount, total)
 
     pipeline = db.query(
         func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0),
     ).filter(
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
         OrganizationSalesforceOpportunity.is_closed == False,  # noqa: E712
     ).scalar()
 
@@ -3504,6 +4052,8 @@ async def get_sf_opps_summary(
             "avg_deal_size": round(avg_deal_size, 2),
             "pipeline_value": round(float(pipeline or 0), 2),
         },
+        "stage_definitions": _stage_definitions_payload(ctx, "Opportunity"),
+        "stage_to_stage_rates": _stage_to_stage_rates_payload(funnel_counts, ctx, "Opportunity"),
     }
 
 
@@ -3522,12 +4072,20 @@ async def get_sf_opps_list(
     db: Session = Depends(get_db),
 ):
     """Paginated SF opportunity list with optional filters."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
-    db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
+    # ctx resolves the user-mapped fields for opp_stage / opp_lead_source.
+    ctx = _OrgSFContext(db, org_id)
+    opp_stage_expr = ctx.opp_stage_col()
+    opp_lead_source_expr = ctx.opp_lead_source_col()
 
     # Build stage mapping lookup for funnel_stage computation
     stage_maps = db.query(
@@ -3545,8 +4103,8 @@ async def get_sf_opps_list(
 
     q = db.query(OrganizationSalesforceOpportunity).filter(
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     )
 
     if source_group:
@@ -3561,24 +4119,19 @@ async def get_sf_opps_list(
         )
         vals = [sv.source_value for sv in source_values]
         if vals:
-            q = q.filter(OrganizationSalesforceOpportunity.lead_source.in_(vals))
+            q = q.filter(opp_lead_source_expr.in_(vals))
         else:
-            q = q.filter(OrganizationSalesforceOpportunity.lead_source == source_group)
+            q = q.filter(opp_lead_source_expr == source_group)
 
-    if stage and stage in SYNTH_FUNNEL_STAGES:
-        stage_info = SYNTH_FUNNEL_STAGES[stage]
-        included_standard = stage_info["includes"]
-        mapped_values = (
-            db.query(OrganizationStageMapping.source_value)
-            .filter(
-                OrganizationStageMapping.organization_id == org_id,
-                OrganizationStageMapping.standard_stage.in_(list(included_standard)),
-                OrganizationStageMapping.is_active == True,  # noqa: E712
-            )
-            .all()
-        )
-        if mapped_values:
-            q = q.filter(OrganizationSalesforceOpportunity.stage_name.in_([m.source_value for m in mapped_values]))
+    if stage:
+        # Tree-aware stage filter — collect raw SF picklist values whose
+        # mapped stage_key is in the subtree of the picked stage. Uses the
+        # field-aware column expression so custom-field-mapped opp_stage works.
+        descendants = ctx.descendants_of(stage, "Opportunity")
+        if descendants:
+            vals = [sv for sv, sk in ctx.opp_value_to_stage_key.items() if sk in descendants]
+            if vals:
+                q = q.filter(opp_stage_expr.in_(vals))
 
     if owner:
         q = q.filter(or_(
@@ -3591,8 +4144,8 @@ async def get_sf_opps_list(
     sort_col_map = {
         "created_date": OrganizationSalesforceOpportunity.created_date,
         "owner_name": opp_owner_col,
-        "stage_name": OrganizationSalesforceOpportunity.stage_name,
-        "lead_source": OrganizationSalesforceOpportunity.lead_source,
+        "stage_name": opp_stage_expr,
+        "lead_source": opp_lead_source_expr,
         "amount": OrganizationSalesforceOpportunity.amount,
         "close_date": OrganizationSalesforceOpportunity.close_date,
     }
@@ -3607,7 +4160,6 @@ async def get_sf_opps_list(
         .all()
     )
 
-    now = datetime.now(timezone.utc)
     return {
         "total": total,
         "page": page,
@@ -3617,9 +4169,9 @@ async def get_sf_opps_list(
                 "id": o.id,
                 "salesforce_id": o.salesforce_id,
                 "name": o.name,
-                "stage_name": o.stage_name,
-                "funnel_stage": value_to_funnel.get(o.stage_name),
-                "lead_source": o.lead_source,
+                "stage_name": ctx.resolve_opp_stage(o),
+                "funnel_stage": value_to_funnel.get(ctx.resolve_opp_stage(o)),
+                "lead_source": ctx.resolve_opp_lead_source(o),
                 "owner_name": o.owner_name or o.owner_id or "Unassigned",
                 "amount": float(o.amount) if o.amount else None,
                 "probability": float(o.probability) if o.probability else None,
@@ -3642,10 +4194,19 @@ async def get_sf_opps_source_breakdown(
     db: Session = Depends(get_db),
 ):
     """Opportunity source breakdown table: rows = source groups, cols = funnel stage counts + amounts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
+
+    ctx = _OrgSFContext(db, org_id)
+    opp_lead_source_expr = ctx.opp_lead_source_col()
+    opp_stage_expr = ctx.opp_stage_col()
 
     source_mappings = (
         db.query(OrganizationLeadSourceMapping)
@@ -3673,46 +4234,50 @@ async def get_sf_opps_source_breakdown(
 
     opp_rows = (
         db.query(
-            OrganizationSalesforceOpportunity.lead_source,
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_lead_source_expr.label("lead_source"),
+            opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
         )
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         )
         .group_by(
-            OrganizationSalesforceOpportunity.lead_source,
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_lead_source_expr,
+            opp_stage_expr,
         )
         .all()
     )
 
-    breakdown = defaultdict(lambda: {"counts": {k: 0 for k in SYNTH_FUNNEL_STAGES}, "amounts": {k: 0.0 for k in SYNTH_FUNNEL_STAGES}})
+    # Tree-aware bucket key set
+    _all_bucket_keys = (
+        [s.key for s in ctx.funnel_stages_for("Opportunity")]
+        + [s.key for s in ctx.non_funnel_stages_for("Opportunity")]
+    )
+
+    breakdown = defaultdict(lambda: {"counts": {k: 0 for k in _all_bucket_keys}, "amounts": {k: 0.0 for k in _all_bucket_keys}})
     group_totals = defaultdict(lambda: {"count": 0, "amount": 0.0})
     for row in opp_rows:
         group = value_to_group.get(row.lead_source, "other")
         group_totals[group]["count"] += row.cnt
         group_totals[group]["amount"] += float(row.amt or 0)
-        funnel_stage = value_to_funnel_stage.get(row.stage_name)
-        if funnel_stage and funnel_stage != "new":
-            breakdown[group]["counts"][funnel_stage] += row.cnt
-            breakdown[group]["amounts"][funnel_stage] += float(row.amt or 0)
+        bucket_key = ctx.opp_value_to_stage_key.get(row.stage_name)
+        if bucket_key and bucket_key != "new":
+            breakdown[group]["counts"][bucket_key] = breakdown[group]["counts"].get(bucket_key, 0) + row.cnt
+            breakdown[group]["amounts"][bucket_key] = breakdown[group]["amounts"].get(bucket_key, 0.0) + float(row.amt or 0)
 
-    # Apply cumulative funnel + auto "new" = total per group
-    for group in breakdown:
-        raw_c = {k: v for k, v in breakdown[group]["counts"].items()}
-        raw_a = {k: v for k, v in breakdown[group]["amounts"].items()}
-        breakdown[group]["counts"]["new"] = group_totals[group]["count"]
-        breakdown[group]["amounts"]["new"] = group_totals[group]["amount"]
-        breakdown[group]["counts"]["pitched"] = raw_c["pitched"] + raw_c["admitted"]
-        breakdown[group]["amounts"]["pitched"] = raw_a["pitched"] + raw_a["admitted"]
-        breakdown[group]["counts"]["viable_vob"] = raw_c["viable_vob"] + breakdown[group]["counts"]["pitched"]
-        breakdown[group]["amounts"]["viable_vob"] = raw_a["viable_vob"] + breakdown[group]["amounts"]["pitched"]
-        breakdown[group]["counts"]["pending_vob"] = raw_c["pending_vob"] + breakdown[group]["counts"]["viable_vob"]
-        breakdown[group]["amounts"]["pending_vob"] = raw_a["pending_vob"] + breakdown[group]["amounts"]["viable_vob"]
+    # Apply tree-aware cumulative funnel + auto "new" = total per group
+    for group in list(breakdown.keys()):
+        if "new" in breakdown[group]["counts"]:
+            breakdown[group]["counts"]["new"] = group_totals[group]["count"]
+            breakdown[group]["amounts"]["new"] = group_totals[group]["amount"]
+        new_counts, new_amounts = _apply_cumulative_funnel_tree_with_amounts(
+            breakdown[group]["counts"], breakdown[group]["amounts"], ctx, "Opportunity"
+        )
+        breakdown[group]["counts"] = new_counts
+        breakdown[group]["amounts"] = new_amounts
     result = []
     for group_name, data in breakdown.items():
         total_count = group_totals[group_name]["count"]
@@ -3722,11 +4287,15 @@ async def get_sf_opps_source_breakdown(
             "group_label": group_labels.get(group_name, group_name.replace("_", " ").title()),
             "total_count": total_count,
             "total_amount": round(total_amount, 2),
-            "stages": {k: {"count": data["counts"][k], "amount": round(data["amounts"][k], 2)} for k in SYNTH_FUNNEL_STAGES},
+            "stages": {k: {"count": data["counts"].get(k, 0), "amount": round(data["amounts"].get(k, 0.0), 2)} for k in _all_bucket_keys},
         })
     result.sort(key=lambda r: r["total_count"], reverse=True)
 
-    return {"period": {"start": str(start), "end": str(end)}, "breakdown": result}
+    return {
+        "period": {"start": str(start), "end": str(end)},
+        "breakdown": result,
+        "stage_definitions": _stage_definitions_payload(ctx, "Opportunity"),
+    }
 
 
 @router.get("/sf-opps/filter-options")
@@ -3737,8 +4306,13 @@ async def get_sf_opps_filter_options(
     db: Session = Depends(get_db),
 ):
     """Return available filter options for SF Opps tab."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
@@ -3758,10 +4332,12 @@ async def get_sf_opps_filter_options(
     )
     source_groups = [{"value": m.group_name, "label": m.group_label} for m in source_mappings]
 
+    # Org-aware funnel stages (predefined + custom)
+    ctx_filter = _OrgSFContext(db, org_id)
     funnel_stages = [
-        {"value": k, "label": v["label"]}
-        for k, v in SYNTH_FUNNEL_STAGES.items()
-        if k != "new"
+        {"value": s.key, "label": s.label}
+        for s in ctx_filter.funnel_stages_for("Opportunity")
+        if s.key != "new"
     ]
 
     opp_owner_col = _owner_label(OrganizationSalesforceOpportunity)
@@ -3769,8 +4345,8 @@ async def get_sf_opps_filter_options(
         db.query(opp_owner_col.label("owner_label"))
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
-            OrganizationSalesforceOpportunity.created_date >= start_dt,
-            OrganizationSalesforceOpportunity.created_date <= end_dt,
+            OrganizationSalesforceOpportunity.created_date >= start_utc,
+            OrganizationSalesforceOpportunity.created_date < end_utc,
         )
         .distinct()
         .order_by(opp_owner_col)
@@ -3795,17 +4371,24 @@ async def get_sf_opps_trend(
     db: Session = Depends(get_db),
 ):
     """Daily opportunity creation trend with optional filters."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
-    db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
+    ctx = _OrgSFContext(db, org_id)
+    opp_lead_source_expr = ctx.opp_lead_source_col()
+    opp_stage_expr = ctx.opp_stage_col()
 
     filters = [
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     ]
 
     if source_group:
@@ -3820,21 +4403,15 @@ async def get_sf_opps_trend(
         )
         vals = [sv.source_value for sv in source_values]
         if vals:
-            filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
+            filters.append(opp_lead_source_expr.in_(vals))
 
-    if stage and stage in SYNTH_FUNNEL_STAGES:
-        stage_info = SYNTH_FUNNEL_STAGES[stage]
-        mapped_values = (
-            db.query(OrganizationStageMapping.source_value)
-            .filter(
-                OrganizationStageMapping.organization_id == org_id,
-                OrganizationStageMapping.standard_stage.in_(list(stage_info["includes"])),
-                OrganizationStageMapping.is_active == True,  # noqa: E712
-            )
-            .all()
-        )
-        if mapped_values:
-            filters.append(OrganizationSalesforceOpportunity.stage_name.in_([m.source_value for m in mapped_values]))
+    if stage:
+        # Tree-aware stage subtree filter (custom-bucket aware)
+        descendants = ctx.descendants_of(stage, "Opportunity")
+        if descendants:
+            vals = [sv for sv, sk in ctx.opp_value_to_stage_key.items() if sk in descendants]
+            if vals:
+                filters.append(opp_stage_expr.in_(vals))
 
     if owner:
         filters.append(or_(
@@ -3844,7 +4421,7 @@ async def get_sf_opps_trend(
 
     rows = (
         db.query(
-            cast(OrganizationSalesforceOpportunity.created_date, Date).label("day"),
+            cast(func.timezone(tz_name, OrganizationSalesforceOpportunity.created_date), Date).label("day"),
             func.count(OrganizationSalesforceOpportunity.id).label("count"),
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amount"),
         )
@@ -3870,12 +4447,19 @@ async def get_sf_opps_owner_breakdown(
     db: Session = Depends(get_db),
 ):
     """Per-owner opportunity breakdown with funnel stage counts and amounts."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
 
-    db.execute(text("SELECT set_config('app.organization_id', :org_id, true)"), {"org_id": str(org_id)})
+    ctx = _OrgSFContext(db, org_id)
+    opp_lead_source_expr = ctx.opp_lead_source_col()
+    opp_stage_expr = ctx.opp_stage_col()
 
     stage_maps = db.query(
         OrganizationStageMapping.source_value,
@@ -3892,8 +4476,8 @@ async def get_sf_opps_owner_breakdown(
 
     filters = [
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     ]
 
     if source_group:
@@ -3908,70 +4492,68 @@ async def get_sf_opps_owner_breakdown(
         )
         vals = [sv.source_value for sv in source_values]
         if vals:
-            filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
+            filters.append(opp_lead_source_expr.in_(vals))
 
-    if stage and stage in SYNTH_FUNNEL_STAGES:
-        stage_info = SYNTH_FUNNEL_STAGES[stage]
-        mapped_values = (
-            db.query(OrganizationStageMapping.source_value)
-            .filter(
-                OrganizationStageMapping.organization_id == org_id,
-                OrganizationStageMapping.standard_stage.in_(list(stage_info["includes"])),
-                OrganizationStageMapping.is_active == True,  # noqa: E712
-            )
-            .all()
-        )
-        if mapped_values:
-            filters.append(OrganizationSalesforceOpportunity.stage_name.in_([m.source_value for m in mapped_values]))
+    if stage:
+        # Tree-aware stage subtree filter (custom-bucket aware)
+        descendants = ctx.descendants_of(stage, "Opportunity")
+        if descendants:
+            vals = [sv for sv, sk in ctx.opp_value_to_stage_key.items() if sk in descendants]
+            if vals:
+                filters.append(opp_stage_expr.in_(vals))
 
     opp_owner_col = _owner_label(OrganizationSalesforceOpportunity)
     rows = (
         db.query(
             opp_owner_col.label("owner_label"),
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
         )
         .filter(*filters)
-        .group_by(opp_owner_col, OrganizationSalesforceOpportunity.stage_name)
+        .group_by(opp_owner_col, opp_stage_expr)
         .all()
     )
 
-    owner_counts = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
-    owner_amounts = defaultdict(lambda: {k: 0.0 for k in SYNTH_FUNNEL_STAGES})
+    # Tree-aware bucket key set
+    _all_bucket_keys = (
+        [s.key for s in ctx.funnel_stages_for("Opportunity")]
+        + [s.key for s in ctx.non_funnel_stages_for("Opportunity")]
+    )
+    owner_counts = defaultdict(lambda: {k: 0 for k in _all_bucket_keys})
+    owner_amounts = defaultdict(lambda: {k: 0.0 for k in _all_bucket_keys})
     owner_totals = defaultdict(lambda: {"count": 0, "amount": 0.0})
     for row in rows:
         o = row.owner_label or "Unassigned"
         owner_totals[o]["count"] += row.cnt
         owner_totals[o]["amount"] += float(row.amt or 0)
-        funnel_stage = value_to_funnel_stage.get(row.stage_name)
-        if funnel_stage and funnel_stage != "new":
-            owner_counts[o][funnel_stage] += row.cnt
-            owner_amounts[o][funnel_stage] += float(row.amt or 0)
+        bucket_key = ctx.opp_value_to_stage_key.get(row.stage_name) or "new"
+        owner_counts[o][bucket_key] = owner_counts[o].get(bucket_key, 0) + row.cnt
+        owner_amounts[o][bucket_key] = owner_amounts[o].get(bucket_key, 0.0) + float(row.amt or 0)
 
-    # Apply cumulative funnel
-    for o in owner_counts:
-        raw_c = {k: v for k, v in owner_counts[o].items()}
-        raw_a = {k: v for k, v in owner_amounts[o].items()}
-        owner_counts[o]["new"] = owner_totals[o]["count"]
-        owner_amounts[o]["new"] = owner_totals[o]["amount"]
-        owner_counts[o]["pitched"] = raw_c["pitched"] + raw_c["admitted"]
-        owner_amounts[o]["pitched"] = raw_a["pitched"] + raw_a["admitted"]
-        owner_counts[o]["viable_vob"] = raw_c["viable_vob"] + owner_counts[o]["pitched"]
-        owner_amounts[o]["viable_vob"] = raw_a["viable_vob"] + owner_amounts[o]["pitched"]
-        owner_counts[o]["pending_vob"] = raw_c["pending_vob"] + owner_counts[o]["viable_vob"]
-        owner_amounts[o]["pending_vob"] = raw_a["pending_vob"] + owner_amounts[o]["viable_vob"]
+    # Apply tree-aware cumulative funnel — no "new" seeding; row loop already
+    # produced raw counts that subtree-sum correctly.
+    for o in list(owner_counts.keys()):
+        new_counts, new_amounts = _apply_cumulative_funnel_tree_with_amounts(
+            owner_counts[o], owner_amounts[o], ctx, "Opportunity"
+        )
+        owner_counts[o] = new_counts
+        owner_amounts[o] = new_amounts
     result = []
     for owner_name in owner_counts:
         result.append({
             "owner_name": owner_name,
             "total_count": owner_totals[owner_name]["count"],
             "total_amount": round(owner_totals[owner_name]["amount"], 2),
-            "stages": {k: {"count": owner_counts[owner_name][k], "amount": round(owner_amounts[owner_name][k], 2)} for k in SYNTH_FUNNEL_STAGES},
+            "stages": {k: {"count": owner_counts[owner_name].get(k, 0), "amount": round(owner_amounts[owner_name].get(k, 0.0), 2)} for k in _all_bucket_keys},
         })
     result.sort(key=lambda r: r["total_count"], reverse=True)
 
-    return {"period": {"start": str(start), "end": str(end)}, "breakdown": result}
+    return {
+        "period": {"start": str(start), "end": str(end)},
+        "breakdown": result,
+        "stage_definitions": _stage_definitions_payload(ctx, "Opportunity"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -3996,14 +4578,21 @@ async def get_sf_leads_batch(
 
     Replaces 7 individual API calls with 1, reducing ~30 DB queries to ~10.
     """
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
 
     # Load all org mapping data once (5 queries: RLS + fields + stage maps + source maps + campaign maps)
     ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
 
     # Batch-fetch spend for all campaign-mapped lead sources (at most 2 queries)
     spend_by_sv = _batch_spend_by_campaigns(db, org_id, ctx, start_dt, end_dt)
@@ -4011,8 +4600,8 @@ async def get_sf_leads_batch(
     # ── Base filters (applied to aggregation queries) ──
     base_filters = [
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     ]
     if source_group:
         if source_group == "other":
@@ -4020,13 +4609,13 @@ async def get_sf_leads_batch(
             mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
             if mapped_non_other:
                 base_filters.append(or_(
-                    OrganizationSalesforceLead.lead_source.notin_(mapped_non_other),
-                    OrganizationSalesforceLead.lead_source.is_(None),
+                    lead_source_expr.notin_(mapped_non_other),
+                    lead_source_expr.is_(None),
                 ))
         else:
             vals = ctx.get_source_values_for_group(source_group)
             if vals:
-                base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
+                base_filters.append(lead_source_expr.in_(vals))
 
     # ── Main aggregation query ──
     # GROUP BY lead_source, stage_status, owner_name, DATE(created_date)
@@ -4034,38 +4623,43 @@ async def get_sf_leads_batch(
     owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
     agg_rows = (
         db.query(
-            OrganizationSalesforceLead.lead_source,
-            OrganizationSalesforceLead.stage_status,
+            lead_source_expr.label("lead_source"),
+            lead_status_expr.label("stage_status"),
             owner_col.label("owner_label"),
-            cast(OrganizationSalesforceLead.created_date, Date).label("day"),
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
         .group_by(
-            OrganizationSalesforceLead.lead_source,
-            OrganizationSalesforceLead.stage_status,
+            lead_source_expr,
+            lead_status_expr,
             owner_col,
-            cast(OrganizationSalesforceLead.created_date, Date),
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date),
         )
         .all()
     )
 
     # ── Derive all sections from aggregation rows ──
 
+    # Tree-aware bucket key sets — replaces hardcoded SYNTH_FUNNEL_STAGES.
+    _lead_funnel_keys = [s.key for s in ctx.funnel_stages_for("Lead")]
+    _lead_standalone_keys = [s.key for s in ctx.non_funnel_stages_for("Lead")]
+    _lead_all_bucket_keys = _lead_funnel_keys + _lead_standalone_keys
+
     # Overall funnel counts
-    funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
+    funnel = {k: 0 for k in _lead_all_bucket_keys}
     total = 0
 
     # Source breakdown: group → {stage → count}
-    source_bd = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
+    source_bd = defaultdict(lambda: {k: 0 for k in _lead_all_bucket_keys})
     source_totals = defaultdict(int)
 
     # Source-value drill-down: group → source_value → {stage → count}
-    sv_bd = defaultdict(lambda: defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES}))
+    sv_bd = defaultdict(lambda: defaultdict(lambda: {k: 0 for k in _lead_all_bucket_keys}))
     sv_totals = defaultdict(lambda: defaultdict(int))
 
     # Owner breakdown: owner → {stage → count}
-    owner_bd = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
+    owner_bd = defaultdict(lambda: {k: 0 for k in _lead_all_bucket_keys})
     owner_totals = defaultdict(int)
 
     # Trend: date → count
@@ -4077,30 +4671,40 @@ async def get_sf_leads_batch(
     # Stage analysis: stage → {sources: counter}
     stage_sources = defaultdict(lambda: defaultdict(int))
 
+    # Custom-bucket totals (anything mapped to a stage_key the user
+    # defined in the wizard but that isn't one of the predefined 5).
+    custom_bucket_counts: dict = defaultdict(int)
+
     for row in agg_rows:
         total += row.cnt
         group = ctx.source_value_to_group.get(row.lead_source, "other")
         funnel_stage = ctx.lead_value_to_funnel.get(row.stage_status)
+        # Literal mapped key (predefined or custom). Used as the bucketing
+        # key throughout this loop so custom branches (e.g. Referred Out)
+        # contribute to their own subtree, not get bubbled up to the
+        # nearest predefined ancestor. Bucket "new" too — see comment in
+        # the /sf-leads/summary endpoint above for why post-loop seeding
+        # "new" = total double-counts under tree subtree-sum.
+        raw_stage_key = ctx.lead_value_to_stage_key.get(row.stage_status) or "new"
 
-        # Summary funnel
-        if funnel_stage and funnel_stage != "new":
-            funnel[funnel_stage] += row.cnt
+        # Summary funnel — bucket by literal stage_key
+        funnel[raw_stage_key] = funnel.get(raw_stage_key, 0) + row.cnt
+        # Custom buckets (referred_out, not_viable, etc. on the Lead side)
+        if raw_stage_key not in STAGE_TO_FUNNEL:
+            custom_bucket_counts[raw_stage_key] += row.cnt
 
         # Source breakdown
         source_totals[group] += row.cnt
-        if funnel_stage and funnel_stage != "new":
-            source_bd[group][funnel_stage] += row.cnt
+        source_bd[group][raw_stage_key] = source_bd[group].get(raw_stage_key, 0) + row.cnt
 
         # Source-value drill-down (individual lead_source within group)
         sv_key = row.lead_source or "(not set)"
         sv_totals[group][sv_key] += row.cnt
-        if funnel_stage and funnel_stage != "new":
-            sv_bd[group][sv_key][funnel_stage] += row.cnt
+        sv_bd[group][sv_key][raw_stage_key] = sv_bd[group][sv_key].get(raw_stage_key, 0) + row.cnt
 
         # Owner breakdown
         owner_totals[row.owner_label] += row.cnt
-        if funnel_stage and funnel_stage != "new":
-            owner_bd[row.owner_label][funnel_stage] += row.cnt
+        owner_bd[row.owner_label][raw_stage_key] = owner_bd[row.owner_label].get(raw_stage_key, 0) + row.cnt
 
         # Daily trend
         daily_counts[str(row.day)] += row.cnt
@@ -4115,87 +4719,171 @@ async def get_sf_leads_batch(
             source_label = ctx.source_group_labels.get(group, group.replace("_", " ").title())
             stage_sources[funnel_stage][source_label] += row.cnt
 
-    # Apply cumulative funnel to overall
-    funnel["new"] = total
-    _apply_cumulative_funnel(funnel)
+    # Apply tree-aware cumulative funnel to overall. The row loop has already
+    # bucketed every lead into its literal stage_key (with unmapped → "new"),
+    # so subtree-sum at root reproduces `total` without double-counting.
+    funnel = _apply_cumulative_funnel_tree(funnel, ctx, "Lead")
 
     # ── Status breakdown per funnel stage ──
-    # Shows the distribution of current `status` values within each cumulative stage bucket.
-    # stage_status maps to funnel stages (sticky/progressive), status is current operational state.
+    # Shows the distribution of mapped lead_status values within each cumulative
+    # stage bucket. lead_status_expr resolves to the org's user-mapped status
+    # field (standard or JSONB key), so both the funnel mapping and the human
+    # label come from the same source value.
     status_bd_rows = (
         db.query(
-            OrganizationSalesforceLead.stage_status,
-            OrganizationSalesforceLead.status,
+            lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
         .group_by(
-            OrganizationSalesforceLead.stage_status,
-            OrganizationSalesforceLead.status,
+            lead_status_expr,
         )
         .all()
     )
-    # Build: funnel_stage → [(status, count), ...]
-    status_by_raw_stage = defaultdict(lambda: defaultdict(int))
+    # Group statuses by the BUCKET the user mapped them to (literal stage_key).
+    # The drawer iterates these so a status under the user-defined "Referred
+    # Out" bucket is shown there, not under "Pending VOB" just because that's
+    # where it bubbles up to in the cumulative funnel cascade.
+    status_by_bucket = defaultdict(lambda: defaultdict(int))
     for row in status_bd_rows:
-        fs = ctx.lead_value_to_funnel.get(row.stage_status)
-        label = row.status or row.stage_status or "Unknown"
-        if fs and fs != "new":
-            status_by_raw_stage[fs][label] += row.cnt
+        bucket_key = ctx.lead_value_to_stage_key.get(row.stage_status)
+        label = row.stage_status or "Unknown"
+        if bucket_key:
+            status_by_bucket[bucket_key][label] += row.cnt
         else:
-            status_by_raw_stage["_unmapped"][label] += row.cnt
+            status_by_bucket["_unmapped"][label] += row.cnt
 
-    def _build_status_breakdown(funnel_stage: str) -> list:
-        includes = CUMULATIVE_STAGE_INCLUDES.get(funnel_stage, set())
-        merged = defaultdict(lambda: {"count": 0, "funnel_stage": None})
-        for inc_fs in includes:
-            for status_val, cnt in status_by_raw_stage[inc_fs].items():
-                key = (status_val, inc_fs)
+    # Lead-side pipeline tree (parent_stage_key) used for cumulative drawer
+    # contents on funnel-stage clicks.
+    _lead_stage_by_key = {s.key: s for s in ctx.lead_pipeline_stages}
+    _lead_children_of: Dict[str, List[str]] = defaultdict(list)
+    for s in ctx.lead_pipeline_stages:
+        if s.is_funnel_stage and s.parent_stage_key:
+            _lead_children_of[s.parent_stage_key].append(s.key)
+
+    def _lead_subtree_keys(root_key: str) -> List[str]:
+        result = [root_key]
+        stack = list(_lead_children_of.get(root_key, []))
+        while stack:
+            k = stack.pop()
+            if k in result:
+                continue
+            result.append(k)
+            stack.extend(_lead_children_of.get(k, []))
+        return result
+
+    def _build_status_breakdown(stage_key: str) -> list:
+        """Return the status_breakdown for a Lead-side bucket card.
+
+        Mirrors the Opp-side: includes the bucket's own statuses + every
+        descendant in the funnel tree (cumulative). Each entry is tagged
+        with the bucket label the value is mapped to so the drawer can
+        group/render statuses under the user-defined bucket name.
+        """
+        stage_def = _lead_stage_by_key.get(stage_key)
+        if stage_def and stage_def.is_funnel_stage:
+            keys = _lead_subtree_keys(stage_key)
+        else:
+            keys = [stage_key]
+
+        merged = defaultdict(lambda: {"count": 0, "bucket_key": None, "bucket_label": None})
+        for k in keys:
+            bucket_def = _lead_stage_by_key.get(k)
+            bucket_label = bucket_def.label if bucket_def else k
+            for status_val, cnt in status_by_bucket.get(k, {}).items():
+                key = (status_val, k)
                 merged[key]["count"] += cnt
-                merged[key]["funnel_stage"] = inc_fs
-        if funnel_stage == "new":
-            for status_val, cnt in status_by_raw_stage["_unmapped"].items():
-                key = (status_val, "unmapped")
+                merged[key]["bucket_key"] = k
+                merged[key]["bucket_label"] = bucket_label
+
+        if stage_key == "new":
+            for status_val, cnt in status_by_bucket.get("_unmapped", {}).items():
+                key = (status_val, "_unmapped")
                 merged[key]["count"] += cnt
-                merged[key]["funnel_stage"] = "unmapped"
+                merged[key]["bucket_key"] = "_unmapped"
+                merged[key]["bucket_label"] = "Unmapped"
+
+        def _bucket_order(k: str) -> int:
+            d = _lead_stage_by_key.get(k)
+            return d.display_order if d else 999
+
         return [
-            {"status": k[0], "count": v["count"], "funnel_stage": v["funnel_stage"]}
-            for k, v in sorted(merged.items(), key=lambda x: -x[1]["count"])
+            {
+                "status": k[0],
+                "count": v["count"],
+                "bucket_key": v["bucket_key"],
+                "bucket_label": v["bucket_label"],
+                # Backward-compat funnel_stage field for legacy clients.
+                "funnel_stage": (
+                    v["bucket_key"]
+                    if v["bucket_key"] in STAGE_TO_FUNNEL
+                    else ctx.lead_value_to_funnel.get(k[0])
+                ),
+            }
+            for k, v in sorted(
+                merged.items(),
+                key=lambda x: (_bucket_order(x[1]["bucket_key"] or ""), -x[1]["count"]),
+            )
         ]
 
-    # Build funnel result
+    # Build funnel result in the org's chosen display_order so custom
+    # branches slot in next to their tree siblings rather than getting
+    # tacked onto the end. Predefined buckets use the cumulative funnel
+    # values; custom buckets use the per-stage_key totals.
     funnel_result = []
-    for key, info in SYNTH_FUNNEL_STAGES.items():
-        funnel_result.append({
-            "stage": key,
-            "label": info["label"],
-            "color": info["color"],
-            "count": funnel[key],
-            "rate": _safe_div(funnel[key] * 100, total),
-            "status_breakdown": _build_status_breakdown(key),
-        })
+    for stage_def in ctx.lead_pipeline_stages:
+        if not stage_def.is_enabled:
+            continue
+        if stage_def.is_predefined:
+            cnt = funnel.get(stage_def.key, 0)
+            funnel_result.append({
+                "stage": stage_def.key,
+                "label": stage_def.label,
+                "color": stage_def.color,
+                "count": cnt,
+                "rate": _safe_div(cnt * 100, total),
+                "is_funnel_stage": stage_def.is_funnel_stage,
+                "parent_stage_key": stage_def.parent_stage_key,
+                "is_predefined": True,
+                "status_breakdown": _build_status_breakdown(stage_def.key),
+            })
+        else:
+            cnt = custom_bucket_counts.get(stage_def.key, 0)
+            funnel_result.append({
+                "stage": stage_def.key,
+                "label": stage_def.label,
+                "color": stage_def.color,
+                "count": cnt,
+                "rate": _safe_div(cnt * 100, total),
+                "is_funnel_stage": stage_def.is_funnel_stage,
+                "parent_stage_key": stage_def.parent_stage_key,
+                "is_predefined": False,
+                "status_breakdown": _build_status_breakdown(stage_def.key),
+            })
 
-    # Conversion metrics
-    vob_rate = _safe_div(funnel.get("pending_vob", 0) * 100, total)
-    viable_rate = _safe_div(funnel.get("viable_vob", 0) * 100, total)
-    admit_rate = _safe_div(funnel.get("admitted", 0) * 100, total)
+    # Conversion metrics — predefined-key tiles only emit when the org has
+    # those stages enabled. None signals "hide tile" to the frontend.
+    _lead_pred_keys = {s.key for s in ctx.funnel_stages_for("Lead") if s.is_predefined}
+    vob_rate = _safe_div(funnel.get("pending_vob", 0) * 100, total) if "pending_vob" in _lead_pred_keys else None
+    viable_rate = _safe_div(funnel.get("viable_vob", 0) * 100, total) if "viable_vob" in _lead_pred_keys else None
+    admit_rate = _safe_div(funnel.get("admitted", 0) * 100, total) if "admitted" in _lead_pred_keys else None
 
-    # Source breakdown with cumulative funnel
+    # Source breakdown with tree-aware cumulative funnel
     # Iterate over source_totals so groups with no funnel-stage progression still appear
     source_breakdown_result = []
     for gn, total_cnt in source_totals.items():
-        stages = source_bd.get(gn, {k: 0 for k in SYNTH_FUNNEL_STAGES})
-        stages["new"] = total_cnt
-        _apply_cumulative_funnel(stages)
+        stages = dict(source_bd.get(gn, {k: 0 for k in _lead_all_bucket_keys}))
+        # Don't seed "new" here — the row loop already bucketed every lead
+        # in this source into its literal stage_key (unmapped → "new").
+        stages = _apply_cumulative_funnel_tree(stages, ctx, "Lead")
         # Per-source-value drill-down within this group
         source_values_list = []
         group_spend = 0.0
         group_clicks = 0
         group_impressions = 0
         for sv, sv_total in sv_totals.get(gn, {}).items():
-            sv_stages = dict(sv_bd.get(gn, {}).get(sv, {k: 0 for k in SYNTH_FUNNEL_STAGES}))
-            sv_stages["new"] = sv_total
-            _apply_cumulative_funnel(sv_stages)
+            sv_stages = dict(sv_bd.get(gn, {}).get(sv, {k: 0 for k in _lead_all_bucket_keys}))
+            sv_stages = _apply_cumulative_funnel_tree(sv_stages, ctx, "Lead")
             sv_row = {"source_value": sv, "total": sv_total, **sv_stages,
                       "campaigns": ctx.source_value_to_campaigns.get(sv, [])}
             sv_spend_data = spend_by_sv.get(sv, {})
@@ -4243,9 +4931,9 @@ async def get_sf_leads_batch(
 
     owner_perf_result = []
     for oname, o_total in owner_totals.items():
-        stages = owner_bd.get(oname, {k: 0 for k in SYNTH_FUNNEL_STAGES})
-        stages["new"] = o_total
-        _apply_cumulative_funnel(stages)
+        stages = dict(owner_bd.get(oname, {k: 0 for k in _lead_all_bucket_keys}))
+        # Don't seed "new" — row loop already bucketed correctly.
+        stages = _apply_cumulative_funnel_tree(stages, ctx, "Lead")
         o_admitted = stages.get("admitted", 0)
         owner_perf_result.append({
             "owner_name": oname,
@@ -4273,7 +4961,7 @@ async def get_sf_leads_batch(
     # Stale by stage query
     stale_by_stage_q = (
         db.query(
-            OrganizationSalesforceLead.stage_status,
+            lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("stale"),
         )
         .filter(
@@ -4283,7 +4971,7 @@ async def get_sf_leads_batch(
                 func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date).is_(None),
             ),
         )
-        .group_by(OrganizationSalesforceLead.stage_status)
+        .group_by(lead_status_expr)
         .all()
     )
     stale_by_stage_raw = {r.stage_status: r.stale for r in stale_by_stage_q}
@@ -4293,16 +4981,19 @@ async def get_sf_leads_batch(
         if fs:
             stale_by_funnel[fs] += cnt
 
-    for key, info in SYNTH_FUNNEL_STAGES.items():
-        top = sorted(stage_sources.get(key, {}).items(), key=lambda x: x[1], reverse=True)[:3]
+    for stage_def in ctx.funnel_stages_for("Lead"):
+        top = sorted(stage_sources.get(stage_def.key, {}).items(), key=lambda x: x[1], reverse=True)[:3]
         stage_analysis_result.append({
-            "stage": key,
-            "label": info["label"],
-            "color": info["color"],
-            "count": funnel[key],
-            "rate": _safe_div(funnel[key] * 100, total),
-            "stale_count": stale_by_funnel.get(key, 0),
+            "stage": stage_def.key,
+            "label": stage_def.label,
+            "color": stage_def.color,
+            "count": funnel.get(stage_def.key, 0),
+            "rate": _safe_div(funnel.get(stage_def.key, 0) * 100, total),
+            "stale_count": stale_by_funnel.get(stage_def.key, 0),
             "top_sources": [{"source": s, "count": c} for s, c in top],
+            "is_funnel_stage": stage_def.is_funnel_stage,
+            "parent_stage_key": stage_def.parent_stage_key,
+            "is_predefined": stage_def.is_predefined,
         })
 
     # Daily trend (sorted)
@@ -4331,14 +5022,14 @@ async def get_sf_leads_batch(
     # ── Referred Out count (standalone stat, not part of funnel) ──
     referred_out_count = (
         db.query(func.count(OrganizationSalesforceLead.id))
-        .filter(*base_filters, func.lower(OrganizationSalesforceLead.stage_status) == "referred out")
+        .filter(*base_filters, func.lower(lead_status_expr) == "referred out")
         .scalar()
     ) or 0
 
     # ── Status Distribution (for donut chart) ──
     status_dist_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceLead.status, literal_column("'Unknown'")).label("status"),
+            func.coalesce(lead_status_expr, literal_column("'Unknown'")).label("status"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
@@ -4349,18 +5040,22 @@ async def get_sf_leads_batch(
     status_distribution = [{"status": r.status, "count": r.cnt} for r in status_dist_rows]
 
     # ── State Breakdown (top 15 states) ──
-    state_rows = (
-        db.query(
-            func.coalesce(OrganizationSalesforceLead.state, literal_column("'Unknown'")).label("state"),
-            func.count(OrganizationSalesforceLead.id).label("cnt"),
-        )
+    # `state` is encrypted at rest (CPTS writes via EncryptedString and Fernet
+    # is non-deterministic — every row encrypts to a unique ciphertext), so SQL
+    # GROUP BY would produce one bucket per row. Fetch via the ORM (which
+    # decrypts through the TypeDecorator) and aggregate in Python.
+    state_values = (
+        db.query(OrganizationSalesforceLead.state)
         .filter(*base_filters)
-        .group_by("state")
-        .order_by(func.count(OrganizationSalesforceLead.id).desc())
-        .limit(15)
         .all()
     )
-    state_breakdown = [{"state": r.state, "count": r.cnt} for r in state_rows]
+    state_counter: Counter = Counter()
+    for row in state_values:
+        s = (row[0] or "").strip() or "Unknown"
+        state_counter[s] += 1
+    state_breakdown = [
+        {"state": s, "count": c} for s, c in state_counter.most_common(15)
+    ]
 
     # ── Lead-to-Opportunity Conversion ──
     converted_count = (
@@ -4372,11 +5067,11 @@ async def get_sf_leads_batch(
     # Conversion by source group
     conv_by_source_rows = (
         db.query(
-            OrganizationSalesforceLead.lead_source,
+            lead_source_expr.label("lead_source"),
             func.count(OrganizationSalesforceLead.id).label("converted"),
         )
         .filter(*base_filters, OrganizationSalesforceLead.is_converted == True)  # noqa: E712
-        .group_by(OrganizationSalesforceLead.lead_source)
+        .group_by(lead_source_expr)
         .all()
     )
     conv_by_source = defaultdict(int)
@@ -4421,11 +5116,11 @@ async def get_sf_leads_batch(
     # Conversion by funnel stage
     conv_by_stage_rows = (
         db.query(
-            OrganizationSalesforceLead.stage_status,
+            lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("converted"),
         )
         .filter(*base_filters, OrganizationSalesforceLead.is_converted == True)  # noqa: E712
-        .group_by(OrganizationSalesforceLead.stage_status)
+        .group_by(lead_status_expr)
         .all()
     )
     conv_by_funnel = defaultdict(int)
@@ -4487,7 +5182,7 @@ async def get_sf_leads_batch(
                 *base_filters,
                 OrganizationSalesforceLead.utm_source.isnot(None),
                 OrganizationSalesforceLead.utm_source != "",
-                OrganizationSalesforceLead.stage_status.in_(
+                lead_status_expr.in_(
                     [sv for sv, f in ctx.lead_value_to_funnel.items() if f == "admitted"]
                 ),
             )
@@ -4508,7 +5203,7 @@ async def get_sf_leads_batch(
     # Approximate by avg days_since_created for leads at each funnel stage
     velocity_rows = (
         db.query(
-            OrganizationSalesforceLead.stage_status,
+            lead_status_expr.label("stage_status"),
             func.avg(func.extract("epoch", OrganizationSalesforceLead.last_modified_date - OrganizationSalesforceLead.created_date) / 86400).label("avg_days"),
         )
         .filter(
@@ -4516,7 +5211,7 @@ async def get_sf_leads_batch(
             OrganizationSalesforceLead.last_modified_date.isnot(None),
             OrganizationSalesforceLead.created_date.isnot(None),
         )
-        .group_by(OrganizationSalesforceLead.stage_status)
+        .group_by(lead_status_expr)
         .all()
     )
     stage_avg_days = defaultdict(list)
@@ -4547,8 +5242,8 @@ async def get_sf_leads_batch(
     sort_col_map = {
         "created_date": OrganizationSalesforceLead.created_date,
         "owner_name": owner_sort_col,
-        "stage_status": OrganizationSalesforceLead.stage_status,
-        "lead_source": OrganizationSalesforceLead.lead_source,
+        "stage_status": lead_status_expr,
+        "lead_source": lead_source_expr,
     }
     sort_column = sort_col_map.get(sort_by, OrganizationSalesforceLead.created_date)
     order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
@@ -4565,9 +5260,9 @@ async def get_sf_leads_batch(
                 "id": l.id,
                 "salesforce_id": l.salesforce_id,
                 "name": f"{l.first_name or ''} {l.last_name or ''}".strip() or None,
-                "stage_status": l.stage_status,
-                "funnel_stage": ctx.lead_value_to_funnel.get(l.status) or ctx.lead_value_to_funnel.get(l.stage_status),
-                "lead_source": l.lead_source,
+                "stage_status": ctx.resolve_lead_status(l),
+                "funnel_stage": ctx.lead_value_to_funnel.get(ctx.resolve_lead_status(l)),
+                "lead_source": ctx.resolve_lead_source(l),
                 "owner_name": l.owner_name or l.owner_id or "Unassigned",
                 "company": l.company,
                 "created_date": str(l.created_date) if l.created_date else None,
@@ -4604,6 +5299,8 @@ async def get_sf_leads_batch(
         "status_distribution": status_distribution,
         "state_breakdown": state_breakdown,
         "leads": leads_result,
+        "stage_definitions": _stage_definitions_payload(ctx, "Lead"),
+        "stage_to_stage_rates": _stage_to_stage_rates_payload(funnel, ctx, "Lead"),
     }
 
 
@@ -4622,72 +5319,84 @@ async def get_sf_opps_batch(
     db: Session = Depends(get_db),
 ):
     """Batch endpoint — returns all SF Opportunities tab data in a single request."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
 
     ctx = _OrgSFContext(db, org_id)
+    opp_lead_source_expr = ctx.opp_lead_source_col()
+    opp_stage_expr = ctx.opp_stage_col()
     spend_by_sv = _batch_spend_by_campaigns(db, org_id, ctx, start_dt, end_dt)
 
     # ── Base filters ──
     base_filters = [
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     ]
     if source_group:
         if source_group == "other":
             mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
             if mapped_non_other:
                 base_filters.append(or_(
-                    OrganizationSalesforceOpportunity.lead_source.notin_(mapped_non_other),
-                    OrganizationSalesforceOpportunity.lead_source.is_(None),
+                    opp_lead_source_expr.notin_(mapped_non_other),
+                    opp_lead_source_expr.is_(None),
                 ))
         else:
             vals = ctx.get_source_values_for_group(source_group)
             if vals:
-                base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
+                base_filters.append(opp_lead_source_expr.in_(vals))
 
     # ── Main aggregation query ──
     opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
     agg_rows = (
         db.query(
-            OrganizationSalesforceOpportunity.lead_source,
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_lead_source_expr.label("lead_source"),
+            opp_stage_expr.label("stage_name"),
             opp_owner_col.label("owner_label"),
-            cast(OrganizationSalesforceOpportunity.created_date, Date).label("day"),
+            cast(func.timezone(tz_name, OrganizationSalesforceOpportunity.created_date), Date).label("day"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
         )
         .filter(*base_filters)
         .group_by(
-            OrganizationSalesforceOpportunity.lead_source,
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_lead_source_expr,
+            opp_stage_expr,
             opp_owner_col,
-            cast(OrganizationSalesforceOpportunity.created_date, Date),
+            cast(func.timezone(tz_name, OrganizationSalesforceOpportunity.created_date), Date),
         )
         .all()
     )
 
     # ── Derive sections ──
-    funnel_counts = {k: 0 for k in SYNTH_FUNNEL_STAGES}
-    funnel_amounts = {k: 0.0 for k in SYNTH_FUNNEL_STAGES}
+    # Tree-aware bucket key sets — replaces hardcoded SYNTH_FUNNEL_STAGES.
+    _opp_funnel_keys = [s.key for s in ctx.funnel_stages_for("Opportunity")]
+    _opp_standalone_keys = [s.key for s in ctx.non_funnel_stages_for("Opportunity")]
+    _opp_all_bucket_keys = _opp_funnel_keys + _opp_standalone_keys
+
+    funnel_counts = {k: 0 for k in _opp_all_bucket_keys}
+    funnel_amounts = {k: 0.0 for k in _opp_all_bucket_keys}
     total = 0
     total_amount = 0.0
 
-    source_bd_c = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
-    source_bd_a = defaultdict(lambda: {k: 0.0 for k in SYNTH_FUNNEL_STAGES})
+    source_bd_c = defaultdict(lambda: {k: 0 for k in _opp_all_bucket_keys})
+    source_bd_a = defaultdict(lambda: {k: 0.0 for k in _opp_all_bucket_keys})
     source_totals = defaultdict(lambda: {"count": 0, "amount": 0.0})
 
     # Source-value drill-down: group → source_value → {stage → count/amount}
-    sv_bd_c = defaultdict(lambda: defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES}))
-    sv_bd_a = defaultdict(lambda: defaultdict(lambda: {k: 0.0 for k in SYNTH_FUNNEL_STAGES}))
+    sv_bd_c = defaultdict(lambda: defaultdict(lambda: {k: 0 for k in _opp_all_bucket_keys}))
+    sv_bd_a = defaultdict(lambda: defaultdict(lambda: {k: 0.0 for k in _opp_all_bucket_keys}))
     sv_totals_opp = defaultdict(lambda: defaultdict(lambda: {"count": 0, "amount": 0.0}))
 
-    owner_bd_c = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
-    owner_bd_a = defaultdict(lambda: {k: 0.0 for k in SYNTH_FUNNEL_STAGES})
+    owner_bd_c = defaultdict(lambda: {k: 0 for k in _opp_all_bucket_keys})
+    owner_bd_a = defaultdict(lambda: {k: 0.0 for k in _opp_all_bucket_keys})
     owner_totals = defaultdict(lambda: {"count": 0, "amount": 0.0})
 
     daily = defaultdict(lambda: {"count": 0, "amount": 0.0})
@@ -4696,36 +5405,52 @@ async def get_sf_opps_batch(
 
     stage_sources = defaultdict(lambda: defaultdict(int))
 
+    # Custom-bucket accumulators (anything mapped to a stage_key that
+    # isn't one of the 5 predefined funnel stages — e.g. "referred_out",
+    # "not_viable"). The user defined these in the SF mapping wizard via
+    # organization_pipeline_stages; they should render as their own cards
+    # alongside the predefined funnel cards.
+    custom_bucket_counts: dict = defaultdict(int)
+    custom_bucket_amounts: dict = defaultdict(float)
+
     for row in agg_rows:
         total += row.cnt
         amt = float(row.amt or 0)
         total_amount += amt
         group = ctx.source_value_to_group.get(row.lead_source, "other")
         fs = ctx.opp_value_to_funnel.get(row.stage_name)
+        # Stage key the user actually mapped this value to. May be a
+        # predefined key (e.g. "pending_vob") or a custom one (e.g.
+        # "referred_out"). Unmapped → "new" so the row count rolls up via
+        # the tree subtree-sum. (See lead-batch fix above for rationale.)
+        raw_stage_key = ctx.opp_value_to_stage_key.get(row.stage_name) or "new"
 
-        if fs and fs != "new":
-            funnel_counts[fs] += row.cnt
-            funnel_amounts[fs] += amt
+        # Bucket by literal stage_key (tree-aware) so custom branches
+        # contribute to their own subtree, not the bubble-up funnel target.
+        funnel_counts[raw_stage_key] = funnel_counts.get(raw_stage_key, 0) + row.cnt
+        funnel_amounts[raw_stage_key] = funnel_amounts.get(raw_stage_key, 0.0) + amt
+        # Custom funnel/standalone bucket totals (kept for back-compat with
+        # downstream code that reads these dicts directly)
+        if raw_stage_key not in STAGE_TO_FUNNEL:
+            custom_bucket_counts[raw_stage_key] += row.cnt
+            custom_bucket_amounts[raw_stage_key] += amt
 
         source_totals[group]["count"] += row.cnt
         source_totals[group]["amount"] += amt
-        if fs and fs != "new":
-            source_bd_c[group][fs] += row.cnt
-            source_bd_a[group][fs] += amt
+        source_bd_c[group][raw_stage_key] = source_bd_c[group].get(raw_stage_key, 0) + row.cnt
+        source_bd_a[group][raw_stage_key] = source_bd_a[group].get(raw_stage_key, 0.0) + amt
 
         # Source-value drill-down (individual lead_source within group)
         sv_key = row.lead_source or "(not set)"
         sv_totals_opp[group][sv_key]["count"] += row.cnt
         sv_totals_opp[group][sv_key]["amount"] += amt
-        if fs and fs != "new":
-            sv_bd_c[group][sv_key][fs] += row.cnt
-            sv_bd_a[group][sv_key][fs] += amt
+        sv_bd_c[group][sv_key][raw_stage_key] = sv_bd_c[group][sv_key].get(raw_stage_key, 0) + row.cnt
+        sv_bd_a[group][sv_key][raw_stage_key] = sv_bd_a[group][sv_key].get(raw_stage_key, 0.0) + amt
 
         owner_totals[row.owner_label]["count"] += row.cnt
         owner_totals[row.owner_label]["amount"] += amt
-        if fs and fs != "new":
-            owner_bd_c[row.owner_label][fs] += row.cnt
-            owner_bd_a[row.owner_label][fs] += amt
+        owner_bd_c[row.owner_label][raw_stage_key] = owner_bd_c[row.owner_label].get(raw_stage_key, 0) + row.cnt
+        owner_bd_a[row.owner_label][raw_stage_key] = owner_bd_a[row.owner_label].get(raw_stage_key, 0.0) + amt
 
         daily[str(row.day)]["count"] += row.cnt
         daily[str(row.day)]["amount"] += amt
@@ -4739,63 +5464,178 @@ async def get_sf_opps_batch(
             source_label = ctx.source_group_labels.get(group, group.replace("_", " ").title())
             stage_sources[fs][source_label] += row.cnt
 
-    # Cumulative funnel
-    funnel_counts["new"] = total
-    funnel_amounts["new"] = total_amount
-    _apply_cumulative_funnel_with_amounts(funnel_counts, funnel_amounts)
+    # Tree-aware cumulative funnel — no "new" seeding; row loop already
+    # produced raw counts (with unmapped → "new") that subtree-sum correctly.
+    funnel_counts, funnel_amounts = _apply_cumulative_funnel_tree_with_amounts(
+        funnel_counts, funnel_amounts, ctx, "Opportunity"
+    )
 
     # ── Status breakdown per funnel stage (for opps, stage_name IS the status) ──
     opp_status_bd_rows = (
         db.query(
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
         )
         .filter(*base_filters)
-        .group_by(OrganizationSalesforceOpportunity.stage_name)
+        .group_by(opp_stage_expr)
         .all()
     )
-    opp_status_by_raw_stage = defaultdict(lambda: defaultdict(int))
+    # Group raw SF status values by the BUCKET the user actually mapped them
+    # to (e.g. "referred_out") rather than by the bubble-up funnel target.
+    # That way the drawer shows a status under the bucket label the user
+    # configured, instead of pretending it's a "Pending VOB" status just
+    # because Referred Out branches off Pending VOB in the tree.
+    opp_status_by_bucket = defaultdict(lambda: defaultdict(int))
     for row in opp_status_bd_rows:
-        fs = ctx.opp_value_to_funnel.get(row.stage_name)
+        bucket_key = ctx.opp_value_to_stage_key.get(row.stage_name)
         label = row.stage_name or "Unknown"
-        if fs and fs != "new":
-            opp_status_by_raw_stage[fs][label] += row.cnt
+        if bucket_key:
+            opp_status_by_bucket[bucket_key][label] += row.cnt
         else:
-            opp_status_by_raw_stage["_unmapped"][label] += row.cnt
+            opp_status_by_bucket["_unmapped"][label] += row.cnt
 
-    def _build_opp_status_breakdown(funnel_stage: str) -> list:
-        includes = CUMULATIVE_STAGE_INCLUDES.get(funnel_stage, set())
-        merged = defaultdict(lambda: {"count": 0, "funnel_stage": None})
-        for inc_fs in includes:
-            for status_val, cnt in opp_status_by_raw_stage[inc_fs].items():
-                key = (status_val, inc_fs)
+    # Pre-compute the org's pipeline-stage tree: parent_stage_key links
+    # children to parents, used to walk the subtree of a given bucket so
+    # the drawer can show "this bucket's own statuses + everything
+    # downstream + sibling branches that bubble up to this same parent".
+    _opp_stage_by_key = {s.key: s for s in ctx.opp_pipeline_stages}
+    _opp_children_of: Dict[str, List[str]] = defaultdict(list)
+    for s in ctx.opp_pipeline_stages:
+        if s.is_funnel_stage and s.parent_stage_key:
+            _opp_children_of[s.parent_stage_key].append(s.key)
+
+    def _opp_subtree_keys(root_key: str) -> List[str]:
+        """Return root + all descendant funnel-stage keys via parent_stage_key."""
+        result = [root_key]
+        stack = list(_opp_children_of.get(root_key, []))
+        while stack:
+            k = stack.pop()
+            if k in result:
+                continue
+            result.append(k)
+            stack.extend(_opp_children_of.get(k, []))
+        return result
+
+    def _build_opp_status_breakdown(stage_key: str) -> list:
+        """Return the status_breakdown for a bucket card.
+
+        For predefined funnel stages, includes the bucket's own raw statuses
+        plus everything downstream in its tree (cumulative). For custom
+        funnel branches (e.g. referred_out), includes only the branch's own
+        statuses + its descendants — siblings are NOT included since a lead
+        can't be in both branches at once. For standalone (non-funnel)
+        buckets, only the bucket's own statuses.
+
+        Each entry is tagged with the bucket label the value is mapped to,
+        so the frontend can group/render them by bucket rather than smearing
+        them all under one funnel category.
+        """
+        stage_def = _opp_stage_by_key.get(stage_key)
+        if stage_def and stage_def.is_funnel_stage:
+            keys = _opp_subtree_keys(stage_key)
+        else:
+            # Standalone bucket or unknown — no descendants.
+            keys = [stage_key]
+
+        merged = defaultdict(lambda: {"count": 0, "bucket_key": None, "bucket_label": None})
+        for k in keys:
+            bucket_def = _opp_stage_by_key.get(k)
+            bucket_label = bucket_def.label if bucket_def else k
+            for status_val, cnt in opp_status_by_bucket.get(k, {}).items():
+                key = (status_val, k)
                 merged[key]["count"] += cnt
-                merged[key]["funnel_stage"] = inc_fs
-        if funnel_stage == "new":
-            for status_val, cnt in opp_status_by_raw_stage["_unmapped"].items():
-                key = (status_val, "unmapped")
+                merged[key]["bucket_key"] = k
+                merged[key]["bucket_label"] = bucket_label
+
+        if stage_key == "new":
+            # "New" represents the total count; show unmapped-status
+            # opps too so the user can spot statuses that fell through the
+            # mapping cracks.
+            for status_val, cnt in opp_status_by_bucket.get("_unmapped", {}).items():
+                key = (status_val, "_unmapped")
                 merged[key]["count"] += cnt
-                merged[key]["funnel_stage"] = "unmapped"
+                merged[key]["bucket_key"] = "_unmapped"
+                merged[key]["bucket_label"] = "Unmapped"
+
+        # Stable display order: items in the same bucket come together,
+        # buckets ordered by display_order, statuses within a bucket
+        # ordered by count desc.
+        def _bucket_order(k: str) -> int:
+            d = _opp_stage_by_key.get(k)
+            return d.display_order if d else 999
+
         return [
-            {"status": k[0], "count": v["count"], "funnel_stage": v["funnel_stage"]}
-            for k, v in sorted(merged.items(), key=lambda x: -x[1]["count"])
+            {
+                "status": k[0],
+                "count": v["count"],
+                "bucket_key": v["bucket_key"],
+                "bucket_label": v["bucket_label"],
+                # Backward-compat field — older clients still read funnel_stage.
+                # For predefined buckets it's the same string; for customs we
+                # surface the bubble-up funnel target so legacy renderers don't
+                # blow up on unknown stage keys.
+                "funnel_stage": (
+                    v["bucket_key"]
+                    if v["bucket_key"] in STAGE_TO_FUNNEL
+                    else ctx.opp_value_to_funnel.get(k[0])
+                ),
+            }
+            for k, v in sorted(
+                merged.items(),
+                key=lambda x: (_bucket_order(x[1]["bucket_key"] or ""), -x[1]["count"]),
+            )
         ]
 
+    # Build the funnel result in the org's chosen display_order so custom
+    # branches (e.g. "Referred Out") slot in next to their tree siblings
+    # rather than getting tacked on after the predefined 5. We iterate
+    # ctx.opp_pipeline_stages (already sorted by display_order in
+    # OrgSFContext.__init__) and emit a card per enabled bucket. For
+    # predefined stages we use the cumulative counts from funnel_counts;
+    # for custom buckets we use the per-stage_key totals collected during
+    # the agg_rows loop.
     funnel_result = []
-    for key, info in SYNTH_FUNNEL_STAGES.items():
-        funnel_result.append({
-            "stage": key,
-            "label": info["label"],
-            "color": info["color"],
-            "count": funnel_counts[key],
-            "amount": round(funnel_amounts[key], 2),
-            "rate": _safe_div(funnel_counts[key] * 100, total),
-            "status_breakdown": _build_opp_status_breakdown(key),
-        })
+    for stage_def in ctx.opp_pipeline_stages:
+        if not stage_def.is_enabled:
+            continue
+        if stage_def.is_predefined:
+            # Predefined: use the cumulative funnel cascade values
+            cnt = funnel_counts.get(stage_def.key, 0)
+            amt = funnel_amounts.get(stage_def.key, 0.0)
+            funnel_result.append({
+                "stage": stage_def.key,
+                "label": stage_def.label,
+                "color": stage_def.color,
+                "count": cnt,
+                "amount": round(amt, 2),
+                "rate": _safe_div(cnt * 100, total),
+                "is_funnel_stage": stage_def.is_funnel_stage,
+                "parent_stage_key": stage_def.parent_stage_key,
+                "is_predefined": True,
+                "status_breakdown": _build_opp_status_breakdown(stage_def.key),
+            })
+        else:
+            # Custom bucket — counts come from the per-stage_key totals.
+            cnt = custom_bucket_counts.get(stage_def.key, 0)
+            amt = custom_bucket_amounts.get(stage_def.key, 0.0)
+            funnel_result.append({
+                "stage": stage_def.key,
+                "label": stage_def.label,
+                "color": stage_def.color,
+                "count": cnt,
+                "amount": round(amt, 2),
+                "rate": _safe_div(cnt * 100, total),
+                "is_funnel_stage": stage_def.is_funnel_stage,
+                "parent_stage_key": stage_def.parent_stage_key,
+                "is_predefined": False,
+                "status_breakdown": _build_opp_status_breakdown(stage_def.key),
+            })
 
-    # Conversion metrics
+    # Conversion metrics — admit-derived KPIs only emit when the org has
+    # the predefined "admitted" stage enabled.
+    _opp_pred_keys = {s.key for s in ctx.funnel_stages_for("Opportunity") if s.is_predefined}
     admitted_count = funnel_counts.get("admitted", 0)
-    win_rate = _safe_div(admitted_count * 100, total)
+    win_rate = _safe_div(admitted_count * 100, total) if "admitted" in _opp_pred_keys else None
     avg_deal_size = _safe_div(total_amount, total)
 
     # Pipeline value (open opps)
@@ -4809,27 +5649,24 @@ async def get_sf_opps_batch(
     # Source breakdown
     source_breakdown_result = []
     for gn in set(list(source_bd_c.keys()) + list(source_totals.keys())):
-        counts = source_bd_c.get(gn, {k: 0 for k in SYNTH_FUNNEL_STAGES})
-        amounts = source_bd_a.get(gn, {k: 0.0 for k in SYNTH_FUNNEL_STAGES})
-        counts["new"] = source_totals[gn]["count"]
-        amounts["new"] = source_totals[gn]["amount"]
-        _apply_cumulative_funnel_with_amounts(counts, amounts)
+        counts = dict(source_bd_c.get(gn, {k: 0 for k in _opp_all_bucket_keys}))
+        amounts = dict(source_bd_a.get(gn, {k: 0.0 for k in _opp_all_bucket_keys}))
+        # No "new" seeding — row loop produced subtree-summable raw counts.
+        counts, amounts = _apply_cumulative_funnel_tree_with_amounts(counts, amounts, ctx, "Opportunity")
         # Per-source-value drill-down within this group
         source_values_list = []
         group_spend = 0.0
         group_clicks = 0
         group_impressions = 0
         for sv, sv_data in sv_totals_opp.get(gn, {}).items():
-            sv_counts = dict(sv_bd_c.get(gn, {}).get(sv, {k: 0 for k in SYNTH_FUNNEL_STAGES}))
-            sv_amounts = dict(sv_bd_a.get(gn, {}).get(sv, {k: 0.0 for k in SYNTH_FUNNEL_STAGES}))
-            sv_counts["new"] = sv_data["count"]
-            sv_amounts["new"] = sv_data["amount"]
-            _apply_cumulative_funnel_with_amounts(sv_counts, sv_amounts)
+            sv_counts = dict(sv_bd_c.get(gn, {}).get(sv, {k: 0 for k in _opp_all_bucket_keys}))
+            sv_amounts = dict(sv_bd_a.get(gn, {}).get(sv, {k: 0.0 for k in _opp_all_bucket_keys}))
+            sv_counts, sv_amounts = _apply_cumulative_funnel_tree_with_amounts(sv_counts, sv_amounts, ctx, "Opportunity")
             sv_row = {
                 "source_value": sv,
                 "total_count": sv_data["count"],
                 "total_amount": round(sv_data["amount"], 2),
-                "stages": {k: {"count": sv_counts[k], "amount": round(sv_amounts[k], 2)} for k in SYNTH_FUNNEL_STAGES},
+                "stages": {k: {"count": sv_counts.get(k, 0), "amount": round(sv_amounts.get(k, 0.0), 2)} for k in _opp_all_bucket_keys},
                 "campaigns": ctx.source_value_to_campaigns.get(sv, []),
             }
             sv_spend_data = spend_by_sv.get(sv, {})
@@ -4846,7 +5683,7 @@ async def get_sf_opps_batch(
             "total_count": source_totals[gn]["count"],
             "total_amount": round(source_totals[gn]["amount"], 2),
             "source_values": source_values_list,
-            "stages": {k: {"count": counts[k], "amount": round(amounts[k], 2)} for k in SYNTH_FUNNEL_STAGES},
+            "stages": {k: {"count": counts.get(k, 0), "amount": round(amounts.get(k, 0.0), 2)} for k in _opp_all_bucket_keys},
         }
         if group_spend > 0:
             group_row["spend"] = round(group_spend, 2)
@@ -4878,11 +5715,10 @@ async def get_sf_opps_batch(
 
     owner_perf_result = []
     for oname in set(list(owner_bd_c.keys()) + list(owner_totals.keys())):
-        counts = owner_bd_c.get(oname, {k: 0 for k in SYNTH_FUNNEL_STAGES})
-        amounts = owner_bd_a.get(oname, {k: 0.0 for k in SYNTH_FUNNEL_STAGES})
-        counts["new"] = owner_totals[oname]["count"]
-        amounts["new"] = owner_totals[oname]["amount"]
-        _apply_cumulative_funnel_with_amounts(counts, amounts)
+        counts = dict(owner_bd_c.get(oname, {k: 0 for k in _opp_all_bucket_keys}))
+        amounts = dict(owner_bd_a.get(oname, {k: 0.0 for k in _opp_all_bucket_keys}))
+        # No "new" seeding — row loop produced subtree-summable raw counts.
+        counts, amounts = _apply_cumulative_funnel_tree_with_amounts(counts, amounts, ctx, "Opportunity")
         o_admitted = counts.get("admitted", 0)
         owner_perf_result.append({
             "owner_name": oname,
@@ -4890,7 +5726,7 @@ async def get_sf_opps_batch(
             "total_amount": round(owner_totals[oname]["amount"], 2),
             "admit_rate": _safe_div(o_admitted * 100, owner_totals[oname]["count"]),
             "stale_opps": stale_by_owner.get(oname, 0),
-            "stages": {k: {"count": counts[k], "amount": round(amounts[k], 2)} for k in SYNTH_FUNNEL_STAGES},
+            "stages": {k: {"count": counts.get(k, 0), "amount": round(amounts.get(k, 0.0), 2)} for k in _opp_all_bucket_keys},
         })
     owner_perf_result.sort(key=lambda r: r["total_count"], reverse=True)
 
@@ -4909,7 +5745,7 @@ async def get_sf_opps_batch(
     # Stage analysis
     stale_by_stage_q = (
         db.query(
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id).label("stale"),
         )
         .filter(
@@ -4920,7 +5756,7 @@ async def get_sf_opps_batch(
                 func.coalesce(OrganizationSalesforceOpportunity.last_activity_date, OrganizationSalesforceOpportunity.last_modified_date).is_(None),
             ),
         )
-        .group_by(OrganizationSalesforceOpportunity.stage_name)
+        .group_by(opp_stage_expr)
         .all()
     )
     stale_by_funnel = defaultdict(int)
@@ -4930,17 +5766,20 @@ async def get_sf_opps_batch(
             stale_by_funnel[fs] += r.stale
 
     stage_analysis_result = []
-    for key, info in SYNTH_FUNNEL_STAGES.items():
-        top = sorted(stage_sources.get(key, {}).items(), key=lambda x: x[1], reverse=True)[:3]
+    for stage_def in ctx.funnel_stages_for("Opportunity"):
+        top = sorted(stage_sources.get(stage_def.key, {}).items(), key=lambda x: x[1], reverse=True)[:3]
         stage_analysis_result.append({
-            "stage": key,
-            "label": info["label"],
-            "color": info["color"],
-            "count": funnel_counts[key],
-            "amount": round(funnel_amounts[key], 2),
-            "rate": _safe_div(funnel_counts[key] * 100, total),
-            "stale_count": stale_by_funnel.get(key, 0),
+            "stage": stage_def.key,
+            "label": stage_def.label,
+            "color": stage_def.color,
+            "count": funnel_counts.get(stage_def.key, 0),
+            "amount": round(funnel_amounts.get(stage_def.key, 0.0), 2),
+            "rate": _safe_div(funnel_counts.get(stage_def.key, 0) * 100, total),
+            "stale_count": stale_by_funnel.get(stage_def.key, 0),
             "top_sources": [{"source": s, "count": c} for s, c in top],
+            "is_funnel_stage": stage_def.is_funnel_stage,
+            "parent_stage_key": stage_def.parent_stage_key,
+            "is_predefined": stage_def.is_predefined,
         })
 
     # Trend
@@ -4969,14 +5808,14 @@ async def get_sf_opps_batch(
     # ── Referred Out count (standalone stat) ──
     referred_out_count = (
         db.query(func.count(OrganizationSalesforceOpportunity.id))
-        .filter(*base_filters, func.lower(OrganizationSalesforceOpportunity.stage_name) == "referred out")
+        .filter(*base_filters, func.lower(opp_stage_expr) == "referred out")
         .scalar()
     ) or 0
 
     # ── Status Distribution (for donut chart — using stage_name for opps) ──
     status_dist_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceOpportunity.stage_name, literal_column("'Unknown'")).label("status"),
+            func.coalesce(opp_stage_expr, literal_column("'Unknown'")).label("status"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
         )
         .filter(*base_filters)
@@ -4989,7 +5828,7 @@ async def get_sf_opps_batch(
     # Conversion velocity (use last_stage_change_date if available)
     velocity_rows = (
         db.query(
-            OrganizationSalesforceOpportunity.stage_name,
+            opp_stage_expr.label("stage_name"),
             func.avg(
                 func.extract("epoch",
                     func.coalesce(
@@ -5003,7 +5842,7 @@ async def get_sf_opps_batch(
             *base_filters,
             OrganizationSalesforceOpportunity.created_date.isnot(None),
         )
-        .group_by(OrganizationSalesforceOpportunity.stage_name)
+        .group_by(opp_stage_expr)
         .all()
     )
     stage_avg_days = defaultdict(list)
@@ -5034,8 +5873,8 @@ async def get_sf_opps_batch(
     sort_col_map = {
         "created_date": OrganizationSalesforceOpportunity.created_date,
         "owner_name": opp_owner_sort,
-        "stage_name": OrganizationSalesforceOpportunity.stage_name,
-        "lead_source": OrganizationSalesforceOpportunity.lead_source,
+        "stage_name": opp_stage_expr,
+        "lead_source": opp_lead_source_expr,
         "amount": OrganizationSalesforceOpportunity.amount,
         "close_date": OrganizationSalesforceOpportunity.close_date,
     }
@@ -5054,9 +5893,9 @@ async def get_sf_opps_batch(
                 "id": o.id,
                 "salesforce_id": o.salesforce_id,
                 "name": o.name,
-                "stage_name": o.stage_name,
-                "funnel_stage": ctx.opp_value_to_funnel.get(o.stage_name),
-                "lead_source": o.lead_source,
+                "stage_name": ctx.resolve_opp_stage(o),
+                "funnel_stage": ctx.opp_value_to_funnel.get(ctx.resolve_opp_stage(o)),
+                "lead_source": ctx.resolve_opp_lead_source(o),
                 "owner_name": o.owner_name or o.owner_id or "Unassigned",
                 "amount": float(o.amount) if o.amount else None,
                 "probability": float(o.probability) if o.probability else None,
@@ -5093,6 +5932,8 @@ async def get_sf_opps_batch(
         "referred_out_count": referred_out_count,
         "status_distribution": status_distribution,
         "leads": opps_result,
+        "stage_definitions": _stage_definitions_payload(ctx, "Opportunity"),
+        "stage_to_stage_rates": _stage_to_stage_rates_payload(funnel_counts, ctx, "Opportunity"),
     }
 
 
@@ -5110,13 +5951,20 @@ async def get_sf_leads_source_group_detail(
     db: Session = Depends(get_db),
 ):
     """Detailed per-lead-source analytics for a source group."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
 
     ctx = _OrgSFContext(db, org_id)
+    lead_status_expr = ctx.lead_status_col()
+    lead_source_expr = ctx.lead_source_col()
     spend_by_sv = _batch_spend_by_campaigns(db, org_id, ctx, start_dt, end_dt)
     vals = ctx.get_source_values_for_group(group_name)
     # Include unmapped leads when viewing "other"
@@ -5124,64 +5972,72 @@ async def get_sf_leads_source_group_detail(
 
     base_filters = [
         OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_dt,
-        OrganizationSalesforceLead.created_date <= end_dt,
+        OrganizationSalesforceLead.created_date >= start_utc,
+        OrganizationSalesforceLead.created_date < end_utc,
     ]
     if has_other:
         # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
         mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
         if mapped_non_other:
             base_filters.append(or_(
-                OrganizationSalesforceLead.lead_source.notin_(mapped_non_other),
-                OrganizationSalesforceLead.lead_source.is_(None),
+                lead_source_expr.notin_(mapped_non_other),
+                lead_source_expr.is_(None),
             ))
     elif vals:
-        base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
+        base_filters.append(lead_source_expr.in_(vals))
 
     # ── Query 1: Main aggregation ──
     agg_rows = (
         db.query(
-            OrganizationSalesforceLead.lead_source,
-            OrganizationSalesforceLead.stage_status,
-            cast(OrganizationSalesforceLead.created_date, Date).label("day"),
+            lead_source_expr.label("lead_source"),
+            lead_status_expr.label("stage_status"),
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
         .group_by(
-            OrganizationSalesforceLead.lead_source,
-            OrganizationSalesforceLead.stage_status,
-            cast(OrganizationSalesforceLead.created_date, Date),
+            lead_source_expr,
+            lead_status_expr,
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date),
         )
         .all()
     )
 
+    # Tree-aware bucket key set (predefined + custom funnel & standalone)
+    _lead_all_bucket_keys = (
+        [s.key for s in ctx.funnel_stages_for("Lead")]
+        + [s.key for s in ctx.non_funnel_stages_for("Lead")]
+    )
+
     # Accumulate per-source-value data + group-level daily funnel
-    sv_funnel = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
+    sv_funnel = defaultdict(lambda: {k: 0 for k in _lead_all_bucket_keys})
     sv_totals = defaultdict(int)
     sv_trend = defaultdict(lambda: defaultdict(int))
-    group_funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
+    group_funnel = {k: 0 for k in _lead_all_bucket_keys}
     group_total = 0
     # Group-level daily data for period breakdown
     daily_leads = defaultdict(int)
-    daily_funnel = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
+    daily_funnel = defaultdict(lambda: {k: 0 for k in _lead_all_bucket_keys})
 
     for row in agg_rows:
         sv = row.lead_source or "(not set)"
-        fs = ctx.lead_value_to_funnel.get(row.stage_status)
+        # Bucket by literal stage_key (tree-aware) so custom branches go
+        # into their own subtree, not bubbled up to the predefined ancestor.
+        # Unmapped → "new" so the row count rolls up via subtree-sum.
+        bucket_key = ctx.lead_value_to_stage_key.get(row.stage_status) or "new"
         sv_totals[sv] += row.cnt
         group_total += row.cnt
         sv_trend[sv][str(row.day)] += row.cnt
         day_key = str(row.day)
         daily_leads[day_key] += row.cnt
-        if fs and fs != "new":
-            sv_funnel[sv][fs] += row.cnt
-            group_funnel[fs] += row.cnt
-            daily_funnel[day_key][fs] += row.cnt
+        sv_funnel[sv][bucket_key] = sv_funnel[sv].get(bucket_key, 0) + row.cnt
+        group_funnel[bucket_key] = group_funnel.get(bucket_key, 0) + row.cnt
+        daily_funnel[day_key][bucket_key] = daily_funnel[day_key].get(bucket_key, 0) + row.cnt
 
     # ── Query 2: Staleness by source ──
     staleness_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceLead.lead_source, literal_column("'(not set)'")).label("sv"),
+            func.coalesce(lead_source_expr, literal_column("'(not set)'")).label("sv"),
             case(
                 (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date).is_(None), literal_column("'no_activity'")),
                 (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date) >= (now - timedelta(days=7)), literal_column("'active'")),
@@ -5204,8 +6060,8 @@ async def get_sf_leads_source_group_detail(
     # ── Query 3: Velocity by source ──
     velocity_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceLead.lead_source, literal_column("'(not set)'")).label("sv"),
-            OrganizationSalesforceLead.stage_status,
+            func.coalesce(lead_source_expr, literal_column("'(not set)'")).label("sv"),
+            lead_status_expr.label("stage_status"),
             func.avg(
                 func.extract("epoch", OrganizationSalesforceLead.last_modified_date - OrganizationSalesforceLead.created_date) / 86400
             ).label("avg_days"),
@@ -5215,7 +6071,7 @@ async def get_sf_leads_source_group_detail(
             OrganizationSalesforceLead.last_modified_date.isnot(None),
             OrganizationSalesforceLead.created_date.isnot(None),
         )
-        .group_by("sv", OrganizationSalesforceLead.stage_status)
+        .group_by("sv", lead_status_expr)
         .all()
     )
     sv_velocity_raw = defaultdict(lambda: defaultdict(list))
@@ -5236,7 +6092,7 @@ async def get_sf_leads_source_group_detail(
     # ── Query 4: Conversion by source ──
     conv_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceLead.lead_source, literal_column("'(not set)'")).label("sv"),
+            func.coalesce(lead_source_expr, literal_column("'(not set)'")).label("sv"),
             func.count(OrganizationSalesforceLead.id).label("converted"),
             func.avg(
                 func.extract("epoch", OrganizationSalesforceLead.converted_date - OrganizationSalesforceLead.created_date) / 86400
@@ -5259,7 +6115,7 @@ async def get_sf_leads_source_group_detail(
     owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
     owner_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceLead.lead_source, literal_column("'(not set)'")).label("sv"),
+            func.coalesce(lead_source_expr, literal_column("'(not set)'")).label("sv"),
             owner_col.label("owner_label"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
@@ -5275,17 +6131,17 @@ async def get_sf_leads_source_group_detail(
         sv_owners[sv] = sv_owners[sv][:3]
 
     # ── Assemble response ──
-    group_funnel["new"] = group_total
-    _apply_cumulative_funnel(group_funnel)
+    # No "new" seeding — row loop already produced subtree-summable raw counts.
+    group_funnel = _apply_cumulative_funnel_tree(group_funnel, ctx, "Lead")
     group_velocity = _avg_velocity(group_velocity_raw)
     group_stale_pct = _safe_div((group_staleness["stale"] + group_staleness["dead"]) * 100, group_total)
     admitted_vel = [v for v in group_velocity_raw.get("admitted", []) if v is not None]
 
     source_values = []
     for sv, sv_total in sv_totals.items():
-        stages = dict(sv_funnel.get(sv, {k: 0 for k in SYNTH_FUNNEL_STAGES}))
-        stages["new"] = sv_total
-        _apply_cumulative_funnel(stages)
+        stages = dict(sv_funnel.get(sv, {k: 0 for k in _lead_all_bucket_keys}))
+        # No "new" seeding — row loop already bucketed correctly.
+        stages = _apply_cumulative_funnel_tree(stages, ctx, "Lead")
         admitted = stages.get("admitted", 0)
         stale_data = dict(sv_staleness.get(sv, {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}))
         conv = sv_conversion.get(sv, {"converted": 0, "avg_days": None})
@@ -5316,7 +6172,7 @@ async def get_sf_leads_source_group_detail(
     if include_all:
         existing_svs = {sv["source_value"] for sv in source_values}
         all_group_svs = vals if vals else []
-        empty_funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
+        empty_funnel = {k: 0 for k in _lead_all_bucket_keys}
         empty_staleness = {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}
         empty_velocity = {"pending_vob": None, "viable_vob": None, "pitched": None, "admitted": None}
         for sv_name in all_group_svs:
@@ -5398,22 +6254,25 @@ async def get_sf_leads_source_group_detail(
         week_end = week_start + timedelta(days=6)
         wk = f"{week_start.strftime('%m/%d')} - {week_end.strftime('%m/%d')}"
         if wk not in week_buckets:
-            week_buckets[wk] = {"week_start": str(week_start), "leads": 0, "funnel": {k: 0 for k in SYNTH_FUNNEL_STAGES}, "spend": 0.0, "clicks": 0, "impressions": 0}
+            week_buckets[wk] = {"week_start": str(week_start), "leads": 0, "funnel": {k: 0 for k in _lead_all_bucket_keys}, "spend": 0.0, "clicks": 0, "impressions": 0}
         wb = week_buckets[wk]
         wb["leads"] += daily_leads.get(day_str, 0)
         wb["spend"] += daily_spend.get(day_str, {}).get("spend", 0.0)
         wb["clicks"] += daily_spend.get(day_str, {}).get("clicks", 0)
         wb["impressions"] += daily_spend.get(day_str, {}).get("impressions", 0)
-        for fs in SYNTH_FUNNEL_STAGES:
-            if fs != "new":
-                wb["funnel"][fs] += daily_funnel.get(day_str, {}).get(fs, 0)
+        # Carry every bucket — including "new" — through to the weekly bucket.
+        # daily_funnel already has unmapped rows accumulated under "new" via
+        # the row loop above, so the tree subtree-sum will reproduce the
+        # weekly total without double-counting.
+        for fs in _lead_all_bucket_keys:
+            wb["funnel"][fs] = wb["funnel"].get(fs, 0) + daily_funnel.get(day_str, {}).get(fs, 0)
 
     period_breakdown = []
     for wk, wb in sorted(week_buckets.items(), key=lambda x: x[1]["week_start"]):
         leads = wb["leads"]
         funnel = dict(wb["funnel"])
-        funnel["new"] = leads
-        _apply_cumulative_funnel(funnel)
+        # No "new" seeding — daily_funnel already includes "new" raw counts.
+        funnel = _apply_cumulative_funnel_tree(funnel, ctx, "Lead")
         spend = round(wb["spend"], 2)
         clicks = wb["clicks"]
         impressions = wb["impressions"]
@@ -5463,6 +6322,8 @@ async def get_sf_leads_source_group_detail(
         "period_breakdown": period_breakdown,
         "has_campaign_mappings": bool(ctx.source_value_to_campaigns),
         "source_values": source_values,
+        "stage_definitions": _stage_definitions_payload(ctx, "Lead"),
+        "stage_to_stage_rates": _stage_to_stage_rates_payload(group_funnel, ctx, "Lead"),
     }
 
 
@@ -5476,80 +6337,95 @@ async def get_sf_opps_source_group_detail(
     db: Session = Depends(get_db),
 ):
     """Detailed per-lead-source analytics for an opp source group."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # Naive day bounds for platform-day columns only (CampaignPerformance.date,
+    # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
+    # SearchTermPerformance.date, MetaAdsInsightsDemographics.date) — those are
+    # calendar days in the ad-account TZ, not org TZ. UTC-stored timestamps
+    # (Salesforce / Meta lead created_at) use start_utc / end_utc instead.
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end, datetime.max.time())
     now = datetime.now(timezone.utc)
 
     ctx = _OrgSFContext(db, org_id)
+    opp_lead_source_expr = ctx.opp_lead_source_col()
+    opp_stage_expr = ctx.opp_stage_col()
     spend_by_sv = _batch_spend_by_campaigns(db, org_id, ctx, start_dt, end_dt)
     vals = ctx.get_source_values_for_group(group_name)
     has_other = group_name == "other"
 
     base_filters = [
         OrganizationSalesforceOpportunity.organization_id == org_id,
-        OrganizationSalesforceOpportunity.created_date >= start_dt,
-        OrganizationSalesforceOpportunity.created_date <= end_dt,
+        OrganizationSalesforceOpportunity.created_date >= start_utc,
+        OrganizationSalesforceOpportunity.created_date < end_utc,
     ]
     if has_other:
         # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
         mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
         if mapped_non_other:
             base_filters.append(or_(
-                OrganizationSalesforceOpportunity.lead_source.notin_(mapped_non_other),
-                OrganizationSalesforceOpportunity.lead_source.is_(None),
+                opp_lead_source_expr.notin_(mapped_non_other),
+                opp_lead_source_expr.is_(None),
             ))
     elif vals:
-        base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
+        base_filters.append(opp_lead_source_expr.in_(vals))
 
     # ── Query 1: Main aggregation ──
     agg_rows = (
         db.query(
-            OrganizationSalesforceOpportunity.lead_source,
-            OrganizationSalesforceOpportunity.stage_name,
-            cast(OrganizationSalesforceOpportunity.created_date, Date).label("day"),
+            opp_lead_source_expr.label("lead_source"),
+            opp_stage_expr.label("stage_name"),
+            cast(func.timezone(tz_name, OrganizationSalesforceOpportunity.created_date), Date).label("day"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
         )
         .filter(*base_filters)
         .group_by(
-            OrganizationSalesforceOpportunity.lead_source,
-            OrganizationSalesforceOpportunity.stage_name,
-            cast(OrganizationSalesforceOpportunity.created_date, Date),
+            opp_lead_source_expr,
+            opp_stage_expr,
+            cast(func.timezone(tz_name, OrganizationSalesforceOpportunity.created_date), Date),
         )
         .all()
     )
 
-    sv_funnel_c = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
-    sv_funnel_a = defaultdict(lambda: {k: 0.0 for k in SYNTH_FUNNEL_STAGES})
+    # Tree-aware bucket key set (predefined + custom funnel & standalone).
+    all_bucket_keys = (
+        [s.key for s in ctx.funnel_stages_for("Opportunity")]
+        + [s.key for s in ctx.non_funnel_stages_for("Opportunity")]
+    )
+
+    sv_funnel_c = defaultdict(lambda: {k: 0 for k in all_bucket_keys})
+    sv_funnel_a = defaultdict(lambda: {k: 0.0 for k in all_bucket_keys})
     sv_totals = defaultdict(lambda: {"count": 0, "amount": 0.0})
     sv_trend = defaultdict(lambda: defaultdict(lambda: {"count": 0, "amount": 0.0}))
-    group_funnel_c = {k: 0 for k in SYNTH_FUNNEL_STAGES}
-    group_funnel_a = {k: 0.0 for k in SYNTH_FUNNEL_STAGES}
+    group_funnel_c = {k: 0 for k in all_bucket_keys}
+    group_funnel_a = {k: 0.0 for k in all_bucket_keys}
     group_total = 0
     group_total_amount = 0.0
 
     for row in agg_rows:
         sv = row.lead_source or "(not set)"
         amt = float(row.amt or 0)
-        fs = ctx.opp_value_to_funnel.get(row.stage_name)
+        # Bucket by literal stage_key (tree-aware). Custom branches go
+        # into their own subtree, not bubbled up to a predefined ancestor.
+        # Unmapped → "new" so the row count rolls up via subtree-sum.
+        raw_stage_key = ctx.opp_value_to_stage_key.get(row.stage_name) or "new"
         sv_totals[sv]["count"] += row.cnt
         sv_totals[sv]["amount"] += amt
         group_total += row.cnt
         group_total_amount += amt
         sv_trend[sv][str(row.day)]["count"] += row.cnt
         sv_trend[sv][str(row.day)]["amount"] += amt
-        if fs and fs != "new":
-            sv_funnel_c[sv][fs] += row.cnt
-            sv_funnel_a[sv][fs] += amt
-            group_funnel_c[fs] += row.cnt
-            group_funnel_a[fs] += amt
+        sv_funnel_c[sv][raw_stage_key] = sv_funnel_c[sv].get(raw_stage_key, 0) + row.cnt
+        sv_funnel_a[sv][raw_stage_key] = sv_funnel_a[sv].get(raw_stage_key, 0.0) + amt
+        group_funnel_c[raw_stage_key] = group_funnel_c.get(raw_stage_key, 0) + row.cnt
+        group_funnel_a[raw_stage_key] = group_funnel_a.get(raw_stage_key, 0.0) + amt
 
     # ── Query 2: Staleness by source ──
     staleness_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceOpportunity.lead_source, literal_column("'(not set)'")).label("sv"),
+            func.coalesce(opp_lead_source_expr, literal_column("'(not set)'")).label("sv"),
             case(
                 (func.coalesce(OrganizationSalesforceOpportunity.last_activity_date, OrganizationSalesforceOpportunity.last_modified_date).is_(None), literal_column("'no_activity'")),
                 (func.coalesce(OrganizationSalesforceOpportunity.last_activity_date, OrganizationSalesforceOpportunity.last_modified_date) >= (now - timedelta(days=7)), literal_column("'active'")),
@@ -5576,8 +6452,8 @@ async def get_sf_opps_source_group_detail(
     )
     velocity_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceOpportunity.lead_source, literal_column("'(not set)'")).label("sv"),
-            OrganizationSalesforceOpportunity.stage_name,
+            func.coalesce(opp_lead_source_expr, literal_column("'(not set)'")).label("sv"),
+            opp_stage_expr.label("stage_name"),
             func.avg(func.extract("epoch", vel_date_col - OrganizationSalesforceOpportunity.created_date) / 86400).label("avg_days"),
         )
         .filter(
@@ -5585,7 +6461,7 @@ async def get_sf_opps_source_group_detail(
             vel_date_col.isnot(None),
             OrganizationSalesforceOpportunity.created_date.isnot(None),
         )
-        .group_by("sv", OrganizationSalesforceOpportunity.stage_name)
+        .group_by("sv", opp_stage_expr)
         .all()
     )
     sv_velocity_raw = defaultdict(lambda: defaultdict(list))
@@ -5607,7 +6483,7 @@ async def get_sf_opps_source_group_detail(
     opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
     owner_rows = (
         db.query(
-            func.coalesce(OrganizationSalesforceOpportunity.lead_source, literal_column("'(not set)'")).label("sv"),
+            func.coalesce(opp_lead_source_expr, literal_column("'(not set)'")).label("sv"),
             opp_owner_col.label("owner_label"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
         )
@@ -5623,20 +6499,20 @@ async def get_sf_opps_source_group_detail(
         sv_owners[sv] = sv_owners[sv][:3]
 
     # ── Assemble response ──
-    group_funnel_c["new"] = group_total
-    group_funnel_a["new"] = group_total_amount
-    _apply_cumulative_funnel_with_amounts(group_funnel_c, group_funnel_a)
+    # No "new" seeding — row loop already produced subtree-summable raw counts.
+    group_funnel_c, group_funnel_a = _apply_cumulative_funnel_tree_with_amounts(
+        group_funnel_c, group_funnel_a, ctx, "Opportunity"
+    )
     group_velocity = _avg_velocity_opp(group_velocity_raw)
     group_stale_pct = _safe_div((group_staleness["stale"] + group_staleness["dead"]) * 100, group_total)
     admitted_vel = [v for v in group_velocity_raw.get("admitted", []) if v is not None]
 
     source_values = []
     for sv, sv_data in sv_totals.items():
-        counts = dict(sv_funnel_c.get(sv, {k: 0 for k in SYNTH_FUNNEL_STAGES}))
-        amounts = dict(sv_funnel_a.get(sv, {k: 0.0 for k in SYNTH_FUNNEL_STAGES}))
-        counts["new"] = sv_data["count"]
-        amounts["new"] = sv_data["amount"]
-        _apply_cumulative_funnel_with_amounts(counts, amounts)
+        counts = dict(sv_funnel_c.get(sv, {k: 0 for k in all_bucket_keys}))
+        amounts = dict(sv_funnel_a.get(sv, {k: 0.0 for k in all_bucket_keys}))
+        # No "new" seeding — row loop already bucketed correctly.
+        counts, amounts = _apply_cumulative_funnel_tree_with_amounts(counts, amounts, ctx, "Opportunity")
         admitted = counts.get("admitted", 0)
         stale_data = dict(sv_staleness.get(sv, {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}))
         trend = [{"date": d, "count": t["count"], "amount": round(t["amount"], 2)} for d, t in sorted(sv_trend[sv].items())]
@@ -5644,7 +6520,10 @@ async def get_sf_opps_source_group_detail(
             "source_value": sv,
             "total_count": sv_data["count"],
             "total_amount": round(sv_data["amount"], 2),
-            "funnel": {k: {"count": counts[k], "amount": round(amounts[k], 2)} for k in SYNTH_FUNNEL_STAGES},
+            # Per-bucket counts, including custom funnel/standalone buckets
+            # the user defined for this org. Frontend can iterate the dict
+            # and surface custom keys alongside the predefined ones.
+            "funnel": {k: {"count": counts.get(k, 0), "amount": round(amounts.get(k, 0.0), 2)} for k in all_bucket_keys},
             "admit_rate": _safe_div(admitted * 100, sv_data["count"]),
             "staleness": stale_data,
             "velocity": _avg_velocity_opp(sv_velocity_raw.get(sv, {})),
@@ -5661,7 +6540,7 @@ async def get_sf_opps_source_group_detail(
     if include_all:
         existing_svs = {sv["source_value"] for sv in source_values}
         all_group_svs = vals if vals else []
-        empty_funnel = {k: {"count": 0, "amount": 0.0} for k in SYNTH_FUNNEL_STAGES}
+        empty_funnel = {k: {"count": 0, "amount": 0.0} for k in all_bucket_keys}
         empty_staleness = {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}
         empty_velocity = {"pending_vob": None, "viable_vob": None, "pitched": None, "admitted": None}
         for sv_name in all_group_svs:
@@ -5689,7 +6568,7 @@ async def get_sf_opps_source_group_detail(
         "summary": {
             "total_count": group_total,
             "total_amount": round(group_total_amount, 2),
-            "funnel": {k: {"count": group_funnel_c[k], "amount": round(group_funnel_a[k], 2)} for k in SYNTH_FUNNEL_STAGES},
+            "funnel": {k: {"count": group_funnel_c.get(k, 0), "amount": round(group_funnel_a.get(k, 0.0), 2)} for k in all_bucket_keys},
             "admit_rate": _safe_div(group_funnel_c.get("admitted", 0) * 100, group_total),
             "avg_velocity_days": round(sum(admitted_vel) / len(admitted_vel), 1) if admitted_vel else None,
             "stale_pct": group_stale_pct,
@@ -5700,6 +6579,8 @@ async def get_sf_opps_source_group_detail(
         },
         "has_campaign_mappings": bool(ctx.source_value_to_campaigns),
         "source_values": source_values,
+        "stage_definitions": _stage_definitions_payload(ctx, "Opportunity"),
+        "stage_to_stage_rates": _stage_to_stage_rates_payload(group_funnel_c, ctx, "Opportunity"),
     }
 
 
@@ -5715,15 +6596,26 @@ async def get_sf_leads_admits(
     db: Session = Depends(get_db),
 ):
     """Leads admitted within the date range, grouped by actual admit date."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
-    start_dt = datetime.combine(start, datetime.min.time())
-    end_dt = datetime.combine(end, datetime.max.time())
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # All filters and groupings here run against UTC-stored timestamptz columns
+    # (transitioned_at, created_date, last_modified_date). Use start_utc/end_utc
+    # for SQL bounds, and convert each row timestamp through the org TZ before
+    # calling .date() so admit-day buckets line up with the user's local calendar.
+    tz = ZoneInfo(tz_name)
 
     ctx = _OrgSFContext(db, org_id)
+    lead_source_expr = ctx.lead_source_col()
+    lead_status_expr = ctx.lead_status_col()
     admitted_values = ctx.get_admitted_lead_stage_values()
     if not admitted_values:
         return {"period": {"start": str(start), "end": str(end)}, "total_admits": 0, "daily_trend": [], "by_source": [], "by_owner": [], "admits": []}
+
+    # Resolve transition columns per the org's lead_status mapping. For
+    # custom-field orgs the funnel signal lives in to_custom_fields ->>
+    # '<api_name>' rather than to_stage_status.
+    transition_to_expr = ctx.lead_status_transition_to_col()
+    transition_from_expr = ctx.lead_status_transition_from_col()
 
     # Join transitions to leads, filter by admit date
     owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
@@ -5733,7 +6625,7 @@ async def get_sf_leads_admits(
             OrganizationSalesforceLead.id,
             OrganizationSalesforceLead.first_name,
             OrganizationSalesforceLead.last_name,
-            OrganizationSalesforceLead.lead_source,
+            lead_source_expr.label("lead_source"),
             owner_col.label("owner_name"),
             OrganizationSalesforceLead.created_date,
             OrganizationSalesforceLead.state,
@@ -5744,10 +6636,10 @@ async def get_sf_leads_admits(
         ))
         .filter(
             LeadStageTransition.organization_id == org_id,
-            LeadStageTransition.to_stage_status.in_(admitted_values),
-            LeadStageTransition.from_stage_status.isnot(None),  # exclude backfill
-            LeadStageTransition.transitioned_at >= start_dt,
-            LeadStageTransition.transitioned_at <= end_dt,
+            transition_to_expr.in_(admitted_values),
+            transition_from_expr.isnot(None),  # exclude backfill
+            LeadStageTransition.transitioned_at >= start_utc,
+            LeadStageTransition.transitioned_at < end_utc,
         )
         .order_by(LeadStageTransition.transitioned_at.desc())
         .all()
@@ -5766,9 +6658,11 @@ async def get_sf_leads_admits(
             continue
         seen_leads.add(row.id)
         admit_date = row.transitioned_at
-        admit_day = str(admit_date.date()) if admit_date else None
+        admit_local = admit_date.astimezone(tz).date() if admit_date else None
+        created_local = row.created_date.astimezone(tz).date() if row.created_date else None
+        admit_day = str(admit_local) if admit_local else None
         group = ctx.source_value_to_group.get(row.lead_source, "other")
-        days_to_admit = (admit_date.date() - row.created_date.date()).days if admit_date and row.created_date else None
+        days_to_admit = (admit_local - created_local).days if admit_local and created_local else None
 
         if admit_day:
             daily_counts[admit_day] += 1
@@ -5784,11 +6678,72 @@ async def get_sf_leads_admits(
             "source_group": group,
             "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
             "owner_name": row.owner_name,
-            "admit_date": str(admit_date.date()) if admit_date else None,
-            "created_date": str(row.created_date.date()) if row.created_date else None,
+            "admit_date": admit_day,
+            "created_date": str(created_local) if created_local else None,
             "days_to_admit": days_to_admit,
             "state": row.state,
         })
+
+    # ── Fallback: union with current-state admits ──
+    # Pre-trigger and pre-mig-168 admits are missing from LeadStageTransition.
+    # Pick those up directly: leads currently mapped to admitted whose
+    # last_modified_date sits in the window. Skip ids already seen.
+    current_admit_q = (
+        db.query(
+            OrganizationSalesforceLead.id,
+            OrganizationSalesforceLead.first_name,
+            OrganizationSalesforceLead.last_name,
+            lead_source_expr.label("lead_source"),
+            owner_col.label("owner_name"),
+            OrganizationSalesforceLead.created_date,
+            OrganizationSalesforceLead.state,
+            OrganizationSalesforceLead.last_modified_date,
+        )
+        .filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            lead_status_expr.in_(admitted_values),
+            OrganizationSalesforceLead.last_modified_date >= start_utc,
+            OrganizationSalesforceLead.last_modified_date < end_utc,
+        )
+        .all()
+    )
+
+    for row in current_admit_q:
+        if row.id in seen_leads:
+            continue
+        seen_leads.add(row.id)
+        admit_date = row.last_modified_date
+        admit_local = admit_date.astimezone(tz).date() if admit_date else None
+        created_local = row.created_date.astimezone(tz).date() if row.created_date else None
+        admit_day = str(admit_local) if admit_local else None
+        group = ctx.source_value_to_group.get(row.lead_source, "other")
+        days_to_admit = (
+            (admit_local - created_local).days
+            if admit_local and created_local
+            else None
+        )
+
+        if admit_day:
+            daily_counts[admit_day] += 1
+        by_source[group] += 1
+        by_owner[row.owner_name] += 1
+        if days_to_admit is not None:
+            total_days.append(days_to_admit)
+
+        admits.append({
+            "id": row.id,
+            "name": f"{row.first_name or ''} {row.last_name or ''}".strip() or None,
+            "lead_source": row.lead_source,
+            "source_group": group,
+            "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
+            "owner_name": row.owner_name,
+            "admit_date": admit_day,
+            "created_date": str(created_local) if created_local else None,
+            "days_to_admit": days_to_admit,
+            "state": row.state,
+        })
+
+    admits.sort(key=lambda a: a["admit_date"] or "", reverse=True)
 
     return {
         "period": {"start": str(start), "end": str(end)},
@@ -5814,15 +6769,27 @@ async def get_sf_opps_admits(
     db: Session = Depends(get_db),
 ):
     """Opps admitted within the date range, grouped by actual admit date."""
-    start, end = _parse_dates(start_date, end_date)
     org_id = tenant.org_id
-    start_dt = datetime.combine(start, datetime.min.time())
-    end_dt = datetime.combine(end, datetime.max.time())
+    start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
+    # All filters and groupings here run against UTC-stored timestamptz columns
+    # (transitioned_at, created_date, last_stage_change_date, last_modified_date).
+    # Use start_utc/end_utc for SQL bounds, and convert each row timestamp through
+    # the org TZ before calling .date() so admit-day buckets line up with the
+    # user's local calendar.
+    tz = ZoneInfo(tz_name)
 
     ctx = _OrgSFContext(db, org_id)
+    opp_lead_source_expr = ctx.opp_lead_source_col()
+    opp_stage_expr = ctx.opp_stage_col()
     admitted_values = ctx.get_admitted_opp_stage_values()
     if not admitted_values:
         return {"period": {"start": str(start), "end": str(end)}, "total_admits": 0, "daily_trend": [], "by_source": [], "by_owner": [], "admits": []}
+
+    # Resolve transition columns per the org's opp_stage mapping. For
+    # custom-field orgs (e.g. Peak Path) the funnel signal lives in
+    # to_custom_fields ->> '<api_name>' rather than to_stage_name.
+    transition_to_expr = ctx.opp_stage_transition_to_col()
+    transition_from_expr = ctx.opp_stage_transition_from_col()
 
     owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
     admit_q = (
@@ -5830,7 +6797,7 @@ async def get_sf_opps_admits(
             OppStageTransition.transitioned_at,
             OrganizationSalesforceOpportunity.id,
             OrganizationSalesforceOpportunity.name,
-            OrganizationSalesforceOpportunity.lead_source,
+            opp_lead_source_expr.label("lead_source"),
             owner_col.label("owner_name"),
             OrganizationSalesforceOpportunity.created_date,
             OrganizationSalesforceOpportunity.amount,
@@ -5841,10 +6808,13 @@ async def get_sf_opps_admits(
         ))
         .filter(
             OppStageTransition.organization_id == org_id,
-            OppStageTransition.to_stage_name.in_(admitted_values),
-            OppStageTransition.from_stage_name.isnot(None),  # exclude backfill
-            OppStageTransition.transitioned_at >= start_dt,
-            OppStageTransition.transitioned_at <= end_dt,
+            transition_to_expr.in_(admitted_values),
+            # Exclude backfill rows + no-op transitions: real transitions
+            # have a populated "from" value on whichever column matters
+            # for this org's mapping.
+            transition_from_expr.isnot(None),
+            OppStageTransition.transitioned_at >= start_utc,
+            OppStageTransition.transitioned_at < end_utc,
         )
         .order_by(OppStageTransition.transitioned_at.desc())
         .all()
@@ -5863,9 +6833,11 @@ async def get_sf_opps_admits(
             continue
         seen_opps.add(row.id)
         admit_date = row.transitioned_at
-        admit_day = str(admit_date.date()) if admit_date else None
+        admit_local = admit_date.astimezone(tz).date() if admit_date else None
+        created_local = row.created_date.astimezone(tz).date() if row.created_date else None
+        admit_day = str(admit_local) if admit_local else None
         group = ctx.source_value_to_group.get(row.lead_source, "other")
-        days_to_admit = (admit_date.date() - row.created_date.date()).days if admit_date and row.created_date else None
+        days_to_admit = (admit_local - created_local).days if admit_local and created_local else None
         amt = float(row.amount) if row.amount else 0.0
 
         if admit_day:
@@ -5883,11 +6855,88 @@ async def get_sf_opps_admits(
             "source_group": group,
             "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
             "owner_name": row.owner_name,
-            "admit_date": str(admit_date.date()) if admit_date else None,
-            "created_date": str(row.created_date.date()) if row.created_date else None,
+            "admit_date": admit_day,
+            "created_date": str(created_local) if created_local else None,
             "days_to_admit": days_to_admit,
             "amount": round(amt, 2),
         })
+
+    # ── Fallback: union with current-state admits ──
+    # The transition table only has rows the audit trigger captured. Opps
+    # imported as already-admitted, or admitted before the trigger was
+    # deployed (migration 168, 2026-05-06), have no transition row. Pick
+    # those up via the current state of the opp itself when its stage
+    # currently maps to admitted AND last_stage_change_date falls in the
+    # window. Skip any opp already counted via the transition table.
+    current_admit_q = (
+        db.query(
+            OrganizationSalesforceOpportunity.id,
+            OrganizationSalesforceOpportunity.name,
+            opp_lead_source_expr.label("lead_source"),
+            owner_col.label("owner_name"),
+            OrganizationSalesforceOpportunity.created_date,
+            OrganizationSalesforceOpportunity.amount,
+            OrganizationSalesforceOpportunity.last_stage_change_date,
+        )
+        .filter(
+            OrganizationSalesforceOpportunity.organization_id == org_id,
+            opp_stage_expr.in_(admitted_values),
+            # Use last_stage_change_date when present; fall back to
+            # last_modified_date so opps without a stage-change timestamp
+            # still slot into a date bucket.
+            func.coalesce(
+                OrganizationSalesforceOpportunity.last_stage_change_date,
+                OrganizationSalesforceOpportunity.last_modified_date,
+            ) >= start_utc,
+            func.coalesce(
+                OrganizationSalesforceOpportunity.last_stage_change_date,
+                OrganizationSalesforceOpportunity.last_modified_date,
+            ) < end_utc,
+        )
+        .all()
+    )
+
+    for row in current_admit_q:
+        if row.id in seen_opps:
+            continue
+        seen_opps.add(row.id)
+        admit_date = row.last_stage_change_date
+        admit_local = admit_date.astimezone(tz).date() if admit_date else None
+        created_local = row.created_date.astimezone(tz).date() if row.created_date else None
+        admit_day = str(admit_local) if admit_local else None
+        group = ctx.source_value_to_group.get(row.lead_source, "other")
+        days_to_admit = (
+            (admit_local - created_local).days
+            if admit_local and created_local
+            else None
+        )
+        amt = float(row.amount) if row.amount else 0.0
+
+        if admit_day:
+            daily_counts[admit_day] += 1
+        by_source[group] += 1
+        by_owner[row.owner_name] += 1
+        if days_to_admit is not None:
+            total_days.append(days_to_admit)
+        total_amount += amt
+
+        admits.append({
+            "id": row.id,
+            "name": row.name,
+            "lead_source": row.lead_source,
+            "source_group": group,
+            "source_group_label": ctx.source_group_labels.get(group, group.replace("_", " ").title()),
+            "owner_name": row.owner_name,
+            "admit_date": admit_day,
+            "created_date": str(created_local) if created_local else None,
+            "days_to_admit": days_to_admit,
+            "amount": round(amt, 2),
+        })
+
+    # Sort newest-admit-first so the table shows recent activity at the top
+    # regardless of whether each row came from the transition or current-state
+    # path.
+    admits.sort(key=lambda a: a["admit_date"] or "", reverse=True)
 
     return {
         "period": {"start": str(start), "end": str(end)},
@@ -6134,7 +7183,9 @@ async def get_lead_transition_summary(
 
     transitions = []
     regressions = 0
-    stage_order = {s: info.get("order", 0) for s, info in SYNTH_FUNNEL_STAGES.items()}
+    # Build stage_order from the org's pipeline-stage tree so custom branches
+    # (e.g. Referred Out) get a sensible rank for regression detection.
+    stage_order = {s.key: s.display_order for s in ctx.funnel_stages_for("Lead")}
 
     for row in rows:
         from_fs = ctx.lead_value_to_funnel.get(row.from_stage_status)
@@ -6212,25 +7263,30 @@ async def get_opp_transition_summary(
     start = datetime.strptime(start_date, "%Y-%m-%d").date() if start_date else (now - timedelta(days=90)).date()
     end = datetime.strptime(end_date, "%Y-%m-%d").date() if end_date else now.date()
 
+    transition_to_expr = ctx.opp_stage_transition_to_col()
+    transition_from_expr = ctx.opp_stage_transition_from_col()
+
     rows = (
         db.query(
-            OppStageTransition.from_stage_name,
-            OppStageTransition.to_stage_name,
+            transition_from_expr.label("from_stage_name"),
+            transition_to_expr.label("to_stage_name"),
             func.count(OppStageTransition.id).label("cnt"),
         )
         .filter(
             OppStageTransition.organization_id == org_id,
             OppStageTransition.transitioned_at >= start,
             OppStageTransition.transitioned_at <= end + timedelta(days=1),
-            OppStageTransition.from_stage_name.isnot(None),
+            transition_from_expr.isnot(None),
         )
-        .group_by(OppStageTransition.from_stage_name, OppStageTransition.to_stage_name)
+        .group_by(transition_from_expr, transition_to_expr)
         .all()
     )
 
     transitions = []
     regressions = 0
-    stage_order = {s: info.get("order", 0) for s, info in SYNTH_FUNNEL_STAGES.items()}
+    # Build stage_order from the org's opp pipeline tree so custom branches
+    # rank correctly for regression detection.
+    stage_order = {s.key: s.display_order for s in ctx.funnel_stages_for("Opportunity")}
 
     for row in rows:
         from_fs = ctx.opp_value_to_funnel.get(row.from_stage_name)

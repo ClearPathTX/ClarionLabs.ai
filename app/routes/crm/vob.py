@@ -16,12 +16,13 @@ from sqlalchemy.orm import Session
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import BenEligibilityData, RunVobCheckRequest, RunVobCheckResponse
 from app.db.session import get_db  # BenPatient etc. stay in clarion_postgres
-from app.models.crm_models import CRMLead
+from app.models.crm_models import CRMLead, CRMVOBRecord
 from app.models.sqlalchemy_models import (
     User,
     BenPatient,
     BenInsurancePolicy,
     BenEligibilityCheck,
+    BenBenefit,
 )
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -52,7 +53,7 @@ async def get_lead_ben_eligibility(
         BenEligibilityData containing eligibility information if available
 
     Raises:
-        HTTPException 404: If the lead is not found
+        HTTPException 404: If the prospect is not found
         HTTPException 500: If there's an error fetching eligibility data
     """
     try:
@@ -65,7 +66,7 @@ async def get_lead_ben_eligibility(
         lead = query.first()
 
         if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+            raise HTTPException(status_code=404, detail="Prospect not found")
 
         # Check if lead has linked B.E.N. patient
         if not lead.ben_patient_id:
@@ -181,11 +182,11 @@ async def run_vob_check_from_lead(
         RunVobCheckResponse containing the check results
 
     Raises:
-        HTTPException 404: If the lead is not found
+        HTTPException 404: If the prospect is not found
         HTTPException 400: If the date_of_birth format is invalid
         HTTPException 500: If there's an error running the VOB check
     """
-    from app.services.stedi_service import stedi_service
+    from app.services.stedi_service import stedi_service, aaa_user_message
 
     try:
         org_id = get_org_id_for_user(user, app_db)
@@ -196,7 +197,7 @@ async def run_vob_check_from_lead(
             query = query.filter(CRMLead.organization_id == org_id)
         lead = query.first()
         if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+            raise HTTPException(status_code=404, detail="Prospect not found")
 
         # Parse date of birth
         try:
@@ -214,7 +215,7 @@ async def run_vob_check_from_lead(
             patient_id = str(uuid.uuid4())
             patient = BenPatient(
                 id=patient_id,
-                lead_id=lead.lead_id,  # Link to CRM lead
+                lead_id=str(lead.id),  # Integer PK → string (ben_patients.lead_id is String(36))
                 first_name=request.first_name,
                 last_name=request.last_name,
                 date_of_birth=dob,
@@ -283,6 +284,7 @@ async def run_vob_check_from_lead(
             provider_npi_used=provider_npi,
             provider_name_used=provider_name,
             provider_taxonomy_used=provider_taxonomy,
+            requested_by=str(user.id) if user else None,
             **({"organization_id": org_id} if org_id else {}),
         )
         db.add(db_check)
@@ -308,9 +310,33 @@ async def run_vob_check_from_lead(
                 provider_taxonomy=provider_taxonomy,
             )
 
+            # Empty response short-circuit — record as error rather than silently
+            # storing a stub with status='success' / coverage_status='Unknown'.
+            if not response_payload:
+                logger.warning(f"VOB check {check_id}: Stedi returned empty response_payload — marking status=error")
+                db_check.request_payload = request_payload
+                db_check.response_payload = response_payload or {}
+                db_check.status = "error"
+                db_check.coverage_status = None
+                db_check.is_active = None
+                db_check.response_received_at = datetime.utcnow()
+                db.commit()
+                db.refresh(db_check)
+                return RunVobCheckResponse(
+                    success=False,
+                    patient_id=patient.id,
+                    check_id=check_id,
+                    is_active=None,
+                    coverage_status=None,
+                    error_message="Eligibility check returned no data from the payer. Please retry.",
+                )
+
             # Parse response. Thread policy_context so the matcher can resolve
             # the entered policy's honest status when Stedi returns multiple
             # planStatus[] entries. ClickUp 86e12jq67.
+            # `requested_service_type_codes=None` — RunVobCheckRequest carries
+            # no STC field, so CRM-VOB opts out of the matcher's STC pre-filter.
+            # Refinements 2 (ditto-strip) and 3 (lone-Active fallback) still apply.
             parsed = stedi_service.parse_response(
                 response_payload,
                 policy_context={
@@ -318,26 +344,191 @@ async def run_vob_check_from_lead(
                     "plan_name": policy.plan_name,
                     "payer_name": policy.payer_name,
                 },
+                requested_service_type_codes=None,
             )
 
-            # Update check record with results
+            # Update check record with results — mirror the field set written by
+            # POST /ben/eligibility/check so the CRM-launched flow surfaces OON,
+            # family, MH/SA, subscriber, and dependent data instead of silently
+            # dropping it. Previously this block only persisted in-network
+            # remaining/copay/coinsurance, which is why OON tabs and "policy is
+            # in subscriber X's name" warnings never lit up for CRM checks.
             db_check.request_payload = request_payload
             db_check.response_payload = response_payload
             db_check.status = "success" if parsed.get("status") == "success" else "error"
             db_check.response_received_at = datetime.utcnow()
+
+            db_check.stedi_eligibility_search_id = parsed.get("stedi_eligibility_search_id")
+            db_check.stedi_trace_id = parsed.get("stedi_trace_id")
+
+            # Coverage status
             db_check.is_active = parsed.get("is_active")
             db_check.coverage_status = parsed.get("coverage_status")
             db_check.matched_plan_status = parsed.get("matched_plan_status")
             db_check.matched_plan_details = parsed.get("matched_plan_details")
             db_check.other_active_plans = parsed.get("other_active_plans")
+            db_check.payer_error_code = parsed.get("payer_error_code")
+            db_check.payer_error_description = parsed.get("payer_error_description")
+            db_check.payer_error_resolution = parsed.get("payer_error_resolution")
+            db_check.payer_error_location = parsed.get("payer_error_location")
             db_check.plan_name = parsed.get("plan_name")
             db_check.plan_type = parsed.get("plan_type")
+            db_check.plan_begin_date = parsed.get("plan_begin_date")
+            db_check.plan_end_date = parsed.get("plan_end_date")
+
+            # Subscriber / dependent — capturing this is what makes the
+            # patient-vs-policyholder mismatch detectable downstream.
+            db_check.subscriber_name = parsed.get("subscriber_name")
+            db_check.subscriber_member_id = parsed.get("subscriber_member_id")
+            db_check.subscriber_group_number = parsed.get("subscriber_group_number")
+            db_check.subscriber_address = parsed.get("subscriber_address")
+            db_check.subscriber_dob_from_response = parsed.get("subscriber_dob_from_response")
+            db_check.subscriber_gender_from_response = parsed.get("subscriber_gender_from_response")
+            db_check.dependent_name = parsed.get("dependent_name")
+            db_check.dependent_relationship = parsed.get("dependent_relationship")
+            db_check.dependent_dob_from_response = parsed.get("dependent_dob_from_response")
+
+            # Payer info from response
+            db_check.payer_name_from_response = parsed.get("payer_name_from_response")
+            db_check.payer_id_from_response = parsed.get("payer_id_from_response")
+            db_check.payer_contact_info = parsed.get("payer_contact_info")
+
+            # Additional plan details
+            db_check.plan_number = parsed.get("plan_number")
+            db_check.group_number_from_response = parsed.get("group_number_from_response")
+            db_check.group_name = parsed.get("group_name")
+            db_check.plan_description = parsed.get("plan_description")
+            db_check.plan_network_id = parsed.get("plan_network_id")
+            db_check.plan_network_description = parsed.get("plan_network_description")
+            db_check.eligibility_begin_date = parsed.get("eligibility_begin_date")
+            db_check.eligibility_end_date = parsed.get("eligibility_end_date")
+
+            # In-network deductible / OOP — totals + met + remaining, individual + family
+            db_check.ind_deductible_total = parsed.get("ind_deductible_total")
+            db_check.ind_deductible_met = parsed.get("ind_deductible_met")
             db_check.ind_deductible_remaining = parsed.get("ind_deductible_remaining")
+            db_check.fam_deductible_total = parsed.get("fam_deductible_total")
+            db_check.fam_deductible_met = parsed.get("fam_deductible_met")
+            db_check.fam_deductible_remaining = parsed.get("fam_deductible_remaining")
+            db_check.ind_oop_max = parsed.get("ind_oop_max")
+            db_check.ind_oop_met = parsed.get("ind_oop_met")
             db_check.ind_oop_remaining = parsed.get("ind_oop_remaining")
+            db_check.fam_oop_max = parsed.get("fam_oop_max")
+            db_check.fam_oop_met = parsed.get("fam_oop_met")
+            db_check.fam_oop_remaining = parsed.get("fam_oop_remaining")
+
+            # Copay / coinsurance
             db_check.copay_amount = parsed.get("copay_amount")
             db_check.coinsurance_percent = parsed.get("coinsurance_percent")
+
+            # MH / SA specific
+            db_check.mh_copay = parsed.get("mh_copay")
+            db_check.mh_coinsurance_percent = parsed.get("mh_coinsurance_percent")
+            db_check.mh_inpatient_days_allowed = parsed.get("mh_inpatient_days_allowed")
+            db_check.mh_inpatient_days_used = parsed.get("mh_inpatient_days_used")
+            db_check.mh_inpatient_days_remaining = parsed.get("mh_inpatient_days_remaining")
+            db_check.mh_outpatient_visits_allowed = parsed.get("mh_outpatient_visits_allowed")
+            db_check.mh_outpatient_visits_used = parsed.get("mh_outpatient_visits_used")
+            db_check.mh_outpatient_visits_remaining = parsed.get("mh_outpatient_visits_remaining")
+            db_check.sa_copay = parsed.get("sa_copay")
+            db_check.sa_coinsurance_percent = parsed.get("sa_coinsurance_percent")
+            db_check.sa_inpatient_days_allowed = parsed.get("sa_inpatient_days_allowed")
+            db_check.sa_inpatient_days_used = parsed.get("sa_inpatient_days_used")
+            db_check.sa_inpatient_days_remaining = parsed.get("sa_inpatient_days_remaining")
+            db_check.sa_detox_days_allowed = parsed.get("sa_detox_days_allowed")
+            db_check.sa_detox_days_used = parsed.get("sa_detox_days_used")
+            db_check.sa_detox_days_remaining = parsed.get("sa_detox_days_remaining")
+
+            # Out-of-network — the reason this fix exists. Aetna POS plans
+            # routinely return distinct OON benefits; previously the CRM route
+            # ran the parser, extracted these correctly, and then threw them
+            # away.
+            db_check.ind_deductible_oon_total = parsed.get("ind_deductible_oon_total")
+            db_check.ind_deductible_oon_met = parsed.get("ind_deductible_oon_met")
+            db_check.ind_deductible_oon_remaining = parsed.get("ind_deductible_oon_remaining")
+            db_check.fam_deductible_oon_total = parsed.get("fam_deductible_oon_total")
+            db_check.fam_deductible_oon_met = parsed.get("fam_deductible_oon_met")
+            db_check.fam_deductible_oon_remaining = parsed.get("fam_deductible_oon_remaining")
+            db_check.ind_oop_oon_max = parsed.get("ind_oop_oon_max")
+            db_check.ind_oop_oon_met = parsed.get("ind_oop_oon_met")
+            db_check.ind_oop_oon_remaining = parsed.get("ind_oop_oon_remaining")
+            db_check.fam_oop_oon_max = parsed.get("fam_oop_oon_max")
+            db_check.fam_oop_oon_met = parsed.get("fam_oop_oon_met")
+            db_check.fam_oop_oon_remaining = parsed.get("fam_oop_oon_remaining")
+            db_check.copay_oon_amount = parsed.get("copay_oon_amount")
+            db_check.coinsurance_oon_percent = parsed.get("coinsurance_oon_percent")
+            db_check.mh_copay_oon = parsed.get("mh_copay_oon")
+            db_check.mh_coinsurance_oon_percent = parsed.get("mh_coinsurance_oon_percent")
+            db_check.sa_copay_oon = parsed.get("sa_copay_oon")
+            db_check.sa_coinsurance_oon_percent = parsed.get("sa_coinsurance_oon_percent")
+            db_check.mh_inpatient_days_oon_allowed = parsed.get("mh_inpatient_days_oon_allowed")
+            db_check.mh_inpatient_days_oon_remaining = parsed.get("mh_inpatient_days_oon_remaining")
+            db_check.mh_outpatient_visits_oon_allowed = parsed.get("mh_outpatient_visits_oon_allowed")
+            db_check.mh_outpatient_visits_oon_remaining = parsed.get("mh_outpatient_visits_oon_remaining")
+            db_check.sa_inpatient_days_oon_allowed = parsed.get("sa_inpatient_days_oon_allowed")
+            db_check.sa_inpatient_days_oon_remaining = parsed.get("sa_inpatient_days_oon_remaining")
+            db_check.sa_detox_days_oon_allowed = parsed.get("sa_detox_days_oon_allowed")
+            db_check.sa_detox_days_oon_remaining = parsed.get("sa_detox_days_oon_remaining")
+
+            # Hospital / urgent care / ER / pharmacy
+            db_check.hospital_inpatient_copay = parsed.get("hospital_inpatient_copay")
+            db_check.hospital_inpatient_coinsurance = parsed.get("hospital_inpatient_coinsurance")
+            db_check.hospital_outpatient_copay = parsed.get("hospital_outpatient_copay")
+            db_check.hospital_outpatient_coinsurance = parsed.get("hospital_outpatient_coinsurance")
+            db_check.urgent_care_copay = parsed.get("urgent_care_copay")
+            db_check.er_copay = parsed.get("er_copay")
+            db_check.pharmacy_deductible = parsed.get("pharmacy_deductible")
+            db_check.pharmacy_deductible_remaining = parsed.get("pharmacy_deductible_remaining")
+
+            # Carve-outs and delegated administrators
+            db_check.administered_by_name = parsed.get("administered_by_name")
+            db_check.administered_by_id = parsed.get("administered_by_id")
+
             db_check.prior_auth_required = parsed.get("prior_auth_required")
-            db_check.payer_name_from_response = parsed.get("payer_name_from_response")
+            db_check.prior_auth_phone = parsed.get("prior_auth_phone")
+            db_check.payer_notes = parsed.get("payer_notes")
+
+            # Persist per-benefit detail rows so In-Network and Out-of-Network
+            # tabs render data after a CRM-launched check (was previously only
+            # saved by /ben/eligibility/check and Smart Verify).
+            try:
+                for benefit_data in stedi_service.extract_benefits(response_payload):
+                    db.add(BenBenefit(
+                        id=benefit_data.get("id") or str(uuid.uuid4()),
+                        check_id=check_id,
+                        code=benefit_data.get("code"),
+                        name=benefit_data.get("name"),
+                        service_type_codes=benefit_data.get("service_type_codes"),
+                        service_types=benefit_data.get("service_types"),
+                        coverage_level_code=benefit_data.get("coverage_level_code"),
+                        coverage_level=benefit_data.get("coverage_level"),
+                        in_plan_network_indicator=benefit_data.get("in_plan_network_indicator"),
+                        is_in_network=benefit_data.get("is_in_network"),
+                        benefit_amount=benefit_data.get("benefit_amount"),
+                        benefit_percent=benefit_data.get("benefit_percent"),
+                        benefit_quantity=benefit_data.get("benefit_quantity"),
+                        benefit_quantity_qualifier=benefit_data.get("benefit_quantity_qualifier"),
+                        benefit_quantity_qualifier_name=benefit_data.get("benefit_quantity_qualifier_name"),
+                        time_qualifier_code=benefit_data.get("time_qualifier_code"),
+                        time_qualifier=benefit_data.get("time_qualifier"),
+                        auth_or_cert_indicator=benefit_data.get("auth_or_cert_indicator"),
+                        additional_info=benefit_data.get("additional_info"),
+                        related_entities=benefit_data.get("related_entities"),
+                        raw_benefit=benefit_data.get("raw_benefit"),
+                        plan_coverage=benefit_data.get("plan_coverage"),
+                        insurance_type_code=benefit_data.get("insurance_type_code"),
+                        insurance_type=benefit_data.get("insurance_type"),
+                        description=benefit_data.get("description"),
+                        message_text=benefit_data.get("message_text"),
+                        benefits_date_info=benefit_data.get("benefits_date_info"),
+                        place_of_service=benefit_data.get("place_of_service"),
+                        place_of_service_code=benefit_data.get("place_of_service_code"),
+                        **({"organization_id": org_id} if org_id else {}),
+                    ))
+            except Exception as benefit_err:
+                logger.warning(
+                    f"VOB check {check_id}: benefit extraction failed (check still saved): {benefit_err}"
+                )
 
             # Sync to CRM lead
             lead.vob_verified = db_check.is_active or False
@@ -356,6 +547,36 @@ async def run_vob_check_from_lead(
             lead.ben_prior_auth_required = db_check.prior_auth_required
             lead.ben_last_sync_at = datetime.utcnow()
 
+            # ── Auto-create CRMVOBRecord for biller queue ──────────────
+            vob_record_id = None
+            existing_vob = db.query(CRMVOBRecord).filter(
+                CRMVOBRecord.ben_eligibility_check_id == check_id
+            ).first()
+            if not existing_vob:
+                vob_record_id = str(uuid.uuid4())
+                vob_record = CRMVOBRecord(
+                    id=vob_record_id,
+                    organization_id=lead.organization_id,
+                    lead_id=lead_id,
+                    ben_eligibility_check_id=check_id,
+                    pulled_by_user_id=user.id if user else None,
+                    pulled_at=datetime.utcnow(),
+                    insurance_provider=db_check.payer_name_from_response or request.payer_name,
+                    member_id=request.member_id,
+                    plan_type=db_check.plan_type,
+                    status="working",
+                    deductible=float(db_check.ind_deductible_total) if db_check.ind_deductible_total else None,
+                    deductible_met=float(db_check.ind_deductible_met) if db_check.ind_deductible_met else None,
+                    out_of_pocket_max=float(db_check.ind_oop_max) if db_check.ind_oop_max else None,
+                    oop_met=float(db_check.ind_oop_met) if db_check.ind_oop_met else None,
+                    coinsurance_percent=int(db_check.coinsurance_percent) if db_check.coinsurance_percent else None,
+                    copay=float(db_check.copay_amount) if db_check.copay_amount else None,
+                    facility_name=lead.facility_name,
+                    notes=f"Auto-created from B.E.N. check. Coverage: {'Active' if db_check.is_active else 'Inactive'}.",
+                )
+                db.add(vob_record)
+                logger.info(f"Auto-created VOB record {vob_record_id} for lead {lead_id} from B.E.N. check {check_id[:8]}")
+
             db.commit()
 
             logger.info(f"VOB check complete for lead {lead_id}: active={db_check.is_active}")
@@ -368,11 +589,27 @@ async def run_vob_check_from_lead(
                 coverage_status=db_check.coverage_status,
                 payer_name=db_check.payer_name_from_response or request.payer_name,
                 plan_name=db_check.plan_name,
+                plan_type=db_check.plan_type,
+                subscriber_name=db_check.subscriber_name,
                 ind_deductible_remaining=float(db_check.ind_deductible_remaining) if db_check.ind_deductible_remaining else None,
                 ind_oop_remaining=float(db_check.ind_oop_remaining) if db_check.ind_oop_remaining else None,
                 copay_amount=float(db_check.copay_amount) if db_check.copay_amount else None,
                 coinsurance_percent=float(db_check.coinsurance_percent) if db_check.coinsurance_percent else None,
+                ind_deductible_oon_remaining=float(db_check.ind_deductible_oon_remaining) if db_check.ind_deductible_oon_remaining else None,
+                ind_oop_oon_remaining=float(db_check.ind_oop_oon_remaining) if db_check.ind_oop_oon_remaining else None,
+                fam_deductible_oon_remaining=float(db_check.fam_deductible_oon_remaining) if db_check.fam_deductible_oon_remaining else None,
+                fam_oop_oon_remaining=float(db_check.fam_oop_oon_remaining) if db_check.fam_oop_oon_remaining else None,
+                copay_oon_amount=float(db_check.copay_oon_amount) if db_check.copay_oon_amount else None,
+                coinsurance_oon_percent=float(db_check.coinsurance_oon_percent) if db_check.coinsurance_oon_percent else None,
                 prior_auth_required=db_check.prior_auth_required,
+                payer_error_code=db_check.payer_error_code,
+                payer_error_description=db_check.payer_error_description,
+                payer_error_resolution=db_check.payer_error_resolution,
+                payer_error_location=db_check.payer_error_location,
+                payer_error_user_message=aaa_user_message(
+                    db_check.payer_error_code, db_check.payer_error_description
+                ) if db_check.payer_error_code else None,
+                vob_record_id=vob_record_id,
             )
 
         except Exception as stedi_error:

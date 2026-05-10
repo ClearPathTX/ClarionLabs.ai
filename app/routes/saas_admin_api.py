@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import OrganizationMember
-from app.core.tenant import TenantContext, get_tenant_context
+from app.core.tenant import TenantContext, get_tenant_context, require_access
 from app.core.feature_gate import require_admin_role, get_available_features
 from app.services import usage_service
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
@@ -107,7 +107,10 @@ async def list_facilities(
     return {"facilities": settings.get("facilities", [])}
 
 
-@router.post("/facilities")
+@router.post(
+    "/facilities",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def add_facility(
     request: FacilityRequest,
     http_request: Request,
@@ -132,7 +135,10 @@ async def add_facility(
     return {"status": "added", "facility": facility, "total": len(facilities)}
 
 
-@router.put("/facilities/{index}")
+@router.put(
+    "/facilities/{index}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def update_facility(
     index: int,
     request: FacilityRequest,
@@ -159,7 +165,10 @@ async def update_facility(
     return {"status": "updated", "facility": facilities[index]}
 
 
-@router.delete("/facilities/{index}")
+@router.delete(
+    "/facilities/{index}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def remove_facility(
     index: int,
     request: Request,

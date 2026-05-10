@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Sparkles } from 'lucide-react'
+import { Check, AlertTriangle, Sparkles } from 'lucide-react'
 import {
   metaAdsApi,
   type DemographicPerformance,
@@ -13,8 +13,11 @@ interface Props {
 
 type PerfTier = 'good' | 'ok' | 'low'
 
+// Token-driven so the bars flip with the theme. Previously hardcoded hex
+// values that read fine on the old dark surface but were near-invisible on
+// the new light surface.
 const tierColor = (tier: PerfTier): string =>
-  tier === 'good' ? '#6B9D3E' : tier === 'ok' ? '#f5c85d' : '#ff6b6b'
+  tier === 'good' ? 'var(--ok)' : tier === 'ok' ? 'var(--warn)' : 'var(--crit)'
 
 export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props) => {
   const [ageRows, setAgeRows] = useState<DemographicPerformance[]>([])
@@ -43,9 +46,14 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
     }
   }, [accountId, days, refreshNonce])
 
-  const { rows, median, winner } = useMemo(() => {
+  const { rows, median, winner, healthLabel } = useMemo(() => {
     if (ageRows.length === 0) {
-      return { rows: [], median: 0, winner: null as DemographicPerformance | null }
+      return {
+        rows: [],
+        median: 0,
+        winner: null as DemographicPerformance | null,
+        healthLabel: 'No data' as const,
+      }
     }
     const cpls = ageRows.filter(r => r.cpl > 0).map(r => r.cpl).sort((a, b) => a - b)
     const medianIdx = Math.floor(cpls.length / 2)
@@ -66,7 +74,11 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
         .filter(r => r.leads >= 5 && r.cpl > 0)
         .slice()
         .sort((a, b) => a.cpl - b.cpl)[0] ?? null
-    return { rows, median, winner: winnerCandidate }
+    // Health badge — count high-CPL outlier segments.
+    const lowCount = rows.filter(r => r.tier === 'low').length
+    const healthLabel: 'Healthy' | 'Mixed' | 'At risk' =
+      lowCount === 0 ? 'Healthy' : lowCount <= 1 ? 'Mixed' : 'At risk'
+    return { rows, median, winner: winnerCandidate, healthLabel }
   }, [ageRows])
 
   return (
@@ -76,20 +88,28 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
           <h3>Audience performance</h3>
           <p>By age · Leads delivered</p>
         </div>
-        <span className="ma-pill ma-pill-ok">
-          <Check size={10} />
-          Healthy
+        <span
+          className={`ma-pill ${
+            healthLabel === 'Healthy'
+              ? 'ma-pill-ok'
+              : healthLabel === 'Mixed'
+                ? 'ma-pill-warn'
+                : 'ma-pill-err'
+          }`}
+        >
+          {healthLabel === 'Healthy' ? <Check size={10} /> : <AlertTriangle size={10} />}
+          {healthLabel}
         </span>
       </div>
 
       {loading && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       )}
       {error && !loading && (
-        <div style={{ padding: '24px 0', color: '#ff8a8a', fontSize: 13 }}>{error}</div>
+        <div style={{ padding: '24px 0', color: 'var(--crit)', fontSize: 13 }}>{error}</div>
       )}
       {!loading && !error && rows.length === 0 && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No demographic data for this window.
         </div>
       )}
@@ -107,11 +127,14 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
                   gap: 12,
                 }}
               >
-                <span style={{ fontSize: 12, color: '#e6edf3' }}>Age {r.segment}</span>
+                <span style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 500 }}>
+                  Age {r.segment}
+                </span>
                 <div
                   style={{
                     height: 18,
-                    background: 'rgba(30,58,95,0.3)',
+                    background: 'var(--surface-2)',
+                    border: '1px solid var(--hairline)',
                     borderRadius: 4,
                     position: 'relative',
                     overflow: 'hidden',
@@ -121,8 +144,9 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
                     style={{
                       width: `${Math.min(100, r.share)}%`,
                       height: '100%',
-                      background: `linear-gradient(90deg, ${tierColor(r.tier)}66, ${tierColor(r.tier)})`,
+                      background: tierColor(r.tier),
                       borderRadius: 4,
+                      opacity: 0.85,
                     }}
                   />
                   <span
@@ -130,9 +154,11 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
                     style={{
                       position: 'absolute',
                       right: 8,
-                      top: 1,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
                       fontSize: 10.5,
-                      color: '#fff',
+                      color: 'var(--ink)',
+                      fontWeight: 600,
                     }}
                   >
                     {r.share.toFixed(0)}%
@@ -142,13 +168,16 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
                   className="ma-mono"
                   style={{
                     fontSize: 12,
-                    color: '#fff',
+                    color: 'var(--ink)',
                     minWidth: 68,
                     textAlign: 'right',
+                    fontWeight: 600,
                   }}
                 >
                   {r.leads}{' '}
-                  <span style={{ color: '#8b95a5', fontSize: 10 }}>leads</span>
+                  <span style={{ color: 'var(--ink-mute)', fontSize: 10, fontWeight: 400 }}>
+                    leads
+                  </span>
                 </span>
               </div>
             ))}
@@ -156,12 +185,12 @@ export const AudienceBreakdownPanel = ({ accountId, days, refreshNonce }: Props)
 
           {winner && median > 0 && (
             <div className="ma-ai-note">
-              <Sparkles size={13} color="#00e6e6" />
-              <div>
-                <b style={{ color: '#fff' }}>Age {winner.segment}</b> drives{' '}
+              <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+              <div style={{ color: 'var(--ink)' }}>
+                <b>Age {winner.segment}</b> drives{' '}
                 {((winner.leads / rows.reduce((a, r) => a + r.leads, 0)) * 100).toFixed(0)}%
                 of leads at{' '}
-                <b style={{ color: '#9ccc65' }}>${winner.cpl.toFixed(0)} CPL</b>
+                <b style={{ color: 'var(--ok)' }}>${winner.cpl.toFixed(0)} CPL</b>
                 {median > 0 && winner.cpl < median
                   ? ` — ${(((median - winner.cpl) / median) * 100).toFixed(0)}% below median.`
                   : '.'}

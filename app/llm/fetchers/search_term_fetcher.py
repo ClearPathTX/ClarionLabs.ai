@@ -5,7 +5,7 @@ Provides methods for fetching search term performance data,
 keyword recommendations, and negative keyword recommendations.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 from datetime import date as date_type
 from loguru import logger
 
@@ -16,6 +16,11 @@ from app.models.sqlalchemy_models import (
 )
 
 
+# Ranking array size — mirrors keyword_fetcher. Prevents Claude from
+# re-ranking the cost-DESC truncated list by a different metric.
+_RANKING_TOP_N = 20
+
+
 class SearchTermFetcherMixin:
     """Mixin providing search term data fetching methods. Expects self.db (SQLAlchemy Session)."""
 
@@ -24,8 +29,9 @@ class SearchTermFetcherMixin:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 10000
-    ) -> Tuple[List[Dict], int]:
+        limit: int = 10000,
+        include_rankings: bool = True,
+    ) -> Union[Tuple[List[Dict], int], Tuple[List[Dict], int, Dict[str, List[Dict]]]]:
         """
         Fetch search term performance data aggregated by unique search term.
 
@@ -134,6 +140,9 @@ class SearchTermFetcherMixin:
             # Capture true unique count BEFORE applying the row limit
             total_unique = len(search_term_aggregates)
 
+            # Compute pre-sorted top-N rankings BEFORE truncation.
+            rankings = self._build_search_term_rankings(results)
+
             # Apply limit
             results = results[:limit]
 
@@ -151,12 +160,75 @@ class SearchTermFetcherMixin:
                     logger.info(f"    - '{st['search_term']}': ${st['cost']:,.2f} ({st['conversions']} conv)")
 
             logger.info("=" * 80)
+            if include_rankings:
+                return results, total_unique, rankings
             return results, total_unique
 
         except Exception as e:
             logger.error(f"Error fetching search term performance: {str(e)}")
             self.db.rollback()
+            if include_rankings:
+                return [], 0, {}
             return [], 0
+
+    @staticmethod
+    def _build_search_term_rankings(all_terms: List[Dict]) -> Dict[str, List[Dict]]:
+        """Compute five pre-sorted top-N rankings from the FULL search-term list.
+
+        Metrics: cost DESC, CPA ASC (lower is better, nulls last),
+        conversion_rate DESC, clicks DESC, conversions DESC.
+        """
+        if not all_terms:
+            return {
+                '_top_by_cost': [],
+                '_top_by_cpa': [],
+                '_top_by_conversion_rate': [],
+                '_top_by_clicks': [],
+                '_top_by_conversions': [],
+            }
+
+        # Cost DESC.
+        top_by_cost = sorted(
+            all_terms,
+            key=lambda t: t.get('cost') or 0,
+            reverse=True,
+        )[:_RANKING_TOP_N]
+
+        # CPA ASC, nulls last.
+        def _cpa_key(t: Dict) -> Tuple[int, float]:
+            v = t.get('cpa')
+            return (1, 0.0) if v is None else (0, float(v))
+
+        top_by_cpa = sorted(all_terms, key=_cpa_key)[:_RANKING_TOP_N]
+
+        # Conversion rate DESC.
+        top_by_conv_rate = sorted(
+            all_terms,
+            key=lambda t: t.get('conversion_rate') or 0,
+            reverse=True,
+        )[:_RANKING_TOP_N]
+
+        # Clicks DESC.
+        top_by_clicks = sorted(
+            all_terms,
+            key=lambda t: t.get('clicks') or 0,
+            reverse=True,
+        )[:_RANKING_TOP_N]
+
+        # Conversions DESC.
+        top_by_conversions = sorted(
+            all_terms,
+            key=lambda t: t.get('conversions') or 0,
+            reverse=True,
+        )[:_RANKING_TOP_N]
+
+        return {
+            '_top_by_cost': top_by_cost,
+            '_top_by_cpa': top_by_cpa,
+            '_top_by_conversion_rate': top_by_conv_rate,
+            '_top_by_clicks': top_by_clicks,
+            '_top_by_conversions': top_by_conversions,
+        }
 
     async def fetch_search_term_keyword_recommendations(
         self,

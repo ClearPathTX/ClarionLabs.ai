@@ -122,6 +122,7 @@ class LeadDetail(BaseModel):
     # Lead Scoring (Feature 1.5)
     lead_score: Optional[int] = 0
     score_breakdown: Optional[Dict[str, Any]] = None
+    probability: Optional[float] = None
     # Salesforce-like Fields
     closer_user_id: Optional[int] = None
     lead_owner_user_id: Optional[int] = None
@@ -178,9 +179,29 @@ class LeadDetail(BaseModel):
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
+    # Secondary Insurance
+    sec_insurance_provider: Optional[str] = None
+    sec_subscriber_name: Optional[str] = None
+    sec_member_id: Optional[str] = None
+    sec_subscriber_relationship: Optional[str] = None
+    sec_group_number: Optional[str] = None
+    sec_subscriber_employer: Optional[str] = None
+    sec_provider_phone: Optional[str] = None
+    sec_plan_type: Optional[str] = None
+    sec_subscriber_dob: Optional[str] = None
+
     # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
+
+    # VOB workflow fields
+    rx_bin: Optional[str] = None
+    rx_pcn: Optional[str] = None
+    rx_group: Optional[str] = None
+    vob_pulled_by_user_id: Optional[int] = None
+    vob_priority: Optional[str] = None
+    vob_working: Optional[bool] = None
+    vob_pulled_date: Optional[datetime] = None
 
     # Financials
     deductible: Optional[float] = None
@@ -209,6 +230,16 @@ class LeadDetail(BaseModel):
     flight_confirmation: Optional[str] = None
     arrival_city_state: Optional[str] = None
     departure_city_state: Optional[str] = None
+    guest_phone: Optional[str] = None
+    travel_description: Optional[str] = None
+    website_booked_on: Optional[str] = None
+    travel_close_date: Optional[datetime] = None
+    confirmation_number: Optional[str] = None
+    ct_paid_for_travel: Optional[bool] = None
+    booked_date: Optional[datetime] = None
+    travel_cost: Optional[float] = None
+    promissory_note: Optional[str] = None
+    travel_admit_alert: Optional[bool] = None
 
     # Admit Alert
     first_name_last_initial: Optional[str] = None
@@ -329,6 +360,7 @@ class LeadUpdateRequest(BaseModel):
     vob_status: Optional[str] = None
     rate: Optional[float] = None
     notes: Optional[str] = None
+    probability: Optional[float] = None
     # Contact Information (Feature 1.7)
     contact_name: Optional[str] = None
     contact_phone: Optional[str] = None
@@ -393,9 +425,29 @@ class LeadUpdateRequest(BaseModel):
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
+    # Secondary Insurance
+    sec_insurance_provider: Optional[str] = None
+    sec_subscriber_name: Optional[str] = None
+    sec_member_id: Optional[str] = None
+    sec_subscriber_relationship: Optional[str] = None
+    sec_group_number: Optional[str] = None
+    sec_subscriber_employer: Optional[str] = None
+    sec_provider_phone: Optional[str] = None
+    sec_plan_type: Optional[str] = None
+    sec_subscriber_dob: Optional[str] = None
+
     # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
+
+    # VOB workflow fields
+    rx_bin: Optional[str] = None
+    rx_pcn: Optional[str] = None
+    rx_group: Optional[str] = None
+    vob_pulled_by_user_id: Optional[int] = None
+    vob_priority: Optional[str] = None
+    vob_working: Optional[bool] = None
+    vob_pulled_date: Optional[datetime] = None
 
     # Financials
     deductible: Optional[float] = None
@@ -424,6 +476,16 @@ class LeadUpdateRequest(BaseModel):
     flight_confirmation: Optional[str] = None
     arrival_city_state: Optional[str] = None
     departure_city_state: Optional[str] = None
+    guest_phone: Optional[str] = None
+    travel_description: Optional[str] = None
+    website_booked_on: Optional[str] = None
+    travel_close_date: Optional[datetime] = None
+    confirmation_number: Optional[str] = None
+    ct_paid_for_travel: Optional[bool] = None
+    booked_date: Optional[datetime] = None
+    travel_cost: Optional[float] = None
+    promissory_note: Optional[str] = None
+    travel_admit_alert: Optional[bool] = None
 
     # Admit Alert
     first_name_last_initial: Optional[str] = None
@@ -835,12 +897,37 @@ class RunVobCheckResponse(BaseModel):
     coverage_status: Optional[str] = None
     payer_name: Optional[str] = None
     plan_name: Optional[str] = None
+    plan_type: Optional[str] = None
+    # Subscriber returned by Stedi 271 — frontend compares to entered patient
+    # name to flag policies that belong to someone other than the patient (a
+    # parent's plan, a spouse's plan, etc.).
+    subscriber_name: Optional[str] = None
     ind_deductible_remaining: Optional[float] = None
     ind_oop_remaining: Optional[float] = None
     copay_amount: Optional[float] = None
     coinsurance_percent: Optional[float] = None
+    # Out-of-network — populated whenever the 271 carries OON deductible/OOP
+    # entries (or net="W" entries that the parser mirrors into OON columns).
+    # Many Aetna POS plans return OON only at the FAMILY coverage level (no
+    # individual breakdown), so the family fields are surfaced in addition to
+    # individual to keep the modal accurate for those plans.
+    ind_deductible_oon_remaining: Optional[float] = None
+    ind_oop_oon_remaining: Optional[float] = None
+    fam_deductible_oon_remaining: Optional[float] = None
+    fam_oop_oon_remaining: Optional[float] = None
+    copay_oon_amount: Optional[float] = None
+    coinsurance_oon_percent: Optional[float] = None
     prior_auth_required: Optional[bool] = None
     error_message: Optional[str] = None
+    # Payer AAA rejection (e.g. code 75 "Subscriber/Insured Not Found"). When set,
+    # coverage_status will be 'Payer Rejected' and the agent should re-check the
+    # entered patient/policy details rather than treat the result as Inactive.
+    payer_error_code: Optional[str] = None
+    payer_error_description: Optional[str] = None
+    payer_error_resolution: Optional[str] = None
+    payer_error_location: Optional[str] = None
+    payer_error_user_message: Optional[str] = None
+    vob_record_id: Optional[str] = None  # UUID of auto-created CRMVOBRecord for biller queue
 
 
 # =============================================================================

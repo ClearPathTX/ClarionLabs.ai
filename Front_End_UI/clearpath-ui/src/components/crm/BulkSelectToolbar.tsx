@@ -28,12 +28,12 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
 
   return (
     <div className="fixed bottom-6 left-1/2 transform -translate-x-1/2 z-50">
-      <div className="bg-navy-900/95 backdrop-blur-xl border border-navy-600/60 rounded-full shadow-2xl shadow-black/30 px-6 py-3 flex items-center gap-4">
+      <div className="bg-(--surface) border border-(--hairline-2)/60 rounded-full shadow-2xl shadow-black/30 px-6 py-3 flex items-center gap-4">
         {/* Selection count */}
-        <div className="flex items-center gap-2 pr-4 border-r border-navy-600">
-          <CheckSquare className="h-5 w-5 text-cyan-400" />
-          <span className="text-white font-medium">
-            {selectedCount} lead{selectedCount !== 1 ? 's' : ''} selected
+        <div className="flex items-center gap-2 pr-4 border-r border-(--hairline-2)">
+          <CheckSquare className="h-5 w-5 text-(--accent)" />
+          <span className="text-(--ink) font-medium">
+            {selectedCount} prospect{selectedCount !== 1 ? 's' : ''} selected
           </span>
         </div>
 
@@ -42,7 +42,7 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
           {/* Bulk Edit */}
           <button
             onClick={onBulkEdit}
-            className="flex items-center gap-2 px-4 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-white rounded-full transition-colors"
+            className="flex items-center gap-2 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink) rounded-full transition-colors"
           >
             <Edit className="h-4 w-4" />
             <span>Edit</span>
@@ -50,20 +50,20 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
 
           {/* Quick Status Change */}
           <div className="relative group">
-            <button className="flex items-center gap-2 px-4 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-white rounded-full transition-colors">
+            <button className="flex items-center gap-2 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink) rounded-full transition-colors">
               <span>Status</span>
               <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
               </svg>
             </button>
             {/* Dropdown */}
-            <div className="absolute bottom-full left-0 mb-2 hidden group-hover:block">
-              <div className="bg-navy-800 border border-navy-600 rounded-xl shadow-xl py-1 min-w-[140px]">
+            <div className="absolute bottom-full left-0 mb-2 hidden group-hover:block z-[60]">
+              <div className="bg-(--surface-2) border border-(--hairline-2) rounded-xl shadow-xl py-1 min-w-[140px] max-h-48 overflow-y-auto">
                 {['new', 'contacted', 'qualified', 'vob', 'admitted', 'lost'].map((status) => (
                   <button
                     key={status}
                     onClick={() => onBulkStatusChange(status)}
-                    className="w-full px-4 py-2 text-left text-gray-300 hover:bg-navy-700 hover:text-white capitalize"
+                    className="w-full px-4 py-2 text-left text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) capitalize"
                   >
                     {status}
                   </button>
@@ -75,7 +75,7 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
           {/* Mark VOB Verified */}
           <button
             onClick={onBulkVobMark}
-            className="flex items-center gap-2 px-4 py-2 bg-green-600/30 hover:bg-green-600/50 text-green-400 rounded-full transition-colors"
+            className="flex items-center gap-2 px-4 py-2 bg-(--ok-soft) hover:bg-(--ok-soft) text-(--ok) rounded-full transition-colors"
           >
             <UserCheck className="h-4 w-4" />
             <span>Mark VOB</span>
@@ -85,7 +85,7 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
           {onChangeOwner && (
             <button
               onClick={onChangeOwner}
-              className="flex items-center gap-2 px-4 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-white rounded-full transition-colors"
+              className="flex items-center gap-2 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink) rounded-full transition-colors"
             >
               <UserCog className="h-4 w-4" />
               <span>Change Owner</span>
@@ -96,7 +96,7 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
           {onAssignLabel && (
             <button
               onClick={onAssignLabel}
-              className="flex items-center gap-2 px-4 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-white rounded-full transition-colors"
+              className="flex items-center gap-2 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink) rounded-full transition-colors"
             >
               <Tag className="h-4 w-4" />
               <span>Assign Label</span>
@@ -107,7 +107,7 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
           {onSendEmail && (
             <button
               onClick={onSendEmail}
-              className="flex items-center gap-2 px-4 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-white rounded-full transition-colors"
+              className="flex items-center gap-2 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink) rounded-full transition-colors"
             >
               <Mail className="h-4 w-4" />
               <span>Send Email</span>
@@ -117,7 +117,7 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
           {/* Delete */}
           <button
             onClick={onBulkDelete}
-            className="flex items-center gap-2 px-4 py-2 bg-red-600/30 hover:bg-red-600/50 text-red-400 rounded-full transition-colors"
+            className="flex items-center gap-2 px-4 py-2 bg-(--crit-soft) hover:bg-(--crit-soft) text-(--crit) rounded-full transition-colors"
           >
             <Trash2 className="h-4 w-4" />
             <span>Delete</span>
@@ -127,10 +127,10 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
         {/* Clear selection */}
         <button
           onClick={onClearSelection}
-          className="p-2 hover:bg-navy-700/50 rounded-full transition-colors ml-2"
+          className="p-2 hover:bg-(--surface-3) rounded-full transition-colors ml-2"
           title="Clear selection"
         >
-          <X className="h-5 w-5 text-gray-400 hover:text-white" />
+          <X className="h-5 w-5 text-(--ink-soft) hover:text-(--ink)" />
         </button>
       </div>
     </div>

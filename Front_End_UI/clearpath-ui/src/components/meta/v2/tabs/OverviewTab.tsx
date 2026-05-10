@@ -7,22 +7,25 @@ import { CreativeLeaderboardPanel } from '../overview/CreativeLeaderboardPanel'
 import { LeadsFunnelPanel } from '../overview/LeadsFunnelPanel'
 import { InsightsRail } from '../overview/InsightsRail'
 import { AccountHealthHero } from '../overview/AccountHealthHero'
+import { PlacementBreakdownPanel, TimeOfDayHeatmap } from '../breakdowns'
 
 interface OverviewTabProps {
   accountId?: string
   days: number
-  /**
-   * Not filtered through yet — Meta's `/meta/*` endpoints don't accept a
-   * placement param. Placement-level slicing would require a backend change;
-   * defer until Phase 3+ when we have richer placement breakdowns.
-   */
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   placement?: string
+  device?: string
   refreshNonce?: number
 }
 
-export const OverviewTab = ({ accountId, days, refreshNonce }: OverviewTabProps) => {
+export const OverviewTab = ({
+  accountId,
+  days,
+  placement,
+  device,
+  refreshNonce,
+}: OverviewTabProps) => {
   const commonProps = { accountId, days, refreshNonce }
+  const breakdownProps = { accountId, days, placement, device, refreshNonce }
 
   return (
     <>
@@ -76,6 +79,15 @@ export const OverviewTab = ({ accountId, days, refreshNonce }: OverviewTabProps)
         <p>Meta → CRM · last {days} days</p>
       </div>
       <LeadsFunnelPanel {...commonProps} />
+
+      {/* === Workstream C breakdowns === */}
+      <div className="ma-sec-head" style={{ marginTop: 36 }}>
+        <h2>Placement &amp; timing breakdowns</h2>
+        <div className="ma-sec-rule" />
+        <p>Where and when ads convert · last {days} days</p>
+      </div>
+      <PlacementBreakdownPanel {...breakdownProps} />
+      <TimeOfDayHeatmap {...breakdownProps} />
     </>
   )
 }

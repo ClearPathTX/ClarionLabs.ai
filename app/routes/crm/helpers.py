@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -8,7 +8,7 @@ from sqlalchemy import or_
 
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, OrganizationMember
+from app.models.sqlalchemy_models import User, OrganizationMember, FacilityRepAssignmentDB
 from app.models.crm_models import CRMLead, CRMContact
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -66,6 +66,64 @@ def get_org_id_for_user(user: Optional[User], db: Session) -> Optional[str]:
     return None
 
 
+# =========================================================================
+# Facility-Scoped Access Control
+# =========================================================================
+# Mirrors the pattern in power_dialer_leads_api.py (lines 49-65).
+# Non-admin users only see leads from their assigned facilities.
+
+def is_admin_user(user: Optional[User]) -> bool:
+    """Check if user has unrestricted facility access.
+
+    API-key auth (user=None) and clearpath_employee / superuser roles
+    bypass facility filtering. All other roles (including rep_admin)
+    are scoped to their assigned facilities.
+    """
+    if user is None:
+        return True  # API-key auth — no restrictions
+    return user.is_superuser or user.role == "clearpath_employee"
+
+
+def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
+    """Return active facility-name assignments for a rep."""
+    rows = db.query(FacilityRepAssignmentDB.facility_name).filter(
+        FacilityRepAssignmentDB.rep_id == rep_id,
+        FacilityRepAssignmentDB.is_active == True,
+    ).all()
+    return [r.facility_name for r in rows]
+
+
+def apply_facility_filter(query, user: Optional[User], db: Session, model_cls=None):
+    """Apply facility scoping to a SQLAlchemy query.
+
+    Admins / API-key auth: query unchanged.
+    Non-admin users: filtered to their assigned facilities + unassigned
+    leads (facility_name IS NULL) which are visible to everyone in the org.
+    Users with no facility assignments: see only unassigned leads.
+    """
+    if is_admin_user(user):
+        return query
+    if model_cls is None:
+        model_cls = CRMLead
+    facilities = get_rep_facility_names(user.id, db)
+    if not facilities:
+        # No assignments — only see unassigned leads
+        return query.filter(model_cls.facility_name.is_(None))
+    # Assigned facilities + unassigned leads
+    return query.filter(
+        or_(model_cls.facility_name.in_(facilities), model_cls.facility_name.is_(None))
+    )
+
+
+def check_facility_access(user: Optional[User], lead, db: Session):
+    """Raise 403 if a non-admin user accesses a lead outside their facilities."""
+    if is_admin_user(user):
+        return
+    facilities = get_rep_facility_names(user.id, db)
+    if lead.facility_name and lead.facility_name not in facilities:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+
 def get_lead_or_403(
     lead_id: int,
     org_id: Optional[str],
@@ -85,7 +143,7 @@ def get_lead_or_403(
         )
     lead = query.first()
     if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
+        raise HTTPException(status_code=404, detail="Prospect not found")
     if org_id and lead.organization_id != org_id:
         raise HTTPException(status_code=403, detail="Access denied")
     return lead

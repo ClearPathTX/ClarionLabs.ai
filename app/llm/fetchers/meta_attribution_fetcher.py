@@ -5,8 +5,9 @@ Provides admit attribution, ad-level attribution, and full-funnel
 analysis for Meta Ads campaigns.
 """
 
-from datetime import datetime, timedelta
+from datetime import date as date_type, datetime, timedelta
 from typing import Dict, List, Optional, Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, Integer
 from loguru import logger
@@ -17,6 +18,29 @@ from app.models.sqlalchemy_models import (
     MetaAdsInsightsDaily,
     PowerDialerLead,
 )
+
+
+_UTC = ZoneInfo("UTC")
+_DEFAULT_TZ = "America/New_York"
+
+
+def _to_utc_bounds(start, end, tz_name: Optional[str]):
+    """Convert calendar-day bounds in the org's TZ into naive-UTC datetimes.
+
+    Accepts either ``date`` or ``datetime``; only the date portion is used.
+    """
+    try:
+        tz = ZoneInfo(tz_name or _DEFAULT_TZ)
+    except Exception:
+        tz = ZoneInfo(_DEFAULT_TZ)
+    s = start.date() if isinstance(start, datetime) else start
+    e = end.date() if isinstance(end, datetime) else end
+    start_local = datetime.combine(s, datetime.min.time(), tzinfo=tz)
+    end_local = datetime.combine(e + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+    return (
+        start_local.astimezone(_UTC).replace(tzinfo=None),
+        end_local.astimezone(_UTC).replace(tzinfo=None),
+    )
 
 
 class MetaAttributionFetcherMixin:
@@ -40,6 +64,9 @@ class MetaAttributionFetcherMixin:
                 end_date = datetime.now()
             if not start_date:
                 start_date = end_date - timedelta(days=30)
+            _start_utc, _end_utc = _to_utc_bounds(
+                start_date, end_date, getattr(self, "org_timezone", None)
+            )
 
             logger.info("Fetching Meta Ads admit attribution")
 
@@ -58,8 +85,8 @@ class MetaAttributionFetcherMixin:
                     func.cast(PowerDialerLead.is_duplicate, Integer)
                 ).label("duplicates"),
             ).filter(
-                PowerDialerLead.created_time >= start_date,
-                PowerDialerLead.created_time <= end_date,
+                PowerDialerLead.created_time >= _start_utc,
+                PowerDialerLead.created_time < _end_utc,
                 PowerDialerLead.campaign_id.isnot(None),
             )
 
@@ -179,6 +206,9 @@ class MetaAttributionFetcherMixin:
                 end_date = datetime.now()
             if not start_date:
                 start_date = end_date - timedelta(days=30)
+            _start_utc, _end_utc = _to_utc_bounds(
+                start_date, end_date, getattr(self, "org_timezone", None)
+            )
 
             logger.info("Fetching Meta ad-level admit attribution")
 
@@ -192,8 +222,8 @@ class MetaAttributionFetcherMixin:
                     func.cast(PowerDialerLead.admitted, Integer)
                 ).label("admitted"),
             ).filter(
-                PowerDialerLead.created_time >= start_date,
-                PowerDialerLead.created_time <= end_date,
+                PowerDialerLead.created_time >= _start_utc,
+                PowerDialerLead.created_time < _end_utc,
                 PowerDialerLead.ad_id.isnot(None),
             )
 
@@ -271,6 +301,9 @@ class MetaAttributionFetcherMixin:
                 end_date = datetime.now()
             if not start_date:
                 start_date = end_date - timedelta(days=30)
+            _start_utc, _end_utc = _to_utc_bounds(
+                start_date, end_date, getattr(self, "org_timezone", None)
+            )
 
             logger.info(f"Fetching Meta full funnel ({start_date.date()} to {end_date.date()})")
 
@@ -301,8 +334,8 @@ class MetaAttributionFetcherMixin:
                 func.sum(func.cast(PowerDialerLead.vob_verified == True, Integer)).label("vob_count"),
                 func.sum(func.cast(PowerDialerLead.admitted == True, Integer)).label("admit_count"),
             ).filter(
-                PowerDialerLead.created_time >= start_date,
-                PowerDialerLead.created_time <= end_date,
+                PowerDialerLead.created_time >= _start_utc,
+                PowerDialerLead.created_time < _end_utc,
             )
             if getattr(self, 'organization_id', None):
                 leads_query = leads_query.filter(PowerDialerLead.organization_id == self.organization_id)

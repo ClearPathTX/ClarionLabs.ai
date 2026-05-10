@@ -20,7 +20,10 @@ import {
   CheckCheck,
   X,
 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import { GlobalNav } from '../components/navigation/GlobalNav'
+import { SaaSProfileButton } from '../components/saas/SaaSProfileButton'
 import { messagingApi } from '../services/messagingApi'
 import type {
   DMConversation,
@@ -58,7 +61,8 @@ function formatMessageTime(dateString: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-export default function Messages() {
+export default function Messages({ saas = false }: { saas?: boolean }) {
+  const navigate = useNavigate()
 
   // State
   const [activeTab, setActiveTab] = useState<TabType>('dms')
@@ -298,26 +302,48 @@ export default function Messages() {
   )
 
   return (
-    <div className="h-screen flex flex-col bg-navy-900">
-      <GlobalNav module={{ title: 'Messages' }} />
+    <div className="h-screen flex flex-col bg-(--canvas)">
+      {saas ? (
+        <header className="bg-(--surface) backdrop-blur-xl border-b border-(--accent-line) px-6 py-3 shrink-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <button onClick={() => navigate('/saas/dashboard')} className="p-2 rounded-lg hover:bg-(--surface-2) transition-colors">
+                <ArrowLeft className="w-5 h-5 text-(--ink-mute)" />
+              </button>
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center">
+                  <MessageSquare className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h1 className="text-lg font-bold text-(--ink)">Messages</h1>
+                  <p className="text-xs text-(--ink-mute)">Team chat & DMs</p>
+                </div>
+              </div>
+            </div>
+            <SaaSProfileButton />
+          </div>
+        </header>
+      ) : (
+        <GlobalNav module={{ title: 'Messages' }} />
+      )}
 
       <div className="flex flex-1 overflow-hidden">
       {/* Sidebar */}
-      <div className="w-80 border-r border-white/10 flex flex-col">
+      <div className="w-80 border-r border-(--hairline) flex flex-col">
         {/* Tab Buttons */}
-        <div className="flex border-b border-white/10">
+        <div className="flex border-b border-(--hairline)">
           <button
             onClick={() => { setActiveTab('dms'); setSelectedDMUser(null); setSelectedRoom(null) }}
             className={`flex-1 py-3 px-4 flex items-center justify-center gap-2 text-sm font-medium transition-colors ${
               activeTab === 'dms'
-                ? 'text-cyan-400 border-b-2 border-cyan-400 bg-cyan-400/5'
-                : 'text-gray-400 hover:text-white'
+                ? 'text-(--accent) border-b-2 border-(--accent) bg-(--accent-soft)'
+                : 'text-(--ink-soft) hover:text-(--ink)'
             }`}
           >
             <MessageSquare className="h-4 w-4" />
             DMs
             {counts.direct_messages > 0 && (
-              <span className="bg-cyan-500 text-white text-xs px-1.5 py-0.5 rounded-full">
+              <span className="bg-(--accent) text-white text-xs px-1.5 py-0.5 rounded-full">
                 {counts.direct_messages}
               </span>
             )}
@@ -326,14 +352,14 @@ export default function Messages() {
             onClick={() => { setActiveTab('rooms'); setSelectedDMUser(null); setSelectedRoom(null) }}
             className={`flex-1 py-3 px-4 flex items-center justify-center gap-2 text-sm font-medium transition-colors ${
               activeTab === 'rooms'
-                ? 'text-cyan-400 border-b-2 border-cyan-400 bg-cyan-400/5'
-                : 'text-gray-400 hover:text-white'
+                ? 'text-(--accent) border-b-2 border-(--accent) bg-(--accent-soft)'
+                : 'text-(--ink-soft) hover:text-(--ink)'
             }`}
           >
             <Users className="h-4 w-4" />
             Rooms
             {counts.room_messages > 0 && (
-              <span className="bg-cyan-500 text-white text-xs px-1.5 py-0.5 rounded-full">
+              <span className="bg-(--accent) text-white text-xs px-1.5 py-0.5 rounded-full">
                 {counts.room_messages}
               </span>
             )}
@@ -342,14 +368,14 @@ export default function Messages() {
             onClick={() => { setActiveTab('shared'); setSelectedDMUser(null); setSelectedRoom(null) }}
             className={`flex-1 py-3 px-4 flex items-center justify-center gap-2 text-sm font-medium transition-colors ${
               activeTab === 'shared'
-                ? 'text-cyan-400 border-b-2 border-cyan-400 bg-cyan-400/5'
-                : 'text-gray-400 hover:text-white'
+                ? 'text-(--accent) border-b-2 border-(--accent) bg-(--accent-soft)'
+                : 'text-(--ink-soft) hover:text-(--ink)'
             }`}
           >
             <Share2 className="h-4 w-4" />
             Shared
             {counts.shared_conversations > 0 && (
-              <span className="bg-cyan-500 text-white text-xs px-1.5 py-0.5 rounded-full">
+              <span className="bg-(--accent) text-white text-xs px-1.5 py-0.5 rounded-full">
                 {counts.shared_conversations}
               </span>
             )}
@@ -359,19 +385,19 @@ export default function Messages() {
         {/* Search & New Button */}
         <div className="p-3 space-y-2">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-(--ink-mute)" />
             <input
               type="text"
               placeholder="Search..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-navy-800 border border-white/10 rounded-lg pl-10 pr-4 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+              className="w-full bg-(--surface) border border-(--hairline) rounded-lg pl-10 pr-4 py-2 text-sm text-white placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
             />
           </div>
           {activeTab === 'dms' && (
             <button
               onClick={() => setShowNewDMModal(true)}
-              className="w-full flex items-center justify-center gap-2 bg-cyan-600 hover:bg-cyan-500 text-white py-2 rounded-lg text-sm font-medium transition-colors"
+              className="w-full flex items-center justify-center gap-2 bg-(--accent) hover:brightness-110 text-white py-2 rounded-lg text-sm font-medium transition-colors"
             >
               <Plus className="h-4 w-4" />
               New Message
@@ -380,7 +406,7 @@ export default function Messages() {
           {activeTab === 'rooms' && (
             <button
               onClick={() => setShowNewRoomModal(true)}
-              className="w-full flex items-center justify-center gap-2 bg-cyan-600 hover:bg-cyan-500 text-white py-2 rounded-lg text-sm font-medium transition-colors"
+              className="w-full flex items-center justify-center gap-2 bg-(--accent) hover:brightness-110 text-white py-2 rounded-lg text-sm font-medium transition-colors"
             >
               <Plus className="h-4 w-4" />
               New Room
@@ -392,14 +418,14 @@ export default function Messages() {
         <div className="flex-1 overflow-y-auto">
           {isLoading ? (
             <div className="flex items-center justify-center py-8">
-              <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-cyan-400" />
+              <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-(--accent)" />
             </div>
           ) : (
             <>
               {/* DM Conversations */}
               {activeTab === 'dms' && (
                 filteredDMConversations.length === 0 ? (
-                  <div className="text-center py-8 text-gray-500">
+                  <div className="text-center py-8 text-(--ink-mute)">
                     <MessageSquare className="h-8 w-8 mx-auto mb-2 opacity-50" />
                     <p>No conversations yet</p>
                     <p className="text-sm">Start a new message!</p>
@@ -409,8 +435,8 @@ export default function Messages() {
                     <button
                       key={conv.other_user.id}
                       onClick={() => setSelectedDMUser(conv.other_user)}
-                      className={`w-full p-3 flex items-start gap-3 hover:bg-white/5 transition-colors border-b border-white/5 ${
-                        selectedDMUser?.id === conv.other_user.id ? 'bg-cyan-500/10' : ''
+                      className={`w-full p-3 flex items-start gap-3 hover:bg-(--surface-2) transition-colors border-b border-(--hairline) ${
+                        selectedDMUser?.id === conv.other_user.id ? 'bg-(--accent-soft)' : ''
                       }`}
                     >
                       <div className="h-10 w-10 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white font-medium">
@@ -422,17 +448,17 @@ export default function Messages() {
                             {conv.other_user.full_name || conv.other_user.email}
                           </span>
                           {conv.last_message && (
-                            <span className="text-xs text-gray-500">
+                            <span className="text-xs text-(--ink-mute)">
                               {formatRelativeTime(conv.last_message.created_at)}
                             </span>
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          <p className="text-sm text-gray-400 truncate flex-1">
+                          <p className="text-sm text-(--ink-soft) truncate flex-1">
                             {conv.last_message?.content || 'No messages yet'}
                           </p>
                           {conv.unread_count > 0 && (
-                            <span className="bg-cyan-500 text-white text-xs px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
+                            <span className="bg-(--accent) text-white text-xs px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
                               {conv.unread_count}
                             </span>
                           )}
@@ -446,7 +472,7 @@ export default function Messages() {
               {/* Rooms */}
               {activeTab === 'rooms' && (
                 filteredRooms.length === 0 ? (
-                  <div className="text-center py-8 text-gray-500">
+                  <div className="text-center py-8 text-(--ink-mute)">
                     <Users className="h-8 w-8 mx-auto mb-2 opacity-50" />
                     <p>No rooms yet</p>
                     <p className="text-sm">Create a new room!</p>
@@ -459,8 +485,8 @@ export default function Messages() {
                         const detail = await messagingApi.getRoom(room.id)
                         setSelectedRoom(detail)
                       }}
-                      className={`w-full p-3 flex items-start gap-3 hover:bg-white/5 transition-colors border-b border-white/5 ${
-                        selectedRoom?.id === room.id ? 'bg-cyan-500/10' : ''
+                      className={`w-full p-3 flex items-start gap-3 hover:bg-(--surface-2) transition-colors border-b border-(--hairline) ${
+                        selectedRoom?.id === room.id ? 'bg-(--accent-soft)' : ''
                       }`}
                     >
                       <div className="h-10 w-10 rounded-lg bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center text-white font-medium">
@@ -469,16 +495,16 @@ export default function Messages() {
                       <div className="flex-1 min-w-0 text-left">
                         <div className="flex items-center justify-between">
                           <span className="font-medium text-white truncate">{room.name}</span>
-                          <span className="text-xs text-gray-500">
+                          <span className="text-xs text-(--ink-mute)">
                             {formatRelativeTime(room.updated_at)}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <p className="text-sm text-gray-400 truncate flex-1">
+                          <p className="text-sm text-(--ink-soft) truncate flex-1">
                             {room.member_count} members
                           </p>
                           {room.unread_count > 0 && (
-                            <span className="bg-cyan-500 text-white text-xs px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
+                            <span className="bg-(--accent) text-white text-xs px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
                               {room.unread_count}
                             </span>
                           )}
@@ -492,7 +518,7 @@ export default function Messages() {
               {/* Shared Conversations */}
               {activeTab === 'shared' && (
                 filteredShared.length === 0 ? (
-                  <div className="text-center py-8 text-gray-500">
+                  <div className="text-center py-8 text-(--ink-mute)">
                     <Share2 className="h-8 w-8 mx-auto mb-2 opacity-50" />
                     <p>No shared conversations</p>
                     <p className="text-sm">Conversations shared with you will appear here</p>
@@ -505,7 +531,7 @@ export default function Messages() {
                         // Navigate to the shared conversation
                         window.location.href = `/analyst?conversation=${share.conversation_id}`
                       }}
-                      className="w-full p-3 flex items-start gap-3 hover:bg-white/5 transition-colors border-b border-white/5"
+                      className="w-full p-3 flex items-start gap-3 hover:bg-(--surface-2) transition-colors border-b border-(--hairline)"
                     >
                       <div className="h-10 w-10 rounded-lg bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center text-white font-medium">
                         <Share2 className="h-5 w-5" />
@@ -515,15 +541,15 @@ export default function Messages() {
                           <span className="font-medium text-white truncate">
                             {share.conversation_title}
                           </span>
-                          <span className="text-xs text-gray-500">
+                          <span className="text-xs text-(--ink-mute)">
                             {formatRelativeTime(share.created_at)}
                           </span>
                         </div>
-                        <p className="text-sm text-gray-400 truncate">
+                        <p className="text-sm text-(--ink-soft) truncate">
                           Shared by {share.shared_by_name || 'Unknown'}
                         </p>
                         {!share.read_at && (
-                          <span className="inline-block mt-1 bg-cyan-500/20 text-cyan-400 text-xs px-2 py-0.5 rounded">
+                          <span className="inline-block mt-1 bg-(--accent-soft) text-(--accent) text-xs px-2 py-0.5 rounded">
                             New
                           </span>
                         )}
@@ -541,10 +567,10 @@ export default function Messages() {
       <div className="flex-1 flex flex-col">
         {/* No conversation selected */}
         {!selectedDMUser && !selectedRoom && (
-          <div className="flex-1 flex items-center justify-center text-gray-500">
+          <div className="flex-1 flex items-center justify-center text-(--ink-mute)">
             <div className="text-center">
               <MessageSquare className="h-16 w-16 mx-auto mb-4 opacity-30" />
-              <h3 className="text-lg font-medium text-gray-400">Select a conversation</h3>
+              <h3 className="text-lg font-medium text-(--ink-soft)">Select a conversation</h3>
               <p className="text-sm">Choose a conversation from the sidebar or start a new one</p>
             </div>
           </div>
@@ -554,13 +580,13 @@ export default function Messages() {
         {selectedDMUser && (
           <>
             {/* Header */}
-            <div className="h-16 border-b border-white/10 flex items-center justify-between px-4">
+            <div className="h-16 border-b border-(--hairline) flex items-center justify-between px-4">
               <div className="flex items-center gap-3">
                 <button
                   onClick={() => setSelectedDMUser(null)}
-                  className="lg:hidden p-2 hover:bg-white/10 rounded-lg"
+                  className="lg:hidden p-2 hover:bg-(--surface-2) rounded-lg"
                 >
-                  <ChevronLeft className="h-5 w-5 text-gray-400" />
+                  <ChevronLeft className="h-5 w-5 text-(--ink-soft)" />
                 </button>
                 <div className="h-10 w-10 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white font-medium">
                   {(selectedDMUser.full_name || selectedDMUser.email)[0].toUpperCase()}
@@ -569,7 +595,7 @@ export default function Messages() {
                   <h2 className="font-medium text-white">
                     {selectedDMUser.full_name || selectedDMUser.email}
                   </h2>
-                  <p className="text-xs text-gray-500">{selectedDMUser.email}</p>
+                  <p className="text-xs text-(--ink-mute)">{selectedDMUser.email}</p>
                 </div>
               </div>
             </div>
@@ -584,13 +610,13 @@ export default function Messages() {
                   <div
                     className={`max-w-[70%] rounded-2xl px-4 py-2 ${
                       msg.is_mine
-                        ? 'bg-cyan-600 text-white'
-                        : 'bg-navy-800 text-white border border-white/10'
+                        ? 'bg-(--accent) text-white'
+                        : 'bg-(--surface) text-white border border-(--hairline)'
                     }`}
                   >
                     <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                     <div className={`flex items-center gap-1 mt-1 text-xs ${
-                      msg.is_mine ? 'text-cyan-200' : 'text-gray-500'
+                      msg.is_mine ? 'text-(--accent)' : 'text-(--ink-mute)'
                     }`}>
                       <span>{formatMessageTime(msg.created_at)}</span>
                       {msg.is_mine && (
@@ -608,7 +634,7 @@ export default function Messages() {
             </div>
 
             {/* Input */}
-            <div className="p-4 border-t border-white/10">
+            <div className="p-4 border-t border-(--hairline)">
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -616,12 +642,12 @@ export default function Messages() {
                   value={dmInput}
                   onChange={(e) => setDmInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendDM()}
-                  className="flex-1 bg-navy-800 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  className="flex-1 bg-(--surface) border border-(--hairline) rounded-xl px-4 py-3 text-white placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
                 />
                 <button
                   onClick={handleSendDM}
                   disabled={!dmInput.trim() || isSending}
-                  className="p-3 bg-cyan-600 hover:bg-cyan-500 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-xl transition-colors"
+                  className="p-3 bg-(--accent) hover:brightness-110 disabled:bg-(--surface-2) disabled:cursor-not-allowed text-white rounded-xl transition-colors"
                 >
                   <Send className="h-5 w-5" />
                 </button>
@@ -634,27 +660,27 @@ export default function Messages() {
         {selectedRoom && (
           <>
             {/* Header */}
-            <div className="h-16 border-b border-white/10 flex items-center justify-between px-4">
+            <div className="h-16 border-b border-(--hairline) flex items-center justify-between px-4">
               <div className="flex items-center gap-3">
                 <button
                   onClick={() => setSelectedRoom(null)}
-                  className="lg:hidden p-2 hover:bg-white/10 rounded-lg"
+                  className="lg:hidden p-2 hover:bg-(--surface-2) rounded-lg"
                 >
-                  <ChevronLeft className="h-5 w-5 text-gray-400" />
+                  <ChevronLeft className="h-5 w-5 text-(--ink-soft)" />
                 </button>
                 <div className="h-10 w-10 rounded-lg bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center text-white font-medium">
                   <Users className="h-5 w-5" />
                 </div>
                 <div>
                   <h2 className="font-medium text-white">{selectedRoom.name}</h2>
-                  <p className="text-xs text-gray-500">{selectedRoom.member_count} members</p>
+                  <p className="text-xs text-(--ink-mute)">{selectedRoom.member_count} members</p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <button className="p-2 hover:bg-white/10 rounded-lg text-gray-400 hover:text-white">
+                <button className="p-2 hover:bg-(--surface-2) rounded-lg text-(--ink-soft) hover:text-(--ink)">
                   <UserPlus className="h-5 w-5" />
                 </button>
-                <button className="p-2 hover:bg-white/10 rounded-lg text-gray-400 hover:text-white">
+                <button className="p-2 hover:bg-(--surface-2) rounded-lg text-(--ink-soft) hover:text-(--ink)">
                   <Settings className="h-5 w-5" />
                 </button>
               </div>
@@ -679,12 +705,12 @@ export default function Messages() {
                           <span className="font-medium text-white text-sm">
                             {msg.sender_name || 'Unknown User'}
                           </span>
-                          <span className="text-xs text-gray-500">
+                          <span className="text-xs text-(--ink-mute)">
                             {formatMessageTime(msg.created_at)}
                           </span>
                         </div>
                       )}
-                      <p className="text-gray-300 whitespace-pre-wrap break-words">{msg.content}</p>
+                      <p className="text-(--ink-soft) whitespace-pre-wrap break-words">{msg.content}</p>
                     </div>
                   </div>
                 )
@@ -693,7 +719,7 @@ export default function Messages() {
             </div>
 
             {/* Input */}
-            <div className="p-4 border-t border-white/10">
+            <div className="p-4 border-t border-(--hairline)">
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -701,12 +727,12 @@ export default function Messages() {
                   value={roomInput}
                   onChange={(e) => setRoomInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendRoomMessage()}
-                  className="flex-1 bg-navy-800 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  className="flex-1 bg-(--surface) border border-(--hairline) rounded-xl px-4 py-3 text-white placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
                 />
                 <button
                   onClick={handleSendRoomMessage}
                   disabled={!roomInput.trim() || isSending}
-                  className="p-3 bg-cyan-600 hover:bg-cyan-500 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-xl transition-colors"
+                  className="p-3 bg-(--accent) hover:brightness-110 disabled:bg-(--surface-2) disabled:cursor-not-allowed text-white rounded-xl transition-colors"
                 >
                   <Send className="h-5 w-5" />
                 </button>
@@ -719,7 +745,7 @@ export default function Messages() {
       {/* New DM Modal */}
       {showNewDMModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-navy-800 rounded-xl w-full max-w-md p-6 border border-white/10">
+          <div className="bg-(--surface) rounded-xl w-full max-w-md p-6 border border-(--hairline)">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-medium text-white">New Message</h3>
               <button
@@ -728,38 +754,38 @@ export default function Messages() {
                   setUserSearchQuery('')
                   setSearchedUsers([])
                 }}
-                className="p-1 hover:bg-white/10 rounded-lg"
+                className="p-1 hover:bg-(--surface-2) rounded-lg"
               >
-                <X className="h-5 w-5 text-gray-400" />
+                <X className="h-5 w-5 text-(--ink-soft)" />
               </button>
             </div>
             <div className="relative mb-4">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-(--ink-mute)" />
               <input
                 type="text"
                 placeholder="Search by name or email..."
                 value={userSearchQuery}
                 onChange={(e) => setUserSearchQuery(e.target.value)}
-                className="w-full bg-navy-900 border border-white/10 rounded-lg pl-10 pr-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                className="w-full bg-(--canvas) border border-(--hairline) rounded-lg pl-10 pr-4 py-2 text-white placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
                 autoFocus
               />
             </div>
             <div className="max-h-64 overflow-y-auto space-y-1">
               {searchedUsers.length === 0 && userSearchQuery.length >= 1 && (
-                <p className="text-center text-gray-500 py-4">No users found</p>
+                <p className="text-center text-(--ink-mute) py-4">No users found</p>
               )}
               {searchedUsers.map((user) => (
                 <button
                   key={user.id}
                   onClick={() => handleStartNewDM(user)}
-                  className="w-full p-3 flex items-center gap-3 hover:bg-white/5 rounded-lg transition-colors"
+                  className="w-full p-3 flex items-center gap-3 hover:bg-(--surface-2) rounded-lg transition-colors"
                 >
                   <div className="h-10 w-10 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white font-medium">
                     {(user.full_name || user.email)[0].toUpperCase()}
                   </div>
                   <div className="text-left">
                     <p className="font-medium text-white">{user.full_name || user.email}</p>
-                    <p className="text-sm text-gray-500">{user.email}</p>
+                    <p className="text-sm text-(--ink-mute)">{user.email}</p>
                   </div>
                 </button>
               ))}
@@ -771,7 +797,7 @@ export default function Messages() {
       {/* New Room Modal */}
       {showNewRoomModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-navy-800 rounded-xl w-full max-w-md p-6 border border-white/10">
+          <div className="bg-(--surface) rounded-xl w-full max-w-md p-6 border border-(--hairline)">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-medium text-white">Create Room</h3>
               <button
@@ -783,42 +809,42 @@ export default function Messages() {
                   setUserSearchQuery('')
                   setSearchedUsers([])
                 }}
-                className="p-1 hover:bg-white/10 rounded-lg"
+                className="p-1 hover:bg-(--surface-2) rounded-lg"
               >
-                <X className="h-5 w-5 text-gray-400" />
+                <X className="h-5 w-5 text-(--ink-soft)" />
               </button>
             </div>
             <div className="space-y-4">
               <div>
-                <label className="block text-sm text-gray-400 mb-1">Room Name</label>
+                <label className="block text-sm text-(--ink-soft) mb-1">Room Name</label>
                 <input
                   type="text"
                   placeholder="e.g., Marketing Team"
                   value={newRoomName}
                   onChange={(e) => setNewRoomName(e.target.value)}
-                  className="w-full bg-navy-900 border border-white/10 rounded-lg px-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-(--canvas) border border-(--hairline) rounded-lg px-4 py-2 text-white placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
                 />
               </div>
               <div>
-                <label className="block text-sm text-gray-400 mb-1">Description (optional)</label>
+                <label className="block text-sm text-(--ink-soft) mb-1">Description (optional)</label>
                 <input
                   type="text"
                   placeholder="What's this room about?"
                   value={newRoomDescription}
                   onChange={(e) => setNewRoomDescription(e.target.value)}
-                  className="w-full bg-navy-900 border border-white/10 rounded-lg px-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-(--canvas) border border-(--hairline) rounded-lg px-4 py-2 text-white placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
                 />
               </div>
               <div>
-                <label className="block text-sm text-gray-400 mb-1">Add Members</label>
+                <label className="block text-sm text-(--ink-soft) mb-1">Add Members</label>
                 <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-(--ink-mute)" />
                   <input
                     type="text"
                     placeholder="Search users..."
                     value={userSearchQuery}
                     onChange={(e) => setUserSearchQuery(e.target.value)}
-                    className="w-full bg-navy-900 border border-white/10 rounded-lg pl-10 pr-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-(--canvas) border border-(--hairline) rounded-lg pl-10 pr-4 py-2 text-white placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
                   />
                 </div>
                 {/* Selected members */}
@@ -827,12 +853,12 @@ export default function Messages() {
                     {selectedNewRoomMembers.map((user) => (
                       <span
                         key={user.id}
-                        className="inline-flex items-center gap-1 bg-cyan-500/20 text-cyan-400 px-2 py-1 rounded-lg text-sm"
+                        className="inline-flex items-center gap-1 bg-(--accent-soft) text-(--accent) px-2 py-1 rounded-lg text-sm"
                       >
                         {user.full_name || user.email}
                         <button
                           onClick={() => setSelectedNewRoomMembers(prev => prev.filter(u => u.id !== user.id))}
-                          className="hover:text-white"
+                          className="hover:text-(--ink)"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -842,7 +868,7 @@ export default function Messages() {
                 )}
                 {/* Search results */}
                 {searchedUsers.length > 0 && (
-                  <div className="mt-2 max-h-32 overflow-y-auto space-y-1 bg-navy-900 rounded-lg border border-white/10">
+                  <div className="mt-2 max-h-32 overflow-y-auto space-y-1 bg-(--canvas) rounded-lg border border-(--hairline)">
                     {searchedUsers
                       .filter(u => !selectedNewRoomMembers.some(m => m.id === u.id))
                       .map((user) => (
@@ -853,7 +879,7 @@ export default function Messages() {
                             setUserSearchQuery('')
                             setSearchedUsers([])
                           }}
-                          className="w-full p-2 flex items-center gap-2 hover:bg-white/5 text-left"
+                          className="w-full p-2 flex items-center gap-2 hover:bg-(--surface-2) text-left"
                         >
                           <div className="h-6 w-6 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white text-xs">
                             {(user.full_name || user.email)[0].toUpperCase()}
@@ -867,7 +893,7 @@ export default function Messages() {
               <button
                 onClick={handleCreateRoom}
                 disabled={!newRoomName.trim()}
-                className="w-full bg-cyan-600 hover:bg-cyan-500 disabled:bg-gray-700 disabled:cursor-not-allowed text-white py-2 rounded-lg font-medium transition-colors"
+                className="w-full bg-(--accent) hover:brightness-110 disabled:bg-(--surface-2) disabled:cursor-not-allowed text-white py-2 rounded-lg font-medium transition-colors"
               >
                 Create Room
               </button>

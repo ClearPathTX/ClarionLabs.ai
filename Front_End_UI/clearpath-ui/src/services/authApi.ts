@@ -156,9 +156,10 @@ class AuthApiService {
    * Checks both internal (auth_token) and SaaS (saas_token) storage
    */
   getToken(): string | null {
-    // Check if SaaS user
+    // Check if SaaS user — fall back to internal token if saas_token is missing
+    // (handles edge case where is_saas_user marker persists but token was cleared)
     if (localStorage.getItem('is_saas_user') === 'true') {
-      return localStorage.getItem('saas_token')
+      return localStorage.getItem('saas_token') || localStorage.getItem(this.tokenKey)
     }
     // Default to internal user token
     return localStorage.getItem(this.tokenKey)

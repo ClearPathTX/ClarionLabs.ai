@@ -8,6 +8,7 @@ import {
   type StateOfBusinessResponse,
   type AdsInsightsResponse,
 } from '../../services/commandCenterApi'
+import { authApi } from '../../services/authApi'
 
 /* ============================================================
  * McHeroV2 — Command Center hero orchestrator (Clarion-led).
@@ -64,6 +65,7 @@ export function McHeroV2({
   onOpenPulse,
 }: McHeroV2Props) {
   const navigate = useNavigate()
+  const hideAdsSlabs = authApi.isRep() && !authApi.isRepAdmin()
 
   // Single shared seed-Clarion handler — every chip / starter / insight /
   // action ends up here. Builds the analyst URL and navigates. Optional
@@ -98,28 +100,34 @@ export function McHeroV2({
   }
 
   return (
-    <section className="mc-hero-v2" aria-label="Command Center hero">
-      <McStateOfBusinessRibbon
-        chips={sob?.chips ?? []}
-        loading={sobLoading}
-        onAsk={handleAsk}
-        onNavigate={handleNavigate}
-      />
+    <section className="mc-hero-v2" aria-label="Command Center hero" data-tour="command-center">
+      {!hideAdsSlabs && (
+        <McStateOfBusinessRibbon
+          chips={sob?.chips ?? []}
+          loading={sobLoading}
+          onAsk={handleAsk}
+          onNavigate={handleNavigate}
+        />
+      )}
 
-      <McClarionConsole
-        userFirstName={userFirstName}
-        starters={sob?.starters ?? []}
-        loadingStarters={sobLoading}
-        onAsk={handleAsk}
-        onOpenAnalyst={handleOpenAnalyst}
-      />
+      <div data-tour="ai-analyst">
+        <McClarionConsole
+          userFirstName={userFirstName}
+          starters={sob?.starters ?? []}
+          loadingStarters={sobLoading}
+          onAsk={handleAsk}
+          onOpenAnalyst={handleOpenAnalyst}
+        />
+      </div>
 
-      <McAdsInsights
-        data={insights}
-        loading={insightsLoading}
-        onAsk={handleAsk}
-        onOpenPulse={onOpenPulse}
-      />
+      {!hideAdsSlabs && (
+        <McAdsInsights
+          data={insights}
+          loading={insightsLoading}
+          onAsk={handleAsk}
+          onOpenPulse={onOpenPulse}
+        />
+      )}
     </section>
   )
 }

@@ -6,6 +6,80 @@
  */
 import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
+import { authApi } from './authApi'
+import { stripActPrefix } from './metaAdsApi'
+
+const API_KEY = import.meta.env.VITE_API_KEY
+
+/** Bearer token for backend auth — uses the user JWT when signed in,
+ *  otherwise falls back to the static API key. Without this header every
+ *  /meta/dashboard/* call would 401 (the route uses get_tenant_context,
+ *  which requires a valid Bearer token). */
+function getAuthHeader(): string {
+  const token = authApi.getToken()
+  if (token && !token.startsWith('mock-')) {
+    return `Bearer ${token}`
+  }
+  if (!API_KEY) {
+    throw new Error('API key not configured. Set VITE_API_KEY.')
+  }
+  return `Bearer ${API_KEY}`
+}
+
+// Cache + in-flight dedup for /meta/dashboard/* responses. Three panels
+// asking for the same widget at once share one network call; subsequent
+// calls within 2 minutes hit the in-memory cache.
+interface V2CacheEntry { data: unknown; timestamp: number }
+const V2_CACHE_TTL = 2 * 60 * 1000
+const v2Cache = new Map<string, V2CacheEntry>()
+const v2Inflight = new Map<string, Promise<unknown>>()
+
+/** Drop the v2 cache + in-flight map. Called by the dashboard's Refresh
+ *  button so the next request wave bypasses cached data. */
+export function clearMetaDashboardV2Cache(): void {
+  v2Cache.clear()
+  v2Inflight.clear()
+}
+
+function v2GetFromCache<T>(key: string): T | null {
+  const e = v2Cache.get(key)
+  if (e && Date.now() - e.timestamp < V2_CACHE_TTL) return e.data as T
+  if (e) v2Cache.delete(key)
+  return null
+}
+
+function v2PruneCache() {
+  if (v2Cache.size > 100) {
+    const now = Date.now()
+    for (const [k, e] of v2Cache.entries()) {
+      if (now - e.timestamp > V2_CACHE_TTL) v2Cache.delete(k)
+    }
+  }
+}
+
+async function fetchJson<T>(path: string, label: string): Promise<T> {
+  const cacheKey = path
+  const cached = v2GetFromCache<T>(cacheKey)
+  if (cached) return cached
+  const pending = v2Inflight.get(cacheKey)
+  if (pending) return pending as Promise<T>
+
+  const promise = (async () => {
+    const res = await apiFetch(`${API_URL}${path}`, {
+      headers: { Authorization: getAuthHeader() },
+    })
+    if (!res.ok) throw new Error(`${label} request failed: ${res.status}`)
+    const data = (await res.json()) as T
+    v2Cache.set(cacheKey, { data, timestamp: Date.now() })
+    v2PruneCache()
+    return data
+  })()
+  v2Inflight.set(cacheKey, promise)
+  promise.finally(() => {
+    if (v2Inflight.get(cacheKey) === promise) v2Inflight.delete(cacheKey)
+  })
+  return promise
+}
 
 export interface HealthIssue {
   scope: string
@@ -48,9 +122,16 @@ export interface AdSetSummary {
   avg_frequency: number
   total_reach: number
   freq_target: number
+  // ABO budget aggregates (86e17zmb2). Null when no ABO ad sets exist.
+  total_daily_budget_cents?: number | null
+  abo_adset_count?: number
+  is_cbo_only?: boolean
 }
 
 export type LearningLabel = 'done' | 'active' | 'limited' | 'paused'
+
+export type BudgetLevel = 'adset' | 'campaign' | 'none'
+export type AdSetPacingStatus = 'ok' | 'warn' | 'crit' | 'na'
 
 export interface AdSetRow {
   adset_id: string
@@ -67,6 +148,31 @@ export interface AdSetRow {
   ctr: number
   leads: number
   cpl: number
+  // ABO budget fields (86e17zmb2). Optional so CBO ad sets serialize cleanly.
+  daily_budget?: number | null     // cents
+  lifetime_budget?: number | null  // cents
+  budget_level?: BudgetLevel
+  pacing_pct?: number | null       // actual / expected × 100
+  pacing_status?: AdSetPacingStatus
+  lifetime_runway_days?: number | null
+}
+
+export type BudgetPacingRisk = 'critical' | 'warning' | 'info' | 'ok'
+
+export interface BudgetPacingRow {
+  adset_id: string
+  adset_name: string
+  campaign_id: string | null
+  campaign_name: string | null
+  daily_budget: number | null     // cents
+  lifetime_budget: number | null  // cents
+  budget_type: 'daily' | 'lifetime'
+  spend_window: number
+  avg_daily_spend: number
+  pacing_pct: number | null
+  lifetime_runway_days: number | null
+  risk: BudgetPacingRisk
+  spend_spark: number[]
 }
 
 export type FatigueRisk = 'high' | 'med' | 'low'
@@ -122,6 +228,7 @@ export interface LeadSummary {
 
 export interface LeadSourceRow {
   source: string
+  campaign_id: string
   leads: number
   qualified: number
   admitted: number
@@ -138,7 +245,7 @@ interface Options {
 
 const buildParams = (opts: Options): string => {
   const p = new URLSearchParams()
-  if (opts.account_id) p.set('account_id', opts.account_id)
+  if (opts.account_id) p.set('account_id', stripActPrefix(opts.account_id))
   if (opts.days) p.set('days', String(opts.days))
   if (opts.limit) p.set('limit', String(opts.limit))
   if (opts.campaign_id) p.set('campaign_id', opts.campaign_id)
@@ -149,62 +256,50 @@ const buildParams = (opts: Options): string => {
 
 export const metaDashboardV2Api = {
   async getHealth(opts: Options = {}): Promise<HealthResponse> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/health${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Health request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<HealthResponse>(`/meta/dashboard/health${buildParams(opts)}`, 'Health')
   },
 
   async getInsights(opts: Options = {}): Promise<InsightCard[]> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/insights${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Insights request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<InsightCard[]>(`/meta/dashboard/insights${buildParams(opts)}`, 'Insights')
   },
 
   async getAdSetSummary(opts: Options = {}): Promise<AdSetSummary> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/ad-sets/summary${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Ad-set summary request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<AdSetSummary>(`/meta/dashboard/ad-sets/summary${buildParams(opts)}`, 'Ad-set summary')
   },
 
   async getAdSets(opts: Options = {}): Promise<AdSetRow[]> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/ad-sets${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Ad-sets request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<AdSetRow[]>(`/meta/dashboard/ad-sets${buildParams(opts)}`, 'Ad-sets')
   },
 
   async getAdSetFatigue(opts: Options = {}): Promise<FatigueRow[]> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/ad-sets/fatigue${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Ad-set fatigue request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<FatigueRow[]>(`/meta/dashboard/ad-sets/fatigue${buildParams(opts)}`, 'Ad-set fatigue')
+  },
+
+  // === ABO Budget Pacing (86e17zmb2 Part 2) ===
+  async getAdSetBudgetPacing(opts: Options = {}): Promise<BudgetPacingRow[]> {
+    return fetchJson<BudgetPacingRow[]>(
+      `/meta/dashboard/ad-sets/budget-pacing${buildParams(opts)}`,
+      'Ad-set budget pacing',
+    )
   },
 
   async getFrequencyHeatmap(opts: Options = {}): Promise<FrequencyHeatmap> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/ad-sets/frequency-heatmap${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Heatmap request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<FrequencyHeatmap>(`/meta/dashboard/ad-sets/frequency-heatmap${buildParams(opts)}`, 'Heatmap')
   },
 
   async getFormatMix(opts: Options = {}): Promise<FormatMixRow[]> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/ads/format-mix${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Format-mix request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<FormatMixRow[]>(`/meta/dashboard/ads/format-mix${buildParams(opts)}`, 'Format-mix')
   },
 
   async getRotationHealth(opts: Options = {}): Promise<RotationHealth> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/ads/rotation-health${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Rotation-health request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<RotationHealth>(`/meta/dashboard/ads/rotation-health${buildParams(opts)}`, 'Rotation-health')
   },
 
   async getLeadSummary(opts: Options = {}): Promise<LeadSummary> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/leads/summary${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Lead summary request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<LeadSummary>(`/meta/dashboard/leads/summary${buildParams(opts)}`, 'Lead summary')
   },
 
   async getLeadSourceAttribution(opts: Options = {}): Promise<LeadSourceRow[]> {
-    const res = await apiFetch(`${API_URL}/meta/dashboard/leads/source-attribution${buildParams(opts)}`)
-    if (!res.ok) throw new Error(`Source-attribution request failed: ${res.status}`)
-    return res.json()
+    return fetchJson<LeadSourceRow[]>(`/meta/dashboard/leads/source-attribution${buildParams(opts)}`, 'Source-attribution')
   },
 }

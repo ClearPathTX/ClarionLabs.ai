@@ -88,11 +88,11 @@ type SortOrder = 'asc' | 'desc'
 type RatingFilter = 'all' | 'rated' | 'unrated' | '4+' | '3+'
 
 const statusColors: Record<LeadStatus, string> = {
-  new: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
-  contacted: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-  qualified: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
-  converted: 'bg-green-500/20 text-green-400 border-green-500/30',
-  not_interested: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
+  new: 'bg-(--accent-soft) text-(--accent) border-(--accent-line)',
+  contacted: 'bg-(--warn-soft) text-(--warn) border-(--warn)/30',
+  qualified: 'bg-(--accent-2-soft) text-(--accent-2) border-(--accent-2-line)',
+  converted: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)',
+  not_interested: 'bg-gray-500/20 text-(--ink-soft) border-(--hairline-2)/30',
 }
 
 const statusLabels: Record<LeadStatus, string> = {
@@ -1316,48 +1316,48 @@ export const LeadProspector = () => {
         {/* Stats Cards */}
         {stats && (
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
-            <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-4">
+            <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-4">
               <div className="flex items-center gap-3">
-                <Search className="w-8 h-8 text-cyan-400" />
+                <Search className="w-8 h-8 text-(--accent)" />
                 <div>
-                  <p className="text-2xl font-bold text-white">{stats.total_searches}</p>
-                  <p className="text-xs text-gray-400">Searches</p>
+                  <p className="text-2xl font-bold text-(--ink)">{stats.total_searches}</p>
+                  <p className="text-xs text-(--ink-soft)">Searches</p>
                 </div>
               </div>
             </div>
-            <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-4">
+            <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-4">
               <div className="flex items-center gap-3">
-                <Building2 className="w-8 h-8 text-blue-400" />
+                <Building2 className="w-8 h-8 text-(--accent)" />
                 <div>
-                  <p className="text-2xl font-bold text-white">{stats.total_prospects}</p>
-                  <p className="text-xs text-gray-400">Total Found</p>
+                  <p className="text-2xl font-bold text-(--ink)">{stats.total_prospects}</p>
+                  <p className="text-xs text-(--ink-soft)">Total Found</p>
                 </div>
               </div>
             </div>
-            <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-4">
+            <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-4">
               <div className="flex items-center gap-3">
-                <XCircle className="w-8 h-8 text-orange-400" />
+                <XCircle className="w-8 h-8 text-(--warn)" />
                 <div>
-                  <p className="text-2xl font-bold text-white">{stats.no_website_prospects}</p>
-                  <p className="text-xs text-gray-400">No Website</p>
+                  <p className="text-2xl font-bold text-(--ink)">{stats.no_website_prospects}</p>
+                  <p className="text-xs text-(--ink-soft)">No Website</p>
                 </div>
               </div>
             </div>
-            <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-4">
+            <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-4">
               <div className="flex items-center gap-3">
-                <Phone className="w-8 h-8 text-yellow-400" />
+                <Phone className="w-8 h-8 text-(--warn)" />
                 <div>
-                  <p className="text-2xl font-bold text-white">{stats.contacted_prospects}</p>
-                  <p className="text-xs text-gray-400">Contacted</p>
+                  <p className="text-2xl font-bold text-(--ink)">{stats.contacted_prospects}</p>
+                  <p className="text-xs text-(--ink-soft)">Contacted</p>
                 </div>
               </div>
             </div>
-            <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-4">
+            <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-4">
               <div className="flex items-center gap-3">
-                <CheckCircle className="w-8 h-8 text-green-400" />
+                <CheckCircle className="w-8 h-8 text-(--ok)" />
                 <div>
-                  <p className="text-2xl font-bold text-white">{stats.converted_prospects}</p>
-                  <p className="text-xs text-gray-400">Converted</p>
+                  <p className="text-2xl font-bold text-(--ink)">{stats.converted_prospects}</p>
+                  <p className="text-xs text-(--ink-soft)">Converted</p>
                 </div>
               </div>
             </div>
@@ -1391,7 +1391,7 @@ export const LeadProspector = () => {
           <Button
             variant={viewMode === 'website-leads' ? 'primary' : 'secondary'}
             onClick={() => setViewMode('website-leads')}
-            className="bg-gradient-to-r from-purple-600/20 to-pink-600/20 border-purple-500/30 hover:border-purple-400/50"
+            className="bg-gradient-to-r from-purple-600/20 to-pink-600/20 border-(--accent-2-line) hover:border-(--accent-2)"
           >
             <Globe className="w-4 h-4 mr-2" />
             Website Leads
@@ -1418,10 +1418,10 @@ export const LeadProspector = () => {
 
         {/* Error Display */}
         {error && (
-          <div className="mb-6 p-4 bg-red-500/20 border border-red-500/30 rounded-xl flex items-center gap-3">
-            <AlertCircle className="w-5 h-5 text-red-400" />
-            <span className="text-red-300">{error}</span>
-            <button onClick={() => setError(null)} className="ml-auto text-red-400 hover:text-red-300">
+          <div className="mb-6 p-4 bg-(--crit-soft) border border-(--crit-line) rounded-xl flex items-center gap-3">
+            <AlertCircle className="w-5 h-5 text-(--crit)" />
+            <span className="text-(--crit)">{error}</span>
+            <button onClick={() => setError(null)} className="ml-auto text-(--crit) hover:text-(--crit)">
               ×
             </button>
           </div>
@@ -1429,36 +1429,36 @@ export const LeadProspector = () => {
 
         {/* Search Form View */}
         {viewMode === 'search' && (
-          <Card className="bg-navy-800/50 border-navy-600/50">
+          <Card className="bg-(--surface-2) border-(--hairline-2)/50">
             <CardHeader>
-              <CardTitle className="text-white flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-cyan-400" />
+              <CardTitle className="text-(--ink) flex items-center gap-2">
+                <MapPin className="w-5 h-5 text-(--accent)" />
                 Find Businesses Without Websites
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-6">
               {/* Saved Templates */}
               {searchTemplates.length > 0 && (
-                <div className="p-4 bg-navy-900/30 border border-navy-600/50 rounded-xl">
+                <div className="p-4 bg-(--surface) border border-(--hairline-2)/50 rounded-xl">
                   <div className="flex items-center gap-2 mb-3">
-                    <BookmarkPlus className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-gray-300">Saved Templates</span>
+                    <BookmarkPlus className="w-4 h-4 text-(--accent)" />
+                    <span className="text-sm font-medium text-(--ink-soft)">Saved Templates</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {searchTemplates.map((template) => (
                       <div
                         key={template.id}
-                        className="flex items-center gap-1 px-3 py-1.5 bg-navy-800/50 border border-navy-600 rounded-lg group"
+                        className="flex items-center gap-1 px-3 py-1.5 bg-(--surface-2) border border-(--hairline-2) rounded-lg group"
                       >
                         <button
                           onClick={() => loadTemplate(template)}
-                          className="text-sm text-gray-300 hover:text-cyan-400 transition-colors"
+                          className="text-sm text-(--ink-soft) hover:text-(--accent) transition-colors"
                         >
                           {template.name}
                         </button>
                         <button
                           onClick={() => deleteTemplate(template.id)}
-                          className="ml-1 text-gray-500 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100"
+                          className="ml-1 text-(--ink-mute) hover:text-(--crit) transition-colors opacity-0 group-hover:opacity-100"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -1471,7 +1471,7 @@ export const LeadProspector = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* City */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                     City *
                   </label>
                   <input
@@ -1479,17 +1479,17 @@ export const LeadProspector = () => {
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     placeholder="e.g., Boca Raton"
-                    className="w-full px-4 py-3 bg-navy-900/50 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline-2) rounded-xl text-(--ink) placeholder-gray-500 focus:border-(--accent) focus:ring-1 focus:ring-(--accent)"
                   />
                 </div>
 
                 {/* State Dropdown */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                     State *
                   </label>
                   <Select value={state || '__none__'} onValueChange={(val) => setState(val === '__none__' ? '' : val)}>
-                    <SelectTrigger className="w-full px-4 py-3 bg-navy-900/50 border border-navy-600 rounded-xl text-white focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500">
+                    <SelectTrigger className="w-full px-4 py-3 bg-(--surface) border border-(--hairline-2) rounded-xl text-(--ink) focus:border-(--accent) focus:ring-1 focus:ring-(--accent)">
                       <SelectValue placeholder="Select a state..." />
                     </SelectTrigger>
                     <SelectContent>
@@ -1505,7 +1505,7 @@ export const LeadProspector = () => {
 
                 {/* Business Type with Quick Select */}
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-300 mb-2">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                     Business Type (optional)
                   </label>
                   <input
@@ -1513,7 +1513,7 @@ export const LeadProspector = () => {
                     value={businessType}
                     onChange={(e) => setBusinessType(e.target.value)}
                     placeholder="e.g., chiropractor, dentist, plumber"
-                    className="w-full px-4 py-3 bg-navy-900/50 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline-2) rounded-xl text-(--ink) placeholder-gray-500 focus:border-(--accent) focus:ring-1 focus:ring-(--accent)"
                   />
                   {/* Popular Business Type Chips */}
                   <div className="flex flex-wrap gap-2 mt-3">
@@ -1524,8 +1524,8 @@ export const LeadProspector = () => {
                         onClick={() => setBusinessType(type.toLowerCase())}
                         className={`px-3 py-1 text-xs rounded-full border transition-colors ${
                           businessType.toLowerCase() === type.toLowerCase()
-                            ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/50'
-                            : 'bg-navy-800/50 text-gray-400 border-navy-600 hover:border-cyan-500/30 hover:text-gray-300'
+                            ? 'bg-(--accent-soft) text-(--accent) border-(--accent)/50'
+                            : 'bg-(--surface-2) text-(--ink-soft) border-(--hairline-2) hover:border-(--accent-line) hover:text-(--ink-soft)'
                         }`}
                       >
                         {type}
@@ -1536,7 +1536,7 @@ export const LeadProspector = () => {
 
                 {/* Additional Keyword */}
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-300 mb-2">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                     Additional Keyword (optional)
                   </label>
                   <input
@@ -1544,30 +1544,30 @@ export const LeadProspector = () => {
                     value={keyword}
                     onChange={(e) => setKeyword(e.target.value)}
                     placeholder="e.g., family, emergency, 24 hour"
-                    className="w-full px-4 py-3 bg-navy-900/50 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline-2) rounded-xl text-(--ink) placeholder-gray-500 focus:border-(--accent) focus:ring-1 focus:ring-(--accent)"
                   />
                 </div>
 
                 {/* Radius with Unit Toggle */}
                 <div className="md:col-span-2">
                   <div className="flex items-center justify-between mb-2">
-                    <label className="block text-sm font-medium text-gray-300">
+                    <label className="block text-sm font-medium text-(--ink-soft)">
                       Search Radius: {radius} {useMiles ? 'miles' : 'km'}
                       {useEnhancedSearch && radius > (useMiles ? 31 : 50) && (
-                        <span className="text-purple-400 ml-2">(Enhanced mode)</span>
+                        <span className="text-(--accent-2) ml-2">(Enhanced mode)</span>
                       )}
                     </label>
                     {/* Unit Toggle */}
                     <div className="flex items-center gap-2">
-                      <span className={`text-sm ${!useMiles ? 'text-cyan-400 font-medium' : 'text-gray-500'}`}>km</span>
+                      <span className={`text-sm ${!useMiles ? 'text-(--accent) font-medium' : 'text-(--ink-mute)'}`}>km</span>
                       <button
                         type="button"
                         onClick={() => setUseMiles(!useMiles)}
-                        className={`relative w-12 h-6 rounded-full transition-colors ${useMiles ? 'bg-cyan-500' : 'bg-navy-600'}`}
+                        className={`relative w-12 h-6 rounded-full transition-colors ${useMiles ? 'bg-(--accent)' : 'bg-(--surface-3)'}`}
                       >
-                        <div className={`absolute top-0.5 w-5 h-5 bg-white rounded-full transition-transform ${useMiles ? 'left-6' : 'left-0.5'}`} />
+                        <div className={`absolute top-0.5 w-5 h-5 bg-(--surface) rounded-full transition-transform ${useMiles ? 'left-6' : 'left-0.5'}`} />
                       </button>
-                      <span className={`text-sm ${useMiles ? 'text-cyan-400 font-medium' : 'text-gray-500'}`}>miles</span>
+                      <span className={`text-sm ${useMiles ? 'text-(--accent) font-medium' : 'text-(--ink-mute)'}`}>miles</span>
                     </div>
                   </div>
                   <input
@@ -1576,9 +1576,9 @@ export const LeadProspector = () => {
                     max={useEnhancedSearch ? (useMiles ? 62 : 100) : (useMiles ? 31 : 50)}
                     value={radius}
                     onChange={(e) => setRadius(parseInt(e.target.value))}
-                    className={`w-full h-2 bg-navy-700 rounded-lg appearance-none cursor-pointer ${useEnhancedSearch ? 'accent-purple-500' : 'accent-cyan-500'}`}
+                    className={`w-full h-2 bg-(--surface-3) rounded-lg appearance-none cursor-pointer ${useEnhancedSearch ? 'accent-purple-500' : 'accent-cyan-500'}`}
                   />
-                  <div className="flex justify-between text-xs text-gray-500 mt-1">
+                  <div className="flex justify-between text-xs text-(--ink-mute) mt-1">
                     <span>1 {useMiles ? 'mi' : 'km'}</span>
                     <span>{useEnhancedSearch ? (useMiles ? '31 mi' : '50 km') : (useMiles ? '15 mi' : '25 km')}</span>
                     <span>{useEnhancedSearch ? (useMiles ? '62 mi' : '100 km') : (useMiles ? '31 mi' : '50 km')}</span>
@@ -1587,7 +1587,7 @@ export const LeadProspector = () => {
 
                 {/* Search Name */}
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-300 mb-2">
+                  <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                     Search Name (optional)
                   </label>
                   <input
@@ -1595,21 +1595,21 @@ export const LeadProspector = () => {
                     value={searchName}
                     onChange={(e) => setSearchName(e.target.value)}
                     placeholder="e.g., Boca Chiropractors Q1 2025"
-                    className="w-full px-4 py-3 bg-navy-900/50 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline-2) rounded-xl text-(--ink) placeholder-gray-500 focus:border-(--accent) focus:ring-1 focus:ring-(--accent)"
                   />
                 </div>
               </div>
 
               {/* Enhanced Search Toggle */}
-              <div className="mt-6 p-4 bg-gradient-to-r from-purple-500/10 to-cyan-500/10 border border-purple-500/30 rounded-xl">
+              <div className="mt-6 p-4 bg-gradient-to-r from-purple-500/10 to-cyan-500/10 border border-(--accent-2-line) rounded-xl">
                 <label className="flex items-center justify-between cursor-pointer">
                   <div className="flex items-center gap-3">
-                    <div className="p-2 bg-purple-500/20 rounded-lg">
-                      <Search className="w-5 h-5 text-purple-400" />
+                    <div className="p-2 bg-(--accent-2-soft) rounded-lg">
+                      <Search className="w-5 h-5 text-(--accent-2)" />
                     </div>
                     <div>
-                      <span className="text-white font-medium">Enhanced Search</span>
-                      <p className="text-xs text-gray-400">Find 3-10x more businesses with grid coverage & keyword variations</p>
+                      <span className="text-(--ink) font-medium">Enhanced Search</span>
+                      <p className="text-xs text-(--ink-soft)">Find 3-10x more businesses with grid coverage & keyword variations</p>
                     </div>
                   </div>
                   <div className="relative">
@@ -1619,41 +1619,41 @@ export const LeadProspector = () => {
                       onChange={(e) => setUseEnhancedSearch(e.target.checked)}
                       className="sr-only"
                     />
-                    <div className={`w-14 h-7 rounded-full transition-colors ${useEnhancedSearch ? 'bg-purple-500' : 'bg-navy-600'}`}>
-                      <div className={`absolute top-0.5 left-0.5 w-6 h-6 bg-white rounded-full transition-transform ${useEnhancedSearch ? 'translate-x-7' : ''}`} />
+                    <div className={`w-14 h-7 rounded-full transition-colors ${useEnhancedSearch ? 'bg-(--accent-2)' : 'bg-(--surface-3)'}`}>
+                      <div className={`absolute top-0.5 left-0.5 w-6 h-6 bg-(--surface) rounded-full transition-transform ${useEnhancedSearch ? 'translate-x-7' : ''}`} />
                     </div>
                   </div>
                 </label>
 
                 {/* Enhanced options when enabled */}
                 {useEnhancedSearch && (
-                  <div className="mt-4 pt-4 border-t border-purple-500/20 space-y-4">
+                  <div className="mt-4 pt-4 border-t border-(--accent-2-line) space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {/* Grid Search Option */}
-                      <label className="flex items-center gap-3 p-3 bg-navy-900/50 rounded-lg cursor-pointer hover:bg-navy-900/70">
+                      <label className="flex items-center gap-3 p-3 bg-(--surface) rounded-lg cursor-pointer hover:bg-(--surface)">
                         <input
                           type="checkbox"
                           checked={useGridSearch}
                           onChange={(e) => setUseGridSearch(e.target.checked)}
-                          className="rounded border-navy-600 bg-navy-900 text-purple-500 focus:ring-purple-500"
+                          className="rounded border-(--hairline-2) bg-(--surface) text-(--accent-2) focus:ring-purple-500"
                         />
                         <div>
-                          <span className="text-white text-sm font-medium">Grid Search</span>
-                          <p className="text-xs text-gray-400">Divide area into smaller zones</p>
+                          <span className="text-(--ink) text-sm font-medium">Grid Search</span>
+                          <p className="text-xs text-(--ink-soft)">Divide area into smaller zones</p>
                         </div>
                       </label>
 
                       {/* Keyword Variations Option */}
-                      <label className="flex items-center gap-3 p-3 bg-navy-900/50 rounded-lg cursor-pointer hover:bg-navy-900/70">
+                      <label className="flex items-center gap-3 p-3 bg-(--surface) rounded-lg cursor-pointer hover:bg-(--surface)">
                         <input
                           type="checkbox"
                           checked={useKeywordVariations}
                           onChange={(e) => setUseKeywordVariations(e.target.checked)}
-                          className="rounded border-navy-600 bg-navy-900 text-purple-500 focus:ring-purple-500"
+                          className="rounded border-(--hairline-2) bg-(--surface) text-(--accent-2) focus:ring-purple-500"
                         />
                         <div>
-                          <span className="text-white text-sm font-medium">Keyword Variations</span>
-                          <p className="text-xs text-gray-400">Search with related terms</p>
+                          <span className="text-(--ink) text-sm font-medium">Keyword Variations</span>
+                          <p className="text-xs text-(--ink-soft)">Search with related terms</p>
                         </div>
                       </label>
                     </div>
@@ -1661,8 +1661,8 @@ export const LeadProspector = () => {
                     {/* Grid Cell Size (only if grid search enabled) */}
                     {useGridSearch && (
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-2">
-                          Grid Cell Size: {gridCellKm} km <span className="text-gray-500">(smaller = more thorough)</span>
+                        <label className="block text-sm font-medium text-(--ink-soft) mb-2">
+                          Grid Cell Size: {gridCellKm} km <span className="text-(--ink-mute)">(smaller = more thorough)</span>
                         </label>
                         <input
                           type="range"
@@ -1670,16 +1670,16 @@ export const LeadProspector = () => {
                           max="15"
                           value={gridCellKm}
                           onChange={(e) => setGridCellKm(parseInt(e.target.value))}
-                          className="w-full h-2 bg-navy-700 rounded-lg appearance-none cursor-pointer accent-purple-500"
+                          className="w-full h-2 bg-(--surface-3) rounded-lg appearance-none cursor-pointer accent-purple-500"
                         />
-                        <div className="flex justify-between text-xs text-gray-500 mt-1">
+                        <div className="flex justify-between text-xs text-(--ink-mute) mt-1">
                           <span>2 km (thorough)</span>
                           <span>15 km (fast)</span>
                         </div>
                       </div>
                     )}
 
-                    <p className="text-xs text-yellow-400/80">
+                    <p className="text-xs text-(--warn)/80">
                       ⚡ Enhanced search takes longer but finds significantly more businesses.
                       Uses more API calls.
                     </p>
@@ -1689,13 +1689,13 @@ export const LeadProspector = () => {
 
               {/* Save as Template */}
               {showSaveTemplate ? (
-                <div className="flex gap-2 p-4 bg-navy-900/30 border border-cyan-500/30 rounded-xl">
+                <div className="flex gap-2 p-4 bg-(--surface) border border-(--accent-line) rounded-xl">
                   <input
                     type="text"
                     value={templateName}
                     onChange={(e) => setTemplateName(e.target.value)}
                     placeholder="Template name (e.g., FL Chiropractors)"
-                    className="flex-1 px-4 py-2 bg-navy-900/50 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:border-cyan-500"
+                    className="flex-1 px-4 py-2 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) placeholder-gray-500 focus:border-(--accent)"
                     onKeyDown={(e) => e.key === 'Enter' && saveTemplate()}
                   />
                   <Button onClick={saveTemplate} disabled={!templateName.trim()}>
@@ -1710,7 +1710,7 @@ export const LeadProspector = () => {
                 <button
                   type="button"
                   onClick={() => setShowSaveTemplate(true)}
-                  className="flex items-center gap-2 text-sm text-gray-400 hover:text-cyan-400 transition-colors"
+                  className="flex items-center gap-2 text-sm text-(--ink-soft) hover:text-(--accent) transition-colors"
                 >
                   <BookmarkPlus className="w-4 h-4" />
                   Save as template
@@ -1735,7 +1735,7 @@ export const LeadProspector = () => {
                 )}
               </Button>
 
-              <p className="text-xs text-gray-500 text-center">
+              <p className="text-xs text-(--ink-mute) text-center">
                 {useEnhancedSearch
                   ? 'Enhanced search will divide the area into a grid and search with multiple keywords for comprehensive coverage.'
                   : 'This will search Google Places API and identify businesses without websites. Results are saved for future reference.'
@@ -1747,16 +1747,16 @@ export const LeadProspector = () => {
 
         {/* Search History View */}
         {viewMode === 'history' && (
-          <Card className="bg-navy-800/50 border-navy-600/50">
+          <Card className="bg-(--surface-2) border-(--hairline-2)/50">
             <CardHeader>
-              <CardTitle className="text-white flex items-center gap-2">
-                <Clock className="w-5 h-5 text-cyan-400" />
+              <CardTitle className="text-(--ink) flex items-center gap-2">
+                <Clock className="w-5 h-5 text-(--accent)" />
                 Search History
               </CardTitle>
             </CardHeader>
             <CardContent>
               {searchHistory.length === 0 ? (
-                <div className="text-center py-12 text-gray-400">
+                <div className="text-center py-12 text-(--ink-soft)">
                   <Search className="w-12 h-12 mx-auto mb-4 opacity-50" />
                   <p>No searches yet. Run your first search to find leads!</p>
                 </div>
@@ -1765,13 +1765,13 @@ export const LeadProspector = () => {
                   {searchHistory.map((search) => (
                     <div
                       key={search.id}
-                      className="flex items-center justify-between p-4 bg-navy-900/50 rounded-xl border border-navy-600/50 hover:border-cyan-500/30 transition-colors"
+                      className="flex items-center justify-between p-4 bg-(--surface) rounded-xl border border-(--hairline-2)/50 hover:border-(--accent-line) transition-colors"
                     >
                       <div className="flex-1">
-                        <h3 className="text-white font-medium">
+                        <h3 className="text-(--ink) font-medium">
                           {search.search_name || `${search.business_type} in ${search.location}`}
                         </h3>
-                        <div className="flex items-center gap-4 mt-1 text-sm text-gray-400">
+                        <div className="flex items-center gap-4 mt-1 text-sm text-(--ink-soft)">
                           <span className="flex items-center gap-1">
                             <MapPin className="w-3 h-3" />
                             {search.location}
@@ -1784,12 +1784,12 @@ export const LeadProspector = () => {
                             <Users className="w-3 h-3" />
                             {search.total_found} found
                           </span>
-                          <span className="flex items-center gap-1 text-orange-400">
+                          <span className="flex items-center gap-1 text-(--warn)">
                             <XCircle className="w-3 h-3" />
                             {search.no_website_count} no website
                           </span>
                         </div>
-                        <p className="text-xs text-gray-500 mt-1">
+                        <p className="text-xs text-(--ink-mute) mt-1">
                           {new Date(search.created_at).toLocaleDateString()} at{' '}
                           {new Date(search.created_at).toLocaleTimeString()}
                         </p>
@@ -1806,7 +1806,7 @@ export const LeadProspector = () => {
                           variant="secondary"
                           size="sm"
                           onClick={() => deleteSearch(search.id)}
-                          className="text-red-400 hover:text-red-300 hover:border-red-500"
+                          className="text-(--crit) hover:text-(--crit) hover:border-(--crit)"
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>
@@ -1823,17 +1823,17 @@ export const LeadProspector = () => {
         {viewMode === 'results' && currentSearch && (
           <div className="space-y-6">
             {/* Results Header */}
-            <Card className="bg-navy-800/50 border-navy-600/50">
+            <Card className="bg-(--surface-2) border-(--hairline-2)/50">
               <CardContent className="p-4">
                 <div className="flex items-center justify-between flex-wrap gap-4">
                   <div>
-                    <h2 className="text-xl font-bold text-white">
+                    <h2 className="text-xl font-bold text-(--ink)">
                       {currentSearch.search_name || `${currentSearch.business_type} in ${currentSearch.location}`}
                     </h2>
-                    <p className="text-sm text-gray-400">
+                    <p className="text-sm text-(--ink-soft)">
                       Showing {displayedProspects.length} of {filteredTotal} filtered results
                       {currentSearch.total_found !== filteredTotal && (
-                        <span className="text-gray-500"> ({currentSearch.total_found} total)</span>
+                        <span className="text-(--ink-mute)"> ({currentSearch.total_found} total)</span>
                       )}
                     </p>
                   </div>
@@ -1845,26 +1845,26 @@ export const LeadProspector = () => {
 
                 {/* Enhanced Search Metadata */}
                 {searchMetadata && (
-                  <div className="mt-4 p-3 bg-purple-500/10 border border-purple-500/30 rounded-lg">
+                  <div className="mt-4 p-3 bg-(--accent-2-soft) border border-(--accent-2-line) rounded-lg">
                     <div className="flex flex-wrap items-center gap-4 text-sm">
-                      <span className="text-purple-300 font-medium">Enhanced Search Results:</span>
-                      <span className="text-gray-300">
-                        <span className="text-purple-400">{searchMetadata.gridCells}</span> grid cells
+                      <span className="text-(--accent-2) font-medium">Enhanced Search Results:</span>
+                      <span className="text-(--ink-soft)">
+                        <span className="text-(--accent-2)">{searchMetadata.gridCells}</span> grid cells
                       </span>
-                      <span className="text-gray-300">
-                        <span className="text-purple-400">{searchMetadata.keywords.length}</span> keywords
+                      <span className="text-(--ink-soft)">
+                        <span className="text-(--accent-2)">{searchMetadata.keywords.length}</span> keywords
                       </span>
-                      <span className="text-gray-300">
-                        <span className="text-green-400">{searchMetadata.duplicatesRemoved}</span> duplicates removed
+                      <span className="text-(--ink-soft)">
+                        <span className="text-(--ok)">{searchMetadata.duplicatesRemoved}</span> duplicates removed
                       </span>
-                      <span className="text-gray-300">
-                        <span className="text-cyan-400">{searchMetadata.apiCalls}</span> API calls
+                      <span className="text-(--ink-soft)">
+                        <span className="text-(--accent)">{searchMetadata.apiCalls}</span> API calls
                       </span>
                     </div>
                     {searchMetadata.keywords.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
                         {searchMetadata.keywords.map((kw, i) => (
-                          <span key={i} className="px-2 py-0.5 bg-purple-500/20 text-purple-300 text-xs rounded">
+                          <span key={i} className="px-2 py-0.5 bg-(--accent-2-soft) text-(--accent-2) text-xs rounded">
                             {kw}
                           </span>
                         ))}
@@ -1874,12 +1874,12 @@ export const LeadProspector = () => {
                 )}
 
                 {/* Filter & Sort Controls */}
-                <div className="flex flex-wrap items-center gap-4 mt-4 pt-4 border-t border-navy-600/50">
+                <div className="flex flex-wrap items-center gap-4 mt-4 pt-4 border-t border-(--hairline-2)/50">
                   {/* Sort */}
                   <div className="flex items-center gap-2">
-                    <ArrowUpDown className="w-4 h-4 text-gray-400" />
+                    <ArrowUpDown className="w-4 h-4 text-(--ink-soft)" />
                     <Select value={sortBy} onValueChange={(val) => setSortBy(val as SortField)}>
-                      <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
+                      <SelectTrigger className="px-3 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm focus:border-(--accent)">
                         <SelectValue placeholder="Sort by" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1891,21 +1891,21 @@ export const LeadProspector = () => {
                     </Select>
                     <button
                       onClick={() => setSortOrder(o => o === 'asc' ? 'desc' : 'asc')}
-                      className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white hover:border-cyan-500 transition-colors"
+                      className="px-2 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) hover:border-(--accent) transition-colors"
                       title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
                     >
                       {sortOrder === 'asc' ? '↑' : '↓'}
                     </button>
                   </div>
 
-                  <div className="h-6 w-px bg-navy-600" />
+                  <div className="h-6 w-px bg-(--surface-3)" />
 
                   {/* Filters */}
-                  <Filter className="w-4 h-4 text-gray-400" />
+                  <Filter className="w-4 h-4 text-(--ink-soft)" />
 
                   {/* Status Filter */}
                   <Select value={filterStatus || '__all__'} onValueChange={(val) => setFilterStatus(val === '__all__' ? '' : val as LeadStatus)}>
-                    <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
+                    <SelectTrigger className="px-3 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm focus:border-(--accent)">
                       <SelectValue placeholder="All Statuses" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1918,7 +1918,7 @@ export const LeadProspector = () => {
 
                   {/* Rating Filter */}
                   <Select value={filterRating} onValueChange={(val) => setFilterRating(val as RatingFilter)}>
-                    <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
+                    <SelectTrigger className="px-3 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm focus:border-(--accent)">
                       <SelectValue placeholder="All Ratings" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1931,12 +1931,12 @@ export const LeadProspector = () => {
                   </Select>
 
                   {/* No Website Filter */}
-                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
                     <input
                       type="checkbox"
                       checked={filterNoWebsite}
                       onChange={(e) => setFilterNoWebsite(e.target.checked)}
-                      className="rounded border-navy-600 bg-navy-900 text-cyan-500 focus:ring-cyan-500"
+                      className="rounded border-(--hairline-2) bg-(--surface) text-(--accent) focus:ring-(--accent)"
                     />
                     No Website Only
                   </label>
@@ -1946,7 +1946,7 @@ export const LeadProspector = () => {
                     size="sm"
                     onClick={addToSavedLeads}
                     disabled={selectedIds.size === 0}
-                    className="bg-cyan-600 hover:bg-cyan-700 disabled:bg-cyan-800 disabled:opacity-50"
+                    className="bg-(--accent) hover:bg-(--accent) disabled:bg-(--accent) disabled:opacity-50"
                   >
                     <Save className="w-4 h-4 mr-1" /> Save {selectedIds.size > 0 && `(${selectedIds.size})`}
                   </Button>
@@ -1954,12 +1954,12 @@ export const LeadProspector = () => {
 
                 {/* Bulk Action Toolbar */}
                 {selectedIds.size > 0 && (
-                  <div className="flex items-center gap-3 mt-4 p-3 bg-cyan-500/10 border border-cyan-500/30 rounded-lg">
-                    <span className="text-sm text-cyan-300 font-medium">
+                  <div className="flex items-center gap-3 mt-4 p-3 bg-(--accent-soft) border border-(--accent-line) rounded-lg">
+                    <span className="text-sm text-(--accent) font-medium">
                       {selectedIds.size} selected
                     </span>
                     <Select value={bulkStatus} onValueChange={(val) => setBulkStatus(val as LeadStatus)}>
-                      <SelectTrigger className="px-3 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm">
+                      <SelectTrigger className="px-3 py-1.5 bg-(--surface-2) border border-(--hairline-2) rounded-lg text-(--ink) text-sm">
                         <SelectValue placeholder="Select status" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1971,7 +1971,7 @@ export const LeadProspector = () => {
                     <Button size="sm" onClick={handleBulkStatusUpdate} disabled={isLoading}>
                       {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Update Status'}
                     </Button>
-                    <Button size="sm" onClick={handleSaveToCRM} disabled={isSavingToCRM} className="bg-green-600 hover:bg-green-700">
+                    <Button size="sm" onClick={handleSaveToCRM} disabled={isSavingToCRM} className="bg-(--ok) hover:bg-(--ok)">
                       {isSavingToCRM ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Users className="w-4 h-4 mr-1" /> Save to CRM</>}
                     </Button>
                     <Button size="sm" variant="secondary" onClick={deselectAll}>
@@ -1982,12 +1982,12 @@ export const LeadProspector = () => {
 
                 {/* Save to CRM Success Message */}
                 {saveToCRMResult && (
-                  <div className="flex items-center gap-3 mt-4 p-3 bg-green-500/10 border border-green-500/30 rounded-lg">
-                    <CheckCircle className="w-5 h-5 text-green-400" />
-                    <span className="text-sm text-green-300">{saveToCRMResult.message}</span>
+                  <div className="flex items-center gap-3 mt-4 p-3 bg-(--ok-soft) border border-(--ok-line) rounded-lg">
+                    <CheckCircle className="w-5 h-5 text-(--ok)" />
+                    <span className="text-sm text-(--ok)">{saveToCRMResult.message}</span>
                     <button
                       onClick={() => setSaveToCRMResult(null)}
-                      className="ml-auto text-gray-400 hover:text-white"
+                      className="ml-auto text-(--ink-soft) hover:text-(--ink)"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -2001,16 +2001,16 @@ export const LeadProspector = () => {
               <div className="flex items-center gap-3 px-4">
                 <button
                   onClick={allOnPageSelected ? deselectAll : selectAllOnPage}
-                  className="flex items-center gap-2 text-sm text-gray-400 hover:text-cyan-400 transition-colors"
+                  className="flex items-center gap-2 text-sm text-(--ink-soft) hover:text-(--accent) transition-colors"
                 >
                   {allOnPageSelected ? (
-                    <CheckSquare className="w-5 h-5 text-cyan-400" />
+                    <CheckSquare className="w-5 h-5 text-(--accent)" />
                   ) : (
                     <Square className="w-5 h-5" />
                   )}
                   {allOnPageSelected ? 'Deselect all' : 'Select all on page'}
                 </button>
-                <span className="text-sm text-gray-500">
+                <span className="text-sm text-(--ink-mute)">
                   Page {currentPage} of {totalPages}
                 </span>
               </div>
@@ -2019,8 +2019,8 @@ export const LeadProspector = () => {
             {/* Prospects List */}
             <div className="space-y-3">
               {displayedProspects.length === 0 ? (
-                <Card className="bg-navy-800/50 border-navy-600/50">
-                  <CardContent className="py-12 text-center text-gray-400">
+                <Card className="bg-(--surface-2) border-(--hairline-2)/50">
+                  <CardContent className="py-12 text-center text-(--ink-soft)">
                     <Building2 className="w-12 h-12 mx-auto mb-4 opacity-50" />
                     <p>No prospects match the current filters.</p>
                   </CardContent>
@@ -2029,7 +2029,7 @@ export const LeadProspector = () => {
                 displayedProspects.map((prospect: Prospect) => (
                   <Card
                     key={prospect.id}
-                    className={`bg-navy-800/50 border-navy-600/50 transition-colors ${
+                    className={`bg-(--surface-2) border-(--hairline-2)/50 transition-colors ${
                       !prospect.has_website ? 'border-l-4 border-l-orange-500' : ''
                     } ${selectedIds.has(prospect.id) ? 'ring-2 ring-cyan-500/50' : ''} ${prospect.is_saved ? 'border-r-4 border-r-amber-500' : ''}`}
                   >
@@ -2041,34 +2041,34 @@ export const LeadProspector = () => {
                           className="flex-shrink-0 mt-1"
                         >
                           {selectedIds.has(prospect.id) ? (
-                            <CheckSquare className="w-5 h-5 text-cyan-400" />
+                            <CheckSquare className="w-5 h-5 text-(--accent)" />
                           ) : (
-                            <Square className="w-5 h-5 text-gray-500 hover:text-gray-300" />
+                            <Square className="w-5 h-5 text-(--ink-mute) hover:text-(--ink-soft)" />
                           )}
                         </button>
 
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-3 mb-2">
-                            <h3 className="text-lg font-semibold text-white truncate">
+                            <h3 className="text-lg font-semibold text-(--ink) truncate">
                               {prospect.name}
                             </h3>
                             {!prospect.has_website && (
-                              <span className="px-2 py-0.5 bg-orange-500/20 text-orange-400 text-xs rounded-full border border-orange-500/30">
+                              <span className="px-2 py-0.5 bg-(--warn-soft) text-(--warn) text-xs rounded-full border border-(--warn-line)">
                                 No Website
                               </span>
                             )}
                             {prospect.is_saved && (
-                              <span className="px-2 py-0.5 bg-amber-500/20 text-amber-400 text-xs rounded-full border border-amber-500/30 flex items-center gap-1">
+                              <span className="px-2 py-0.5 bg-(--warn-soft) text-(--warn) text-xs rounded-full border border-(--warn-line) flex items-center gap-1">
                                 <BookmarkPlus className="w-3 h-3" />
                                 Saved
                               </span>
                             )}
                             {prospect.rating && (
-                              <span className="flex items-center gap-1 text-yellow-400 text-sm">
+                              <span className="flex items-center gap-1 text-(--warn) text-sm">
                                 <Star className="w-4 h-4 fill-current" />
                                 {prospect.rating.toFixed(1)}
                                 {prospect.user_ratings_total && (
-                                  <span className="text-gray-500">
+                                  <span className="text-(--ink-mute)">
                                     ({prospect.user_ratings_total})
                                   </span>
                                 )}
@@ -2078,30 +2078,30 @@ export const LeadProspector = () => {
 
                           <div className="space-y-1 text-sm">
                             {prospect.formatted_address && (
-                              <p className="text-gray-400 flex items-center gap-2">
+                              <p className="text-(--ink-soft) flex items-center gap-2">
                                 <MapPin className="w-4 h-4 flex-shrink-0" />
                                 {prospect.formatted_address}
                               </p>
                             )}
                             {prospect.phone && (
-                              <p className="text-gray-400 flex items-center gap-2">
+                              <p className="text-(--ink-soft) flex items-center gap-2">
                                 <Phone className="w-4 h-4 flex-shrink-0" />
                                 <a
                                   href={`tel:${prospect.phone}`}
-                                  className="text-cyan-400 hover:underline"
+                                  className="text-(--accent) hover:underline"
                                 >
                                   {prospect.phone}
                                 </a>
                               </p>
                             )}
                             {prospect.website && (
-                              <p className="text-gray-400 flex items-center gap-2">
+                              <p className="text-(--ink-soft) flex items-center gap-2">
                                 <Globe className="w-4 h-4 flex-shrink-0" />
                                 <a
                                   href={prospect.website}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-cyan-400 hover:underline truncate"
+                                  className="text-(--accent) hover:underline truncate"
                                 >
                                   {prospect.website}
                                   <ExternalLink className="w-3 h-3 inline ml-1" />
@@ -2118,7 +2118,7 @@ export const LeadProspector = () => {
                                 value={editNotes}
                                 onChange={(e) => setEditNotes(e.target.value)}
                                 placeholder="Add notes..."
-                                className="flex-1 px-3 py-2 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm"
+                                className="flex-1 px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm"
                               />
                               <Button
                                 size="sm"
@@ -2139,7 +2139,7 @@ export const LeadProspector = () => {
                             </div>
                           ) : prospect.notes ? (
                             <p
-                              className="mt-2 text-sm text-gray-500 italic cursor-pointer hover:text-gray-400"
+                              className="mt-2 text-sm text-(--ink-mute) italic cursor-pointer hover:text-(--ink-soft)"
                               onClick={() => {
                                 setEditingProspect(prospect.id)
                                 setEditNotes(prospect.notes || '')
@@ -2149,7 +2149,7 @@ export const LeadProspector = () => {
                             </p>
                           ) : (
                             <button
-                              className="mt-2 text-xs text-gray-500 hover:text-cyan-400"
+                              className="mt-2 text-xs text-(--ink-mute) hover:text-(--accent)"
                               onClick={() => {
                                 setEditingProspect(prospect.id)
                                 setEditNotes('')
@@ -2168,7 +2168,7 @@ export const LeadProspector = () => {
                           >
                             <SelectTrigger className={`px-3 py-1.5 rounded-lg border text-sm font-medium ${
                               statusColors[prospect.lead_status as LeadStatus]
-                            } bg-navy-800 cursor-pointer`}>
+                            } bg-(--surface-2) cursor-pointer`}>
                               <SelectValue placeholder="Select status" />
                             </SelectTrigger>
                             <SelectContent>
@@ -2185,7 +2185,7 @@ export const LeadProspector = () => {
                               {prospect.types.slice(0, 3).map((type) => (
                                 <span
                                   key={type}
-                                  className="px-2 py-0.5 bg-navy-700/50 text-gray-400 text-xs rounded"
+                                  className="px-2 py-0.5 bg-(--surface-3) text-(--ink-soft) text-xs rounded"
                                 >
                                   {type.replace(/_/g, ' ')}
                                 </span>
@@ -2234,8 +2234,8 @@ export const LeadProspector = () => {
                         onClick={() => setCurrentPage(page)}
                         className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                           currentPage === page
-                            ? 'bg-cyan-500 text-white'
-                            : 'bg-navy-700 text-gray-300 hover:bg-navy-600'
+                            ? 'bg-(--accent) text-(--ink)'
+                            : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3)'
                         }`}
                       >
                         {page}
@@ -2254,7 +2254,7 @@ export const LeadProspector = () => {
                   <ChevronRight className="w-4 h-4 ml-1" />
                 </Button>
 
-                <span className="text-sm text-gray-400 ml-4">
+                <span className="text-sm text-(--ink-soft) ml-4">
                   {filteredTotal} total results
                 </span>
               </div>
@@ -2266,34 +2266,34 @@ export const LeadProspector = () => {
         {viewMode === 'map' && currentSearch && (
           <div className="space-y-6">
             {/* Map Header */}
-            <Card className="bg-navy-800/50 border-navy-600/50">
+            <Card className="bg-(--surface-2) border-(--hairline-2)/50">
               <CardContent className="p-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h2 className="text-xl font-bold text-white">
+                    <h2 className="text-xl font-bold text-(--ink)">
                       {currentSearch.search_name || `${currentSearch.business_type} in ${currentSearch.location}`}
                     </h2>
-                    <p className="text-sm text-gray-400">
+                    <p className="text-sm text-(--ink-soft)">
                       Showing {allFilteredProspects.filter((p: Prospect) => p.latitude && p.longitude).length} locations on map
                     </p>
                   </div>
                   <div className="flex items-center gap-4">
                     <div className="flex items-center gap-2 text-sm">
-                      <span className="w-3 h-3 rounded-full bg-orange-500"></span>
-                      <span className="text-gray-400">No Website</span>
+                      <span className="w-3 h-3 rounded-full bg-(--warn-soft)0"></span>
+                      <span className="text-(--ink-soft)">No Website</span>
                     </div>
                     <div className="flex items-center gap-2 text-sm">
-                      <span className="w-3 h-3 rounded-full bg-cyan-500"></span>
-                      <span className="text-gray-400">Has Website</span>
+                      <span className="w-3 h-3 rounded-full bg-(--accent)"></span>
+                      <span className="text-(--ink-soft)">Has Website</span>
                     </div>
                   </div>
                 </div>
 
                 {/* Filters (same as results view) */}
-                <div className="flex flex-wrap items-center gap-4 mt-4 pt-4 border-t border-navy-600/50">
-                  <Filter className="w-4 h-4 text-gray-400" />
+                <div className="flex flex-wrap items-center gap-4 mt-4 pt-4 border-t border-(--hairline-2)/50">
+                  <Filter className="w-4 h-4 text-(--ink-soft)" />
                   <Select value={filterStatus || '__all__'} onValueChange={(val) => setFilterStatus(val === '__all__' ? '' : val as LeadStatus)}>
-                    <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
+                    <SelectTrigger className="px-3 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm focus:border-(--accent)">
                       <SelectValue placeholder="All Statuses" />
                     </SelectTrigger>
                     <SelectContent>
@@ -2304,7 +2304,7 @@ export const LeadProspector = () => {
                     </SelectContent>
                   </Select>
                   <Select value={filterRating} onValueChange={(val) => setFilterRating(val as RatingFilter)}>
-                    <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
+                    <SelectTrigger className="px-3 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm focus:border-(--accent)">
                       <SelectValue placeholder="All Ratings" />
                     </SelectTrigger>
                     <SelectContent>
@@ -2315,12 +2315,12 @@ export const LeadProspector = () => {
                       <SelectItem value="unrated">Unrated</SelectItem>
                     </SelectContent>
                   </Select>
-                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
                     <input
                       type="checkbox"
                       checked={filterNoWebsite}
                       onChange={(e) => setFilterNoWebsite(e.target.checked)}
-                      className="rounded border-navy-600 bg-navy-900 text-cyan-500 focus:ring-cyan-500"
+                      className="rounded border-(--hairline-2) bg-(--surface) text-(--accent) focus:ring-(--accent)"
                     />
                     No Website Only
                   </label>
@@ -2329,7 +2329,7 @@ export const LeadProspector = () => {
             </Card>
 
             {/* Map Container */}
-            <Card className="bg-navy-800/50 border-navy-600/50 overflow-hidden">
+            <Card className="bg-(--surface-2) border-(--hairline-2)/50 overflow-hidden">
               <CardContent className="p-0">
                 <div style={{ height: '600px', width: '100%' }}>
                   <MapContainer
@@ -2351,28 +2351,28 @@ export const LeadProspector = () => {
                         >
                           <Popup>
                             <div className="min-w-[200px]">
-                              <h3 className="font-bold text-gray-900">{prospect.name}</h3>
+                              <h3 className="font-bold text-(--ink)">{prospect.name}</h3>
                               {prospect.formatted_address && (
-                                <p className="text-sm text-gray-600 mt-1">{prospect.formatted_address}</p>
+                                <p className="text-sm text-(--ink-mute) mt-1">{prospect.formatted_address}</p>
                               )}
                               {prospect.phone && (
                                 <p className="text-sm mt-1">
-                                  <a href={`tel:${prospect.phone}`} className="text-blue-600 hover:underline">
+                                  <a href={`tel:${prospect.phone}`} className="text-(--accent) hover:underline">
                                     {prospect.phone}
                                   </a>
                                 </p>
                               )}
                               {prospect.rating && (
-                                <p className="text-sm text-yellow-600 mt-1">
+                                <p className="text-sm text-(--warn) mt-1">
                                   ★ {prospect.rating.toFixed(1)} ({prospect.user_ratings_total} reviews)
                                 </p>
                               )}
                               {!prospect.has_website && (
-                                <p className="text-sm font-medium text-orange-600 mt-2">
+                                <p className="text-sm font-medium text-(--warn) mt-2">
                                   No Website - Potential Lead!
                                 </p>
                               )}
-                              <p className="text-xs text-gray-500 mt-2">
+                              <p className="text-xs text-(--ink-mute) mt-2">
                                 Status: {statusLabels[prospect.lead_status as LeadStatus]}
                               </p>
                             </div>
@@ -2392,16 +2392,16 @@ export const LeadProspector = () => {
           <div className="flex gap-4">
             {/* Folders Sidebar */}
             <div className="w-56 flex-shrink-0">
-              <Card className="bg-navy-800/50 border-navy-600/50 sticky top-4">
+              <Card className="bg-(--surface-2) border-(--hairline-2)/50 sticky top-4">
                 <CardHeader className="p-3 pb-2">
                   <div className="flex items-center justify-between">
-                    <CardTitle className="text-sm font-medium text-white flex items-center gap-2">
-                      <FolderIcon className="w-4 h-4 text-cyan-400" />
+                    <CardTitle className="text-sm font-medium text-(--ink) flex items-center gap-2">
+                      <FolderIcon className="w-4 h-4 text-(--accent)" />
                       Folders
                     </CardTitle>
                     <button
                       onClick={() => setShowCreateFolder(true)}
-                      className="p-1 text-gray-400 hover:text-cyan-400 transition-colors"
+                      className="p-1 text-(--ink-soft) hover:text-(--accent) transition-colors"
                       title="Create folder"
                     >
                       <Plus className="w-4 h-4" />
@@ -2414,24 +2414,24 @@ export const LeadProspector = () => {
                     onClick={() => setSelectedFolderId(null)}
                     className={`w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors ${
                       selectedFolderId === null
-                        ? 'bg-cyan-500/20 text-cyan-400'
-                        : 'text-gray-300 hover:bg-navy-700/50'
+                        ? 'bg-(--accent-soft) text-(--accent)'
+                        : 'text-(--ink-soft) hover:bg-(--surface-3)'
                     }`}
                   >
                     <Users className="w-4 h-4" />
                     <span className="flex-1 text-left">All Leads</span>
-                    <span className="text-xs text-gray-500">{savedLeads.length}</span>
+                    <span className="text-xs text-(--ink-mute)">{savedLeads.length}</span>
                   </button>
 
                   {/* Create folder input */}
                   {showCreateFolder && (
-                    <div className="mt-2 p-2 bg-navy-900/50 rounded border border-navy-600">
+                    <div className="mt-2 p-2 bg-(--surface) rounded border border-(--hairline-2)">
                       <input
                         type="text"
                         value={newFolderName}
                         onChange={(e) => setNewFolderName(e.target.value)}
                         placeholder="Folder name"
-                        className="w-full px-2 py-1 bg-navy-800 border border-navy-600 rounded text-white text-sm mb-2"
+                        className="w-full px-2 py-1 bg-(--surface-2) border border-(--hairline-2) rounded text-(--ink) text-sm mb-2"
                         autoFocus
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') createFolder()
@@ -2453,13 +2453,13 @@ export const LeadProspector = () => {
                       <div className="flex gap-1">
                         <button
                           onClick={createFolder}
-                          className="flex-1 px-2 py-1 bg-cyan-500 hover:bg-cyan-600 text-white rounded text-xs"
+                          className="flex-1 px-2 py-1 bg-(--accent) hover:bg-(--accent) text-(--ink) rounded text-xs"
                         >
                           Create
                         </button>
                         <button
                           onClick={() => { setShowCreateFolder(false); setNewFolderName('') }}
-                          className="px-2 py-1 bg-gray-600 hover:bg-gray-500 text-white rounded text-xs"
+                          className="px-2 py-1 bg-gray-600 hover:bg-gray-500 text-(--ink) rounded text-xs"
                         >
                           Cancel
                         </button>
@@ -2474,8 +2474,8 @@ export const LeadProspector = () => {
                         key={folder.id}
                         className={`group relative flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors cursor-pointer ${
                           selectedFolderId === folder.id
-                            ? 'bg-cyan-500/20 text-cyan-400'
-                            : 'text-gray-300 hover:bg-navy-700/50'
+                            ? 'bg-(--accent-soft) text-(--accent)'
+                            : 'text-(--ink-soft) hover:bg-(--surface-3)'
                         }`}
                         onClick={() => setSelectedFolderId(folder.id)}
                       >
@@ -2484,26 +2484,26 @@ export const LeadProspector = () => {
                           style={{ backgroundColor: getFolderColorHex(folder.color) }}
                         />
                         <span className="flex-1 truncate">{folder.name}</span>
-                        <span className="text-xs text-gray-500">{folder.prospect_count}</span>
+                        <span className="text-xs text-(--ink-mute)">{folder.prospect_count}</span>
                         <button
                           onClick={(e) => { e.stopPropagation(); setShowFolderMenu(showFolderMenu === folder.id ? null : folder.id) }}
-                          className="opacity-0 group-hover:opacity-100 p-0.5 text-gray-400 hover:text-white"
+                          className="opacity-0 group-hover:opacity-100 p-0.5 text-(--ink-soft) hover:text-(--ink)"
                         >
                           <MoreVertical className="w-3 h-3" />
                         </button>
 
                         {/* Folder menu */}
                         {showFolderMenu === folder.id && (
-                          <div className="absolute right-0 top-full mt-1 z-10 bg-navy-800 border border-navy-600 rounded shadow-lg py-1 min-w-[100px]">
+                          <div className="absolute right-0 top-full mt-1 z-10 bg-(--surface-2) border border-(--hairline-2) rounded shadow-lg py-1 min-w-[100px]">
                             <button
                               onClick={(e) => { e.stopPropagation(); setEditingFolder(folder); setShowFolderMenu(null) }}
-                              className="w-full px-3 py-1 text-left text-sm text-gray-300 hover:bg-navy-700 flex items-center gap-2"
+                              className="w-full px-3 py-1 text-left text-sm text-(--ink-soft) hover:bg-(--surface-3) flex items-center gap-2"
                             >
                               <Edit2 className="w-3 h-3" /> Edit
                             </button>
                             <button
                               onClick={(e) => { e.stopPropagation(); deleteFolder(folder.id) }}
-                              className="w-full px-3 py-1 text-left text-sm text-red-400 hover:bg-navy-700 flex items-center gap-2"
+                              className="w-full px-3 py-1 text-left text-sm text-(--crit) hover:bg-(--surface-3) flex items-center gap-2"
                             >
                               <Trash2 className="w-3 h-3" /> Delete
                             </button>
@@ -2514,7 +2514,7 @@ export const LeadProspector = () => {
                   </div>
 
                   {folders.length === 0 && !showCreateFolder && (
-                    <p className="text-xs text-gray-500 text-center py-2">No folders yet</p>
+                    <p className="text-xs text-(--ink-mute) text-center py-2">No folders yet</p>
                   )}
                 </CardContent>
               </Card>
@@ -2522,13 +2522,13 @@ export const LeadProspector = () => {
               {/* Edit folder modal */}
               {editingFolder && (
                 <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setEditingFolder(null)}>
-                  <div className="bg-navy-800 border border-navy-600 rounded-lg p-4 w-80" onClick={e => e.stopPropagation()}>
-                    <h3 className="text-white font-medium mb-3">Edit Folder</h3>
+                  <div className="bg-(--surface-2) border border-(--hairline-2) rounded-lg p-4 w-80" onClick={e => e.stopPropagation()}>
+                    <h3 className="text-(--ink) font-medium mb-3">Edit Folder</h3>
                     <input
                       type="text"
                       value={editingFolder.name}
                       onChange={(e) => setEditingFolder({ ...editingFolder, name: e.target.value })}
-                      className="w-full px-3 py-2 bg-navy-900 border border-navy-600 rounded text-white mb-3"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded text-(--ink) mb-3"
                     />
                     <div className="flex gap-1 mb-3">
                       {FOLDER_COLORS.map(color => (
@@ -2545,13 +2545,13 @@ export const LeadProspector = () => {
                     <div className="flex gap-2">
                       <button
                         onClick={() => updateFolder(editingFolder.id, { name: editingFolder.name, color: editingFolder.color })}
-                        className="flex-1 px-3 py-2 bg-cyan-500 hover:bg-cyan-600 text-white rounded"
+                        className="flex-1 px-3 py-2 bg-(--accent) hover:bg-(--accent) text-(--ink) rounded"
                       >
                         Save
                       </button>
                       <button
                         onClick={() => setEditingFolder(null)}
-                        className="px-3 py-2 bg-gray-600 hover:bg-gray-500 text-white rounded"
+                        className="px-3 py-2 bg-gray-600 hover:bg-gray-500 text-(--ink) rounded"
                       >
                         Cancel
                       </button>
@@ -2568,58 +2568,58 @@ export const LeadProspector = () => {
               <StatsSkeleton />
             ) : (
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
+              <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-cyan-500/20 rounded-lg">
-                    <Users className="w-5 h-5 text-cyan-400" />
+                  <div className="p-1.5 bg-(--accent-soft) rounded-lg">
+                    <Users className="w-5 h-5 text-(--accent)" />
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-white">{myLeadsTotalCount}</p>
-                    <p className="text-xs text-gray-400">Total Leads</p>
+                    <p className="text-xl font-bold text-(--ink)">{myLeadsTotalCount}</p>
+                    <p className="text-xs text-(--ink-soft)">Total Leads</p>
                   </div>
                 </div>
               </div>
-              <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
+              <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-blue-500/20 rounded-lg">
-                    <Star className="w-5 h-5 text-blue-400" />
+                  <div className="p-1.5 bg-(--accent-soft) rounded-lg">
+                    <Star className="w-5 h-5 text-(--accent)" />
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-white">{savedLeads.filter(l => l.lead_status === 'new').length}</p>
-                    <p className="text-xs text-gray-400">New</p>
+                    <p className="text-xl font-bold text-(--ink)">{savedLeads.filter(l => l.lead_status === 'new').length}</p>
+                    <p className="text-xs text-(--ink-soft)">New</p>
                   </div>
                 </div>
               </div>
-              <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
+              <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-yellow-500/20 rounded-lg">
-                    <Phone className="w-5 h-5 text-yellow-400" />
+                  <div className="p-1.5 bg-(--warn-soft) rounded-lg">
+                    <Phone className="w-5 h-5 text-(--warn)" />
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-white">{savedLeads.filter(l => l.lead_status === 'contacted').length}</p>
-                    <p className="text-xs text-gray-400">Contacted</p>
+                    <p className="text-xl font-bold text-(--ink)">{savedLeads.filter(l => l.lead_status === 'contacted').length}</p>
+                    <p className="text-xs text-(--ink-soft)">Contacted</p>
                   </div>
                 </div>
               </div>
-              <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
+              <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-green-500/20 rounded-lg">
-                    <CheckCircle className="w-5 h-5 text-green-400" />
+                  <div className="p-1.5 bg-(--ok-soft) rounded-lg">
+                    <CheckCircle className="w-5 h-5 text-(--ok)" />
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-white">{savedLeads.filter(l => l.lead_status === 'converted').length}</p>
-                    <p className="text-xs text-gray-400">Converted</p>
+                    <p className="text-xl font-bold text-(--ink)">{savedLeads.filter(l => l.lead_status === 'converted').length}</p>
+                    <p className="text-xs text-(--ink-soft)">Converted</p>
                   </div>
                 </div>
               </div>
-              <div className="bg-navy-800/50 border border-navy-600/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
+              <div className="bg-(--surface-2) border border-(--hairline-2)/50 rounded-lg p-3 outline-none ring-0 focus:ring-0">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-orange-500/20 rounded-lg">
-                    <Globe className="w-5 h-5 text-orange-400" />
+                  <div className="p-1.5 bg-(--warn-soft) rounded-lg">
+                    <Globe className="w-5 h-5 text-(--warn)" />
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-white">{savedLeads.filter(l => !l.has_website).length}</p>
-                    <p className="text-xs text-gray-400">No Website</p>
+                    <p className="text-xl font-bold text-(--ink)">{savedLeads.filter(l => !l.has_website).length}</p>
+                    <p className="text-xs text-(--ink-soft)">No Website</p>
                   </div>
                 </div>
               </div>
@@ -2627,25 +2627,25 @@ export const LeadProspector = () => {
             )}
 
             {/* Controls Bar */}
-            <Card className="bg-navy-800/50 border-navy-600/50">
+            <Card className="bg-(--surface-2) border-(--hairline-2)/50">
               <CardContent className="p-3">
                 <div className="flex flex-col lg:flex-row items-start lg:items-center gap-3">
                   {/* Search */}
                   <div className="relative flex-1 w-full lg:max-w-xs">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-(--ink-soft)" />
                     <input
                       type="text"
                       placeholder="Search leads..."
                       value={myLeadsSearch}
                       onChange={(e) => setMyLeadsSearch(e.target.value)}
-                      className="w-full pl-9 pr-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                      className="w-full pl-9 pr-3 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                     />
                   </div>
 
                   {/* Filters */}
                   <div className="flex flex-wrap items-center gap-2">
                     <Select value={myLeadsStatusFilter} onValueChange={setMyLeadsStatusFilter}>
-                      <SelectTrigger className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm">
+                      <SelectTrigger className="px-2 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm">
                         <SelectValue placeholder="All Status" />
                       </SelectTrigger>
                       <SelectContent>
@@ -2657,7 +2657,7 @@ export const LeadProspector = () => {
                     </Select>
 
                     <Select value={myLeadsWebsiteFilter} onValueChange={setMyLeadsWebsiteFilter}>
-                      <SelectTrigger className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm">
+                      <SelectTrigger className="px-2 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm">
                         <SelectValue placeholder="All Websites" />
                       </SelectTrigger>
                       <SelectContent>
@@ -2668,7 +2668,7 @@ export const LeadProspector = () => {
                     </Select>
 
                     <Select value={myLeadsRatingFilter} onValueChange={setMyLeadsRatingFilter}>
-                      <SelectTrigger className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm">
+                      <SelectTrigger className="px-2 py-1.5 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) text-sm">
                         <SelectValue placeholder="All Ratings" />
                       </SelectTrigger>
                       <SelectContent>
@@ -2703,7 +2703,7 @@ export const LeadProspector = () => {
                     <Button
                       size="sm"
                       onClick={() => setShowCreateLeadModal(true)}
-                      className="bg-cyan-600 hover:bg-cyan-700"
+                      className="bg-(--accent) hover:bg-(--accent)"
                     >
                       <Plus className="w-4 h-4 mr-1" />
                       Add Lead
@@ -2713,7 +2713,7 @@ export const LeadProspector = () => {
 
                 {/* Pagination info */}
                 {myLeadsTotalCount > 0 && (
-                  <div className="flex items-center justify-between mt-2 pt-2 border-t border-navy-600/50 text-xs text-gray-400">
+                  <div className="flex items-center justify-between mt-2 pt-2 border-t border-(--hairline-2)/50 text-xs text-(--ink-soft)">
                     <span>
                       Showing {((myLeadsPage - 1) * myLeadsPageSize) + 1} - {Math.min(myLeadsPage * myLeadsPageSize, myLeadsTotalCount)} of {myLeadsTotalCount} leads
                     </span>
@@ -2721,7 +2721,7 @@ export const LeadProspector = () => {
                       <button
                         onClick={() => goToPage(myLeadsPage - 1)}
                         disabled={!myLeadsHasPrev}
-                        className="p-1 hover:bg-navy-700 rounded disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="p-1 hover:bg-(--surface-3) rounded disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
@@ -2729,7 +2729,7 @@ export const LeadProspector = () => {
                       <button
                         onClick={() => goToPage(myLeadsPage + 1)}
                         disabled={!myLeadsHasNext}
-                        className="p-1 hover:bg-navy-700 rounded disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="p-1 hover:bg-(--surface-3) rounded disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -2739,9 +2739,9 @@ export const LeadProspector = () => {
 
                 {/* Bulk Actions Bar */}
                 {selectedIds.size > 0 && (
-                  <div className="flex items-center gap-2 mt-3 pt-3 border-t border-navy-600 flex-wrap">
-                    <span className="text-sm text-cyan-400 font-medium">{selectedIds.size} selected</span>
-                    <div className="h-4 w-px bg-navy-600" />
+                  <div className="flex items-center gap-2 mt-3 pt-3 border-t border-(--hairline-2) flex-wrap">
+                    <span className="text-sm text-(--accent) font-medium">{selectedIds.size} selected</span>
+                    <div className="h-4 w-px bg-(--surface-3)" />
 
                     {/* Add to Folder dropdown */}
                     {folders.length > 0 && (
@@ -2758,7 +2758,7 @@ export const LeadProspector = () => {
                           <FolderIcon className="w-3 h-3" /> Add to Folder
                         </Button>
                         {showBulkFolderDropdown && (
-                          <div className="absolute top-full left-0 mt-1 w-40 bg-navy-800 border border-navy-600 rounded shadow-lg py-1 z-10">
+                          <div className="absolute top-full left-0 mt-1 w-40 bg-(--surface-2) border border-(--hairline-2) rounded shadow-lg py-1 z-10">
                             {folders.map(folder => (
                               <button
                                 key={folder.id}
@@ -2767,7 +2767,7 @@ export const LeadProspector = () => {
                                   assignSelectedToFolder(folder.id)
                                   setShowBulkFolderDropdown(false)
                                 }}
-                                className="w-full px-3 py-1.5 text-left text-sm text-gray-300 hover:bg-navy-700 flex items-center gap-2"
+                                className="w-full px-3 py-1.5 text-left text-sm text-(--ink-soft) hover:bg-(--surface-3) flex items-center gap-2"
                               >
                                 <div
                                   className="w-3 h-3 rounded-sm flex-shrink-0"
@@ -2787,13 +2787,13 @@ export const LeadProspector = () => {
                         size="sm"
                         variant="secondary"
                         onClick={removeSelectedFromFolder}
-                        className="text-orange-400 hover:text-orange-300"
+                        className="text-(--warn) hover:text-(--warn)"
                       >
                         <X className="w-3 h-3 mr-1" /> Remove from Folder
                       </Button>
                     )}
 
-                    <div className="h-4 w-px bg-navy-600" />
+                    <div className="h-4 w-px bg-(--surface-3)" />
 
                     {/* Bulk Status Update */}
                     <div className="relative">
@@ -2809,7 +2809,7 @@ export const LeadProspector = () => {
                         Set Status
                       </Button>
                       {showBulkStatusDropdown && (
-                        <div className="absolute top-full left-0 mt-1 w-36 bg-navy-800 border border-navy-600 rounded shadow-lg py-1 z-10">
+                        <div className="absolute top-full left-0 mt-1 w-36 bg-(--surface-2) border border-(--hairline-2) rounded shadow-lg py-1 z-10">
                           {Object.entries(statusLabels).map(([value, label]) => (
                             <button
                               key={value}
@@ -2817,7 +2817,7 @@ export const LeadProspector = () => {
                                 e.stopPropagation()
                                 bulkUpdateSelectedStatus(value)
                               }}
-                              className="w-full px-3 py-1.5 text-left text-sm text-gray-300 hover:bg-navy-700"
+                              className="w-full px-3 py-1.5 text-left text-sm text-(--ink-soft) hover:bg-(--surface-3)"
                             >
                               {label}
                             </button>
@@ -2843,7 +2843,7 @@ export const LeadProspector = () => {
                       variant="secondary"
                       onClick={bulkDeleteSelectedLeads}
                       disabled={isBulkDeleting}
-                      className="text-red-400 hover:text-red-300"
+                      className="text-(--crit) hover:text-(--crit)"
                     >
                       {isBulkDeleting ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Trash2 className="w-3 h-3 mr-1" />}
                       Delete
@@ -2859,18 +2859,18 @@ export const LeadProspector = () => {
 
             {/* Spreadsheet Table */}
             {isLoadingSaved && savedLeads.length === 0 ? (
-              <Card className="bg-navy-800/30 border-navy-600/50 overflow-hidden">
+              <Card className="bg-(--surface-2) border-(--hairline-2)/50 overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="bg-navy-900/80 border-b border-navy-600">
+                      <tr className="bg-(--surface)/80 border-b border-(--hairline-2)">
                         <th className="w-10 p-2"></th>
-                        <th className="p-2 text-left text-gray-400 font-medium">Business Name</th>
-                        <th className="p-2 text-left text-gray-400 font-medium">Address</th>
-                        <th className="p-2 text-left text-gray-400 font-medium">Phone</th>
-                        <th className="p-2 text-center text-gray-400 font-medium">Website</th>
-                        <th className="p-2 text-center text-gray-400 font-medium">Rating</th>
-                        <th className="p-2 text-left text-gray-400 font-medium">Status</th>
+                        <th className="p-2 text-left text-(--ink-soft) font-medium">Business Name</th>
+                        <th className="p-2 text-left text-(--ink-soft) font-medium">Address</th>
+                        <th className="p-2 text-left text-(--ink-soft) font-medium">Phone</th>
+                        <th className="p-2 text-center text-(--ink-soft) font-medium">Website</th>
+                        <th className="p-2 text-center text-(--ink-soft) font-medium">Rating</th>
+                        <th className="p-2 text-left text-(--ink-soft) font-medium">Status</th>
                         <th className="p-2 w-10"></th>
                       </tr>
                     </thead>
@@ -2881,7 +2881,7 @@ export const LeadProspector = () => {
                 </div>
               </Card>
             ) : savedLeads.length === 0 && !isLoadingSaved ? (
-              <Card className="bg-navy-800/50 border-navy-600/50">
+              <Card className="bg-(--surface-2) border-(--hairline-2)/50">
                 {selectedFolderId ? (
                   <FolderEmptyState onAddLeads={() => setSelectedFolderId(null)} />
                 ) : (
@@ -2889,11 +2889,11 @@ export const LeadProspector = () => {
                 )}
               </Card>
             ) : (
-              <Card className="bg-navy-800/30 border-navy-600/50 overflow-hidden">
+              <Card className="bg-(--surface-2) border-(--hairline-2)/50 overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="bg-navy-900/80 border-b border-navy-600">
+                      <tr className="bg-(--surface)/80 border-b border-(--hairline-2)">
                         <th className="w-10 p-2 text-center">
                           <button
                             onClick={() => {
@@ -2904,17 +2904,17 @@ export const LeadProspector = () => {
                                 setSelectedIds(new Set(filteredIds))
                               }
                             }}
-                            className="text-gray-400 hover:text-cyan-400"
+                            className="text-(--ink-soft) hover:text-(--accent)"
                           >
                             {selectedIds.size === filteredMyLeads.length && filteredMyLeads.length > 0 ? (
-                              <CheckSquare className="w-4 h-4 text-cyan-400" />
+                              <CheckSquare className="w-4 h-4 text-(--accent)" />
                             ) : (
                               <Square className="w-4 h-4" />
                             )}
                           </button>
                         </th>
                         <th
-                          className="p-2 text-left text-gray-400 font-medium cursor-pointer hover:text-white"
+                          className="p-2 text-left text-(--ink-soft) font-medium cursor-pointer hover:text-(--ink)"
                           onClick={() => {
                             if (myLeadsSortField === 'name') {
                               setMyLeadsSortOrder(myLeadsSortOrder === 'asc' ? 'desc' : 'asc')
@@ -2929,11 +2929,11 @@ export const LeadProspector = () => {
                             {myLeadsSortField === 'name' && <ArrowUpDown className="w-3 h-3" />}
                           </span>
                         </th>
-                        <th className="p-2 text-left text-gray-400 font-medium">Address</th>
-                        <th className="p-2 text-left text-gray-400 font-medium">Phone</th>
-                        <th className="p-2 text-center text-gray-400 font-medium">Website</th>
+                        <th className="p-2 text-left text-(--ink-soft) font-medium">Address</th>
+                        <th className="p-2 text-left text-(--ink-soft) font-medium">Phone</th>
+                        <th className="p-2 text-center text-(--ink-soft) font-medium">Website</th>
                         <th
-                          className="p-2 text-center text-gray-400 font-medium cursor-pointer hover:text-white"
+                          className="p-2 text-center text-(--ink-soft) font-medium cursor-pointer hover:text-(--ink)"
                           onClick={() => {
                             if (myLeadsSortField === 'rating') {
                               setMyLeadsSortOrder(myLeadsSortOrder === 'asc' ? 'desc' : 'asc')
@@ -2948,9 +2948,9 @@ export const LeadProspector = () => {
                             {myLeadsSortField === 'rating' && <ArrowUpDown className="w-3 h-3" />}
                           </span>
                         </th>
-                        <th className="p-2 text-center text-gray-400 font-medium">Reviews</th>
+                        <th className="p-2 text-center text-(--ink-soft) font-medium">Reviews</th>
                         <th
-                          className="p-2 text-left text-gray-400 font-medium cursor-pointer hover:text-white"
+                          className="p-2 text-left text-(--ink-soft) font-medium cursor-pointer hover:text-(--ink)"
                           onClick={() => {
                             if (myLeadsSortField === 'status') {
                               setMyLeadsSortOrder(myLeadsSortOrder === 'asc' ? 'desc' : 'asc')
@@ -2965,15 +2965,15 @@ export const LeadProspector = () => {
                             {myLeadsSortField === 'status' && <ArrowUpDown className="w-3 h-3" />}
                           </span>
                         </th>
-                        <th className="p-2 text-left text-gray-400 font-medium">Notes</th>
+                        <th className="p-2 text-left text-(--ink-soft) font-medium">Notes</th>
                         {/* Custom Columns Headers */}
                         {customColumns.map(col => (
-                          <th key={col.id} className="p-2 text-left text-gray-400 font-medium group">
+                          <th key={col.id} className="p-2 text-left text-(--ink-soft) font-medium group">
                             <div className="flex items-center gap-1">
                               <span>{col.name}</span>
                               <button
                                 onClick={() => deleteCustomColumn(col.id)}
-                                className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 transition-opacity"
+                                className="opacity-0 group-hover:opacity-100 text-(--crit) hover:text-(--crit) transition-opacity"
                                 title={`Delete ${col.name} column`}
                               >
                                 <X className="w-3 h-3" />
@@ -2990,24 +2990,24 @@ export const LeadProspector = () => {
                                 value={newColumnName}
                                 onChange={(e) => setNewColumnName(e.target.value)}
                                 placeholder="Column name"
-                                className="w-24 px-2 py-1 bg-navy-900 border border-cyan-500 rounded text-white text-xs"
+                                className="w-24 px-2 py-1 bg-(--surface) border border-(--accent) rounded text-(--ink) text-xs"
                                 autoFocus
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') addCustomColumn()
                                   if (e.key === 'Escape') { setShowAddColumn(false); setNewColumnName('') }
                                 }}
                               />
-                              <button onClick={addCustomColumn} className="text-green-400 hover:text-green-300">
+                              <button onClick={addCustomColumn} className="text-(--ok) hover:text-(--ok)">
                                 <CheckCircle className="w-4 h-4" />
                               </button>
-                              <button onClick={() => { setShowAddColumn(false); setNewColumnName('') }} className="text-gray-400 hover:text-gray-300">
+                              <button onClick={() => { setShowAddColumn(false); setNewColumnName('') }} className="text-(--ink-soft) hover:text-(--ink-soft)">
                                 <X className="w-4 h-4" />
                               </button>
                             </div>
                           ) : (
                             <button
                               onClick={() => setShowAddColumn(true)}
-                              className="text-gray-500 hover:text-cyan-400 transition-colors"
+                              className="text-(--ink-mute) hover:text-(--accent) transition-colors"
                               title="Add custom column"
                             >
                               <span className="text-lg">+</span>
@@ -3021,39 +3021,39 @@ export const LeadProspector = () => {
                       {filteredMyLeads.map((prospect, idx) => (
                         <tr
                           key={prospect.id}
-                          className={`border-b border-navy-700/50 hover:bg-navy-700/30 transition-colors ${
-                            selectedIds.has(prospect.id) ? 'bg-cyan-500/10' : idx % 2 === 0 ? 'bg-navy-800/20' : 'bg-navy-800/40'
+                          className={`border-b border-(--hairline-2) hover:bg-(--surface-3) transition-colors ${
+                            selectedIds.has(prospect.id) ? 'bg-(--accent-soft)' : idx % 2 === 0 ? 'bg-(--surface-2)/20' : 'bg-(--surface-2)'
                           }`}
                         >
                           {/* Checkbox */}
                           <td className="p-2 text-center">
                             <button onClick={() => toggleSelectProspect(prospect.id)}>
                               {selectedIds.has(prospect.id) ? (
-                                <CheckSquare className="w-4 h-4 text-cyan-400" />
+                                <CheckSquare className="w-4 h-4 text-(--accent)" />
                               ) : (
-                                <Square className="w-4 h-4 text-gray-500 hover:text-gray-300" />
+                                <Square className="w-4 h-4 text-(--ink-mute) hover:text-(--ink-soft)" />
                               )}
                             </button>
                           </td>
 
                           {/* Business Name */}
                           <td className="p-2">
-                            <span className="text-white font-medium">{prospect.name}</span>
+                            <span className="text-(--ink) font-medium">{prospect.name}</span>
                           </td>
 
                           {/* Address */}
-                          <td className="p-2 text-gray-400 max-w-xs truncate" title={prospect.formatted_address || ''}>
+                          <td className="p-2 text-(--ink-soft) max-w-xs truncate" title={prospect.formatted_address || ''}>
                             {prospect.formatted_address || '-'}
                           </td>
 
                           {/* Phone */}
                           <td className="p-2">
                             {prospect.phone ? (
-                              <a href={`tel:${prospect.phone}`} className="text-cyan-400 hover:underline">
+                              <a href={`tel:${prospect.phone}`} className="text-(--accent) hover:underline">
                                 {prospect.phone}
                               </a>
                             ) : (
-                              <span className="text-gray-500">-</span>
+                              <span className="text-(--ink-mute)">-</span>
                             )}
                           </td>
 
@@ -3061,31 +3061,31 @@ export const LeadProspector = () => {
                           <td className="p-2 text-center">
                             {prospect.has_website ? (
                               prospect.website ? (
-                                <a href={prospect.website} target="_blank" rel="noopener noreferrer" className="text-cyan-400 hover:text-cyan-300">
+                                <a href={prospect.website} target="_blank" rel="noopener noreferrer" className="text-(--accent) hover:text-(--accent)">
                                   <ExternalLink className="w-4 h-4 inline" />
                                 </a>
                               ) : (
-                                <span className="text-green-400">Yes</span>
+                                <span className="text-(--ok)">Yes</span>
                               )
                             ) : (
-                              <span className="px-1.5 py-0.5 bg-orange-500/20 text-orange-400 text-xs rounded">No</span>
+                              <span className="px-1.5 py-0.5 bg-(--warn-soft) text-(--warn) text-xs rounded">No</span>
                             )}
                           </td>
 
                           {/* Rating */}
                           <td className="p-2 text-center">
                             {prospect.rating ? (
-                              <span className="flex items-center justify-center gap-1 text-yellow-400">
+                              <span className="flex items-center justify-center gap-1 text-(--warn)">
                                 <Star className="w-3 h-3 fill-current" />
                                 {prospect.rating.toFixed(1)}
                               </span>
                             ) : (
-                              <span className="text-gray-500">-</span>
+                              <span className="text-(--ink-mute)">-</span>
                             )}
                           </td>
 
                           {/* Reviews */}
-                          <td className="p-2 text-center text-gray-400">
+                          <td className="p-2 text-center text-(--ink-soft)">
                             {prospect.user_ratings_total || '-'}
                           </td>
 
@@ -3111,17 +3111,17 @@ export const LeadProspector = () => {
                                   type="text"
                                   value={editNotes}
                                   onChange={(e) => setEditNotes(e.target.value)}
-                                  className="w-full px-2 py-1 bg-navy-900 border border-cyan-500 rounded text-white text-xs"
+                                  className="w-full px-2 py-1 bg-(--surface) border border-(--accent) rounded text-(--ink) text-xs"
                                   autoFocus
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') handleSaveNotes(prospect.id)
                                     if (e.key === 'Escape') setEditingProspect(null)
                                   }}
                                 />
-                                <button onClick={() => handleSaveNotes(prospect.id)} className="text-green-400 hover:text-green-300">
+                                <button onClick={() => handleSaveNotes(prospect.id)} className="text-(--ok) hover:text-(--ok)">
                                   <CheckCircle className="w-4 h-4" />
                                 </button>
-                                <button onClick={() => setEditingProspect(null)} className="text-gray-400 hover:text-gray-300">
+                                <button onClick={() => setEditingProspect(null)} className="text-(--ink-soft) hover:text-(--ink-soft)">
                                   <X className="w-4 h-4" />
                                 </button>
                               </div>
@@ -3131,10 +3131,10 @@ export const LeadProspector = () => {
                                   setEditingProspect(prospect.id)
                                   setEditNotes(prospect.notes || '')
                                 }}
-                                className="text-left text-gray-400 hover:text-white w-full truncate max-w-[150px]"
+                                className="text-left text-(--ink-soft) hover:text-(--ink) w-full truncate max-w-[150px]"
                                 title={prospect.notes || 'Click to add notes'}
                               >
-                                {prospect.notes || <span className="text-gray-600 italic">Add notes...</span>}
+                                {prospect.notes || <span className="text-(--ink-mute) italic">Add notes...</span>}
                               </button>
                             )}
                           </td>
@@ -3148,17 +3148,17 @@ export const LeadProspector = () => {
                                     type="text"
                                     value={editingCustomValue}
                                     onChange={(e) => setEditingCustomValue(e.target.value)}
-                                    className="w-full px-2 py-1 bg-navy-900 border border-cyan-500 rounded text-white text-xs"
+                                    className="w-full px-2 py-1 bg-(--surface) border border-(--accent) rounded text-(--ink) text-xs"
                                     autoFocus
                                     onKeyDown={(e) => {
                                       if (e.key === 'Enter') saveCustomCellValue(prospect.id, col.id)
                                       if (e.key === 'Escape') { setEditingCustomCell(null); setEditingCustomValue('') }
                                     }}
                                   />
-                                  <button onClick={() => saveCustomCellValue(prospect.id, col.id)} className="text-green-400 hover:text-green-300">
+                                  <button onClick={() => saveCustomCellValue(prospect.id, col.id)} className="text-(--ok) hover:text-(--ok)">
                                     <CheckCircle className="w-4 h-4" />
                                   </button>
-                                  <button onClick={() => { setEditingCustomCell(null); setEditingCustomValue('') }} className="text-gray-400 hover:text-gray-300">
+                                  <button onClick={() => { setEditingCustomCell(null); setEditingCustomValue('') }} className="text-(--ink-soft) hover:text-(--ink-soft)">
                                     <X className="w-4 h-4" />
                                   </button>
                                 </div>
@@ -3168,10 +3168,10 @@ export const LeadProspector = () => {
                                     setEditingCustomCell({ prospectId: prospect.id, columnId: col.id })
                                     setEditingCustomValue(getCustomCellValue(prospect.id, col.id))
                                   }}
-                                  className="text-left text-gray-400 hover:text-white w-full truncate max-w-[120px]"
+                                  className="text-left text-(--ink-soft) hover:text-(--ink) w-full truncate max-w-[120px]"
                                   title={getCustomCellValue(prospect.id, col.id) || 'Click to add'}
                                 >
-                                  {getCustomCellValue(prospect.id, col.id) || <span className="text-gray-600 italic">-</span>}
+                                  {getCustomCellValue(prospect.id, col.id) || <span className="text-(--ink-mute) italic">-</span>}
                                 </button>
                               )}
                             </td>
@@ -3188,12 +3188,12 @@ export const LeadProspector = () => {
                                   setOpenRowMenu(openRowMenu === prospect.id ? null : prospect.id)
                                   setShowFolderSubmenu(false)
                                 }}
-                                className="text-gray-500 hover:text-white transition-colors p-1"
+                                className="text-(--ink-mute) hover:text-(--ink) transition-colors p-1"
                               >
                                 <MoreVertical className="w-4 h-4" />
                               </button>
                               {openRowMenu === prospect.id && (
-                                <div className="absolute right-0 top-full mt-1 w-48 bg-navy-800 border border-navy-600 rounded shadow-lg py-1 z-20">
+                                <div className="absolute right-0 top-full mt-1 w-48 bg-(--surface-2) border border-(--hairline-2) rounded shadow-lg py-1 z-20">
                                   {/* Add to folder submenu */}
                                   {folders.length > 0 && (
                                     <div className="relative">
@@ -3202,13 +3202,13 @@ export const LeadProspector = () => {
                                           e.stopPropagation()
                                           setShowFolderSubmenu(!showFolderSubmenu)
                                         }}
-                                        className="w-full px-3 py-1.5 text-left text-sm text-gray-300 hover:bg-navy-700 flex items-center gap-2"
+                                        className="w-full px-3 py-1.5 text-left text-sm text-(--ink-soft) hover:bg-(--surface-3) flex items-center gap-2"
                                       >
                                         <FolderIcon className="w-3 h-3" /> Add to Folder
                                         <ChevronRight className="w-3 h-3 ml-auto" />
                                       </button>
                                       {showFolderSubmenu && (
-                                        <div className="absolute right-full top-0 mr-1 w-40 bg-navy-800 border border-navy-600 rounded shadow-lg py-1 z-30">
+                                        <div className="absolute right-full top-0 mr-1 w-40 bg-(--surface-2) border border-(--hairline-2) rounded shadow-lg py-1 z-30">
                                           {folders.map(folder => (
                                             <button
                                               key={folder.id}
@@ -3218,7 +3218,7 @@ export const LeadProspector = () => {
                                                 setOpenRowMenu(null)
                                                 setShowFolderSubmenu(false)
                                               }}
-                                              className="w-full px-3 py-1.5 text-left text-sm text-gray-300 hover:bg-navy-700 flex items-center gap-2"
+                                              className="w-full px-3 py-1.5 text-left text-sm text-(--ink-soft) hover:bg-(--surface-3) flex items-center gap-2"
                                             >
                                               <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getFolderColorHex(folder.color) }} />
                                               {folder.name}
@@ -3235,14 +3235,14 @@ export const LeadProspector = () => {
                                         removeLeadFromFolder(prospect.id, selectedFolderId)
                                         setOpenRowMenu(null)
                                       }}
-                                      className="w-full px-3 py-1.5 text-left text-sm text-orange-400 hover:bg-navy-700 flex items-center gap-2"
+                                      className="w-full px-3 py-1.5 text-left text-sm text-(--warn) hover:bg-(--surface-3) flex items-center gap-2"
                                     >
                                       <X className="w-3 h-3" /> Remove from Folder
                                     </button>
                                   )}
-                                  <div className="border-t border-navy-600 my-1"></div>
+                                  <div className="border-t border-(--hairline-2) my-1"></div>
                                   {/* Quick status changes */}
-                                  <div className="px-3 py-1 text-xs text-gray-500 uppercase">Set Status</div>
+                                  <div className="px-3 py-1 text-xs text-(--ink-mute) uppercase">Set Status</div>
                                   {Object.entries(statusLabels).map(([status, label]) => (
                                     <button
                                       key={status}
@@ -3250,22 +3250,22 @@ export const LeadProspector = () => {
                                         handleStatusChange(prospect.id, status as LeadStatus)
                                         setOpenRowMenu(null)
                                       }}
-                                      className={`w-full px-3 py-1 text-left text-sm hover:bg-navy-700 flex items-center gap-2 ${
-                                        prospect.lead_status === status ? 'text-cyan-400' : 'text-gray-300'
+                                      className={`w-full px-3 py-1 text-left text-sm hover:bg-(--surface-3) flex items-center gap-2 ${
+                                        prospect.lead_status === status ? 'text-(--accent)' : 'text-(--ink-soft)'
                                       }`}
                                     >
                                       {prospect.lead_status === status && <CheckCircle className="w-3 h-3" />}
                                       <span className={prospect.lead_status === status ? '' : 'ml-5'}>{label}</span>
                                     </button>
                                   ))}
-                                  <div className="border-t border-navy-600 my-1"></div>
+                                  <div className="border-t border-(--hairline-2) my-1"></div>
                                   {/* Delete */}
                                   <button
                                     onClick={() => {
                                       removeFromSavedLeads(prospect.id)
                                       setOpenRowMenu(null)
                                     }}
-                                    className="w-full px-3 py-1.5 text-left text-sm text-red-400 hover:bg-navy-700 flex items-center gap-2"
+                                    className="w-full px-3 py-1.5 text-left text-sm text-(--crit) hover:bg-(--surface-3) flex items-center gap-2"
                                   >
                                     <Trash2 className="w-3 h-3" /> Remove from My Leads
                                   </button>
@@ -3280,7 +3280,7 @@ export const LeadProspector = () => {
                 </div>
 
                 {/* Table Footer */}
-                <div className="p-3 bg-navy-900/50 border-t border-navy-600 flex items-center justify-between text-sm text-gray-400">
+                <div className="p-3 bg-(--surface) border-t border-(--hairline-2) flex items-center justify-between text-sm text-(--ink-soft)">
                   <span>Showing {filteredMyLeads.length} of {savedLeads.length} leads</span>
                   <span>Google Place IDs stored for reference</span>
                 </div>
@@ -3296,54 +3296,54 @@ export const LeadProspector = () => {
             {/* Stats Cards */}
             {websiteLeadsStats && (
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <Card className="bg-navy-800/50 border-navy-600/50">
+                <Card className="bg-(--surface-2) border-(--hairline-2)/50">
                   <CardContent className="p-4">
                     <div className="flex items-center gap-3">
-                      <div className="p-2 bg-purple-500/20 rounded-lg">
-                        <Users className="w-6 h-6 text-purple-400" />
+                      <div className="p-2 bg-(--accent-2-soft) rounded-lg">
+                        <Users className="w-6 h-6 text-(--accent-2)" />
                       </div>
                       <div>
-                        <p className="text-2xl font-bold text-white">{websiteLeadsStats.total_contacts}</p>
-                        <p className="text-xs text-gray-400">Total Contacts</p>
+                        <p className="text-2xl font-bold text-(--ink)">{websiteLeadsStats.total_contacts}</p>
+                        <p className="text-xs text-(--ink-soft)">Total Contacts</p>
                       </div>
                     </div>
                   </CardContent>
                 </Card>
-                <Card className="bg-navy-800/50 border-navy-600/50">
+                <Card className="bg-(--surface-2) border-(--hairline-2)/50">
                   <CardContent className="p-4">
                     <div className="flex items-center gap-3">
-                      <div className="p-2 bg-pink-500/20 rounded-lg">
-                        <FileText className="w-6 h-6 text-pink-400" />
+                      <div className="p-2 bg-(--accent-2-soft) rounded-lg">
+                        <FileText className="w-6 h-6 text-(--accent-2)" />
                       </div>
                       <div>
-                        <p className="text-2xl font-bold text-white">{websiteLeadsStats.total_assessments}</p>
-                        <p className="text-xs text-gray-400">Total Assessments</p>
+                        <p className="text-2xl font-bold text-(--ink)">{websiteLeadsStats.total_assessments}</p>
+                        <p className="text-xs text-(--ink-soft)">Total Assessments</p>
                       </div>
                     </div>
                   </CardContent>
                 </Card>
-                <Card className="bg-navy-800/50 border-navy-600/50">
+                <Card className="bg-(--surface-2) border-(--hairline-2)/50">
                   <CardContent className="p-4">
                     <div className="flex items-center gap-3">
-                      <div className="p-2 bg-green-500/20 rounded-lg">
-                        <Clock className="w-6 h-6 text-green-400" />
+                      <div className="p-2 bg-(--ok-soft) rounded-lg">
+                        <Clock className="w-6 h-6 text-(--ok)" />
                       </div>
                       <div>
-                        <p className="text-2xl font-bold text-white">{websiteLeadsStats.contacts_today + websiteLeadsStats.assessments_today}</p>
-                        <p className="text-xs text-gray-400">Today</p>
+                        <p className="text-2xl font-bold text-(--ink)">{websiteLeadsStats.contacts_today + websiteLeadsStats.assessments_today}</p>
+                        <p className="text-xs text-(--ink-soft)">Today</p>
                       </div>
                     </div>
                   </CardContent>
                 </Card>
-                <Card className="bg-navy-800/50 border-navy-600/50">
+                <Card className="bg-(--surface-2) border-(--hairline-2)/50">
                   <CardContent className="p-4">
                     <div className="flex items-center gap-3">
-                      <div className="p-2 bg-cyan-500/20 rounded-lg">
-                        <Star className="w-6 h-6 text-cyan-400" />
+                      <div className="p-2 bg-(--accent-soft) rounded-lg">
+                        <Star className="w-6 h-6 text-(--accent)" />
                       </div>
                       <div>
-                        <p className="text-2xl font-bold text-white">{websiteLeadsStats.contacts_this_week + websiteLeadsStats.assessments_this_week}</p>
-                        <p className="text-xs text-gray-400">This Week</p>
+                        <p className="text-2xl font-bold text-(--ink)">{websiteLeadsStats.contacts_this_week + websiteLeadsStats.assessments_this_week}</p>
+                        <p className="text-xs text-(--ink-soft)">This Week</p>
                       </div>
                     </div>
                   </CardContent>
@@ -3352,7 +3352,7 @@ export const LeadProspector = () => {
             )}
 
             {/* Search and Tab Toggle */}
-            <Card className="bg-navy-800/50 border-navy-600/50">
+            <Card className="bg-(--surface-2) border-(--hairline-2)/50">
               <CardContent className="p-4">
                 <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                   <div className="flex gap-2">
@@ -3373,13 +3373,13 @@ export const LeadProspector = () => {
                   </div>
                   <div className="flex items-center gap-2 w-full md:w-auto">
                     <div className="relative flex-1 md:w-64">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-(--ink-soft)" />
                       <input
                         type="text"
                         placeholder="Search by name or email..."
                         value={websiteLeadsSearch}
                         onChange={(e) => setWebsiteLeadsSearch(e.target.value)}
-                        className="w-full pl-10 pr-4 py-2 bg-navy-900/50 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                        className="w-full pl-10 pr-4 py-2 bg-(--surface) border border-(--hairline-2) rounded-lg text-(--ink) placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                       />
                     </div>
                     <Button variant="secondary" onClick={loadWebsiteLeads} disabled={isLoadingWebsiteLeads}>
@@ -3393,7 +3393,7 @@ export const LeadProspector = () => {
             {/* Loading State */}
             {isLoadingWebsiteLeads && (
               <div className="flex items-center justify-center py-12">
-                <Loader2 className="w-8 h-8 animate-spin text-cyan-400" />
+                <Loader2 className="w-8 h-8 animate-spin text-(--accent)" />
               </div>
             )}
 
@@ -3401,8 +3401,8 @@ export const LeadProspector = () => {
             {!isLoadingWebsiteLeads && websiteLeadsTab === 'contacts' && (
               <div className="space-y-3">
                 {websiteContacts.length === 0 ? (
-                  <Card className="bg-navy-800/50 border-navy-600/50">
-                    <CardContent className="py-12 text-center text-gray-400">
+                  <Card className="bg-(--surface-2) border-(--hairline-2)/50">
+                    <CardContent className="py-12 text-center text-(--ink-soft)">
                       <Users className="w-12 h-12 mx-auto mb-4 opacity-50" />
                       <p className="text-lg mb-2">No contact submissions yet</p>
                       <p className="text-sm">Contact form submissions from your website will appear here.</p>
@@ -3410,44 +3410,44 @@ export const LeadProspector = () => {
                   </Card>
                 ) : (
                   websiteContacts.map((contact) => (
-                    <Card key={contact.id} className="bg-navy-800/50 border-navy-600/50 border-l-4 border-l-purple-500">
+                    <Card key={contact.id} className="bg-(--surface-2) border-(--hairline-2)/50 border-l-4 border-l-purple-500">
                       <CardContent className="p-4">
                         <div className="flex items-start justify-between gap-4">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-3 mb-2">
-                              <h3 className="text-lg font-semibold text-white truncate">{contact.name}</h3>
-                              <span className="px-2 py-0.5 bg-purple-500/20 text-purple-300 text-xs rounded-full">
+                              <h3 className="text-lg font-semibold text-(--ink) truncate">{contact.name}</h3>
+                              <span className="px-2 py-0.5 bg-(--accent-2-soft) text-(--accent-2) text-xs rounded-full">
                                 Contact
                               </span>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
-                              <div className="flex items-center gap-2 text-gray-300">
-                                <Globe className="w-4 h-4 text-cyan-400 flex-shrink-0" />
-                                <a href={`mailto:${contact.email}`} className="hover:text-cyan-400 truncate">
+                              <div className="flex items-center gap-2 text-(--ink-soft)">
+                                <Globe className="w-4 h-4 text-(--accent) flex-shrink-0" />
+                                <a href={`mailto:${contact.email}`} className="hover:text-(--accent) truncate">
                                   {contact.email}
                                 </a>
                               </div>
                               {contact.phone && (
-                                <div className="flex items-center gap-2 text-gray-300">
-                                  <Phone className="w-4 h-4 text-green-400 flex-shrink-0" />
-                                  <a href={`tel:${contact.phone}`} className="hover:text-green-400">
+                                <div className="flex items-center gap-2 text-(--ink-soft)">
+                                  <Phone className="w-4 h-4 text-(--ok) flex-shrink-0" />
+                                  <a href={`tel:${contact.phone}`} className="hover:text-(--ok)">
                                     {contact.phone}
                                   </a>
                                 </div>
                               )}
                             </div>
                             {contact.message && (
-                              <div className="mt-3 p-3 bg-navy-900/50 rounded-lg">
-                                <p className="text-sm text-gray-300 whitespace-pre-wrap">{contact.message}</p>
+                              <div className="mt-3 p-3 bg-(--surface) rounded-lg">
+                                <p className="text-sm text-(--ink-soft) whitespace-pre-wrap">{contact.message}</p>
                               </div>
                             )}
                           </div>
                           <div className="flex flex-col items-end gap-2 flex-shrink-0">
                             <div className="text-right">
-                              <p className="text-xs text-gray-500">
+                              <p className="text-xs text-(--ink-mute)">
                                 {new Date(contact.created_at).toLocaleDateString()}
                               </p>
-                              <p className="text-xs text-gray-500">
+                              <p className="text-xs text-(--ink-mute)">
                                 {new Date(contact.created_at).toLocaleTimeString()}
                               </p>
                             </div>
@@ -3455,7 +3455,7 @@ export const LeadProspector = () => {
                               size="sm"
                               variant="secondary"
                               onClick={() => importWebsiteContact(contact.id)}
-                              className="text-xs bg-cyan-500/10 border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/20"
+                              className="text-xs bg-(--accent-soft) border-(--accent-line) text-(--accent) hover:bg-(--accent-soft)"
                             >
                               <Plus className="w-3 h-3 mr-1" />
                               Import to My Leads
@@ -3473,8 +3473,8 @@ export const LeadProspector = () => {
             {!isLoadingWebsiteLeads && websiteLeadsTab === 'assessments' && (
               <div className="space-y-3">
                 {websiteAssessments.length === 0 ? (
-                  <Card className="bg-navy-800/50 border-navy-600/50">
-                    <CardContent className="py-12 text-center text-gray-400">
+                  <Card className="bg-(--surface-2) border-(--hairline-2)/50">
+                    <CardContent className="py-12 text-center text-(--ink-soft)">
                       <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />
                       <p className="text-lg mb-2">No assessment submissions yet</p>
                       <p className="text-sm">Assessment form submissions from your website will appear here.</p>
@@ -3482,34 +3482,34 @@ export const LeadProspector = () => {
                   </Card>
                 ) : (
                   websiteAssessments.map((assessment) => (
-                    <Card key={assessment.id} className="bg-navy-800/50 border-navy-600/50 border-l-4 border-l-pink-500">
+                    <Card key={assessment.id} className="bg-(--surface-2) border-(--hairline-2)/50 border-l-4 border-l-pink-500">
                       <CardContent className="p-4">
                         <div className="flex items-start justify-between gap-4">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-3 mb-2">
-                              <h3 className="text-lg font-semibold text-white truncate">{assessment.contact_name}</h3>
-                              <span className="px-2 py-0.5 bg-pink-500/20 text-pink-300 text-xs rounded-full">
+                              <h3 className="text-lg font-semibold text-(--ink) truncate">{assessment.contact_name}</h3>
+                              <span className="px-2 py-0.5 bg-(--accent-2-soft) text-(--accent-2) text-xs rounded-full">
                                 {assessment.service_type}
                               </span>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm mb-3">
-                              <div className="flex items-center gap-2 text-gray-300">
-                                <Globe className="w-4 h-4 text-cyan-400 flex-shrink-0" />
-                                <a href={`mailto:${assessment.contact_email}`} className="hover:text-cyan-400 truncate">
+                              <div className="flex items-center gap-2 text-(--ink-soft)">
+                                <Globe className="w-4 h-4 text-(--accent) flex-shrink-0" />
+                                <a href={`mailto:${assessment.contact_email}`} className="hover:text-(--accent) truncate">
                                   {assessment.contact_email}
                                 </a>
                               </div>
                               {assessment.contact_phone && (
-                                <div className="flex items-center gap-2 text-gray-300">
-                                  <Phone className="w-4 h-4 text-green-400 flex-shrink-0" />
-                                  <a href={`tel:${assessment.contact_phone}`} className="hover:text-green-400">
+                                <div className="flex items-center gap-2 text-(--ink-soft)">
+                                  <Phone className="w-4 h-4 text-(--ok) flex-shrink-0" />
+                                  <a href={`tel:${assessment.contact_phone}`} className="hover:text-(--ok)">
                                     {assessment.contact_phone}
                                   </a>
                                 </div>
                               )}
                               {assessment.contact_company && (
-                                <div className="flex items-center gap-2 text-gray-300">
-                                  <Building2 className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                                <div className="flex items-center gap-2 text-(--ink-soft)">
+                                  <Building2 className="w-4 h-4 text-(--warn) flex-shrink-0" />
                                   <span className="truncate">{assessment.contact_company}</span>
                                 </div>
                               )}
@@ -3519,17 +3519,17 @@ export const LeadProspector = () => {
                             <div className="mt-3">
                               <button
                                 onClick={() => setSelectedAssessment(selectedAssessment?.id === assessment.id ? null : assessment)}
-                                className="flex items-center gap-2 text-sm text-cyan-400 hover:text-cyan-300"
+                                className="flex items-center gap-2 text-sm text-(--accent) hover:text-(--accent)"
                               >
                                 <FileText className="w-4 h-4" />
                                 {selectedAssessment?.id === assessment.id ? 'Hide Answers' : 'View Answers'}
                               </button>
                               {selectedAssessment?.id === assessment.id && (
-                                <div className="mt-3 p-4 bg-navy-900/50 rounded-lg space-y-2">
+                                <div className="mt-3 p-4 bg-(--surface) rounded-lg space-y-2">
                                   {Object.entries(assessment.answers).map(([question, answer]) => (
-                                    <div key={question} className="border-b border-navy-700 pb-2 last:border-0 last:pb-0">
-                                      <p className="text-xs text-gray-500 mb-1">{question}</p>
-                                      <p className="text-sm text-gray-200">{String(answer)}</p>
+                                    <div key={question} className="border-b border-(--hairline-2) pb-2 last:border-0 last:pb-0">
+                                      <p className="text-xs text-(--ink-mute) mb-1">{question}</p>
+                                      <p className="text-sm text-(--ink)">{String(answer)}</p>
                                     </div>
                                   ))}
                                 </div>
@@ -3537,18 +3537,18 @@ export const LeadProspector = () => {
                             </div>
 
                             {assessment.notes && (
-                              <div className="mt-3 p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-                                <p className="text-xs text-amber-400 mb-1">Notes</p>
-                                <p className="text-sm text-gray-300">{assessment.notes}</p>
+                              <div className="mt-3 p-3 bg-(--warn-soft) border border-(--warn-line) rounded-lg">
+                                <p className="text-xs text-(--warn) mb-1">Notes</p>
+                                <p className="text-sm text-(--ink-soft)">{assessment.notes}</p>
                               </div>
                             )}
                           </div>
                           <div className="flex flex-col items-end gap-2 flex-shrink-0">
                             <div className="text-right">
-                              <p className="text-xs text-gray-500">
+                              <p className="text-xs text-(--ink-mute)">
                                 {new Date(assessment.created_at).toLocaleDateString()}
                               </p>
-                              <p className="text-xs text-gray-500">
+                              <p className="text-xs text-(--ink-mute)">
                                 {new Date(assessment.created_at).toLocaleTimeString()}
                               </p>
                             </div>
@@ -3556,7 +3556,7 @@ export const LeadProspector = () => {
                               size="sm"
                               variant="secondary"
                               onClick={() => importWebsiteAssessment(assessment.id)}
-                              className="text-xs bg-pink-500/10 border-pink-500/30 text-pink-400 hover:bg-pink-500/20"
+                              className="text-xs bg-(--accent-2-soft) border-(--accent-2-line) text-(--accent-2) hover:bg-(--accent-2-soft)"
                             >
                               <Plus className="w-3 h-3 mr-1" />
                               Import to My Leads
@@ -3572,16 +3572,16 @@ export const LeadProspector = () => {
 
             {/* Service Type Breakdown */}
             {websiteLeadsStats && Object.keys(websiteLeadsStats.service_type_breakdown).length > 0 && (
-              <Card className="bg-navy-800/50 border-navy-600/50">
+              <Card className="bg-(--surface-2) border-(--hairline-2)/50">
                 <CardHeader>
-                  <CardTitle className="text-white text-lg">Assessments by Service Type</CardTitle>
+                  <CardTitle className="text-(--ink) text-lg">Assessments by Service Type</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     {Object.entries(websiteLeadsStats.service_type_breakdown).map(([type, count]) => (
-                      <div key={type} className="p-3 bg-navy-900/50 rounded-lg">
-                        <p className="text-lg font-bold text-white">{count}</p>
-                        <p className="text-xs text-gray-400 capitalize">{type.replace(/_/g, ' ')}</p>
+                      <div key={type} className="p-3 bg-(--surface) rounded-lg">
+                        <p className="text-lg font-bold text-(--ink)">{count}</p>
+                        <p className="text-xs text-(--ink-soft) capitalize">{type.replace(/_/g, ' ')}</p>
                       </div>
                     ))}
                   </div>
@@ -3594,78 +3594,78 @@ export const LeadProspector = () => {
         {/* Create Lead Modal */}
         {showCreateLeadModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-            <div className="bg-navy-800 border border-navy-600 rounded-lg shadow-xl w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between p-4 border-b border-navy-600 sticky top-0 bg-navy-800 z-10">
-                <h3 className="text-lg font-semibold text-white">Create New Lead</h3>
+            <div className="bg-(--surface-2) border border-(--hairline-2) rounded-lg shadow-xl w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between p-4 border-b border-(--hairline-2) sticky top-0 bg-(--surface-2) z-10">
+                <h3 className="text-lg font-semibold text-(--ink)">Create New Lead</h3>
                 <button
                   onClick={() => {
                     setShowCreateLeadModal(false)
                     setDuplicateMatches([])
                     setShowDuplicateWarning(false)
                   }}
-                  className="text-gray-400 hover:text-white"
+                  className="text-(--ink-soft) hover:text-(--ink)"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
               <div className="p-4 space-y-4">
                 <div>
-                  <label className="block text-sm text-gray-400 mb-1">Name *</label>
+                  <label className="block text-sm text-(--ink-soft) mb-1">Name *</label>
                   <input
                     type="text"
                     value={newLeadName}
                     onChange={(e) => setNewLeadName(e.target.value)}
                     onBlur={checkDuplicates}
                     placeholder="Lead name"
-                    className="w-full px-3 py-2 bg-navy-900/50 border border-navy-600 rounded text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm text-gray-400 mb-1">Phone</label>
+                    <label className="block text-sm text-(--ink-soft) mb-1">Phone</label>
                     <input
                       type="text"
                       value={newLeadPhone}
                       onChange={(e) => setNewLeadPhone(e.target.value)}
                       onBlur={checkDuplicates}
                       placeholder="Phone number"
-                      className="w-full px-3 py-2 bg-navy-900/50 border border-navy-600 rounded text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm text-gray-400 mb-1">Email</label>
+                    <label className="block text-sm text-(--ink-soft) mb-1">Email</label>
                     <input
                       type="email"
                       value={newLeadEmail}
                       onChange={(e) => setNewLeadEmail(e.target.value)}
                       onBlur={checkDuplicates}
                       placeholder="Email address"
-                      className="w-full px-3 py-2 bg-navy-900/50 border border-navy-600 rounded text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)"
                     />
                   </div>
                 </div>
 
                 {/* Duplicate Warning */}
                 {duplicateMatches.length > 0 && (
-                  <div className="p-3 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
+                  <div className="p-3 bg-(--warn-soft) border border-(--warn)/30 rounded-lg">
                     <div className="flex items-start gap-2">
-                      <AlertTriangle className="w-5 h-5 text-yellow-400 flex-shrink-0 mt-0.5" />
+                      <AlertTriangle className="w-5 h-5 text-(--warn) flex-shrink-0 mt-0.5" />
                       <div className="flex-1">
-                        <p className="text-sm font-medium text-yellow-400">Potential duplicates found</p>
-                        <p className="text-xs text-gray-400 mt-1">This lead may already exist:</p>
+                        <p className="text-sm font-medium text-(--warn)">Potential duplicates found</p>
+                        <p className="text-xs text-(--ink-soft) mt-1">This lead may already exist:</p>
                         <ul className="mt-2 space-y-1">
                           {duplicateMatches.slice(0, 3).map((match) => (
-                            <li key={match.id} className="text-xs text-gray-300 flex items-center gap-2">
+                            <li key={match.id} className="text-xs text-(--ink-soft) flex items-center gap-2">
                               <span className={`px-1.5 py-0.5 rounded text-xs ${
-                                match.confidence === 'high' ? 'bg-red-500/20 text-red-400' :
-                                match.confidence === 'medium' ? 'bg-yellow-500/20 text-yellow-400' :
-                                'bg-gray-500/20 text-gray-400'
+                                match.confidence === 'high' ? 'bg-(--crit-soft) text-(--crit)' :
+                                match.confidence === 'medium' ? 'bg-(--warn-soft) text-(--warn)' :
+                                'bg-gray-500/20 text-(--ink-soft)'
                               }`}>
                                 {match.confidence}
                               </span>
                               <span className="font-medium">{match.name}</span>
-                              {match.phone && <span className="text-gray-500">• {match.phone}</span>}
-                              <span className="text-gray-500 text-xs">({match.match_reason})</span>
+                              {match.phone && <span className="text-(--ink-mute)">• {match.phone}</span>}
+                              <span className="text-(--ink-mute) text-xs">({match.match_reason})</span>
                             </li>
                           ))}
                         </ul>
@@ -3675,47 +3675,47 @@ export const LeadProspector = () => {
                 )}
 
                 <div>
-                  <label className="block text-sm text-gray-400 mb-1">Company</label>
+                  <label className="block text-sm text-(--ink-soft) mb-1">Company</label>
                   <input
                     type="text"
                     value={newLeadCompany}
                     onChange={(e) => setNewLeadCompany(e.target.value)}
                     placeholder="Company name"
-                    className="w-full px-3 py-2 bg-navy-900/50 border border-navy-600 rounded text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm text-gray-400 mb-1">Address</label>
+                  <label className="block text-sm text-(--ink-soft) mb-1">Address</label>
                   <input
                     type="text"
                     value={newLeadAddress}
                     onChange={(e) => setNewLeadAddress(e.target.value)}
                     placeholder="Address"
-                    className="w-full px-3 py-2 bg-navy-900/50 border border-navy-600 rounded text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm text-gray-400 mb-1">Website</label>
+                  <label className="block text-sm text-(--ink-soft) mb-1">Website</label>
                   <input
                     type="text"
                     value={newLeadWebsite}
                     onChange={(e) => setNewLeadWebsite(e.target.value)}
                     placeholder="https://example.com"
-                    className="w-full px-3 py-2 bg-navy-900/50 border border-navy-600 rounded text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm text-gray-400 mb-1">Notes</label>
+                  <label className="block text-sm text-(--ink-soft) mb-1">Notes</label>
                   <textarea
                     value={newLeadNotes}
                     onChange={(e) => setNewLeadNotes(e.target.value)}
                     placeholder="Additional notes..."
                     rows={3}
-                    className="w-full px-3 py-2 bg-navy-900/50 border border-navy-600 rounded text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 resize-none"
+                    className="w-full px-3 py-2 bg-(--surface) border border-(--hairline-2) rounded text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent) resize-none"
                   />
                 </div>
               </div>
-              <div className="flex justify-end gap-2 p-4 border-t border-navy-600 sticky bottom-0 bg-navy-800">
+              <div className="flex justify-end gap-2 p-4 border-t border-(--hairline-2) sticky bottom-0 bg-(--surface-2)">
                 <Button
                   variant="secondary"
                   onClick={() => {
@@ -3729,7 +3729,7 @@ export const LeadProspector = () => {
                 <Button
                   onClick={createCustomLead}
                   disabled={isCreatingLead || !newLeadName.trim()}
-                  className="bg-cyan-600 hover:bg-cyan-700"
+                  className="bg-(--accent) hover:bg-(--accent)"
                 >
                   {isCreatingLead ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Plus className="w-4 h-4 mr-1" />}
                   {duplicateMatches.length > 0 ? 'Create Anyway' : 'Create Lead'}

@@ -90,7 +90,26 @@ async def get_crm_analytics(
         # Build the org + date filter once; reused across all queries so
         # each one is a single predicate-pushdown pass over the created-at index.
         seven_days_ago = datetime.now() - timedelta(days=7)
-        base_filters = []
+        # Terminal statuses and pre-pipeline prospects excluded so that
+        # bulk-imported historical data doesn't inflate the KPI numbers.
+        # Case-insensitive comparison: Salesforce imports may use 'Disqualified',
+        # 'Closed_Lost', etc.  func.lower() normalises before the IN check.
+        _EXCLUDED_STATUSES = (
+            'closed_lost', 'disqualified', 'closed_won', 'inactive', 'deleted', 'lost',
+            'prospect',
+        )
+        # Whitelist CRM-native lead_id prefixes — Salesforce IDs (00Q...),
+        # CTM IDs (CTM-...), and SF-IMPORT-* are all external data.
+        _crm_native = or_(
+            func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
+            func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
+            func.coalesce(CRMLead.lead_id, '').like('IMPORT-%'),
+        )
+        base_filters = [
+            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+            func.lower(func.coalesce(CRMLead.status, '')).notin_(_EXCLUDED_STATUSES),
+            _crm_native,
+        ]
         if org_id:
             base_filters.append(CRMLead.organization_id == org_id)
         if date_from:
@@ -194,7 +213,15 @@ async def get_conversion_funnel(
         org_id = get_org_id_for_user(user, app_db)
         _require_analytics_auth(user, org_id)
 
-        query = db.query(CRMLead)
+        query = db.query(CRMLead).filter(
+            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            or_(
+                func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
+                func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
+                func.coalesce(CRMLead.lead_id, '').like('IMPORT-%'),
+            ),
+        )
 
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
@@ -206,8 +233,11 @@ async def get_conversion_funnel(
 
         total_leads = query.count()
 
-        # For now, use status to determine contacted
-        contacted = query.filter(CRMLead.status != "New Lead").count()
+        # "contacted" = any status other than 'new' (case-insensitive).
+        # Previously compared against "New Lead" which never matched.
+        contacted = query.filter(
+            func.lower(func.coalesce(CRMLead.status, '')) != 'new'
+        ).count()
         vob_verified = query.filter(CRMLead.vob_verified == True).count()
         admitted = query.filter(CRMLead.admitted == True).count()
 
@@ -747,7 +777,7 @@ STATE_NAMES = {
 async def get_conversion_timeseries(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
-    interval: str = Query("week", regex="^(week|month)$"),
+    interval: str = Query("week", regex="^(day|week|month)$"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
@@ -765,7 +795,15 @@ async def get_conversion_timeseries(
             func.sum(case((CRMLead.status != "new", 1), else_=0)).label("contacted"),
             func.sum(case((CRMLead.vob_verified == True, 1), else_=0)).label("vob"),
             func.sum(case((CRMLead.admitted == True, 1), else_=0)).label("admitted"),
-        ).filter(CRMLead.is_deleted == False)
+        ).filter(
+            CRMLead.is_deleted == False,
+            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            or_(
+                func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
+                func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
+                func.coalesce(CRMLead.lead_id, '').like('IMPORT-%'),
+            ),
+        )
 
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
@@ -820,6 +858,12 @@ async def get_lead_geographic(
             func.sum(case((CRMLead.admitted == True, 1), else_=0)).label("admitted"),
         ).filter(
             CRMLead.is_deleted == False,
+            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            or_(
+                func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
+                func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
+                func.coalesce(CRMLead.lead_id, '').like('IMPORT-%'),
+            ),
             CRMLead.contact_state.isnot(None),
             CRMLead.contact_state != "",
         )
@@ -861,7 +905,7 @@ async def get_lead_geographic(
 
     except Exception as e:
         logger.error(f"Error fetching lead geographic analytics: {e}")
-        raise HTTPException(status_code=500, detail="Error fetching lead geographic analytics")
+        raise HTTPException(status_code=500, detail="Error fetching prospect geographic analytics")
 
 
 @router.get("/analytics/activity-summary", response_model=ActivitySummary)
@@ -927,7 +971,7 @@ async def get_activity_summary(
 async def get_activity_timeseries(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
-    interval: str = Query("week", regex="^(week|month)$"),
+    interval: str = Query("week", regex="^(day|week|month)$"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
@@ -1192,6 +1236,8 @@ async def get_pipeline_forecast(
     active_filter = and_(
         CRMLead.organization_id == org_id,
         or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+        func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+        ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
     )
 
     # by_stage: status → count

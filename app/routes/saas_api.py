@@ -50,7 +50,7 @@ from app.core.saas_security import (
     get_current_saas_user,
     ACCESS_TOKEN_EXPIRE_MINUTES
 )
-from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter, require_access
 from app.services.audit_service import log_audit, get_client_ip, ACTION_LOGIN_SUCCESS, ACTION_LOGIN_FAILURE, ACTION_CREATE, ACTION_DELETE
 from app.services.email_service import email_service
 from app.services.oauth_token_service import (
@@ -58,6 +58,7 @@ from app.services.oauth_token_service import (
     validate_and_refresh_connection,
     TokenRefreshError
 )
+from app.services.meta_page_subscription import subscribe_page_to_leadgen
 
 
 # ---------------------------------------------------------------------------
@@ -232,8 +233,14 @@ class SaaSProfileResponse(BaseModel):
     subscription_tier: str
     subscription_status: str
     trial_ends_at: Optional[datetime] = None
+    grace_ends_at: Optional[datetime] = None
     trial_days_remaining: Optional[int] = None
     is_trial_expired: bool = False
+    # Access-tier fields. Resolved from `app.core.access` so the frontend
+    # banner renders the same state the API enforces.
+    access_level: str = "full"
+    days_until_next_deadline: Optional[int] = None
+    next_deadline_at: Optional[datetime] = None
     created_at: datetime
 
 
@@ -866,12 +873,24 @@ async def get_profile(
 
     # Calculate trial status
     trial_days_remaining = None
-    is_trial_expired = False
-    if org and org.trial_ends_at:
+    if org and org.trial_ends_at and org.subscription_status == 'trialing':
         remaining = (org.trial_ends_at - datetime.utcnow()).total_seconds()
         trial_days_remaining = max(0, int(remaining / 86400))
-        if remaining <= 0:
-            is_trial_expired = True
+
+    # Resolve access tier + the deadline the banner should surface.
+    from app.core.access import get_subscription_access_summary
+    if org:
+        access_summary = get_subscription_access_summary(org)
+    else:
+        access_summary = {
+            "level": "locked",
+            "days_until_next_deadline": None,
+            "next_deadline_at": None,
+        }
+
+    next_deadline_at_dt = None
+    if access_summary["next_deadline_at"]:
+        next_deadline_at_dt = datetime.fromisoformat(access_summary["next_deadline_at"])
 
     return SaaSProfileResponse(
         user_id=str(current_user.id),
@@ -888,13 +907,21 @@ async def get_profile(
         subscription_tier=org.subscription_tier if org else 'free',
         subscription_status=org.subscription_status if org else 'active',
         trial_ends_at=org.trial_ends_at if org else None,
+        grace_ends_at=org.grace_ends_at if org else None,
         trial_days_remaining=trial_days_remaining,
-        is_trial_expired=is_trial_expired,
+        is_trial_expired=(access_summary["level"] == "locked"),
+        access_level=access_summary["level"],
+        days_until_next_deadline=access_summary["days_until_next_deadline"],
+        next_deadline_at=next_deadline_at_dt,
         created_at=current_user.created_at
     )
 
 
-@router.patch("/profile", response_model=SaaSProfileResponse)
+@router.patch(
+    "/profile",
+    response_model=SaaSProfileResponse,
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def update_profile(
     body: SaaSProfileUpdateRequest,
     current_user: User = Depends(get_current_saas_user),
@@ -1340,7 +1367,10 @@ async def get_discovered_google_ads_accounts(
     return result
 
 
-@router.post("/google-ads/accounts/activate")
+@router.post(
+    "/google-ads/accounts/activate",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def activate_google_ads_accounts(
     request: GoogleAdsAccountSelectionRequest,
     current_user: User = Depends(get_current_saas_user),
@@ -1586,7 +1616,10 @@ async def get_discovered_ga4_properties(
     return result
 
 
-@router.post("/ga4/accounts/activate")
+@router.post(
+    "/ga4/accounts/activate",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def activate_ga4_properties(
     request: GA4PropertySelectionRequest,
     current_user: User = Depends(get_current_saas_user),
@@ -1725,7 +1758,10 @@ class AccountActionRequest(BaseModel):
     account_id: str  # customer_id, meta account_id, or GA4 property_id
 
 
-@router.post("/accounts/deactivate")
+@router.post(
+    "/accounts/deactivate",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def deactivate_account(
     request: AccountActionRequest,
     current_user: User = Depends(get_current_saas_user),
@@ -1804,7 +1840,10 @@ async def deactivate_account(
     return {"message": "Account deactivated", "account_id": acct_id_str, "jobs_cancelled": jobs_cancelled}
 
 
-@router.post("/accounts/reactivate")
+@router.post(
+    "/accounts/reactivate",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def reactivate_account(
     request: AccountActionRequest,
     current_user: User = Depends(get_current_saas_user),
@@ -2455,7 +2494,10 @@ async def get_connection_status(
     )
 
 
-@router.post("/connections/{service}/test")
+@router.post(
+    "/connections/{service}/test",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def test_connection(
     service: str,
     connection_id: Optional[str] = None,
@@ -2562,6 +2604,27 @@ def _cleanup_on_disconnect(
             *acct_filter
         ).update({"is_active": False}, synchronize_session="fetch")
 
+        page_filter = [OrganizationMetaPage.organization_id == org_id]
+        if connection_id:
+            page_filter.append(OrganizationMetaPage.oauth_connection_id == connection_id)
+        page_rows = db.query(OrganizationMetaPage).filter(*page_filter).all()
+        for p in page_rows:
+            if p.is_subscribed and p.page_access_token_encrypted:
+                try:
+                    page_token = p.get_page_access_token()
+                    with httpx.Client(timeout=15.0) as client:
+                        client.delete(
+                            f"https://graph.facebook.com/v21.0/{p.page_id}/subscribed_apps",
+                            params={"access_token": page_token},
+                        )
+                except Exception as unsub_err:
+                    logger.warning(
+                        f"Disconnect: failed to unsubscribe page {p.page_id} "
+                        f"for org {org_id}: {unsub_err}"
+                    )
+            db.delete(p)
+        pages_removed = len(page_rows)
+
     elif service == "ga4":
         acct_filter = [OrganizationGA4Account.organization_id == org_id]
         if connection_id:
@@ -2570,15 +2633,24 @@ def _cleanup_on_disconnect(
             *acct_filter
         ).update({"is_active": False}, synchronize_session="fetch")
 
+    pages_removed = locals().get("pages_removed", 0)
     logger.info(
         f"Disconnect cleanup for {service} org={org_id}: "
-        f"cancelled {jobs_cancelled} jobs, deactivated {accounts_deactivated} accounts"
+        f"cancelled {jobs_cancelled} jobs, deactivated {accounts_deactivated} accounts, "
+        f"removed {pages_removed} meta pages"
     )
 
-    return {"jobs_cancelled": jobs_cancelled, "accounts_deactivated": accounts_deactivated}
+    return {
+        "jobs_cancelled": jobs_cancelled,
+        "accounts_deactivated": accounts_deactivated,
+        "pages_removed": pages_removed,
+    }
 
 
-@router.delete("/connections/{service}")
+@router.delete(
+    "/connections/{service}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def disconnect_service(
     service: str,
     connection_id: Optional[str] = None,
@@ -2664,7 +2736,10 @@ async def disconnect_service(
         return {"message": f"{service} disconnected successfully", "count": count, **cleanup}
 
 
-@router.post("/connections/ctm")
+@router.post(
+    "/connections/ctm",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def connect_ctm(
     request: CTMConnectionRequest,
     current_user: User = Depends(get_current_saas_user),
@@ -2773,7 +2848,10 @@ async def connect_ctm(
 # Meta (Facebook) Ads - System User Token Connection
 # =============================================================================
 
-@router.post("/connections/meta-ads/token")
+@router.post(
+    "/connections/meta-ads/token",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def connect_meta_with_token(
     request: MetaTokenConnectionRequest,
     current_user: User = Depends(get_current_saas_user),
@@ -3298,7 +3376,10 @@ async def get_meta_ad_accounts(
         )
 
 
-@router.post("/oauth/meta-ads/select-account")
+@router.post(
+    "/oauth/meta-ads/select-account",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def select_meta_ad_account(
     request: Request,
     connection_id: Optional[str] = None,
@@ -3661,7 +3742,10 @@ async def get_meta_pages(
         )
 
 
-@router.post("/oauth/meta-ads/select-pages")
+@router.post(
+    "/oauth/meta-ads/select-pages",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def select_meta_pages(
     request: Request,
     connection_id: Optional[str] = None,
@@ -3774,29 +3858,16 @@ async def select_meta_pages(
 
                 db.flush()
 
-                # Subscribe to leadgen webhook
                 subscription_success = False
                 subscription_error = None
                 if page_token:
-                    try:
-                        sub_response = await client.post(
-                            f"https://graph.facebook.com/v21.0/{pid}/subscribed_apps",
-                            params={
-                                "access_token": page_token,
-                                "subscribed_fields": "leadgen",
-                            }
-                        )
-
-                        if sub_response.status_code == 200 and sub_response.json().get("success"):
-                            subscription_success = True
-                            logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
-                        else:
-                            error_data = sub_response.json().get("error", {})
-                            subscription_error = error_data.get("message", f"HTTP {sub_response.status_code}")
-                            logger.warning(f"Failed to subscribe page {pid}: {subscription_error}")
-                    except Exception as sub_err:
-                        subscription_error = str(sub_err)
-                        logger.error(f"Error subscribing page {pid}: {sub_err}")
+                    subscription_success, subscription_error = await subscribe_page_to_leadgen(
+                        pid, page_token, client
+                    )
+                    if subscription_success:
+                        logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
+                    else:
+                        logger.warning(f"Failed to subscribe page {pid} for org {org_id}: {subscription_error}")
 
                 page_record.is_subscribed = subscription_success
                 page_record.subscription_error = subscription_error
@@ -4258,6 +4329,7 @@ _SF_AUTO_MAP_RULES = {
     ("Lead", "Phone"):               ("caller_phone", 0.6),
     ("Contact", "Phone"):            ("caller_phone", 0.6),
     ("Opportunity", "StageName"):    ("opp_stage", 0.95),
+    ("Opportunity", "LeadSource"):   ("opp_lead_source", 0.95),
 }
 
 
@@ -4564,7 +4636,10 @@ class UpdateSettingsRequest(BaseModel):
     settings: dict
 
 
-@router.put("/settings")
+@router.put(
+    "/settings",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def update_org_settings(
     request: UpdateSettingsRequest,
     ctx: TenantContext = Depends(get_tenant_context),
@@ -4578,6 +4653,14 @@ async def update_org_settings(
     """
     if ctx.membership.role not in ('owner', 'admin'):
         raise HTTPException(status_code=403, detail="Only owners and admins can update settings")
+
+    # Validate timezone if present — must be one of the IANA names the
+    # frontend offers, kept in sync with auth_api.ALLOWED_TIMEZONES.
+    if "timezone" in request.settings:
+        from app.routes.auth_api import ALLOWED_TIMEZONES
+        tz = request.settings.get("timezone")
+        if tz not in ALLOWED_TIMEZONES:
+            raise HTTPException(status_code=422, detail=f"Invalid timezone '{tz}'")
 
     org = ctx.organization
     ensure_default_settings(org)
@@ -4625,7 +4708,11 @@ async def get_baa_status(
     return BAAStatusResponse(accepted=False)
 
 
-@router.post("/baa/accept", response_model=BAAStatusResponse)
+@router.post(
+    "/baa/accept",
+    response_model=BAAStatusResponse,
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def accept_baa(
     request: BAAAcceptRequest,
     http_request: Request,
@@ -4756,7 +4843,10 @@ class OnboardingStepRequest(BaseModel):
     step_id: str
 
 
-@router.post("/onboarding/complete-step")
+@router.post(
+    "/onboarding/complete-step",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def complete_onboarding_step(
     request: OnboardingStepRequest,
     ctx: TenantContext = Depends(get_tenant_context),
@@ -4784,7 +4874,10 @@ async def complete_onboarding_step(
     return {"status": "ok", "step_id": request.step_id}
 
 
-@router.post("/onboarding/skip-step")
+@router.post(
+    "/onboarding/skip-step",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def skip_onboarding_step(
     request: OnboardingStepRequest,
     ctx: TenantContext = Depends(get_tenant_context),
@@ -4812,7 +4905,10 @@ async def skip_onboarding_step(
     return {"status": "ok", "step_id": request.step_id}
 
 
-@router.post("/onboarding/dismiss")
+@router.post(
+    "/onboarding/dismiss",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def dismiss_onboarding(
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
@@ -4905,7 +5001,7 @@ async def get_onboarding_dashboard_status(
         description="Required for HIPAA compliance",
         completed=baa is not None,
         completed_at=baa.accepted_at if baa else None,
-        action_url="/saas/admin?tab=settings",
+        action_url="/saas/settings?tab=baa",
         action_label="Review BAA",
     ))
 
@@ -4929,7 +5025,7 @@ async def get_onboarding_dashboard_status(
         description=platform_desc,
         completed=connected_count > 0,
         completed_at=first_connection[0] if first_connection else None,
-        action_url="/saas/admin?tab=connections",
+        action_url="/saas/settings?tab=connections",
         action_label="Connect platforms",
     ))
 
@@ -4948,33 +5044,18 @@ async def get_onboarding_dashboard_status(
         title="Invite your team",
         description=team_desc,
         completed=member_count > 1,
-        action_url="/saas/admin?tab=team",
+        action_url="/saas/settings?tab=team",
         action_label="Invite members",
     ))
 
-    # 5. First data sync completed
-    first_sync = db.query(DataSyncJob.completed_at).filter(
-        DataSyncJob.organization_id == org_id,
-        DataSyncJob.status == "completed",
-    ).order_by(DataSyncJob.completed_at.asc()).first()
-    checklist.append(OnboardingChecklistItem(
-        id="first_sync_completed",
-        title="Complete first data sync",
-        description="Data synced successfully" if first_sync else "Happens automatically after connecting a platform",
-        completed=first_sync is not None,
-        completed_at=first_sync[0] if first_sync else None,
-        action_url="/saas/sync",
-        action_label="View sync status",
-    ))
-
-    # 6. Subscription active
+    # 5. Subscription active
     sub_active = org.subscription_status == "active" and org.subscription_tier not in ("free",)
     checklist.append(OnboardingChecklistItem(
         id="subscription_active",
         title="Activate your subscription",
         description="Active subscription" if sub_active else "Upgrade from free trial",
         completed=sub_active,
-        action_url="/saas/admin?tab=billing",
+        action_url="/saas/settings?tab=billing",
         action_label="View plans",
     ))
 
@@ -5024,7 +5105,10 @@ async def get_onboarding_dashboard_status(
     )
 
 
-@router.post("/onboarding/dismiss-dashboard")
+@router.post(
+    "/onboarding/dismiss-dashboard",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def dismiss_onboarding_dashboard(
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
@@ -5048,7 +5132,10 @@ async def dismiss_onboarding_dashboard(
 # =============================================================================
 
 
-@router.post("/onboarding/tour-completed")
+@router.post(
+    "/onboarding/tour-completed",
+    dependencies=[Depends(require_access("banner_only"))],
+)
 async def mark_tour_completed(
     body: dict,
     ctx: TenantContext = Depends(get_tenant_context),

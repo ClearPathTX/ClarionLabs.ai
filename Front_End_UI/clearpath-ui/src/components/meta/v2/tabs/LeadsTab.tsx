@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { LeadsSummaryStrip } from '../leads/LeadsSummaryStrip'
 import { LeadsSourceAttribution } from '../leads/LeadsSourceAttribution'
 import { LeadsListKanban } from '../leads/LeadsListKanban'
@@ -8,7 +9,14 @@ interface LeadsTabProps {
   refreshNonce?: number
 }
 
+export interface SelectedCampaign {
+  campaign_id: string
+  campaign_name: string
+}
+
 export const LeadsTab = ({ accountId, days, refreshNonce }: LeadsTabProps) => {
+  const [selectedCampaign, setSelectedCampaign] = useState<SelectedCampaign | null>(null)
+
   return (
     <>
       <LeadsSummaryStrip days={days} refreshNonce={refreshNonce} />
@@ -25,10 +33,16 @@ export const LeadsTab = ({ accountId, days, refreshNonce }: LeadsTabProps) => {
           accountId={accountId}
           days={days}
           refreshNonce={refreshNonce}
+          selectedCampaignId={selectedCampaign?.campaign_id ?? null}
+          onSelectCampaign={setSelectedCampaign}
         />
       </div>
 
-      <LeadsListKanban refreshNonce={refreshNonce} />
+      <LeadsListKanban
+        refreshNonce={refreshNonce}
+        selectedCampaign={selectedCampaign}
+        onClearCampaign={() => setSelectedCampaign(null)}
+      />
     </>
   )
 }

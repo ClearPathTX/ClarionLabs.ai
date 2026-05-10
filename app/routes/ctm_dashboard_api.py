@@ -82,29 +82,42 @@ def _resolve_scope(
     return org_id, None
 
 
-def _et_to_utc(d: date) -> datetime:
-    """Convert an Eastern Time date (midnight) to a UTC datetime.
+def _resolve_org_tz(db: Session, org_id: str) -> str:
+    """Fetch the IANA timezone configured on the organization's settings."""
+    from app.models.sqlalchemy_models import Organization
+    org = db.query(Organization.settings).filter(Organization.id == org_id).first()
+    if not org or not org.settings:
+        return "America/New_York"
+    return org.settings.get("timezone") or "America/New_York"
 
-    ET is UTC-5 (EST) or UTC-4 (EDT).  We use the Postgres-compatible
-    approach of storing the offset, but for the WHERE-clause trick we
-    simply add 5 hours (EST).  The 1-hour EDT drift is acceptable
-    because CTM calls rarely land exactly at midnight, and we already
-    add +1 day to the end boundary.
 
-    Using a fixed +5 h offset keeps the query sargable (index-friendly).
+def _local_to_utc(d: date, tz_name: str = "America/New_York") -> datetime:
+    """Convert a calendar date (midnight in the given IANA timezone) to a
+    naive UTC datetime suitable for comparison against UTC TIMESTAMP columns.
+
+    Using the org's configured TZ (rather than a fixed Eastern offset) means
+    DST transitions are handled correctly and west-coast users see their own
+    calendar day boundaries.
     """
     from zoneinfo import ZoneInfo
 
-    # Build a timezone-aware ET midnight, then convert to UTC
-    et = ZoneInfo("America/New_York")
-    et_midnight = datetime(d.year, d.month, d.day, tzinfo=et)
-    utc_dt = et_midnight.astimezone(ZoneInfo("UTC"))
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("America/New_York")
+    local_midnight = datetime(d.year, d.month, d.day, tzinfo=tz)
+    utc_dt = local_midnight.astimezone(ZoneInfo("UTC"))
     return utc_dt.replace(tzinfo=None)  # Naive UTC for Postgres comparison
 
 
-def _et(col):
-    """Convert a UTC timestamp column to Eastern Time (for GROUP BY / display only)."""
-    return func.timezone("America/New_York", func.timezone("UTC", col))
+# Backwards-compatible alias — preserved for any in-flight callers.
+def _et_to_utc(d: date) -> datetime:
+    return _local_to_utc(d, "America/New_York")
+
+
+def _et(col, tz_name: str = "America/New_York"):
+    """Convert a UTC timestamp column to the given IANA timezone (display only)."""
+    return func.timezone(tz_name, func.timezone("UTC", col))
 
 
 def _base_filters(
@@ -112,14 +125,15 @@ def _base_filters(
     end: date,
     org_id: str,
     client: Optional[str],
+    tz_name: str = "America/New_York",
 ):
     """Build base filter list: org scope + inbound + date range + no dialer data.
 
-    Date boundaries are converted from ET to UTC in Python so the
+    Date boundaries are converted from the org TZ to UTC in Python so the
     index on call_datetime is used directly (sargable).
     """
-    start_utc = _et_to_utc(start)
-    end_utc = _et_to_utc(end + timedelta(days=1))
+    start_utc = _local_to_utc(start, tz_name)
+    end_utc = _local_to_utc(end + timedelta(days=1), tz_name)
 
     filters = [
         CallLevelData.organization_id == org_id,
@@ -133,14 +147,24 @@ def _base_filters(
     return filters
 
 
-def _resolve_dates(days: int, start_date: Optional[str], end_date: Optional[str]):
-    """Return (start, end) as date objects."""
+def _resolve_dates(
+    days: int,
+    start_date: Optional[str],
+    end_date: Optional[str],
+    tz_name: str = "America/New_York",
+):
+    """Return (start, end) as date objects, with 'today' resolved in the org's TZ."""
     if start_date and end_date:
         try:
             return date.fromisoformat(start_date), date.fromisoformat(end_date)
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
-    today = date.today()
+    from zoneinfo import ZoneInfo
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("America/New_York")
+    today = datetime.now(tz).date()
     return today - timedelta(days=days - 1), today
 
 
@@ -169,9 +193,10 @@ async def get_ctm_clients(
     if not _is_internal_user(current_user, db):
         return []  # SaaS users don't need the client list
 
-    start, end = _resolve_dates(days, start_date, end_date)
-    start_utc = _et_to_utc(start)
-    end_utc = _et_to_utc(end + timedelta(days=1))
+    tz_name = _resolve_org_tz(db, INTERNAL_ORG_ID)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    start_utc = _local_to_utc(start, tz_name)
+    end_utc = _local_to_utc(end + timedelta(days=1), tz_name)
 
     try:
         # Extract client name: everything before the first ' - '
@@ -219,9 +244,10 @@ async def get_ctm_kpis(
     db: Session = Depends(get_db),
 ):
     """Aggregate KPI metrics from call_level_data (single query)."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         row = db.query(
@@ -281,22 +307,23 @@ async def get_volume_trend(
     db: Session = Depends(get_db),
 ):
     """Daily call volume over the date range."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
             db.query(
-                cast(_et(CallLevelData.call_datetime), Date).label("call_date"),
+                cast(_et(CallLevelData.call_datetime, tz_name), Date).label("call_date"),
                 func.count(CallLevelData.call_id).label("total"),
                 func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
                 func.count(case((CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1))).label("missed"),
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
             )
             .filter(*f)
-            .group_by(cast(_et(CallLevelData.call_datetime), Date))
-            .order_by(cast(_et(CallLevelData.call_datetime), Date))
+            .group_by(cast(_et(CallLevelData.call_datetime, tz_name), Date))
+            .order_by(cast(_et(CallLevelData.call_datetime, tz_name), Date))
             .all()
         )
         return [
@@ -330,9 +357,10 @@ async def get_call_status(
     db: Session = Depends(get_db),
 ):
     """Breakdown by call_status field."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
@@ -375,9 +403,10 @@ async def get_call_outcomes(
     db: Session = Depends(get_db),
 ):
     """Breakdown by call_outcome field."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
@@ -421,9 +450,10 @@ async def get_tracking_sources(
     db: Session = Depends(get_db),
 ):
     """Performance by tracking_source."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
@@ -472,9 +502,10 @@ async def get_tracking_numbers(
     db: Session = Depends(get_db),
 ):
     """Performance by tracking_number."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
@@ -523,9 +554,10 @@ async def get_top_keywords(
     db: Session = Depends(get_db),
 ):
     """Top keywords by call volume."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
@@ -634,9 +666,10 @@ async def get_agent_performance(
     db: Session = Depends(get_db),
 ):
     """Call metrics grouped by agent_name, including idle wait time between calls."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
@@ -695,9 +728,10 @@ async def get_geo_distribution(
     db: Session = Depends(get_db),
 ):
     """Call distribution by state."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
@@ -744,9 +778,10 @@ async def get_attribution(
     db: Session = Depends(get_db),
 ):
     """UTM / GA attribution breakdown from call records."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         utm_rows = (
@@ -808,9 +843,10 @@ async def get_first_call_analysis(
     db: Session = Depends(get_db),
 ):
     """First-time vs repeat caller analysis."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         rows = (
@@ -864,9 +900,10 @@ async def get_recent_calls(
     db: Session = Depends(get_db),
 ):
     """Paginated recent call log with key fields."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     if call_status:
         f.append(CallLevelData.call_status == call_status)
@@ -958,9 +995,10 @@ async def get_likelihood_distribution(
     db: Session = Depends(get_db),
 ):
     """Distribution of CTM likelihood scores (0-100) in buckets of 10."""
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         bucket_expr = case(
@@ -1010,8 +1048,9 @@ async def get_agent_profile(
     Cached for 2 minutes to avoid repeated expensive queries.
     """
     agent_name = unquote(agent_name_path)
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
 
     # Check cache first
     cache_key = generate_cache_key(
@@ -1023,7 +1062,7 @@ async def get_agent_profile(
     if cached is not None:
         return cached
 
-    f = _base_filters(start, end, org_id, resolved_client)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
     f.append(CallLevelData.agent_name == agent_name)
 
     try:
@@ -1079,15 +1118,15 @@ async def get_agent_profile(
         # --- Daily volume trend ---
         daily_rows = (
             db.query(
-                cast(_et(CallLevelData.call_datetime), Date).label("call_date"),
+                cast(_et(CallLevelData.call_datetime, tz_name), Date).label("call_date"),
                 func.count(CallLevelData.call_id).label("total"),
                 func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
                 func.count(case((CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1))).label("missed"),
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
             )
             .filter(*f)
-            .group_by(cast(_et(CallLevelData.call_datetime), Date))
-            .order_by(cast(_et(CallLevelData.call_datetime), Date))
+            .group_by(cast(_et(CallLevelData.call_datetime, tz_name), Date))
+            .order_by(cast(_et(CallLevelData.call_datetime, tz_name), Date))
             .all()
         )
         daily_trend = [
@@ -1191,8 +1230,8 @@ async def get_agent_profile(
         ]
 
         # --- Hourly heatmap (hour of day in ET) ---
-        hour_expr = func.extract("hour", _et(CallLevelData.call_datetime))
-        dow_expr = func.extract("dow", _et(CallLevelData.call_datetime))  # 0=Sun
+        hour_expr = func.extract("hour", _et(CallLevelData.call_datetime, tz_name))
+        dow_expr = func.extract("dow", _et(CallLevelData.call_datetime, tz_name))  # 0=Sun
         heatmap_rows = (
             db.query(
                 dow_expr.label("dow"),
@@ -1333,8 +1372,9 @@ async def get_all_dashboard_data(
     Cached for 2 minutes. KPIs computed via conditional aggregation in one query.
     Date boundaries converted from ET→UTC in Python for index-friendly filtering.
     """
-    start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
+    tz_name = _resolve_org_tz(db, org_id)
+    start, end = _resolve_dates(days, start_date, end_date, tz_name)
 
     # Check cache first
     cache_key = generate_cache_key(
@@ -1345,7 +1385,7 @@ async def get_all_dashboard_data(
     if cached is not None:
         return cached
 
-    f = _base_filters(start, end, org_id, resolved_client)
+    f = _base_filters(start, end, org_id, resolved_client, tz_name)
 
     try:
         # ── KPIs: one query instead of six ────────────────────────────
@@ -1389,15 +1429,15 @@ async def get_all_dashboard_data(
         # ── Volume trend (daily) ──────────────────────────────────────
         vt_rows = (
             db.query(
-                cast(_et(CallLevelData.call_datetime), Date).label("call_date"),
+                cast(_et(CallLevelData.call_datetime, tz_name), Date).label("call_date"),
                 func.count(CallLevelData.call_id).label("total"),
                 func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
                 func.count(case((CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1))).label("missed"),
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
             )
             .filter(*f)
-            .group_by(cast(_et(CallLevelData.call_datetime), Date))
-            .order_by(cast(_et(CallLevelData.call_datetime), Date))
+            .group_by(cast(_et(CallLevelData.call_datetime, tz_name), Date))
+            .order_by(cast(_et(CallLevelData.call_datetime, tz_name), Date))
             .all()
         )
         volume_trend = [

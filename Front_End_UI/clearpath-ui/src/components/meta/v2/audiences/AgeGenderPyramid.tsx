@@ -8,10 +8,18 @@ import {
 interface Props {
   accountId?: string
   days: number
+  placement?: string
+  device?: string
   refreshNonce?: number
 }
 
-export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
+export const AgeGenderPyramid = ({
+  accountId,
+  days,
+  placement,
+  device,
+  refreshNonce,
+}: Props) => {
   const [rows, setRows] = useState<AgeGenderHeatmap[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -20,8 +28,14 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
     let cancelled = false
     setLoading(true)
     setError(null)
+    const opts = {
+      account_id: accountId || undefined,
+      days,
+      ...(placement && placement !== 'all' ? { placement } : {}),
+      ...(device && device !== 'all' ? { device } : {}),
+    } as Parameters<typeof metaAdsApi.getAgeGenderHeatmap>[0]
     metaAdsApi
-      .getAgeGenderHeatmap({ account_id: accountId || undefined, days })
+      .getAgeGenderHeatmap(opts)
       .then(r => {
         if (!cancelled) setRows(r)
       })
@@ -36,7 +50,7 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [accountId, days, placement, device, refreshNonce])
 
   // The heatmap endpoint returns male_cpl + female_cpl per age group. To
   // render a pyramid, we treat the *inverse* of CPL as relative efficiency
@@ -79,13 +93,13 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
           <h3>Age × gender</h3>
           <p>Share of efficient leads · {days}d</p>
         </div>
-        <div style={{ display: 'flex', gap: 14, fontSize: 11, color: '#b8c1cc' }}>
+        <div style={{ display: 'flex', gap: 14, fontSize: 11, color: 'var(--ink-soft)' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span
               style={{
                 width: 10,
                 height: 10,
-                background: '#a855f7',
+                background: 'var(--accent-2)',
                 borderRadius: 2,
               }}
             />
@@ -93,7 +107,12 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span
-              style={{ width: 10, height: 10, background: '#0080ff', borderRadius: 2 }}
+              style={{
+                width: 10,
+                height: 10,
+                background: 'var(--accent)',
+                borderRadius: 2,
+              }}
             />
             Men
           </span>
@@ -101,13 +120,17 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
       </div>
 
       {loading && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
+          Loading…
+        </div>
       )}
       {error && !loading && (
-        <div style={{ padding: '24px 0', color: '#ff8a8a', fontSize: 13 }}>{error}</div>
+        <div style={{ padding: '24px 0', color: 'var(--crit)', fontSize: 13 }}>
+          {error}
+        </div>
       )}
       {!loading && !error && pyramid.buckets.length === 0 && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No demographic breakdown in this window.
         </div>
       )}
@@ -135,7 +158,11 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
               >
                 <span
                   className="ma-mono"
-                  style={{ color: '#7fc0ff', minWidth: 38, textAlign: 'right' }}
+                  style={{
+                    color: 'var(--accent)',
+                    minWidth: 38,
+                    textAlign: 'right',
+                  }}
                 >
                   {b.men.toFixed(1)}%
                 </span>
@@ -143,7 +170,8 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
                   style={{
                     height: 18,
                     width: `${(b.men / pyramid.max) * 100}%`,
-                    background: 'linear-gradient(90deg, #0080ff, #3b9cff)',
+                    background:
+                      'linear-gradient(90deg, var(--accent), var(--mod-meta))',
                     borderRadius: '3px 0 0 3px',
                   }}
                 />
@@ -151,7 +179,7 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
               <div
                 style={{
                   textAlign: 'center',
-                  color: '#e6edf3',
+                  color: 'var(--ink)',
                   fontSize: 12,
                   fontFamily: "'JetBrains Mono', monospace",
                 }}
@@ -163,11 +191,12 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
                   style={{
                     height: 18,
                     width: `${(b.women / pyramid.max) * 100}%`,
-                    background: 'linear-gradient(90deg, #c89cff, #a855f7)',
+                    background:
+                      'linear-gradient(90deg, var(--accent-2-line), var(--accent-2))',
                     borderRadius: '0 3px 3px 0',
                   }}
                 />
-                <span className="ma-mono" style={{ color: '#c89cff' }}>
+                <span className="ma-mono" style={{ color: 'var(--accent-2)' }}>
                   {b.women.toFixed(1)}%
                 </span>
               </div>
@@ -178,7 +207,9 @@ export const AgeGenderPyramid = ({ accountId, days, refreshNonce }: Props) => {
 
       {!loading && insight && (
         <div className="ma-ai-note">
-          <Sparkles size={13} color="#00e6e6" />
+          <span style={{ color: 'var(--accent)', display: 'inline-flex' }}>
+            <Sparkles size={13} />
+          </span>
           <div>{insight}</div>
         </div>
       )}

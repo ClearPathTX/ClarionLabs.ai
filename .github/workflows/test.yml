@@ -8,6 +8,28 @@ on:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # GATE 0: Alembic Migration Chain Sanity — BLOCKING
+  #
+  # Caught the 161 collision in PR #236 and would have caught the 166 collision
+  # that took prod down on 2026-05-07. Pure-stdlib script, fast (~1 sec), so it
+  # runs before the heavier backend/frontend gates.
+  # ---------------------------------------------------------------------------
+  alembic-heads:
+    name: Alembic Chain Sanity
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Check alembic chain has exactly one modern head
+      run: python3 scripts/check_alembic_heads.py --verbose
+
+  # ---------------------------------------------------------------------------
   # GATE 1: Backend Tests + Coverage Enforcement
   # ---------------------------------------------------------------------------
   test-backend:
@@ -88,7 +110,7 @@ jobs:
         ANTHROPIC_API_KEY: test-key
         ALLOWED_ORIGINS: http://localhost:3000
       run: |
-        poetry run pytest Test/ -v \
+        poetry run pytest tests/ -v \
           --cov=app \
           --cov-report=xml \
           --cov-report=term \
@@ -112,6 +134,13 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # GATE 2: Frontend Lint + TypeScript + Build
+  #
+  # `npm ci` fails fast on package-lock drift (caught the canvas drift
+  # incident, 2026-05-07). `tsc -b` is run twice — once with --noEmit for
+  # the explicit type-check step, once implicitly via `npm run build`
+  # (which is `tsc -b && vite build`) for project-references mode that
+  # catches errors `tsc --noEmit` alone misses (e.g. SaaSConnections /
+  # CTMIntegration build errors that shipped via direct push to main).
   # ---------------------------------------------------------------------------
   test-frontend:
     name: Frontend Checks
@@ -128,7 +157,7 @@ jobs:
         cache: 'npm'
         cache-dependency-path: Front_End_UI/clearpath-ui/package-lock.json
 
-    - name: Install dependencies
+    - name: Install dependencies (fails on package-lock drift)
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm ci
 
@@ -136,7 +165,7 @@ jobs:
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm run lint
 
-    - name: TypeScript type check
+    - name: TypeScript type check (project-references mode)
       working-directory: ./Front_End_UI/clearpath-ui
       run: npx tsc -b --noEmit
 
@@ -268,9 +297,15 @@ jobs:
 
     - name: Export requirements and audit
       run: |
+        # Poetry 2.x removed `export` from core; it's now a plugin.
+        poetry self add poetry-plugin-export
         poetry export -f requirements.txt --without-hashes -o requirements.txt
         pip install pip-audit
-        pip-audit -r requirements.txt --desc --severity critical,high
+        # Current pip-audit doesn't recognize --severity (CVE DB exposes it
+        # but pip-audit doesn't filter on it). With the flag present,
+        # `critical,high` was being parsed as a positional project_path
+        # and clashing with -r. Audit reports every CVE; sift downstream.
+        pip-audit -r requirements.txt --desc
 
   # ---------------------------------------------------------------------------
   # GATE 7: License Compliance — BLOCKING (no GPL in commercial product)
@@ -305,7 +340,8 @@ jobs:
         poetry install --only main
         pip install pip-licenses
         echo "== Python License Report =="
-        pip-licenses --format=table --with-license-file --no-license-path
+        # pip-licenses 5.x renamed `--format=table` → `plain` (table is no longer a valid choice).
+        pip-licenses --format=plain --with-license-file --no-license-path
         echo ""
         echo "== Checking for GPL/AGPL licenses =="
         pip-licenses --allow-only="MIT License;BSD License;BSD-2-Clause;BSD-3-Clause;Apache Software License;Apache-2.0;ISC License;ISC;PSF License;Python Software Foundation License;Mozilla Public License 2.0;MPL-2.0;Artistic License;Public Domain;The Unlicense;CC0 1.0 Universal;Historical Permission Notice and Disclaimer;HPND"
@@ -314,7 +350,12 @@ jobs:
       working-directory: ./Front_End_UI/clearpath-ui
       run: |
         npm ci
-        npx license-checker --onlyAllow "MIT;BSD-2-Clause;BSD-3-Clause;Apache-2.0;ISC;0BSD;CC0-1.0;Unlicense;Python-2.0;BlueOak-1.0.0;CC-BY-4.0;CC-BY-3.0;MPL-2.0;Artistic-2.0;Zlib;W3C;WTFPL"
+        # LGPL is permitted (different linking semantics than GPL — companies
+        # routinely ship LGPL libs in commercial products without it
+        # contaminating the rest of the codebase). Pulled in transitively by
+        # sharp (@img/sharp-libvips-linux-x64). The original allowlist
+        # excluded all GPL-family licenses; LGPL was a false-positive.
+        npx license-checker --onlyAllow "MIT;BSD-2-Clause;BSD-3-Clause;Apache-2.0;ISC;0BSD;CC0-1.0;Unlicense;Python-2.0;BlueOak-1.0.0;CC-BY-4.0;CC-BY-3.0;MPL-2.0;Artistic-2.0;Zlib;W3C;WTFPL;LGPL-3.0-or-later;LGPL-2.1-or-later"
 
   # ---------------------------------------------------------------------------
   # GATE 8: E2E Tests (Playwright) — WARNING-ONLY until app bugs are fixed
@@ -380,6 +421,7 @@ jobs:
     runs-on: ubuntu-latest
     if: always()
     needs:
+      - alembic-heads
       - test-backend
       - test-frontend
       - lint-backend
@@ -393,6 +435,7 @@ jobs:
     - name: Check gate results
       run: |
         echo "== Quality Gate Results =="
+        echo "Alembic Chain:    ${{ needs.alembic-heads.result }}"
         echo "Backend Tests:    ${{ needs.test-backend.result }}"
         echo "Frontend Checks:  ${{ needs.test-frontend.result }}"
         echo "Backend Linting:  ${{ needs.lint-backend.result }}"
@@ -405,9 +448,10 @@ jobs:
 
         # These gates are BLOCKING — any failure stops the merge
         FAILED=0
-        for gate in test-backend test-frontend lint-backend security-scan docker-build dependency-check license-check; do
+        for gate in alembic-heads test-backend test-frontend lint-backend security-scan docker-build dependency-check license-check; do
           result=""
           case $gate in
+            alembic-heads)     result="${{ needs.alembic-heads.result }}" ;;
             test-backend)      result="${{ needs.test-backend.result }}" ;;
             test-frontend)     result="${{ needs.test-frontend.result }}" ;;
             lint-backend)      result="${{ needs.lint-backend.result }}" ;;

@@ -44,7 +44,7 @@ from app.core.security import get_current_user, get_current_active_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
-from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest
+from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest, ClientEventPayload
 from .helpers import get_dialer_service, _clear_active_calls_for_lead
 
 logger = logging.getLogger(__name__)
@@ -182,6 +182,39 @@ async def get_my_dialer_status(
         organization_id=ctx.org_id,
     )
     return session.get_state()
+
+
+@router.post("/my/client-event")
+async def post_my_client_event(
+    payload: ClientEventPayload,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Forensic breadcrumb endpoint. Browser POSTs Twilio Voice SDK lifecycle /
+    error / quality events here so we have server-side evidence the next time
+    a rep reports a mid-call disconnect.
+
+    Best-effort: never raises, always returns 200 so a misbehaving client
+    can't get stuck retrying.
+    """
+    from loguru import logger as loguru_logger
+    try:
+        loguru_logger.warning(
+            f"[CLIENT-EVENT] rep_id={current_user.id} event={payload.event_type} "
+            f"call_sid={payload.call_sid or '-'} "
+            f"error_code={payload.error_code} error_message={payload.error_message!r} "
+            f"warning={payload.warning_name} "
+            f"warning_threshold={payload.warning_threshold} warning_values={payload.warning_values} "
+            f"network={payload.network_type} downlink_mbps={payload.network_downlink_mbps} "
+            f"page_visible={payload.page_visible} call_state={payload.call_state} "
+            f"call_duration={payload.call_duration_seconds} "
+            f"ua={(payload.user_agent or '')[:140]!r} "
+            f"extra={payload.extra}"
+        )
+    except Exception as e:
+        # Last-resort fallback so logging never breaks the endpoint
+        logger.warning(f"[CLIENT-EVENT] rep_id={current_user.id} log-format failed: {e}")
+    return {"ok": True}
 
 
 # =============================================================================
@@ -529,6 +562,7 @@ async def warm_transfer_active_call(
     """
     from app.services.dialer_redis_store import get_dialer_store
     from app.core.config import settings
+    from app.core.pii_masking import mask_phone
     from twilio.rest import Client
     import uuid
     from datetime import datetime
@@ -591,9 +625,23 @@ async def warm_transfer_active_call(
     )
     try:
         client.calls(call_sid).update(twiml=lead_twiml)
-        logger.info(f"[WARM-TRANSFER] Lead {call_sid} redirected to conference {conference_name}")
+        logger.info(
+            f"[WARM-TRANSFER] step=1/3 lead_redirected rep_id={rep_id} "
+            f"call_sid={call_sid} conference={conference_name} "
+            f"dest={mask_phone(transfer_to_e164)}"
+        )
     except Exception as e:
-        logger.error(f"[WARM-TRANSFER] Failed to redirect lead: {e}")
+        # Step 1 failure: the live call between lead and rep is still intact
+        # because we never disrupted it (the update call to Twilio threw).
+        # The rep can keep talking to the lead — nothing to roll back.
+        logger.error(
+            f"[WARM-TRANSFER] step=1/3 FAILED lead_redirect "
+            f"rep_id={rep_id} call_sid={call_sid} conference={conference_name} "
+            f"dest={mask_phone(transfer_to_e164)} caller_id={mask_phone(caller_id)} "
+            f"err_type={type(e).__name__} err={e} "
+            f"state=no_disruption_call_still_with_rep",
+            exc_info=True,
+        )
         raise HTTPException(status_code=500, detail=f"Warm transfer failed: {e}")
 
     # Step 2: Bring rep into the conference (call rep's browser Client)
@@ -613,9 +661,24 @@ async def warm_transfer_active_call(
             twiml=rep_join_twiml,
         )
         rep_call_sid = rep_call.sid
-        logger.info(f"[WARM-TRANSFER] Rep {rep_id} joining conference via call {rep_call_sid}")
+        logger.info(
+            f"[WARM-TRANSFER] step=2/3 rep_dialed rep_id={rep_id} "
+            f"call_sid={call_sid} conference={conference_name} "
+            f"rep_call_sid={rep_call_sid}"
+        )
     except Exception as e:
-        logger.error(f"[WARM-TRANSFER] Failed to call rep: {e}")
+        # Step 2 failure: lead has ALREADY been moved into the conference
+        # (step 1 succeeded). Lead is sitting in conference alone with hold
+        # music until they hang up. Logging this state explicitly so the
+        # next failure isn't a guessing game about what's recoverable.
+        logger.error(
+            f"[WARM-TRANSFER] step=2/3 FAILED rep_dial "
+            f"rep_id={rep_id} call_sid={call_sid} conference={conference_name} "
+            f"caller_id={mask_phone(caller_id)} "
+            f"err_type={type(e).__name__} err={e} "
+            f"state=lead_in_conference_alone_with_hold_music",
+            exc_info=True,
+        )
         raise HTTPException(status_code=500, detail=f"Rep join failed: {e}")
 
     # Step 3: Dial destination into conference
@@ -642,9 +705,24 @@ async def warm_transfer_active_call(
             timeout=30,
         )
         dest_call_sid = dest_call.sid
-        logger.info(f"[WARM-TRANSFER] Destination {transfer_to_e164} dialed into conference: {dest_call_sid}")
+        logger.info(
+            f"[WARM-TRANSFER] step=3/3 dest_dialed rep_id={rep_id} "
+            f"call_sid={call_sid} conference={conference_name} "
+            f"dest_call_sid={dest_call_sid} dest={mask_phone(transfer_to_e164)}"
+        )
     except Exception as e:
-        logger.error(f"[WARM-TRANSFER] Failed to dial destination: {e}")
+        # Step 3 failure: lead + rep are both in the conference (steps 1+2
+        # succeeded). They can keep talking; the rep can re-trigger the
+        # transfer or cancel via /my/cancel-warm-transfer.
+        logger.error(
+            f"[WARM-TRANSFER] step=3/3 FAILED dest_dial "
+            f"rep_id={rep_id} call_sid={call_sid} conference={conference_name} "
+            f"rep_call_sid={rep_call_sid} dest={mask_phone(transfer_to_e164)} "
+            f"caller_id={mask_phone(caller_id)} "
+            f"err_type={type(e).__name__} err={e} "
+            f"state=lead_and_rep_in_conference_no_destination",
+            exc_info=True,
+        )
         raise HTTPException(status_code=500, detail=f"Destination dial failed: {e}")
 
     # Store warm transfer state
@@ -699,9 +777,21 @@ async def complete_warm_transfer(
     try:
         client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
         client.calls(rep_call_sid).update(status="completed")
-        logger.info(f"[WARM-TRANSFER] Rep {rep_id} dropped from conference {wt['conference_name']}")
+        logger.info(
+            f"[WARM-TRANSFER] complete rep_dropped rep_id={rep_id} "
+            f"call_sid={call_sid} conference={wt['conference_name']} "
+            f"rep_call_sid={rep_call_sid}"
+        )
     except Exception as e:
-        logger.warning(f"[WARM-TRANSFER] Failed to drop rep (may already be ended): {e}")
+        # Most common reason this is a non-error: rep call already ended
+        # (rep clicked Complete after the lead/destination conversation
+        # already ended). Logged at warning so it doesn't page, but with
+        # full context for the rare cases where Twilio is genuinely down.
+        logger.warning(
+            f"[WARM-TRANSFER] complete rep_drop_failed (likely already ended) "
+            f"rep_id={rep_id} call_sid={call_sid} conference={wt['conference_name']} "
+            f"rep_call_sid={rep_call_sid} err_type={type(e).__name__} err={e}"
+        )
 
     # Write analytics: successful external transfer
     try:
@@ -782,14 +872,24 @@ async def cancel_warm_transfer(
         raise HTTPException(status_code=404, detail="No warm transfer in progress")
 
     dest_call_sid = wt.get("dest_call_sid")
+    rep_id_from_wt = wt.get("rep_id")
 
     # End destination's leg — rep + lead remain
     try:
         client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
         client.calls(dest_call_sid).update(status="completed")
-        logger.info(f"[WARM-TRANSFER] Destination dropped from conference {wt['conference_name']}")
+        logger.info(
+            f"[WARM-TRANSFER] cancel dest_dropped rep_id={rep_id_from_wt} "
+            f"call_sid={call_sid} conference={wt['conference_name']} "
+            f"dest_call_sid={dest_call_sid}"
+        )
     except Exception as e:
-        logger.warning(f"[WARM-TRANSFER] Failed to drop destination (may already be ended): {e}")
+        # Most common reason: destination never answered or already hung up.
+        logger.warning(
+            f"[WARM-TRANSFER] cancel dest_drop_failed (likely already ended) "
+            f"rep_id={rep_id_from_wt} call_sid={call_sid} conference={wt['conference_name']} "
+            f"dest_call_sid={dest_call_sid} err_type={type(e).__name__} err={e}"
+        )
 
     # Clear warm transfer state (rep + lead still in conference)
     store.delete_warm_transfer(call_sid)

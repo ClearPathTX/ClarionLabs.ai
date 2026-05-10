@@ -31,11 +31,13 @@ from app.models.sqlalchemy_models import (
     CRMLeadNote as CRMNote,
     CRMListView,
     CRMNotificationPref,
+    CRMOpportunity,
     CRMPicklistValue,
     CRMVOBRecord,
     CRMPreScreenRecord,
     CustomFieldDefinition as CRMCustomFieldDefinition,
     LeadStageTransition as CRMLeadStageTransition,
+    OpportunityContactRole,
     Task as CRMTask,
 )
 
@@ -70,4 +72,5 @@ __all__ = [
     "CRMPreScreenRecord",
     "CRMTask",
     "CRMVOBRecord",
+    "OpportunityContactRole",
 ]

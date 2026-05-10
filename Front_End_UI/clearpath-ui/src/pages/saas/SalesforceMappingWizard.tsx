@@ -25,6 +25,7 @@ import { SearchableSelect, type SearchableSelectOption } from '../../components/
 import {
   saasApi,
   type SalesforceFieldsResponse,
+  type SalesforceFieldOut,
   type StandardConcept,
   type CurrentMapping,
   type PicklistValuesResponse,
@@ -33,6 +34,7 @@ import {
   type LeadSourceGroup,
   type LeadSourceValue,
 } from '../../services/saasApi'
+import { PipelineStageManager } from '../../components/saas/PipelineStageManager'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -595,8 +597,11 @@ export function SalesforceMappingPanel() {
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     fields: true,
     'lead-stages': false,
+    'lead-buckets': false,
     'opp-stages': false,
+    'opp-buckets': false,
     'lead-sources': false,
+    'opp-sources': false,
     'campaigns': false,
   })
 
@@ -625,16 +630,25 @@ export function SalesforceMappingPanel() {
 
   // Opportunity stage mapping state
   const [hasOppObject, setHasOppObject] = useState(false)
-  const [oppStageFieldId, setOppStageFieldId] = useState<number | null>(null)
   const [oppPicklistData, setOppPicklistData] = useState<PicklistValuesResponse | null>(null)
   const [oppStageMappings, setOppStageMappings] = useState<Record<string, string>>({})
   const [initialOppStageMappings, setInitialOppStageMappings] = useState<Record<string, string>>({})
 
-  // Lead source mapping state
+  // Lead source mapping state — split per-object so Lead-side and
+  // Opp-side can have independent picklist value mappings, mirroring the
+  // existing per-object stage mapping pattern.
   const [leadSourceGroups, setLeadSourceGroups] = useState<LeadSourceGroup[]>([])
+  // Lead-side
   const [leadSourceValues, setLeadSourceValues] = useState<LeadSourceValue[]>([])
   const [leadSourceMappings, setLeadSourceMappings] = useState<Record<string, string>>({})
   const [initialLeadSourceMappings, setInitialLeadSourceMappings] = useState<Record<string, string>>({})
+  const [leadSourceFieldId, setLeadSourceFieldId] = useState<number | null>(null)
+  // Opp-side
+  const [oppLeadSourceValues, setOppLeadSourceValues] = useState<LeadSourceValue[]>([])
+  const [oppLeadSourceMappings, setOppLeadSourceMappings] = useState<Record<string, string>>({})
+  const [initialOppLeadSourceMappings, setInitialOppLeadSourceMappings] = useState<Record<string, string>>({})
+  const [oppLeadSourceFieldId, setOppLeadSourceFieldId] = useState<number | null>(null)
+  // Custom-group CRUD (shared)
   const [showCreateGroup, setShowCreateGroup] = useState(false)
   const [newGroupLabel, setNewGroupLabel] = useState('')
   const [creatingGroup, setCreatingGroup] = useState(false)
@@ -654,6 +668,7 @@ export function SalesforceMappingPanel() {
   const stagesDirty = JSON.stringify(stageMappings) !== JSON.stringify(initialStageMappings)
   const oppStagesDirty = JSON.stringify(oppStageMappings) !== JSON.stringify(initialOppStageMappings)
   const sourcesDirty = JSON.stringify(leadSourceMappings) !== JSON.stringify(initialLeadSourceMappings)
+  const oppSourcesDirty = JSON.stringify(oppLeadSourceMappings) !== JSON.stringify(initialOppLeadSourceMappings)
   const campaignsDirty = JSON.stringify(campaignMappings) !== JSON.stringify(initialCampaignMappings)
 
   // ---------------------------------------------------------------------------
@@ -665,8 +680,11 @@ export function SalesforceMappingPanel() {
     setError(null)
     setDiscoveryPending(false)
     try {
+      // Pull fields for both Lead and Opportunity in one call — the wizard
+      // now requires per-object stage and lead-source mappings, and dropdowns
+      // need to surface fields from the right object for each concept.
       const [fields, status] = await Promise.all([
-        saasApi.getSalesforceFields('Lead'),
+        saasApi.getSalesforceFields('Lead,Opportunity'),
         saasApi.getSalesforceMappingStatus(),
       ])
       setFieldsData(fields)
@@ -688,36 +706,58 @@ export function SalesforceMappingPanel() {
       setSameAsPhone(samePhone)
       setInitialSameAsPhone(samePhone)
 
-      // Check Opportunity object + opp_stage field ID
+      // Check Opportunity object — opp_stage field ID is now derived from
+      // fieldMappings['opp_stage'] so it stays in sync after the user remaps.
       if (status.has_opportunity_object) {
         setHasOppObject(true)
       }
-      if (status.opp_stage_field_id) {
-        setOppStageFieldId(status.opp_stage_field_id)
-      }
 
-      // Load lead source data
+      // Load lead source data — separately for Lead-side and Opp-side so
+      // each section has its own picklist values and value→group mappings.
       try {
-        const [groups, sourcesResp] = await Promise.all([
-          saasApi.getLeadSourceGroups(),
-          saasApi.getLeadSourceValues(),
-        ])
+        // Channel groups are org-wide and shared; fetch once.
+        const groups = await saasApi.getLeadSourceGroups()
         setLeadSourceGroups(groups)
-        setLeadSourceValues(sourcesResp.values)
 
-        const initialSourceMappings: Record<string, string> = {}
-        for (const sv of sourcesResp.values) {
-          if (sv.mapped_to) {
-            initialSourceMappings[sv.value] = sv.mapped_to.group_name
-          } else {
-            const fuzzy = fuzzyMatchSource(sv.value)
-            if (fuzzy) initialSourceMappings[sv.value] = fuzzy
+        // Lead-side
+        try {
+          const leadResp = await saasApi.getLeadSourceValues('lead_source')
+          setLeadSourceValues(leadResp.values)
+          setLeadSourceFieldId(leadResp.source_field_id ?? null)
+          const init: Record<string, string> = {}
+          for (const sv of leadResp.values) {
+            if (sv.mapped_to) init[sv.value] = sv.mapped_to.group_name
+            else {
+              const fuzzy = fuzzyMatchSource(sv.value)
+              if (fuzzy) init[sv.value] = fuzzy
+            }
           }
+          setLeadSourceMappings(init)
+          setInitialLeadSourceMappings(init)
+        } catch {
+          // No lead-side field mapped yet; section will show its empty-state.
         }
-        setLeadSourceMappings(initialSourceMappings)
-        setInitialLeadSourceMappings(initialSourceMappings)
+
+        // Opp-side
+        try {
+          const oppResp = await saasApi.getLeadSourceValues('opp_lead_source')
+          setOppLeadSourceValues(oppResp.values)
+          setOppLeadSourceFieldId(oppResp.source_field_id ?? null)
+          const init: Record<string, string> = {}
+          for (const sv of oppResp.values) {
+            if (sv.mapped_to) init[sv.value] = sv.mapped_to.group_name
+            else {
+              const fuzzy = fuzzyMatchSource(sv.value)
+              if (fuzzy) init[sv.value] = fuzzy
+            }
+          }
+          setOppLeadSourceMappings(init)
+          setInitialOppLeadSourceMappings(init)
+        } catch {
+          // No opp-side field mapped yet; section will show its empty-state.
+        }
       } catch {
-        // No lead source field mapped
+        // No mapped fields at all
       }
 
       // Load campaign mapping data
@@ -761,8 +801,10 @@ export function SalesforceMappingPanel() {
     return () => clearTimeout(timer)
   }, [discoveryPending, discoveryAttempts, loadData])
 
-  // Load picklist values when lead_status field is selected
+  // Stage-mapping field IDs derive from fieldMappings so a save-and-stay
+  // flow swaps the picklist immediately when the user remaps the concept.
   const leadStatusFieldId = fieldMappings['lead_status'] ? Number(fieldMappings['lead_status']) : null
+  const oppStageFieldId = fieldMappings['opp_stage'] ? Number(fieldMappings['opp_stage']) : null
 
   useEffect(() => {
     if (!leadStatusFieldId) {
@@ -832,16 +874,30 @@ export function SalesforceMappingPanel() {
     [fieldsData]
   )
 
-  const fieldOptions: SearchableSelectOption[] = useMemo(() => {
-    if (!fieldsData) return []
-    return fieldsData.fields.map((f) => ({
-      value: String(f.id),
-      label: `${f.field_label || f.field_api_name}`,
-      description: f.field_api_name !== f.field_label ? f.field_api_name : undefined,
-      group: f.is_custom ? 'Custom Fields' : 'Standard Fields',
-      badge: f.is_custom ? 'Custom' : undefined,
-    }))
-  }, [fieldsData])
+  // Per-concept dropdown options. Each concept declares an object_scope —
+  // we surface only the fields that live on that object so the user can't
+  // pick e.g. a Lead field for opp_stage. Falls back to all fields when the
+  // concept has no scope (legacy rows).
+  const getFieldOptionsForConcept = useCallback(
+    (concept: StandardConcept | undefined): SearchableSelectOption[] => {
+      if (!fieldsData) return []
+      const scope = concept?.object_scope || null
+      const inScope = (f: SalesforceFieldOut) =>
+        scope == null || !f.object_api_name || f.object_api_name === scope
+      return fieldsData.fields.filter(inScope).map((f) => ({
+        value: String(f.id),
+        label: f.field_label || f.field_api_name,
+        description: f.field_api_name !== f.field_label ? f.field_api_name : undefined,
+        // Custom-vs-standard groups are more useful inside a single object;
+        // when concepts are object-scoped we don't need to surface the object
+        // name in the group since it's already implied by the row.
+        group: f.is_custom ? 'Custom Fields' : 'Standard Fields',
+        badge: f.is_custom ? 'Custom' : undefined,
+      }))
+    },
+    [fieldsData]
+  )
+
 
   const requiredComplete = useMemo(() => {
     if (sameAsPhone) return !!fieldMappings['lead_status']
@@ -854,6 +910,8 @@ export function SalesforceMappingPanel() {
   const oppStageTotalCount = oppPicklistData?.values.length || 0
   const leadSourceMappedCount = Object.values(leadSourceMappings).filter((v) => v).length
   const leadSourceTotalCount = leadSourceValues.length
+  const oppLeadSourceMappedCount = Object.values(oppLeadSourceMappings).filter((v) => v).length
+  const oppLeadSourceTotalCount = oppLeadSourceValues.length
 
   // Section statuses
   const fieldsMappedCount = Object.values(fieldMappings).filter(v => v).length
@@ -881,11 +939,30 @@ export function SalesforceMappingPanel() {
     ? 'complete'
     : leadSourceMappedCount > 0 ? 'partial' : 'empty'
 
-  // Campaign mapping status — eligible sources are those in google_ads or meta_ads groups
-  const campaignEligibleSources = leadSourceValues.filter(sv => {
+  const oppSourcesStatus: 'complete' | 'partial' | 'empty' | 'unavailable' =
+    oppLeadSourceValues.length === 0 ? 'unavailable'
+    : oppLeadSourceMappedCount === oppLeadSourceTotalCount && oppLeadSourceTotalCount > 0
+    ? 'complete'
+    : oppLeadSourceMappedCount > 0 ? 'partial' : 'empty'
+
+  // Campaign mapping status — eligible sources are those in google_ads or meta_ads
+  // groups. Pulled from both sides so a value mapped on either side counts.
+  const campaignEligibleByValue = new Map<string, true>()
+  for (const sv of leadSourceValues) {
     const g = leadSourceMappings[sv.value]
-    return g === 'google_ads' || g === 'meta_ads'
-  })
+    if (g === 'google_ads' || g === 'meta_ads') campaignEligibleByValue.set(sv.value, true)
+  }
+  for (const sv of oppLeadSourceValues) {
+    const g = oppLeadSourceMappings[sv.value]
+    if (g === 'google_ads' || g === 'meta_ads') campaignEligibleByValue.set(sv.value, true)
+  }
+  const campaignEligibleSources: LeadSourceValue[] = [
+    ...leadSourceValues.filter(sv => campaignEligibleByValue.has(sv.value)),
+    ...oppLeadSourceValues.filter(sv =>
+      campaignEligibleByValue.has(sv.value) &&
+      !leadSourceValues.some(lsv => lsv.value === sv.value)
+    ),
+  ]
   const campaignMappedCount = Object.keys(campaignMappings).length
   const campaignTotalEligible = campaignEligibleSources.length
   const campaignsStatus: 'complete' | 'partial' | 'empty' | 'unavailable' =
@@ -967,25 +1044,49 @@ export function SalesforceMappingPanel() {
     }
   }
 
-  const handleSaveSources = async () => {
+  const handleSaveLeadSources = async () => {
     setSavingSection('lead-sources')
     setSectionError(null)
     try {
-      const leadSourceFieldId = fieldMappings['lead_source'] ? Number(fieldMappings['lead_source']) : null
-      if (leadSourceFieldId && Object.keys(leadSourceMappings).length > 0) {
+      const sourceFieldId = leadSourceFieldId
+      if (sourceFieldId && Object.keys(leadSourceMappings).length > 0) {
         const payload = Object.entries(leadSourceMappings)
           .filter(([, groupName]) => groupName)
           .map(([sourceValue, groupName]) => {
             const group = leadSourceGroups.find((g) => g.group_name === groupName)
             return { source_value: sourceValue, group_name: groupName, group_label: group?.group_label || groupName }
           })
-        await saasApi.saveLeadSourceMappings(leadSourceFieldId, payload)
+        await saasApi.saveLeadSourceMappings(sourceFieldId, payload)
       }
       setInitialLeadSourceMappings({ ...leadSourceMappings })
       setSectionSuccess('lead-sources')
       setTimeout(() => setSectionSuccess(null), 3000)
     } catch (err) {
       setSectionError(err instanceof Error ? err.message : 'Failed to save lead source mappings')
+    } finally {
+      setSavingSection(null)
+    }
+  }
+
+  const handleSaveOppLeadSources = async () => {
+    setSavingSection('opp-sources')
+    setSectionError(null)
+    try {
+      const sourceFieldId = oppLeadSourceFieldId
+      if (sourceFieldId && Object.keys(oppLeadSourceMappings).length > 0) {
+        const payload = Object.entries(oppLeadSourceMappings)
+          .filter(([, groupName]) => groupName)
+          .map(([sourceValue, groupName]) => {
+            const group = leadSourceGroups.find((g) => g.group_name === groupName)
+            return { source_value: sourceValue, group_name: groupName, group_label: group?.group_label || groupName }
+          })
+        await saasApi.saveLeadSourceMappings(sourceFieldId, payload)
+      }
+      setInitialOppLeadSourceMappings({ ...oppLeadSourceMappings })
+      setSectionSuccess('opp-sources')
+      setTimeout(() => setSectionSuccess(null), 3000)
+    } catch (err) {
+      setSectionError(err instanceof Error ? err.message : 'Failed to save opportunity lead source mappings')
     } finally {
       setSavingSection(null)
     }
@@ -1226,7 +1327,7 @@ export function SalesforceMappingPanel() {
               <FieldMappingRow
                 key={concept.key}
                 concept={concept}
-                fieldOptions={fieldOptions}
+                fieldOptions={getFieldOptionsForConcept(concept)}
                 value={fieldMappings[concept.key] || ''}
                 onChange={(v) => handleFieldChange(concept.key, v)}
                 autoDetected={getAutoDetectedInfo(concept.key)}
@@ -1249,7 +1350,7 @@ export function SalesforceMappingPanel() {
               <FieldMappingRow
                 key={concept.key}
                 concept={concept}
-                fieldOptions={fieldOptions}
+                fieldOptions={getFieldOptionsForConcept(concept)}
                 value={fieldMappings[concept.key] || ''}
                 onChange={(v) => handleFieldChange(concept.key, v)}
                 autoDetected={getAutoDetectedInfo(concept.key)}
@@ -1291,6 +1392,19 @@ export function SalesforceMappingPanel() {
         )}
       </MappingSection>
 
+      {/* Section 2b: Lead Pipeline Buckets (custom funnel buckets) */}
+      <MappingSection
+        icon={ListChecks}
+        iconColor="bg-(--accent-2)"
+        title="Lead Pipeline Buckets"
+        description="Customize your Lead funnel — disable predefined stages or add custom buckets like 'Transferred' or 'Not Viable'."
+        status="complete"
+        isOpen={openSections['lead-buckets']}
+        onToggle={() => toggleSection('lead-buckets')}
+      >
+        <PipelineStageManager scope="Lead" />
+      </MappingSection>
+
       {/* Section 3: Opportunity Stage Mapping */}
       <MappingSection
         icon={BarChart3}
@@ -1327,21 +1441,41 @@ export function SalesforceMappingPanel() {
         )}
       </MappingSection>
 
-      {/* Section 4: Lead Source Mapping */}
+      {/* Section 3b: Opportunity Pipeline Buckets (custom funnel buckets) */}
+      <MappingSection
+        icon={BarChart3}
+        iconColor="bg-(--warn)"
+        title="Opportunity Pipeline Buckets"
+        description="Customize your Opportunity funnel — disable predefined stages or add custom buckets independent of the Lead-side configuration."
+        status={hasOppObject ? 'complete' : 'unavailable'}
+        isOpen={openSections['opp-buckets']}
+        onToggle={() => toggleSection('opp-buckets')}
+      >
+        {hasOppObject ? (
+          <PipelineStageManager scope="Opportunity" />
+        ) : (
+          <div className="flex items-center gap-3 py-6 justify-center text-(--ink-mute)">
+            <Info className="w-4 h-4" />
+            <span className="text-sm">Connect a Salesforce org with Opportunities to customize Opp buckets</span>
+          </div>
+        )}
+      </MappingSection>
+
+      {/* Section 4a: Lead Source Mapping (Lead object) */}
       <MappingSection
         icon={Tags}
         iconColor="bg-(--ok)"
-        title="Lead Source Mapping"
+        title="Lead Source Mapping (Lead object)"
         description={leadSourceValues.length > 0
-          ? `Map ${leadSourceTotalCount} lead source values to advertising channel groups`
-          : 'Map lead_source values to channel groups \u2014 requires lead_source field mapped above'}
+          ? `Map ${leadSourceTotalCount} Lead-side source values to advertising channel groups`
+          : 'Map the Lead.lead_source picklist values to channel groups \u2014 requires Lead Source (Lead object) field mapped above'}
         status={sourcesStatus}
         isOpen={openSections['lead-sources']}
         onToggle={() => toggleSection('lead-sources')}
         progress={leadSourceValues.length > 0 ? { mapped: leadSourceMappedCount, total: leadSourceTotalCount } : undefined}
         saving={savingSection === 'lead-sources'}
         dirty={sourcesDirty}
-        onSave={leadSourceValues.length > 0 ? handleSaveSources : undefined}
+        onSave={leadSourceValues.length > 0 ? handleSaveLeadSources : undefined}
         onUndo={leadSourceValues.length > 0 ? () => setLeadSourceMappings({ ...initialLeadSourceMappings }) : undefined}
       >
         {leadSourceValues.length > 0 ? (
@@ -1361,7 +1495,46 @@ export function SalesforceMappingPanel() {
         ) : (
           <div className="flex items-center gap-3 py-6 justify-center text-(--ink-mute)">
             <Info className="w-4 h-4" />
-            <span className="text-sm">Map the <span className="text-(--ink-soft) font-medium">Lead Source</span> field above to configure channel group mappings</span>
+            <span className="text-sm">Map the <span className="text-(--ink-soft) font-medium">Lead Source (Lead object)</span> field above to configure Lead-side channel group mappings</span>
+          </div>
+        )}
+      </MappingSection>
+
+      {/* Section 4b: Lead Source Mapping (Opportunity object) */}
+      <MappingSection
+        icon={Tags}
+        iconColor="bg-(--warn)"
+        title="Lead Source Mapping (Opportunity object)"
+        description={oppLeadSourceValues.length > 0
+          ? `Map ${oppLeadSourceTotalCount} Opportunity-side source values to advertising channel groups`
+          : 'Map the Opportunity-side lead source picklist values to channel groups \u2014 requires Lead Source (Opportunity object) field mapped above'}
+        status={oppSourcesStatus}
+        isOpen={openSections['opp-sources']}
+        onToggle={() => toggleSection('opp-sources')}
+        progress={oppLeadSourceValues.length > 0 ? { mapped: oppLeadSourceMappedCount, total: oppLeadSourceTotalCount } : undefined}
+        saving={savingSection === 'opp-sources'}
+        dirty={oppSourcesDirty}
+        onSave={oppLeadSourceValues.length > 0 ? handleSaveOppLeadSources : undefined}
+        onUndo={oppLeadSourceValues.length > 0 ? () => setOppLeadSourceMappings({ ...initialOppLeadSourceMappings }) : undefined}
+      >
+        {oppLeadSourceValues.length > 0 ? (
+          <LeadSourceMappingTable
+            leadSourceValues={oppLeadSourceValues}
+            leadSourceGroups={leadSourceGroups}
+            leadSourceMappings={oppLeadSourceMappings}
+            setLeadSourceMappings={setOppLeadSourceMappings}
+            showCreateGroup={showCreateGroup}
+            setShowCreateGroup={setShowCreateGroup}
+            newGroupLabel={newGroupLabel}
+            setNewGroupLabel={setNewGroupLabel}
+            creatingGroup={creatingGroup}
+            onCreateGroup={handleCreateGroup}
+            onDeleteGroup={handleDeleteGroup}
+          />
+        ) : (
+          <div className="flex items-center gap-3 py-6 justify-center text-(--ink-mute)">
+            <Info className="w-4 h-4" />
+            <span className="text-sm">Map the <span className="text-(--ink-soft) font-medium">Lead Source (Opportunity object)</span> field above to configure Opportunity-side channel group mappings</span>
           </div>
         )}
       </MappingSection>
@@ -1390,8 +1563,21 @@ export function SalesforceMappingPanel() {
           </div>
         ) : (
           <CampaignMappingPanel
-            leadSourceValues={leadSourceValues}
-            leadSourceMappings={leadSourceMappings}
+            // Pass the union of Lead-side + Opp-side values + mappings so the
+            // campaign panel attaches campaigns to any source mapped to
+            // google_ads/meta_ads from either object. A value present on both
+            // sides shows once (deduped by `value`).
+            leadSourceValues={(() => {
+              const seen = new Set<string>()
+              const out: LeadSourceValue[] = []
+              for (const sv of [...leadSourceValues, ...oppLeadSourceValues]) {
+                if (seen.has(sv.value)) continue
+                seen.add(sv.value)
+                out.push(sv)
+              }
+              return out
+            })()}
+            leadSourceMappings={{ ...oppLeadSourceMappings, ...leadSourceMappings }}
             availableCampaigns={availableCampaigns}
             campaignMappings={campaignMappings}
             setCampaignMappings={setCampaignMappings}

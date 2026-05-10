@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { X } from 'lucide-react'
 import type { RepSessionStatus } from '../../services/dialerAdminApi'
 import { ProfileTab } from './ProfileTab'
 import { LeadsTab } from './LeadsTab'
@@ -25,43 +26,51 @@ export const RepDetailModal = ({ rep, onClose }: RepDetailModalProps) => {
   ]
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-navy-800 rounded-lg w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="flex justify-between items-center px-6 py-4 border-b border-navy-600/30">
-          <div>
-            <h2 className="text-2xl font-bold text-cyan-400">{rep.rep_name || `Rep ${rep.rep_id}`}</h2>
-            <p className="text-xs text-gray-500 mt-1">{rep.email || 'No email'}</p>
+    <div
+      className="dialer-modal-overlay"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="dialer-modal xl" onClick={(e) => e.stopPropagation()}>
+        <div className="dialer-modal-head">
+          <div className="dialer-modal-title">
+            <span>{rep.rep_name || `Rep ${rep.rep_id}`}</span>
+            <span className="dialer-modal-title-sub">{rep.email || 'No email'}</span>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-gray-400 hover:text-white text-2xl leading-none w-8 h-8 flex items-center justify-center rounded hover:bg-navy-700/50"
-            title="Close"
+            className="dialer-modal-close"
+            aria-label="Close rep detail"
           >
-            ✕
+            <X size={16} />
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="flex gap-4 px-6 py-3 border-b border-navy-600/30 bg-navy-900/30">
-          {tabs.map(tab => (
+        <div
+          className="dialer-tabs"
+          role="tablist"
+          style={{ margin: '14px 22px 0', alignSelf: 'flex-start' }}
+        >
+          {tabs.map((tab) => (
             <button
               key={tab.id}
+              type="button"
+              role="tab"
               onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                activeTab === tab.id
-                  ? 'bg-cyan-500/30 text-cyan-400 border border-cyan-500/50'
-                  : 'text-gray-400 hover:text-white hover:bg-navy-700/30'
-              }`}
+              aria-current={activeTab === tab.id ? 'page' : undefined}
+              className="dialer-tab"
             >
               {tab.label}
-              {tab.count !== undefined && <span className="ml-2 text-xs bg-navy-600/50 px-2 py-1 rounded">{tab.count}</span>}
+              {tab.count !== undefined && (
+                <span className="dialer-tab-count">{tab.count}</span>
+              )}
             </button>
           ))}
         </div>
 
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="dialer-modal-body">
           {activeTab === 'profile' && <ProfileTab rep={rep} />}
           {activeTab === 'leads' && <LeadsTab rep={rep} />}
           {activeTab === 'calls' && <CallsTab rep={rep} />}

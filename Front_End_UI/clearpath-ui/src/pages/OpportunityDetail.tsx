@@ -1,50 +1,66 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   Plus,
   Edit,
   Trash2,
-  FileText,
-  Phone,
-  CheckCircle2,
   ChevronRight,
   ChevronDown,
-  Star,
-  FileCheck,
-  Clipboard,
-  CalendarCheck,
-  ListChecks,
-  Files,
-  HeartPulse,
-  ShieldCheck,
+  CheckCircle2,
+  Trophy,
   DollarSign,
-  Plane,
-  BadgeCheck,
-  MapPin,
   Megaphone,
-  Info,
+  Users,
+  Activity,
   Settings,
-  ArrowRightLeft,
-  ExternalLink,
+  ListChecks,
+  FileText,
+  UserPlus,
+  X,
+  MapPin,
+  Shield,
   MessageSquare,
-  History,
-  Send,
+  ClipboardList,
+  Heart,
+  Bold,
+  Italic,
+  Underline,
+  Strikethrough,
+  List,
+  ListOrdered,
+  IndentIncrease,
+  IndentDecrease,
+  Image,
+  Maximize2,
+  Minimize2,
+  Lock,
 } from 'lucide-react'
-import { CRMLayout, getCrmBase, MentionAutocomplete } from '../components/crm'
-import { crmApi } from '../services/crmApi'
-import type { LeadDetail, LeadNote, CRMTask, VOBRecord, TeamMember, PicklistValue, FieldChangeEntry, LeadFile, AdmitReadiness } from '../services/crmApi'
+import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
+import { LeadDetailSalesforce } from './LeadDetailSalesforce'
+import { crmApi, contactApi } from '../services/crmApi'
+import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PicklistValue, PreScreenRecord, FollowStatusResponse, ContactRoleItem } from '../services/crmApi'
 import { usePicklists } from '../hooks/usePicklists'
 
 // ---------------------------------------------------------------------------
-// Pipeline stage helpers — derived from org picklists at render time.
+// Stage pipeline helpers
 // ---------------------------------------------------------------------------
 
-/** Render text with @mentions highlighted as styled spans. */
+const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Transport', 'Closed Won', 'Closed']
+
+function buildStageMaps(pipelineValues: PicklistValue[]) {
+  if (!pipelineValues.length) return { STAGES: FALLBACK_STAGES }
+  return { STAGES: pipelineValues.map(v => v.label) }
+}
+
+// ---------------------------------------------------------------------------
+// Generic helpers
+// ---------------------------------------------------------------------------
+
 function renderMentions(content: string) {
   const parts = content.split(/(@[A-Za-z0-9][A-Za-z0-9_.]*)/g)
   return parts.map((part, i) =>
     part.startsWith('@') ? (
-      <span key={i} className="inline-flex items-center px-1 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[11px] font-medium border border-cyan-500/20">
+      <span key={i} className="inline-flex items-center px-1 py-0.5 rounded bg-(--accent-soft) text-(--accent) text-[11px] font-medium border border-(--accent-line)">
         {part}
       </span>
     ) : (
@@ -53,149 +69,555 @@ function renderMentions(content: string) {
   )
 }
 
-/** Admit Readiness panel — shows pre-admit checklist in the sidebar. */
-function AdmitReadinessPanel({ leadId }: { leadId: number }) {
-  const [readiness, setReadiness] = useState<AdmitReadiness | null>(null)
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    setLoading(true)
-    crmApi.getAdmitReadiness(leadId)
-      .then(setReadiness)
-      .catch(() => setReadiness(null))
-      .finally(() => setLoading(false))
-  }, [leadId])
+// ---------------------------------------------------------------------------
+// Salesforce-style New Note Modal
+// ---------------------------------------------------------------------------
 
-  if (loading) return null
-  if (!readiness) return null
+const NoteModal = ({
+  open,
+  onClose,
+  onSave,
+  relatedName,
+  saving,
+}: {
+  open: boolean
+  onClose: () => void
+  onSave: (title: string, body: string) => void
+  relatedName: string
+  saving: boolean
+}) => {
+  const [title, setTitle] = useState('Untitled Note')
+  const [expanded, setExpanded] = useState(false)
+  const editorRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (open) {
+      setTitle('Untitled Note')
+      setExpanded(false)
+      // Focus the editor after mount
+      setTimeout(() => editorRef.current?.focus(), 100)
+    }
+  }, [open])
+
+  if (!open) return null
+
+  const exec = (cmd: string, value?: string) => {
+    document.execCommand(cmd, false, value)
+    editorRef.current?.focus()
+  }
+
+  const ToolbarBtn = ({ icon: Icon, command, title: btnTitle }: { icon: any; command: string; title: string }) => (
+    <button
+      type="button"
+      onMouseDown={(e) => { e.preventDefault(); exec(command) }}
+      className="p-1.5 rounded hover:bg-(--surface-3)/60 text-(--ink-soft) hover:text-(--ink) transition-colors"
+      title={btnTitle}
+    >
+      <Icon className="w-4 h-4" />
+    </button>
+  )
+
+  const handleSave = () => {
+    const body = editorRef.current?.innerHTML || ''
+    // Convert HTML to plain text for storage (strip tags but preserve line breaks)
+    const temp = document.createElement('div')
+    temp.innerHTML = body.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<\/div>/gi, '\n')
+    const plainText = temp.textContent?.trim() || ''
+    if (!plainText) return
+    onSave(title === 'Untitled Note' ? '' : title, plainText)
+    if (editorRef.current) editorRef.current.innerHTML = ''
+  }
 
   return (
-    <div className={`rounded-2xl border-2 ${readiness.all_met ? 'border-emerald-500/30' : 'border-amber-500/30'} bg-navy-800/80 shadow-lg backdrop-blur-sm overflow-hidden`}>
-      <div className="px-4 py-3 border-b border-navy-700/50 flex items-center gap-2">
-        <BadgeCheck className={`w-4 h-4 ${readiness.all_met ? 'text-emerald-400' : 'text-amber-400'}`} />
-        <span className="text-sm font-semibold text-white">Admit Readiness</span>
-        {readiness.all_met && (
-          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
-            Ready
-          </span>
-        )}
-      </div>
-      <div className="p-3 space-y-2">
-        {readiness.required_docs.map((item, i) => (
-          <div key={i} className="flex items-center gap-2 text-xs">
-            <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${item.met ? 'text-emerald-400' : 'text-gray-600'}`} />
-            <span className={item.met ? 'text-gray-300' : 'text-gray-500'}>{item.label}</span>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center">
+      {/* Backdrop */}
+      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
+
+      {/* Modal */}
+      <div className={`relative bg-(--surface) border border-(--hairline-2) rounded-xl shadow-2xl flex flex-col transition-all duration-200 ${
+        expanded ? 'w-[90vw] h-[85vh]' : 'w-[90vw] max-w-[600px] max-h-[80vh]'
+      }`}>
+        {/* Header bar */}
+        <div className="flex items-center justify-between px-4 py-3 border-b-2 border-(--accent)">
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-(--accent)" />
+            <span className="text-xs font-semibold text-(--ink-soft) uppercase tracking-wide">New Note</span>
           </div>
-        ))}
+          <div className="flex items-center gap-1">
+            <button onClick={() => setExpanded(!expanded)} className="p-1.5 rounded hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title={expanded ? 'Minimize' : 'Expand'}>
+              {expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+            <button onClick={onClose} className="p-1.5 rounded hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Close">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Title row */}
+        <div className="px-5 pt-4 pb-3 flex items-center gap-4">
+          <div className="flex-1">
+            <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1 block">Title</label>
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onFocus={(e) => { if (e.target.value === 'Untitled Note') e.target.select() }}
+              className="w-full px-3 py-2 rounded-lg bg-(--surface-2) border border-(--accent-line) text-(--ink) text-sm focus:outline-none focus:border-(--accent) focus:ring-1 focus:ring-cyan-400/30 transition-all"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 text-(--ink-soft) text-xs pt-4">
+            <Lock className="w-3.5 h-3.5" />
+            <span>Visibility Set by Record</span>
+          </div>
+        </div>
+
+        {/* Compose section */}
+        <div className="px-5 flex-1 flex flex-col min-h-0">
+          <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1.5 block">Compose text</label>
+          <div className="flex-1 flex flex-col rounded-lg border border-(--hairline-2)/60 bg-(--surface-2) overflow-hidden">
+            {/* Toolbar */}
+            <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-(--hairline) bg-(--surface-2)">
+              <ToolbarBtn icon={Bold} command="bold" title="Bold" />
+              <ToolbarBtn icon={Italic} command="italic" title="Italic" />
+              <ToolbarBtn icon={Underline} command="underline" title="Underline" />
+              <ToolbarBtn icon={Strikethrough} command="strikeThrough" title="Strikethrough" />
+              <div className="w-px h-5 bg-(--surface-3)/60 mx-1" />
+              <ToolbarBtn icon={List} command="insertUnorderedList" title="Bullet List" />
+              <ToolbarBtn icon={ListOrdered} command="insertOrderedList" title="Numbered List" />
+              <ToolbarBtn icon={IndentIncrease} command="indent" title="Indent" />
+              <ToolbarBtn icon={IndentDecrease} command="outdent" title="Outdent" />
+              <div className="w-px h-5 bg-(--surface-3)/60 mx-1" />
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  const url = prompt('Image URL:')
+                  if (url) exec('insertImage', url)
+                }}
+                className="p-1.5 rounded hover:bg-(--surface-3)/60 text-(--ink-soft) hover:text-(--ink) transition-colors"
+                title="Insert Image"
+              >
+                <Image className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Editable area */}
+            <div
+              ref={editorRef}
+              contentEditable
+              suppressContentEditableWarning
+              className={`px-4 py-3 text-sm text-(--ink) outline-none overflow-y-auto ${expanded ? 'flex-1' : 'min-h-[200px] max-h-[300px]'}`}
+              style={{ lineHeight: 1.7 }}
+              data-placeholder="Enter a note..."
+              onFocus={(e) => {
+                if (e.currentTarget.textContent === '') e.currentTarget.classList.add('is-empty')
+              }}
+              onInput={(e) => {
+                if (e.currentTarget.textContent === '') e.currentTarget.classList.add('is-empty')
+                else e.currentTarget.classList.remove('is-empty')
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Related-to row */}
+        <div className="px-5 py-3 flex items-center gap-2">
+          <span className="text-xs text-(--ink-mute)">Related to</span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-(--accent-soft) border border-(--accent-line)">
+            <Trophy className="w-3.5 h-3.5 text-(--accent)" />
+            <span className="text-xs font-medium text-(--accent)">{relatedName}</span>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-3 border-t border-(--hairline) flex items-center justify-between">
+          <button
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg text-xs font-medium text-(--ink-soft) hover:text-(--accent-2) transition-colors"
+          >
+            Discard
+          </button>
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="px-5 py-2 rounded-lg bg-(--accent) text-(--ink) text-xs font-semibold hover:bg-(--accent) disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-lg shadow-(--shadow-md)"
+          >
+            {saving ? 'Saving…' : 'Done'}
+          </button>
+        </div>
+      </div>
+
+      {/* CSS for empty placeholder */}
+      <style>{`
+        [contenteditable][data-placeholder].is-empty:before,
+        [contenteditable][data-placeholder]:empty:before {
+          content: attr(data-placeholder);
+          color: var(--ink-mute);
+          pointer-events: none;
+          position: absolute;
+        }
+      `}</style>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Salesforce-style Pitch Note Modal
+// ---------------------------------------------------------------------------
+
+const OBJECTION_OPTIONS = [
+  'Price / Cost',
+  'Location / Distance',
+  'Not Ready for Treatment',
+  'Insurance / Coverage',
+  'Family Resistance',
+  'Already in Treatment',
+  'Wants Outpatient Only',
+  'Legal Issues',
+  'Work / School Conflict',
+  'Fear of Withdrawal',
+  'Denial of Problem',
+  'Other',
+]
+
+const EC_SUPPORTIVE_OPTIONS = ['Yes', 'No', 'N/A']
+
+interface PitchNoteFormData {
+  pitcher_name: string
+  pitched_facility: string
+  primary_objection: string
+  secondary_objection: string
+  objection_explanation: string
+  ec_involved: boolean
+  ec_supportive: string
+  ec_not_contacted_reason: string
+  oon_explained: boolean
+}
+
+const EMPTY_PITCH_FORM: PitchNoteFormData = {
+  pitcher_name: '',
+  pitched_facility: '',
+  primary_objection: '',
+  secondary_objection: '',
+  objection_explanation: '',
+  ec_involved: false,
+  ec_supportive: '',
+  ec_not_contacted_reason: '',
+  oon_explained: false,
+}
+
+const PitchNoteModal = ({
+  open,
+  onClose,
+  onSave,
+  saving,
+  facilityOptions,
+}: {
+  open: boolean
+  onClose: () => void
+  onSave: (data: PitchNoteFormData) => void
+  saving: boolean
+  facilityOptions?: string[]
+}) => {
+  const [form, setForm] = useState<PitchNoteFormData>({ ...EMPTY_PITCH_FORM })
+  const [touched, setTouched] = useState(false)
+
+  useEffect(() => {
+    if (open) {
+      setForm({ ...EMPTY_PITCH_FORM })
+      setTouched(false)
+    }
+  }, [open])
+
+  if (!open) return null
+
+  const set = (field: keyof PitchNoteFormData, value: string | boolean) =>
+    setForm((prev) => ({ ...prev, [field]: value }))
+
+  const isValid = form.pitcher_name.trim().length > 0
+
+  const handleSave = () => {
+    setTouched(true)
+    if (!isValid) return
+    onSave(form)
+  }
+
+  const labelCls = 'block text-[11px] font-semibold text-(--ink-soft) uppercase tracking-wider mb-1.5'
+  const inputCls = 'w-full px-3 py-2 rounded-lg bg-(--surface-2) border border-(--hairline-2) text-(--ink) text-sm focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all placeholder-gray-600'
+  const selectCls = `${inputCls} appearance-none cursor-pointer`
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center">
+      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
+
+      <div className="relative bg-(--surface) border border-(--hairline-2) rounded-xl shadow-2xl w-[90vw] max-w-[720px] max-h-[90vh] flex flex-col">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-(--hairline) text-center">
+          <h2 className="text-lg font-bold text-(--ink)">New Pitch Note</h2>
+        </div>
+
+        {/* Required indicator */}
+        <div className="px-6 pt-3 text-right">
+          <span className="text-[11px] text-(--ink-mute)">
+            <span className="text-(--accent-2)">*</span> = Required Information
+          </span>
+        </div>
+
+        {/* Form body */}
+        <div className="px-6 py-4 overflow-y-auto flex-1 space-y-5">
+          {/* Row 1: 2-col */}
+          <div className="grid grid-cols-2 gap-6">
+            {/* Pitcher Name (required) */}
+            <div>
+              <label className={labelCls}>
+                <span className="text-(--accent-2) mr-0.5">*</span>Pitcher Name
+              </label>
+              <input
+                value={form.pitcher_name}
+                onChange={(e) => set('pitcher_name', e.target.value)}
+                className={`${inputCls} ${touched && !form.pitcher_name.trim() ? 'border-(--accent-2)/60 ring-1 ring-rose-500/30' : ''}`}
+                placeholder=""
+              />
+              {touched && !form.pitcher_name.trim() && (
+                <p className="text-[10px] text-(--accent-2) mt-1">Pitcher Name is required</p>
+              )}
+            </div>
+
+            {/* EC involvement checkbox */}
+            <div>
+              <label className={labelCls}>EC involvement check box</label>
+              <label className="flex items-center gap-2 mt-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.ec_involved}
+                  onChange={(e) => set('ec_involved', e.target.checked)}
+                  className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface-2) text-(--accent) focus:ring-(--accent-soft) cursor-pointer"
+                />
+                <span className="text-sm text-(--ink-soft)">{form.ec_involved ? 'Yes' : ''}</span>
+              </label>
+            </div>
+          </div>
+
+          {/* Row 2: 2-col */}
+          <div className="grid grid-cols-2 gap-6">
+            {/* Pitched Facility */}
+            <div>
+              <label className={labelCls}>Pitched Facility</label>
+              {facilityOptions && facilityOptions.length > 0 ? (
+                <select
+                  value={form.pitched_facility}
+                  onChange={(e) => set('pitched_facility', e.target.value)}
+                  className={selectCls}
+                >
+                  <option value="">--None--</option>
+                  {facilityOptions.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  value={form.pitched_facility}
+                  onChange={(e) => set('pitched_facility', e.target.value)}
+                  className={inputCls}
+                  placeholder="Enter facility name"
+                />
+              )}
+            </div>
+
+            {/* Ec is supportive */}
+            <div>
+              <label className={labelCls}>Ec is supportive</label>
+              <select
+                value={form.ec_supportive}
+                onChange={(e) => set('ec_supportive', e.target.value)}
+                className={selectCls}
+              >
+                <option value="">--None--</option>
+                {EC_SUPPORTIVE_OPTIONS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Row 3: 2-col */}
+          <div className="grid grid-cols-2 gap-6">
+            {/* Primary Objection */}
+            <div>
+              <label className={labelCls}>Primary Objection</label>
+              <select
+                value={form.primary_objection}
+                onChange={(e) => set('primary_objection', e.target.value)}
+                className={selectCls}
+              >
+                <option value="">--None--</option>
+                {OBJECTION_OPTIONS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* If EC was not contacted, why? */}
+            <div>
+              <label className={labelCls}>If EC was not contacted, why?</label>
+              <textarea
+                value={form.ec_not_contacted_reason}
+                onChange={(e) => set('ec_not_contacted_reason', e.target.value)}
+                rows={3}
+                className={`${inputCls} resize-none`}
+              />
+            </div>
+          </div>
+
+          {/* Row 4: 2-col */}
+          <div className="grid grid-cols-2 gap-6">
+            {/* 2nd primary objection */}
+            <div>
+              <label className={labelCls}>2nd primary objection</label>
+              <select
+                value={form.secondary_objection}
+                onChange={(e) => set('secondary_objection', e.target.value)}
+                className={selectCls}
+              >
+                <option value="">--None--</option>
+                {OBJECTION_OPTIONS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* OON benefits fully explained */}
+            <div>
+              <label className={labelCls}>OON benefits fully explained</label>
+              <label className="flex items-center gap-2 mt-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.oon_explained}
+                  onChange={(e) => set('oon_explained', e.target.checked)}
+                  className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface-2) text-(--accent) focus:ring-(--accent-soft) cursor-pointer"
+                />
+                <span className="text-sm text-(--ink-soft)">{form.oon_explained ? 'Yes' : ''}</span>
+              </label>
+            </div>
+          </div>
+
+          {/* Row 5: Full-width */}
+          <div>
+            <label className={labelCls}>Explanation behind objection(s)</label>
+            <textarea
+              value={form.objection_explanation}
+              onChange={(e) => set('objection_explanation', e.target.value)}
+              rows={4}
+              className={`${inputCls} resize-y`}
+            />
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-(--hairline) bg-(--surface-2) flex items-center justify-end gap-3 rounded-b-xl">
+          <button
+            onClick={onClose}
+            className="px-5 py-2.5 rounded-lg border border-(--hairline-2)/60 text-(--ink-soft) text-sm font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="px-6 py-2.5 rounded-lg bg-(--accent) text-(--ink) text-sm font-semibold hover:bg-(--accent) disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-lg shadow-blue-600/20"
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
       </div>
     </div>
   )
 }
 
-const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Transport', 'Waiting On', 'Already in Tx', 'Spanish Only', 'Closed']
+const MiniAvatar = ({ name }: { name: string }) => {
+  const initials = name.split(' ').map(w => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()
+  let hash = 0
+  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash)
+  const hue = Math.abs(hash) % 360
+  return (
+    <div
+      className="w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-bold text-(--ink) shrink-0"
+      style={{ backgroundColor: `hsl(${hue}, 55%, 45%)` }}
+      title={name}
+    >
+      {initials || '?'}
+    </div>
+  )
+}
 
-function buildDetailStageMaps(pipelineValues: PicklistValue[]) {
-  if (!pipelineValues.length) {
-    return {
-      STAGES: FALLBACK_STAGES,
-      STATUS_TO_STAGE: { new: 'Pending VOB', contacted: 'Needs Assessment', qualified: 'Approved to Admit', vob_pending: 'Pending VOB', vob_verified: 'Approved to Admit', admitted: 'Closed', disqualified: 'Closed', closed_lost: 'Closed', follow_up: 'Rebook' } as Record<string, string>,
-      STAGE_TO_STATUS: { 'Pending VOB': 'vob_pending', 'Needs Assessment': 'contacted', 'Approved to Admit': 'vob_verified', Rebook: 'follow_up', 'Pending Transport': 'qualified', 'Waiting On': 'contacted', 'Already in Tx': 'admitted', 'Spanish Only': 'contacted', Closed: 'closed_lost' } as Record<string, string>,
-      STAGE_PROBABILITY: { 'Pending VOB': 10, 'Needs Assessment': 20, 'Approved to Admit': 50, Rebook: 30, 'Pending Transport': 70, 'Waiting On': 40, 'Already in Tx': 90, 'Spanish Only': 20, Closed: 0 } as Record<string, number>,
-    }
-  }
-
-  const STAGES = pipelineValues.map(v => v.label)
-  const STATUS_TO_STAGE: Record<string, string> = {}
-  const STAGE_TO_STATUS: Record<string, string> = {}
-  const STAGE_PROBABILITY: Record<string, number> = {}
-
-  for (const v of pipelineValues) {
-    const mapsTo = v.metadata_json?.maps_to_status as string | undefined
-    if (mapsTo) {
-      STATUS_TO_STAGE[mapsTo] = v.label
-      STAGE_TO_STATUS[v.label] = mapsTo
-    }
-    STAGE_PROBABILITY[v.label] = (v.metadata_json?.probability as number) ?? 0
-  }
-
-  return { STAGES, STATUS_TO_STAGE, STAGE_TO_STATUS, STAGE_PROBABILITY }
+const formatAmount = (amount: number | null | undefined) => {
+  if (!amount) return null
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(amount)
 }
 
 // ---------------------------------------------------------------------------
+// Section layout components
+// ---------------------------------------------------------------------------
 
 const SECTION_ACCENTS: Record<string, { border: string; icon: string; bg: string }> = {
-  cyan:    { border: 'border-l-cyan-500',    icon: 'text-cyan-400',    bg: 'bg-cyan-500/5' },
-  emerald: { border: 'border-l-emerald-500', icon: 'text-emerald-400', bg: 'bg-emerald-500/5' },
-  amber:   { border: 'border-l-amber-500',   icon: 'text-amber-400',   bg: 'bg-amber-500/5' },
-  rose:    { border: 'border-l-rose-500',     icon: 'text-rose-400',    bg: 'bg-rose-500/5' },
-  purple:  { border: 'border-l-purple-500',   icon: 'text-purple-400',  bg: 'bg-purple-500/5' },
-  slate:   { border: 'border-l-slate-500',    icon: 'text-slate-400',   bg: 'bg-slate-500/5' },
+  cyan:    { border: 'border-l-cyan-500',    icon: 'text-(--accent)',    bg: 'bg-(--accent-soft)' },
+  emerald: { border: 'border-l-emerald-500', icon: 'text-(--ok)', bg: 'bg-(--ok-soft)' },
+  amber:   { border: 'border-l-amber-500',   icon: 'text-(--warn)',   bg: 'bg-(--warn-soft)' },
+  rose:    { border: 'border-l-rose-500',    icon: 'text-(--accent-2)',    bg: 'bg-(--accent-2-soft)' },
+  purple:  { border: 'border-l-purple-500',  icon: 'text-(--accent-2)',  bg: 'bg-(--accent-2-soft)' },
+  slate:   { border: 'border-l-slate-500',   icon: 'text-(--ink-soft)',   bg: 'bg-(--surface-2)0/5' },
 }
 
 const SectionHeader = ({
-  icon: Icon,
-  title,
-  collapsed,
-  onToggle,
-  accent = 'cyan',
+  icon: Icon, title, collapsed, onToggle, accent = 'cyan',
 }: {
-  icon: React.ComponentType<any>
-  title: string
-  collapsed: boolean
-  onToggle: () => void
-  accent?: string
+  icon: React.ComponentType<any>; title: string; collapsed: boolean; onToggle: () => void; accent?: string
 }) => {
   const a = SECTION_ACCENTS[accent] || SECTION_ACCENTS.cyan
   return (
     <button
       onClick={onToggle}
-      className={`w-full flex items-center gap-2 px-4 py-2.5 border-b border-navy-700/30 hover:bg-navy-700/40 transition-colors ${collapsed ? 'bg-navy-800/30' : a.bg}`}
+      className={`w-full flex items-center gap-2 px-4 py-2.5 border-b border-(--hairline) hover:bg-(--surface-3) transition-colors ${collapsed ? 'bg-(--surface-2)' : a.bg}`}
     >
-      {collapsed ? (
-        <ChevronRight className="w-3.5 h-3.5 text-gray-500" />
-      ) : (
-        <ChevronDown className={`w-3.5 h-3.5 ${a.icon}`} />
-      )}
+      {collapsed ? <ChevronRight className="w-3.5 h-3.5 text-(--ink-mute)" /> : <ChevronDown className={`w-3.5 h-3.5 ${a.icon}`} />}
       <Icon className={`w-3.5 h-3.5 ${a.icon}`} />
-      <span className="text-xs font-semibold text-white uppercase tracking-wide">{title}</span>
+      <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">{title}</span>
     </button>
   )
 }
 
-type FieldKey = keyof import('../services/crmApi').LeadUpdateRequest
-
-// Renders a boolean as a colored badge
-const BoolBadge = ({ value }: { value: React.ReactNode }) => {
-  const str = String(value).toLowerCase()
-  if (str === 'yes' || str === 'true') {
-    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Yes</span>
-  }
-  if (str === 'no' || str === 'false') {
-    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/15 text-slate-400 border border-slate-500/30">No</span>
-  }
-  return <span className="text-gray-600">—</span>
+const Section = ({
+  icon, title, defaultOpen = true, accent = 'cyan', children,
+}: {
+  icon: React.ComponentType<any>; title: string; defaultOpen?: boolean; accent?: string; children: React.ReactNode
+}) => {
+  const [open, setOpen] = useState(defaultOpen)
+  const a = SECTION_ACCENTS[accent] || SECTION_ACCENTS.cyan
+  return (
+    <div className={`rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] ${a.border}`}>
+      <SectionHeader icon={icon} title={title} collapsed={!open} onToggle={() => setOpen(!open)} accent={accent} />
+      {open && <div className="grid grid-cols-1 md:grid-cols-2">{children}</div>}
+    </div>
+  )
 }
 
+// ---------------------------------------------------------------------------
+// Inline-editable Field
+// ---------------------------------------------------------------------------
+
+type OppFieldKey = keyof OpportunityItem
+
 const Field = ({
-  label,
-  value,
-  editable = true,
-  fieldKey,
-  fieldType = 'text',
-  prefix,
-  suffix,
-  options,
-  onSave,
-  span2 = false,
+  label, value, editable = true, fieldKey, fieldType = 'text', prefix, suffix, options, onSave, span2 = false,
 }: {
   label: string
   value: React.ReactNode
   editable?: boolean
-  fieldKey?: FieldKey
+  fieldKey?: OppFieldKey
   fieldType?: 'text' | 'textarea' | 'number' | 'date' | 'boolean' | 'select'
   prefix?: string
   suffix?: string
   options?: { value: string; label: string }[]
-  onSave?: (key: FieldKey, value: any) => Promise<void>
+  onSave?: (key: OppFieldKey, value: any) => Promise<void>
   span2?: boolean
 }) => {
   const canEdit = editable && !!fieldKey && !!onSave
@@ -203,7 +625,6 @@ const Field = ({
   const [draft, setDraft] = useState<string>(value == null ? '' : String(value))
   const [saving, setSaving] = useState(false)
 
-  // Strip display prefix/suffix for the edit draft (e.g. "$1,200" → "1200")
   const rawValue = (() => {
     if (value == null) return ''
     let s = String(value)
@@ -212,13 +633,8 @@ const Field = ({
     return s
   })()
 
-  const start = () => {
-    setDraft(rawValue)
-    setEditing(true)
-  }
-  const cancel = () => {
-    setEditing(false)
-  }
+  const start = () => { setDraft(rawValue); setEditing(true) }
+  const cancel = () => setEditing(false)
   const save = async () => {
     if (!fieldKey || !onSave) return
     setSaving(true)
@@ -234,92 +650,61 @@ const Field = ({
     }
   }
 
-  // Display logic
   const renderDisplay = () => {
-    if (fieldType === 'boolean') return <BoolBadge value={value} />
-    if (value == null || value === '' || value === undefined) return <span className="text-gray-600">—</span>
-    return <span className="text-sm text-white">{value}</span>
+    if (fieldType === 'boolean') {
+      const str = String(value).toLowerCase()
+      if (str === 'true' || str === 'yes') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-(--ok-soft) text-(--ok) border border-(--ok-line)">Yes</span>
+      if (str === 'false' || str === 'no') return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-(--surface-2)0/15 text-(--ink-soft) border border-(--hairline-2)">No</span>
+      return <span className="text-(--ink-mute)">—</span>
+    }
+    if (value == null || value === '') return <span className="text-(--ink-mute)">—</span>
+    return <span className="text-sm text-(--ink)">{value}</span>
   }
 
   return (
-    <div className={`group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-navy-700/30 hover:bg-navy-800/30 transition-colors ${span2 || fieldType === 'textarea' ? 'md:col-span-2' : ''}`}>
+    <div className={`group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-(--hairline) hover:bg-(--surface-2) transition-colors ${span2 || fieldType === 'textarea' ? 'md:col-span-2' : ''}`}>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] uppercase tracking-wider text-gray-500 mb-0.5">{label}</p>
+        <p className="text-[11px] uppercase tracking-wider text-(--ink-mute) mb-0.5">{label}</p>
         {editing ? (
           <div className="flex items-center gap-2 mt-1">
             {fieldType === 'textarea' ? (
-              <textarea
-                autoFocus
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                rows={3}
-                className="flex-1 px-2 py-1.5 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-500/30 resize-none"
-              />
+              <textarea autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} rows={3}
+                className="flex-1 px-2 py-1.5 rounded-md bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none resize-none" />
             ) : fieldType === 'boolean' ? (
-              <select
-                autoFocus
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                className="flex-1 px-2 py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400"
-              >
+              <select autoFocus value={draft} onChange={(e) => setDraft(e.target.value)}
+                className="flex-1 px-2 py-1 rounded-md bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none">
                 <option value="">—</option>
                 <option value="true">Yes</option>
                 <option value="false">No</option>
               </select>
             ) : fieldType === 'select' && options ? (
-              <select
-                autoFocus
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                className="flex-1 px-2 py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400"
-              >
+              <select autoFocus value={draft} onChange={(e) => setDraft(e.target.value)}
+                className="flex-1 px-2 py-1 rounded-md bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none">
                 <option value="">—</option>
-                {options.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
+                {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             ) : (
               <div className="flex-1 relative">
-                {prefix && <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">{prefix}</span>}
-                <input
-                  autoFocus
+                {prefix && <span className="absolute left-2 top-1/2 -translate-y-1/2 text-(--ink-mute) text-sm pointer-events-none">{prefix}</span>}
+                <input autoFocus
                   type={fieldType === 'number' ? 'number' : fieldType === 'date' ? 'date' : 'text'}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') save()
-                    if (e.key === 'Escape') cancel()
-                  }}
-                  className={`w-full py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-500/30 ${prefix ? 'pl-5 pr-2' : 'px-2'}`}
-                />
-                {suffix && <span className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">{suffix}</span>}
+                  value={draft} onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel() }}
+                  className={`w-full py-1 rounded-md bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none ${prefix ? 'pl-5 pr-2' : 'px-2'}`} />
+                {suffix && <span className="absolute right-2 top-1/2 -translate-y-1/2 text-(--ink-mute) text-sm pointer-events-none">{suffix}</span>}
               </div>
             )}
-            <button
-              onClick={save}
-              disabled={saving}
-              className="px-2.5 py-1 rounded-md bg-cyan-500 text-white text-xs font-medium hover:bg-cyan-600 disabled:opacity-40 transition-colors"
-            >
+            <button onClick={save} disabled={saving} className="px-2.5 py-1 rounded-md bg-(--accent) text-(--ink) text-xs font-medium hover:bg-(--accent) disabled:opacity-40">
               {saving ? '…' : 'Save'}
             </button>
-            <button
-              onClick={cancel}
-              className="px-2 py-1 rounded-md text-xs text-gray-400 hover:text-white hover:bg-navy-700/50 transition-colors"
-            >
-              Cancel
-            </button>
+            <button onClick={cancel} className="px-2 py-1 rounded-md text-xs text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3)">Cancel</button>
           </div>
         ) : (
-          <div className="truncate">
-            {renderDisplay()}
-          </div>
+          <div className="truncate">{renderDisplay()}</div>
         )}
       </div>
       {canEdit && !editing && (
-        <button
-          onClick={start}
-          className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-cyan-400 shrink-0 mt-4"
-        >
+        <button onClick={start} className="opacity-0 group-hover:opacity-100 transition-opacity text-(--ink-soft) hover:text-(--accent) shrink-0 mt-4">
           <Edit className="w-3.5 h-3.5" />
         </button>
       )}
@@ -328,11 +713,11 @@ const Field = ({
 }
 
 // ---------------------------------------------------------------------------
-// Custom Fields Editor — add, edit value, rename, delete user-defined fields
+// Custom Fields
 // ---------------------------------------------------------------------------
+
 const CustomFieldsEditor = ({
-  fields,
-  onSave,
+  fields, onSave,
 }: {
   fields: Record<string, unknown> | null
   onSave: (updated: Record<string, unknown>) => Promise<void>
@@ -341,7 +726,6 @@ const CustomFieldsEditor = ({
   const [adding, setAdding] = useState(false)
   const [newKey, setNewKey] = useState('')
   const [newVal, setNewVal] = useState('')
-  // Editing mode: 'value' edits the value, 'name' edits the field name (rename)
   const [editingKey, setEditingKey] = useState<string | null>(null)
   const [editMode, setEditMode] = useState<'value' | 'name'>('value')
   const [editDraft, setEditDraft] = useState('')
@@ -349,31 +733,18 @@ const CustomFieldsEditor = ({
 
   const handleAdd = async () => {
     const key = newKey.trim()
-    const val = newVal.trim()
     if (!key) return
     setSaving(true)
-    try {
-      await onSave({ [key]: val || '' })
-      setNewKey('')
-      setNewVal('')
-      setAdding(false)
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setSaving(false)
-    }
+    try { await onSave({ [key]: newVal.trim() || '' }); setNewKey(''); setNewVal(''); setAdding(false) }
+    catch (e) { console.error(e) }
+    finally { setSaving(false) }
   }
 
   const handleEditValueSave = async (key: string) => {
     setSaving(true)
-    try {
-      await onSave({ [key]: editDraft })
-      setEditingKey(null)
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setSaving(false)
-    }
+    try { await onSave({ [key]: editDraft }); setEditingKey(null) }
+    catch (e) { console.error(e) }
+    finally { setSaving(false) }
   }
 
   const handleRenameSave = async (oldKey: string) => {
@@ -382,188 +753,100 @@ const CustomFieldsEditor = ({
     setSaving(true)
     try {
       const oldVal = (fields || {})[oldKey]
-      // Delete old key + create new key in one call
       await onSave({ [oldKey]: null, [newName]: oldVal ?? '' })
       setEditingKey(null)
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setSaving(false)
-    }
+    } catch (e) { console.error(e) }
+    finally { setSaving(false) }
   }
 
   const handleDelete = async (key: string) => {
     setSaving(true)
-    try {
-      await onSave({ [key]: null })
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const startEditValue = (key: string, val: unknown) => {
-    setEditingKey(key)
-    setEditMode('value')
-    setEditDraft(val != null ? String(val) : '')
-  }
-
-  const startRename = (key: string) => {
-    setEditingKey(key)
-    setEditMode('name')
-    setEditDraft(key)
+    try { await onSave({ [key]: null }) }
+    catch (e) { console.error(e) }
+    finally { setSaving(false) }
   }
 
   return (
     <div>
       {entries.length === 0 && !adding && (
         <div className="px-4 py-6 text-center">
-          <p className="text-sm text-gray-400 mb-3">No custom fields yet</p>
-          <button
-            onClick={() => setAdding(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 text-sm font-medium transition-colors"
-          >
-            <Plus className="w-4 h-4" /> Add Your First Field
+          <p className="text-sm text-(--ink-soft) mb-3">No custom fields yet</p>
+          <button onClick={() => setAdding(true)} className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft) text-sm font-medium transition-colors">
+            <Plus className="w-4 h-4" /> Add Field
           </button>
         </div>
       )}
       {entries.map(([key, val]) => (
-        <div
-          key={key}
-          className="group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-navy-700/30 hover:bg-navy-800/30 transition-colors"
-        >
+        <div key={key} className="group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-(--hairline) hover:bg-(--surface-2) transition-colors">
           <div className="min-w-0 flex-1">
-            {/* Field name — click to rename */}
             {editingKey === key && editMode === 'name' ? (
               <div className="flex items-center gap-2 mb-1">
-                <input
-                  autoFocus
-                  value={editDraft}
-                  onChange={(e) => setEditDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleRenameSave(key)
-                    if (e.key === 'Escape') setEditingKey(null)
-                  }}
-                  className="flex-1 px-2 py-0.5 rounded bg-navy-900/70 border border-cyan-500/50 text-cyan-200 text-xs font-medium focus:outline-none focus:border-cyan-400"
-                />
-                <button
-                  onClick={() => handleRenameSave(key)}
-                  disabled={saving}
-                  className="px-2 py-0.5 rounded bg-cyan-500 text-white text-[10px] font-medium hover:bg-cyan-600 disabled:opacity-40"
-                >
+                <input autoFocus value={editDraft} onChange={(e) => setEditDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleRenameSave(key); if (e.key === 'Escape') setEditingKey(null) }}
+                  className="flex-1 px-2 py-0.5 rounded bg-(--surface) border border-(--accent)/50 text-(--accent) text-xs font-medium focus:outline-none" />
+                <button onClick={() => handleRenameSave(key)} disabled={saving} className="px-2 py-0.5 rounded bg-(--accent) text-(--ink) text-[10px] font-medium hover:bg-(--accent) disabled:opacity-40">
                   {saving ? '…' : 'Rename'}
                 </button>
-                <button onClick={() => setEditingKey(null)} className="text-[10px] text-gray-400 hover:text-white">
-                  Cancel
-                </button>
+                <button onClick={() => setEditingKey(null)} className="text-[10px] text-(--ink-soft) hover:text-(--ink)">Cancel</button>
               </div>
             ) : (
-              <p
-                onClick={() => startRename(key)}
-                className="text-[11px] uppercase tracking-wider text-gray-500 mb-0.5 cursor-pointer hover:text-cyan-400 transition-colors"
-                title="Click to rename field"
-              >
-                {key} <Edit className="inline w-2.5 h-2.5 opacity-0 group-hover:opacity-50" />
+              <p onClick={() => { setEditingKey(key); setEditMode('name'); setEditDraft(key) }}
+                className="text-[11px] uppercase tracking-wider text-(--ink-mute) mb-0.5 cursor-pointer hover:text-(--accent) transition-colors" title="Click to rename">
+                {key}
               </p>
             )}
-
-            {/* Field value — click to edit */}
             {editingKey === key && editMode === 'value' ? (
               <div className="flex items-center gap-2 mt-1">
-                <input
-                  autoFocus
-                  value={editDraft}
-                  onChange={(e) => setEditDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleEditValueSave(key)
-                    if (e.key === 'Escape') setEditingKey(null)
-                  }}
-                  className="flex-1 px-2 py-1 rounded bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400"
-                />
-                <button
-                  onClick={() => handleEditValueSave(key)}
-                  disabled={saving}
-                  className="px-2 py-1 rounded bg-cyan-500 text-white text-xs font-medium hover:bg-cyan-600 disabled:opacity-40"
-                >
+                <input autoFocus value={editDraft} onChange={(e) => setEditDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleEditValueSave(key); if (e.key === 'Escape') setEditingKey(null) }}
+                  className="flex-1 px-2 py-1 rounded bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none" />
+                <button onClick={() => handleEditValueSave(key)} disabled={saving} className="px-2 py-1 rounded bg-(--accent) text-(--ink) text-xs font-medium hover:bg-(--accent) disabled:opacity-40">
                   {saving ? '…' : 'Save'}
                 </button>
-                <button onClick={() => setEditingKey(null)} className="px-2 py-1 rounded text-xs text-gray-400 hover:text-white">
-                  Cancel
-                </button>
+                <button onClick={() => setEditingKey(null)} className="px-2 py-1 rounded text-xs text-(--ink-soft) hover:text-(--ink)">Cancel</button>
               </div>
             ) : (editingKey !== key || editMode !== 'name') && (
-              <p
-                onClick={() => startEditValue(key, val)}
-                className="text-sm text-white truncate cursor-pointer hover:text-cyan-300 transition-colors"
-                title="Click to edit value"
-              >
-                {val != null && val !== '' ? String(val) : <span className="text-gray-600 italic">Click to set value</span>}
+              <p onClick={() => { setEditingKey(key); setEditMode('value'); setEditDraft(val != null ? String(val) : '') }}
+                className="text-sm text-(--ink) truncate cursor-pointer hover:text-(--accent) transition-colors" title="Click to edit">
+                {val != null && val !== '' ? String(val) : <span className="text-(--ink-mute) italic">Click to set value</span>}
               </p>
             )}
           </div>
           {editingKey !== key && (
-            <button
-              onClick={() => handleDelete(key)}
-              disabled={saving}
-              className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-rose-400 disabled:opacity-40 shrink-0 mt-4"
-              title="Delete field"
-            >
+            <button onClick={() => handleDelete(key)} disabled={saving}
+              className="opacity-0 group-hover:opacity-100 transition-opacity text-(--ink-soft) hover:text-(--accent-2) disabled:opacity-40 shrink-0 mt-4" title="Delete field">
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
       ))}
-
       {adding ? (
-        <div className="px-4 py-3 border-b border-navy-700/30 bg-navy-800/30">
+        <div className="px-4 py-3 border-b border-(--hairline) bg-(--surface-2)">
           <div className="grid grid-cols-2 gap-2 mb-2">
             <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-500">Field Name</label>
-              <input
-                autoFocus
-                value={newKey}
-                onChange={(e) => setNewKey(e.target.value)}
-                placeholder="e.g. Insurance Rep"
-                className="mt-0.5 w-full px-2 py-1 rounded bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400"
-              />
+              <label className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Field Name</label>
+              <input autoFocus value={newKey} onChange={(e) => setNewKey(e.target.value)} placeholder="e.g. Contract Type"
+                className="mt-0.5 w-full px-2 py-1 rounded bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none" />
             </div>
             <div>
-              <label className="text-[10px] uppercase tracking-wider text-gray-500">Value</label>
-              <input
-                value={newVal}
-                onChange={(e) => setNewVal(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleAdd()
-                  if (e.key === 'Escape') { setAdding(false); setNewKey(''); setNewVal('') }
-                }}
-                placeholder="e.g. Jane Doe"
-                className="mt-0.5 w-full px-2 py-1 rounded bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400"
-              />
+              <label className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Value</label>
+              <input value={newVal} onChange={(e) => setNewVal(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleAdd(); if (e.key === 'Escape') { setAdding(false); setNewKey(''); setNewVal('') } }}
+                placeholder="Value" className="mt-0.5 w-full px-2 py-1 rounded bg-(--surface) border border-(--accent-line) text-(--ink) text-sm focus:outline-none" />
             </div>
           </div>
           <div className="flex justify-end gap-2">
-            <button
-              onClick={() => { setAdding(false); setNewKey(''); setNewVal('') }}
-              className="px-3 py-1 rounded text-xs text-gray-400 hover:text-white"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleAdd}
-              disabled={saving || !newKey.trim()}
-              className="px-3 py-1 rounded bg-cyan-500 text-white text-xs font-medium hover:bg-cyan-600 disabled:opacity-40 flex items-center gap-1"
-            >
-              {saving ? '…' : <><Plus className="w-3 h-3" /> Add Field</>}
+            <button onClick={() => { setAdding(false); setNewKey(''); setNewVal('') }} className="px-3 py-1 rounded text-xs text-(--ink-soft) hover:text-(--ink)">Cancel</button>
+            <button onClick={handleAdd} disabled={saving || !newKey.trim()}
+              className="px-3 py-1 rounded bg-(--accent) text-(--ink) text-xs font-medium hover:bg-(--accent) disabled:opacity-40 flex items-center gap-1">
+              {saving ? '…' : <><Plus className="w-3 h-3" /> Add</>}
             </button>
           </div>
         </div>
       ) : entries.length > 0 && (
         <div className="px-4 py-2.5">
-          <button
-            onClick={() => setAdding(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-gray-600 text-xs text-gray-400 hover:text-cyan-300 hover:border-cyan-500/40 transition-colors"
-          >
+          <button onClick={() => setAdding(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-(--hairline-2) text-xs text-(--ink-soft) hover:text-(--accent) hover:border-(--accent-line) transition-colors">
             <Plus className="w-3.5 h-3.5" /> Add Another Field
           </button>
         </div>
@@ -572,39 +855,15 @@ const CustomFieldsEditor = ({
   )
 }
 
-const Section = ({
-  icon,
-  title,
-  defaultOpen = true,
-  accent = 'cyan',
-  children,
-}: {
-  icon: React.ComponentType<any>
-  title: string
-  defaultOpen?: boolean
-  accent?: string
-  children: React.ReactNode
-}) => {
-  const [open, setOpen] = useState(defaultOpen)
-  const a = SECTION_ACCENTS[accent] || SECTION_ACCENTS.cyan
-  return (
-    <div className={`rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden mb-4 border-l-[3px] ${a.border}`}>
-      <SectionHeader icon={icon} title={title} collapsed={!open} onToggle={() => setOpen(!open)} accent={accent} />
-      {open && <div className="grid grid-cols-1 md:grid-cols-2">{children}</div>}
-    </div>
-  )
-}
-
 const CustomFieldsSection = ({
-  fields,
-  onSave,
+  fields, onSave,
 }: {
   fields: Record<string, unknown> | null
   onSave: (patch: Record<string, unknown>) => Promise<void>
 }) => {
   const [open, setOpen] = useState(true)
   return (
-    <div className="rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden mb-4">
+    <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4">
       <SectionHeader icon={Settings} title="Custom Fields" collapsed={!open} onToggle={() => setOpen(!open)} />
       {open && <CustomFieldsEditor fields={fields} onSave={onSave} />}
     </div>
@@ -612,355 +871,346 @@ const CustomFieldsSection = ({
 }
 
 // ---------------------------------------------------------------------------
+// Stage pipeline chevron bar
+// ---------------------------------------------------------------------------
 
-const StagePipeline = ({ currentStage, onStageClick, stages }: { currentStage: string; onStageClick?: (stage: string) => void; stages: string[] }) => {
+const StagePipeline = ({ currentStage, stages, onStageClick, onChangeClosedStage }: {
+  currentStage: string; stages: string[]; onStageClick?: (stage: string) => void; onChangeClosedStage?: () => void
+}) => {
   const currentIdx = stages.indexOf(currentStage)
+  const isClosed = currentStage.toLowerCase().startsWith('closed')
   return (
-    <div className="flex items-center gap-0 w-full overflow-x-auto">
-      {stages.map((stage, i) => {
-        const isDone = currentIdx >= 0 && i < currentIdx
-        const isCurrent = i === currentIdx
-        const isLast = i === stages.length - 1
-        return (
-          <div key={stage} className="relative flex-1 min-w-[100px]">
-            <div
-              onClick={() => onStageClick?.(stage)}
-              className={`relative px-3 py-2.5 text-xs font-medium text-center whitespace-nowrap cursor-pointer transition-all hover:brightness-125 ${
-                isCurrent
-                  ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/20'
-                  : isDone
-                  ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-500/30'
-                  : 'bg-navy-800/60 text-gray-400 border border-navy-700/50 hover:text-white hover:border-cyan-500/40'
-              } ${i === 0 ? 'rounded-l-lg' : ''} ${isLast ? 'rounded-r-lg' : ''}`}
-              style={
-                !isLast
-                  ? {
-                      clipPath: i === 0
-                        ? 'polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%)'
-                        : 'polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%, 12px 50%)',
-                      marginRight: '-8px',
-                    }
-                  : i !== 0
-                  ? {
-                      clipPath: 'polygon(0 0, 100% 0, 100% 100%, 0 100%, 12px 50%)',
-                    }
-                  : undefined
-              }
-            >
-              {isDone && <CheckCircle2 className="inline w-3 h-3 mr-1" />}
-              {stage}
+    <div className="flex items-center gap-0 w-full">
+      <div className="flex items-center gap-0 flex-1 overflow-x-auto">
+        {stages.map((stage, i) => {
+          const isDone = currentIdx >= 0 && i < currentIdx
+          const isCurrent = i === currentIdx
+          const isLast = i === stages.length - 1
+          return (
+            <div key={stage} className="relative flex-1 min-w-[80px]">
+              <div
+                onClick={() => onStageClick?.(stage)}
+                className={`relative px-3 py-2.5 text-[11px] font-semibold text-center whitespace-nowrap cursor-pointer transition-all ${
+                  isCurrent
+                    ? 'bg-(--surface) text-(--ink) border-2 border-(--ok) shadow-md'
+                    : isDone
+                    ? 'bg-(--ok) text-(--ink)'
+                    : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3)/60 hover:text-(--ink)'
+                } ${i === 0 ? 'rounded-l-lg' : ''} ${isLast ? 'rounded-r-lg' : ''}`}
+                style={
+                  !isLast
+                    ? { clipPath: i === 0 ? 'polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%)' : 'polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%, 14px 50%)', marginRight: '-6px' }
+                    : i !== 0 ? { clipPath: 'polygon(0 0, 100% 0, 100% 100%, 0 100%, 14px 50%)' } : undefined
+                }
+              >
+                {isDone && <CheckCircle2 className="inline w-3.5 h-3.5 -mt-0.5" />}
+                {isCurrent && stage}
+                {!isCurrent && !isDone && stage}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {isClosed && onChangeClosedStage && (
+        <button
+          onClick={onChangeClosedStage}
+          className="ml-3 px-4 py-2 rounded-lg bg-(--accent) text-(--ink) text-xs font-semibold hover:bg-(--accent) transition-colors whitespace-nowrap shrink-0"
+        >
+          Change Closed Stage
+        </button>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// New Task Modal
+// ---------------------------------------------------------------------------
+
+const NewTaskModal = ({
+  onClose, onCreate, teamMembers = [], relatedName = '',
+}: {
+  onClose: () => void
+  onCreate: (data: { task_text: string; priority?: 'low' | 'medium' | 'high'; due_date?: string; assignee_id?: number }) => Promise<void>
+  teamMembers?: TeamMember[]
+  relatedName?: string
+}) => {
+  const [subject, setSubject] = useState('')
+  const [assigneeId, setAssigneeId] = useState<number | ''>('')
+  const [dueDate, setDueDate] = useState('')
+  const [dueTime, setDueTime] = useState('')
+  const [reminderSet, setReminderSet] = useState(true)
+  const [reminderDate, setReminderDate] = useState(() => new Date().toISOString().split('T')[0])
+  const [reminderTime, setReminderTime] = useState('16:00')
+  const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('medium')
+  const [status, setStatus] = useState<'active' | 'inbox'>('active')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async () => {
+    if (!subject.trim()) { setError('Subject is required'); return }
+    setSaving(true); setError(null)
+    try {
+      const fullDue = dueDate ? (dueTime ? `${dueDate}T${dueTime}` : dueDate) : undefined
+      await onCreate({
+        task_text: subject.trim(),
+        priority: priority || undefined,
+        due_date: fullDue,
+        assignee_id: assigneeId ? Number(assigneeId) : undefined,
+      })
+    } catch (e: any) {
+      setError(e?.message || 'Failed to create task')
+      setSaving(false)
+    }
+  }
+
+  const inputCls = 'w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all'
+  const labelCls = 'text-[11px] uppercase tracking-wider text-(--ink-soft) mb-1 block'
+
+  return (
+    <div onClick={() => !saving && onClose()} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-(--hairline-2) flex items-center justify-between">
+          <h3 className="text-base font-bold text-(--ink)">New Task</h3>
+          <button onClick={onClose} className="text-(--ink-soft) hover:text-(--ink)"><X className="w-5 h-5" /></button>
+        </div>
+
+        {/* Required info hint */}
+        <div className="px-6 pt-3 text-right">
+          <span className="text-[10px] text-(--ink-mute)"><span className="text-(--accent-2)">*</span> = Required Information</span>
+        </div>
+
+        {/* Form body */}
+        <div className="px-6 py-4 space-y-5">
+          {/* Row 1: Subject + Assigned To */}
+          <div className="grid grid-cols-2 gap-5">
+            <div>
+              <label className={labelCls}><span className="text-(--accent-2)">* </span>Subject</label>
+              <input autoFocus value={subject} onChange={(e) => setSubject(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && submit()}
+                placeholder="e.g. Follow up on VOB"
+                className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}><span className="text-(--accent-2)">* </span>Assigned To</label>
+              <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value ? Number(e.target.value) : '')}
+                className={inputCls}>
+                <option value="">— Select —</option>
+                {teamMembers.map(m => {
+                  const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
+                  return <option key={m.user_id} value={String(m.user_id)}>{name}</option>
+                })}
+              </select>
             </div>
           </div>
-        )
-      })}
-    </div>
-  )
-}
 
-// ---------------------------------------------------------------------------
+          {/* Row 2: Due Date/Time + Related To */}
+          <div className="grid grid-cols-2 gap-5">
+            <div>
+              <label className={labelCls}>Due Date/Time</label>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-(--ink-mute) mb-0.5 block">Date</label>
+                  <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={inputCls} />
+                </div>
+                <div>
+                  <label className="text-[10px] text-(--ink-mute) mb-0.5 block">Time</label>
+                  <input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} className={inputCls} />
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>Related To</label>
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2)">
+                <Trophy className="w-4 h-4 text-(--warn) shrink-0" />
+                <span className="text-sm text-(--ink) truncate">{relatedName || '—'}</span>
+              </div>
+            </div>
+          </div>
 
-const RelatedListLink = ({
-  icon: Icon,
-  label,
-  count,
-  accent = 'cyan',
-  onClick,
-}: {
-  icon: React.ComponentType<any>
-  label: string
-  count: number
-  accent?: string
-  onClick?: () => void
-}) => {
-  const colors: Record<string, string> = {
-    cyan: 'text-cyan-400 border-cyan-500/30',
-    emerald: 'text-emerald-400 border-emerald-500/30',
-    amber: 'text-cyan-400 border-cyan-500/40',
-    rose: 'text-rose-400 border-rose-500/30',
-    purple: 'text-purple-400 border-purple-500/30',
-  }
-  return (
-    <button onClick={onClick} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-navy-800/50 border border-navy-700/50 hover:bg-navy-700 transition-colors text-left w-full group">
-      <div className={`w-7 h-7 rounded-md bg-navy-700 border ${colors[accent]} flex items-center justify-center shrink-0`}>
-        <Icon className="w-3.5 h-3.5" />
-      </div>
-      <span className="text-xs text-gray-300 flex-1 truncate">{label}</span>
-      {onClick && <Plus className="w-3 h-3 text-gray-600 group-hover:text-cyan-400 shrink-0" />}
-      <span className="text-[11px] text-gray-500 group-hover:text-white">({count})</span>
-    </button>
-  )
-}
+          {/* Row 3: Reminder Set + Priority */}
+          <div className="grid grid-cols-2 gap-5">
+            <div>
+              <label className={labelCls}>Reminder Set</label>
+              <label className="flex items-center gap-2 mt-1 cursor-pointer">
+                <input type="checkbox" checked={reminderSet} onChange={(e) => setReminderSet(e.target.checked)}
+                  className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface) text-(--accent) focus:ring-(--accent-soft)" />
+                <span className="text-xs text-(--ink-soft)">Send reminder</span>
+              </label>
+              {reminderSet && (
+                <div className="grid grid-cols-2 gap-2 mt-2">
+                  <div>
+                    <label className="text-[10px] text-(--ink-mute) mb-0.5 block">Date</label>
+                    <input type="date" value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} className={inputCls} />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-(--ink-mute) mb-0.5 block">Time</label>
+                    <input type="time" value={reminderTime} onChange={(e) => setReminderTime(e.target.value)} className={inputCls} />
+                  </div>
+                </div>
+              )}
+            </div>
+            <div>
+              <label className={labelCls}><span className="text-(--accent-2)">* </span>Priority</label>
+              <select value={priority} onChange={(e) => setPriority(e.target.value as any)} className={inputCls}>
+                <option value="low">Low</option>
+                <option value="medium">Normal</option>
+                <option value="high">High</option>
+              </select>
+            </div>
+          </div>
 
-// ---------------------------------------------------------------------------
+          {/* Row 4: Name (contacts) + Status */}
+          <div className="grid grid-cols-2 gap-5">
+            <div>
+              <label className={labelCls}>Name</label>
+              <input placeholder="Search Contacts..." className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}><span className="text-(--accent-2)">* </span>Status</label>
+              <select value={status} onChange={(e) => setStatus(e.target.value as any)} className={inputCls}>
+                <option value="active">Open</option>
+                <option value="inbox">Deferred</option>
+              </select>
+            </div>
+          </div>
 
-const PANEL_ACCENTS: Record<string, { border: string; icon: string; shadow: string }> = {
-  emerald: { border: 'border-emerald-500/30', icon: 'text-emerald-400', shadow: 'shadow-emerald-500/10' },
-  purple: { border: 'border-purple-500/30', icon: 'text-purple-400', shadow: 'shadow-purple-500/10' },
-  cyan: { border: 'border-cyan-500/30', icon: 'text-cyan-400', shadow: 'shadow-cyan-500/5' },
-  rose: { border: 'border-rose-500/30', icon: 'text-rose-400', shadow: 'shadow-rose-500/10' },
-}
-
-const TypedNotePanel = ({
-  icon: Icon,
-  title,
-  accent = 'cyan',
-  notes,
-  onAdd,
-}: {
-  icon: React.ComponentType<any>
-  title: string
-  accent?: string
-  notes: LeadNote[]
-  onAdd: () => void
-}) => {
-  const a = PANEL_ACCENTS[accent] || PANEL_ACCENTS.cyan
-  return (
-    <div className={`rounded-2xl border-2 ${a.border} bg-navy-800/80 shadow-lg ${a.shadow} backdrop-blur-sm overflow-hidden`}>
-      <div className="px-4 py-3 border-b border-navy-700/50 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Icon className={`w-4 h-4 ${a.icon}`} />
-          <span className="text-sm font-semibold text-white">{title}</span>
-          <span className="text-[11px] text-gray-400">({notes.length})</span>
+          {error && <div className="px-3 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-(--accent-2) text-xs">{error}</div>}
         </div>
-        <button onClick={onAdd} className={`${a.icon} hover:opacity-80`} title={`New ${title}`}>
-          <Plus className="w-4 h-4" />
-        </button>
-      </div>
-      <div className="p-3 max-h-[240px] overflow-y-auto">
-        <ul className="space-y-2">
-          {notes.slice(0, 10).map((n) => (
-            <li key={n.id} className="px-2 py-1.5 rounded-md bg-navy-900/40 border border-navy-700/50 text-xs">
-              <p className="text-white whitespace-pre-wrap line-clamp-4">{n.content}</p>
-              <p className="text-[10px] text-gray-500 mt-1">
-                {n.user_name || 'System'} • {new Date(n.created_at).toLocaleString()}
-              </p>
-            </li>
-          ))}
-        </ul>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-(--hairline-2) bg-(--surface-2)/80 flex items-center justify-end gap-3">
+          <button onClick={onClose} disabled={saving}
+            className="px-5 py-2 rounded-lg border border-(--hairline-2)/60 text-(--ink-soft) text-sm font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors disabled:opacity-40">
+            Cancel
+          </button>
+          <button onClick={submit} disabled={saving}
+            className="px-5 py-2 rounded-lg bg-(--accent) text-(--ink) text-sm font-semibold hover:bg-(--accent) transition-colors disabled:opacity-40">
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
       </div>
     </div>
   )
 }
 
+// ---------------------------------------------------------------------------
+// Main Component
 // ---------------------------------------------------------------------------
 
 export const OpportunityDetail = () => {
   const navigate = useNavigate()
-  const { leadId } = useParams<{ leadId: string }>()
+  const { id } = useParams<{ id: string }>()
   const crmBase = getCrmBase()
   const { getOptions } = usePicklists()
 
-  // Derive stage maps from org picklists (or fallback while loading)
-  const { STAGES, STATUS_TO_STAGE, STAGE_TO_STATUS, STAGE_PROBABILITY } = useMemo(
-    () => buildDetailStageMaps(getOptions('pipeline_stage')),
-    [getOptions],
-  )
+  const { STAGES } = useMemo(() => buildStageMaps(getOptions('pipeline_stage')), [getOptions])
 
-  const [lead, setLead] = useState<LeadDetail | null>(null)
+  const [opp, setOpp] = useState<OpportunityItem | null>(null)
   const [notes, setNotes] = useState<LeadNote[]>([])
   const [tasks, setTasks] = useState<CRMTask[]>([])
-  const [vobs, setVobs] = useState<VOBRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
+  const [deleting, setDeleting] = useState(false)
   const [newNote, setNewNote] = useState('')
   const [posting, setPosting] = useState(false)
-  const [following, setFollowing] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-  const [showNewTask, setShowNewTask] = useState(false)
-  const [showNewVOB, setShowNewVOB] = useState(false)
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
-  const [editMode, setEditMode] = useState(false)
-  const [showPrescreenModal, setShowPrescreenModal] = useState(false)
+  const [showNoteModal, setShowNoteModal] = useState(false)
   const [showPitchNoteModal, setShowPitchNoteModal] = useState(false)
-  const [showMhPrescreenModal, setShowMhPrescreenModal] = useState(false)
-  const [showSmsModal, setShowSmsModal] = useState(false)
-  const [showEmailModal, setShowEmailModal] = useState(false)
-  const [leadFiles, setLeadFiles] = useState<LeadFile[]>([])
-  const [uploadingFile, setUploadingFile] = useState(false)
-  const [fieldHistory, setFieldHistory] = useState<FieldChangeEntry[]>([])
-  const [fieldHistoryLoading, setFieldHistoryLoading] = useState(false)
+  const [pitchNoteSaving, setPitchNoteSaving] = useState(false)
+  const [showNewTask, setShowNewTask] = useState(false)
+  const [preScreens, setPreScreens] = useState<PreScreenRecord[]>([])
+  const [showNewPreScreen, setShowNewPreScreen] = useState(false)
+  const [editingPreScreen, setEditingPreScreen] = useState<PreScreenRecord | null>(null)
+  const [preScreenForm, setPreScreenForm] = useState<Record<string, any>>({})
+  const [sendToClinicalId, setSendToClinicalId] = useState<string | null>(null)
+  const [selectedClinicalUserId, setSelectedClinicalUserId] = useState<number | null>(null)
+  const [followStatus, setFollowStatus] = useState<FollowStatusResponse>({ is_following: false, follower_count: 0 })
+  const [followLoading, setFollowLoading] = useState(false)
+  const [showVobModal, setShowVobModal] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  // Derived note counts by type
-  const prescreens = useMemo(() => notes.filter((n) => n.note_type === 'prescreen' || n.metadata_json?.subtype === 'prescreen'), [notes])
-  const pitchNotes = useMemo(() => notes.filter((n) => n.note_type === 'pitch_note' || n.metadata_json?.subtype === 'pitch_note'), [notes])
-  const mhPrescreens = useMemo(() => notes.filter((n) => n.note_type === 'mh_prescreen' || n.metadata_json?.subtype === 'mh_prescreen'), [notes])
+  // Contact Roles
+  const [contactRoles, setContactRoles] = useState<ContactRoleItem[]>([])
+  const [showAddContactRole, setShowAddContactRole] = useState(false)
+  const [contactRoleForm, setContactRoleForm] = useState({ contact_id: '', relationship_type: 'mother', is_primary: false, notes: '' })
+  const [contactRoleSaving, setContactRoleSaving] = useState(false)
+  const [contactSearchResults, setContactSearchResults] = useState<{ id: string; full_name: string; phone: string | null; email: string | null }[]>([])
+  const [contactSearchQuery, setContactSearchQuery] = useState('')
+
+  const oppId = id || ''
 
   useEffect(() => {
-    if (!leadId) return
+    if (!oppId) return
     let cancelled = false
     ;(async () => {
       setLoading(true)
+      setLoadError(null)
       try {
-        const [l, n, t, v, team] = await Promise.all([
-          crmApi.getLeadById(Number(leadId)),
-          crmApi.getLeadNotes(Number(leadId), { pageSize: 50 }).catch(() => ({ notes: [] })),
-          crmApi.getLeadTasks(Number(leadId), { pageSize: 50, includeDone: true }).catch(() => ({ tasks: [] })),
-          crmApi.getLeadVOBs(Number(leadId)).catch(() => ({ vobs: [] as VOBRecord[], total: 0 })),
+        const [o, team, roles] = await Promise.all([
+          crmApi.getOpportunity(oppId),
           crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
+          crmApi.getContactRoles(oppId).catch(() => [] as ContactRoleItem[]),
         ])
-        if (!cancelled) {
-          setLead(l)
-          setNotes((n as any).notes || [])
-          setTasks((t as any).tasks || [])
-          setVobs((v as any).vobs || [])
-          setTeamMembers(team)
+        if (cancelled) return
+        setOpp(o)
+        setTeamMembers(team)
+        setContactRoles(roles)
+        // Load notes + tasks + pre-screens + follow status if linked to a lead
+        if (o.lead_id) {
+          const [n, t, ps, fs] = await Promise.all([
+            crmApi.getLeadNotes(o.lead_id, { pageSize: 50 }).catch(() => ({ notes: [] })),
+            crmApi.getLeadTasks(o.lead_id, { pageSize: 50, includeDone: true }).catch(() => ({ tasks: [] })),
+            crmApi.getLeadPreScreens(o.lead_id).catch(() => [] as PreScreenRecord[]),
+            crmApi.getFollowStatus(o.lead_id).catch(() => ({ is_following: false, follower_count: 0 })),
+          ])
+          if (!cancelled) {
+            setNotes((n as any).notes || [])
+            setTasks((t as any).tasks || [])
+            setPreScreens(ps)
+            setFollowStatus(fs)
+          }
         }
-      } catch (e) {
-        console.error(e)
+      } catch (e: any) {
+        console.error('OpportunityDetail load error:', e)
+        if (!cancelled) setLoadError(e?.message || 'Failed to load opportunity')
       } finally {
         if (!cancelled) setLoading(false)
       }
     })()
-    return () => {
-      cancelled = true
-    }
-  }, [leadId])
+    return () => { cancelled = true }
+  }, [oppId])
 
-  // Load field history + files (non-blocking)
-  useEffect(() => {
-    if (!leadId) return
-    setFieldHistoryLoading(true)
-    crmApi.getLeadFieldHistory(Number(leadId), undefined, 1, 30)
-      .then((r) => setFieldHistory(r.changes || []))
-      .catch(() => setFieldHistory([]))
-      .finally(() => setFieldHistoryLoading(false))
-    crmApi.getLeadFiles(Number(leadId))
-      .then(setLeadFiles)
-      .catch(() => setLeadFiles([]))
-  }, [leadId])
+  const handleVobCheckSuccess = async () => {
+    // Re-fetch the opportunity to get updated lead_data with VOB results
+    if (!oppId) return
+    try {
+      const refreshed = await crmApi.getOpportunity(oppId)
+      setOpp(refreshed)
+    } catch { /* ignore */ }
+  }
+
+  const handleToggleFollow = async () => {
+    if (!opp?.lead_id || followLoading) return
+    setFollowLoading(true)
+    try {
+      const result = followStatus.is_following
+        ? await crmApi.unfollowLead(opp.lead_id)
+        : await crmApi.followLead(opp.lead_id)
+      setFollowStatus(result)
+    } catch (e) {
+      console.error('Follow toggle failed', e)
+    } finally {
+      setFollowLoading(false)
+    }
+  }
 
   const opportunityName = useMemo(() => {
-    if (!lead) return ''
-    const name = lead.contact_name || lead.patient_name || `Opp ${lead.lead_id}`
-    return name
-  }, [lead])
+    if (!opp) return ''
+    return opp.name || opp.contact_name || `Opportunity ${opp.id.slice(0, 8)}`
+  }, [opp])
 
-  const currentStage = useMemo(() => {
-    if (!lead) return 'Pending VOB'
-    return STATUS_TO_STAGE[(lead.status || '').toLowerCase()] || 'Pending VOB'
-  }, [lead])
-
-  const handleFieldSave = async (key: FieldKey, value: any) => {
-    if (!leadId || !lead) return
-    // Optimistic: apply locally, rollback on failure.
-    const prev = lead
-    setLead({ ...lead, [key]: value } as LeadDetail)
-    try {
-      const updated = await crmApi.updateLeadStatus(Number(leadId), { [key]: value } as any)
-      setLead(updated)
-    } catch (e) {
-      console.error('Save failed', e)
-      setLead(prev)
-      alert('Failed to save. Change rolled back.')
-      throw e
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!leadId || !lead) return
-    if (!confirm(`Delete "${opportunityName}"? This can be restored.`)) return
-    setDeleting(true)
-    try {
-      await crmApi.deleteLead(Number(leadId))
-      navigate(`${crmBase}/opportunities`)
-    } catch (e) {
-      console.error(e)
-      alert('Failed to delete.')
-      setDeleting(false)
-    }
-  }
-
-  const handleCreateTask = async (data: {
-    task_text: string
-    priority?: 'low' | 'medium' | 'high'
-    due_date?: string
-  }) => {
-    if (!leadId) return
-    const task = await crmApi.createLeadTask(Number(leadId), {
-      task_text: data.task_text,
-      priority: data.priority,
-      due_date: data.due_date,
-      bucket: 'today',
-    })
-    setTasks([task, ...tasks])
-    setShowNewTask(false)
-  }
-
-  const handleCreateVOB = async (data: Parameters<typeof crmApi.createLeadVOB>[1]) => {
-    if (!leadId) return
-    const vob = await crmApi.createLeadVOB(Number(leadId), data)
-    setVobs([vob, ...vobs])
-    setShowNewVOB(false)
-    // Also sync the lead-level vob_status so the header/Insurance section stays coherent.
-    if (vob.status === 'complete') {
-      await handleFieldSave('vob_status', 'Complete')
-      await handleFieldSave('vob_verified', true)
-    }
-  }
-
-  const handleUpdateVOB = async (vobId: string, data: Parameters<typeof crmApi.updateLeadVOB>[2]) => {
-    if (!leadId) return
-    const updated = await crmApi.updateLeadVOB(Number(leadId), vobId, data)
-    setVobs(vobs.map((v) => (v.id === vobId ? updated : v)))
-  }
-
-  const handleDeleteVOB = async (vobId: string) => {
-    if (!leadId) return
-    if (!confirm('Delete this VOB record?')) return
-    await crmApi.deleteLeadVOB(Number(leadId), vobId)
-    setVobs(vobs.filter((v) => v.id !== vobId))
-  }
-
-  const advanceStage = async () => {
-    if (!lead) return
-    const idx = STAGES.indexOf(currentStage)
-    if (idx < 0 || idx >= STAGES.length - 1) return
-    const nextStage = STAGES[idx + 1]
-    const nextStatus = STAGE_TO_STATUS[nextStage]
-    if (!nextStatus) return
-    await handleFieldSave('status', nextStatus)
-  }
-
-  const handleStageClick = async (stage: string) => {
-    if (!lead || stage === currentStage) return
-    const nextStatus = STAGE_TO_STATUS[stage]
-    if (!nextStatus) return
-    await handleFieldSave('status', nextStatus)
-  }
-
-  const handleCustomFieldsSave = async (patch: Record<string, unknown>) => {
-    if (!leadId || !lead) return
-    const prev = lead
-    // Optimistic: preview the merge locally
-    const merged = { ...(lead.custom_fields || {}), ...patch }
-    const cleaned = Object.fromEntries(Object.entries(merged).filter(([, v]) => v != null))
-    setLead({ ...lead, custom_fields: cleaned } as LeadDetail)
-    try {
-      const updated = await crmApi.updateLeadStatus(Number(leadId), { custom_fields: patch } as any)
-      setLead(updated)
-    } catch (e) {
-      console.error('Custom fields save failed', e)
-      setLead(prev)
-      alert('Failed to save custom field. Change rolled back.')
-      throw e
-    }
-  }
-
-  const postNote = async () => {
-    if (!newNote.trim() || !leadId) return
-    setPosting(true)
-    try {
-      const note = await crmApi.createLeadNote(Number(leadId), {
-        content: newNote.trim(),
-        note_type: 'comment',
-      })
-      setNotes([note, ...notes])
-      setNewNote('')
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setPosting(false)
-    }
-  }
+  const currentStage = opp?.stage_name || STAGES[0] || 'Pending VOB'
 
   const resolveUserName = (userId: number | null | undefined): string => {
     if (!userId) return '—'
@@ -969,208 +1219,264 @@ export const OpportunityDetail = () => {
     return [member.first_name, member.last_name].filter(Boolean).join(' ') || member.email
   }
 
-  const ownerName = resolveUserName(lead?.lead_owner_user_id ?? lead?.assigned_to_user_id)
-  const probability = STAGE_PROBABILITY[currentStage] ?? 20
+  const ownerName = resolveUserName(opp?.owner_user_id)
 
-  const teamMemberOptions = useMemo(() => teamMembers.map((m) => ({
-    value: String(m.user_id),
-    label: [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email,
-  })), [teamMembers])
+  // --- Lead-backed opportunity helpers ---
+  const isLead = opp?.source_crm === 'lead'
+  const leadData = (opp as any)?.lead_data as Record<string, any> | undefined
 
-  const stageOptions = STAGES.map((s) => ({ value: STAGE_TO_STATUS[s] || s, label: s }))
-
-  const dispositionOptions = useMemo(() => {
-    const vals = getOptions('disposition')
-    if (vals.length) return vals.map(v => ({ value: v.value, label: v.label }))
-    // Fallback while picklists load
-    return [
-      { value: 'admitted', label: 'Admitted' },
-      { value: 'no_answer', label: 'No Answer' },
-      { value: 'left_voicemail', label: 'Left Voicemail' },
-      { value: 'callback_scheduled', label: 'Callback Scheduled' },
-      { value: 'not_interested', label: 'Not Interested' },
-      { value: 'insurance_issue', label: 'Insurance Issue' },
-      { value: 'referred_out', label: 'Referred Out' },
-    ]
-  }, [getOptions])
-
-  const statusFlagOptions = [
-    { value: 'none', label: 'None' },
-    { value: 'red', label: 'Red' },
-    { value: 'yellow', label: 'Yellow' },
-    { value: 'green', label: 'Green' },
-  ]
-
-  const genderOptions = [
-    { value: 'male', label: 'Male' },
-    { value: 'female', label: 'Female' },
-    { value: 'other', label: 'Other' },
-    { value: 'prefer_not_to_say', label: 'Prefer not to say' },
-  ]
-
-  const subscriberOptions = [
-    { value: 'self', label: 'Self' },
-    { value: 'spouse', label: 'Spouse' },
-    { value: 'parent', label: 'Parent' },
-    { value: 'other', label: 'Other' },
-  ]
-
-  const dischargePlanOptions = [
-    { value: 'full_continuum', label: 'Full Continuum' },
-    { value: 'detox_only', label: 'Detox Only' },
-    { value: 'residential', label: 'Residential' },
-    { value: 'php', label: 'PHP' },
-    { value: 'iop', label: 'IOP' },
-  ]
-
-  const insuranceOptions = [
-    { value: 'employer', label: 'Employer' },
-    { value: 'cobra', label: 'COBRA' },
-    { value: 'marketplace', label: 'Marketplace' },
-    { value: 'medicaid', label: 'Medicaid' },
-    { value: 'medicare', label: 'Medicare' },
-    { value: 'self_pay', label: 'Self Pay' },
-  ]
-
-  const fmlaOptions = [
-    { value: 'yes', label: 'Yes' },
-    { value: 'no', label: 'No' },
-    { value: 'na', label: 'N/A' },
-  ]
-
-  const travelTypeOptions = [
-    { value: 'pick_up', label: 'Pick Up' },
-    { value: 'drop_off', label: 'Drop Off' },
-    { value: 'flight', label: 'Flight' },
-    { value: 'self_transport', label: 'Self Transport' },
-  ]
-
-  const paymentTypeOptions = [
-    { value: 'cash', label: 'Cash' },
-    { value: 'credit_card', label: 'Credit Card' },
-    { value: 'insurance', label: 'Insurance' },
-    { value: 'check', label: 'Check' },
-    { value: 'wire', label: 'Wire Transfer' },
-    { value: 'other', label: 'Other' },
-  ]
-
-  const willingToTravelOptions = [
-    { value: 'yes', label: 'Yes' },
-    { value: 'no', label: 'No' },
-    { value: 'unknown', label: 'Unknown' },
-  ]
-
-  const saMhOptions = [
-    { value: 'sa', label: 'Substance Abuse' },
-    { value: 'mh', label: 'Mental Health' },
-    { value: 'both', label: 'Both' },
-  ]
-
-  const stepDownStatusOptions = [
-    { value: 'pending', label: 'Pending' },
-    { value: 'in_progress', label: 'In Progress' },
-    { value: 'complete', label: 'Complete' },
-    { value: 'declined', label: 'Declined' },
-  ]
-
-  const dischargeTypeOptions = [
-    { value: 'planned', label: 'Planned' },
-    { value: 'ama', label: 'AMA (Against Medical Advice)' },
-    { value: 'administrative', label: 'Administrative' },
-    { value: 'transfer', label: 'Transfer' },
-    { value: 'other', label: 'Other' },
-  ]
-
-  const handleCreatePrescreen = async (content: string) => {
-    if (!leadId || !content.trim()) return
-    const note = await crmApi.createLeadNote(Number(leadId), {
-      content: content.trim(),
-      note_type: 'prescreen',
-    })
-    setNotes([note, ...notes])
-    setShowPrescreenModal(false)
+  const handleFieldSave = async (key: OppFieldKey, value: any) => {
+    if (!oppId || !opp) return
+    // For lead-backed records, route edits to the lead update API
+    if (isLead && opp.lead_id) {
+      const prev = opp
+      setOpp({ ...opp, [key]: value })
+      try {
+        await crmApi.updateLeadStatus(opp.lead_id, { [key]: value } as any)
+      } catch (e) {
+        console.error('Save failed', e)
+        setOpp(prev)
+        alert('Failed to save. Change rolled back.')
+        throw e
+      }
+      return
+    }
+    const prev = opp
+    setOpp({ ...opp, [key]: value })
+    try {
+      const updated = await crmApi.updateOpportunity(oppId, { [key]: value } as any)
+      setOpp(updated)
+    } catch (e) {
+      console.error('Save failed', e)
+      setOpp(prev)
+      alert('Failed to save. Change rolled back.')
+      throw e
+    }
   }
 
-  const handleCreatePitchNote = async (content: string) => {
-    if (!leadId || !content.trim()) return
-    const note = await crmApi.createLeadNote(Number(leadId), {
-      content: content.trim(),
-      note_type: 'pitch_note',
-    })
-    setNotes([note, ...notes])
-    setShowPitchNoteModal(false)
+  const handleLeadFieldSave = async (fieldKey: string, value: any) => {
+    if (!opp?.lead_id || !leadData) return
+    const prevOpp = opp
+    // Optimistic update of lead_data
+    const updatedLeadData = { ...leadData, [fieldKey]: value }
+    setOpp({ ...opp, lead_data: updatedLeadData } as any)
+    try {
+      await crmApi.updateLeadStatus(opp.lead_id, { [fieldKey]: value } as any)
+    } catch (e) {
+      console.error('Lead field save failed', e)
+      setOpp(prevOpp)
+      alert('Failed to save. Change rolled back.')
+      throw e
+    }
   }
 
-  const handleCreateMhPrescreen = async (content: string) => {
-    if (!leadId || !content.trim()) return
-    const note = await crmApi.createLeadNote(Number(leadId), {
-      content: content.trim(),
-      note_type: 'mh_prescreen',
-    })
-    setNotes([note, ...notes])
-    setShowMhPrescreenModal(false)
+  const handleStageClick = async (stage: string) => {
+    if (!opp || stage === currentStage) return
+    if (isLead && opp.lead_id) {
+      const prev = opp
+      setOpp({ ...opp, stage_name: stage })
+      try {
+        await crmApi.updateLeadStatus(opp.lead_id, { status: stage } as any)
+      } catch (e) {
+        setOpp(prev)
+        throw e
+      }
+      return
+    }
+    await handleFieldSave('stage_name', stage)
+  }
+
+  const handleCustomFieldsSave = async (patch: Record<string, unknown>) => {
+    if (!oppId || !opp) return
+    const prev = opp
+    const merged = { ...(opp.custom_fields || {}), ...patch }
+    const cleaned = Object.fromEntries(Object.entries(merged).filter(([, v]) => v != null))
+    setOpp({ ...opp, custom_fields: cleaned })
+    try {
+      const updated = await crmApi.updateOpportunity(oppId, { custom_fields: patch } as any)
+      setOpp(updated)
+    } catch (e) {
+      console.error('Custom fields save failed', e)
+      setOpp(prev)
+      alert('Failed to save custom field. Change rolled back.')
+      throw e
+    }
+  }
+
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+
+  const handleDelete = async () => {
+    if (!oppId || !opp) return
+    setDeleting(true)
+    try {
+      await crmApi.deleteOpportunity(oppId)
+      navigate(`${crmBase}/opportunities`)
+    } catch (e) {
+      console.error(e)
+      setDeleting(false)
+      setShowDeleteConfirm(false)
+    }
+  }
+
+  const postNote = async (titleOverride?: string, bodyOverride?: string) => {
+    const content = bodyOverride ?? newNote.trim()
+    if (!content || !opp?.lead_id) return
+    setPosting(true)
+    try {
+      const fullContent = titleOverride ? `**${titleOverride}**\n\n${content}` : content
+      const note = await crmApi.createLeadNote(opp.lead_id, { content: fullContent, note_type: 'comment' })
+      setNotes([note, ...notes])
+      setNewNote('')
+      setShowNoteModal(false)
+    } catch (e) {
+      console.error(e)
+    } finally {
+      setPosting(false)
+    }
+  }
+
+  const handleSavePitchNote = async (data: PitchNoteFormData) => {
+    if (!opp?.lead_id) return
+    setPitchNoteSaving(true)
+    try {
+      // Build readable content summary
+      const lines: string[] = [`**Pitch Note** by ${data.pitcher_name}`]
+      if (data.pitched_facility) lines.push(`Facility: ${data.pitched_facility}`)
+      if (data.primary_objection) lines.push(`Primary Objection: ${data.primary_objection}`)
+      if (data.secondary_objection) lines.push(`2nd Objection: ${data.secondary_objection}`)
+      if (data.objection_explanation) lines.push(`Explanation: ${data.objection_explanation}`)
+      if (data.ec_involved) lines.push(`EC Involved: Yes`)
+      if (data.ec_supportive) lines.push(`EC Supportive: ${data.ec_supportive}`)
+      if (data.ec_not_contacted_reason) lines.push(`EC Not Contacted: ${data.ec_not_contacted_reason}`)
+      if (data.oon_explained) lines.push(`OON Benefits Explained: Yes`)
+
+      const note = await crmApi.createLeadNote(opp.lead_id, {
+        content: lines.join('\n'),
+        note_type: 'pitch_note',
+        metadata_json: { ...data },
+      })
+      setNotes([note, ...notes])
+      setShowPitchNoteModal(false)
+    } catch (e) {
+      console.error(e)
+    } finally {
+      setPitchNoteSaving(false)
+    }
+  }
+
+  const handleCreateTask = async (data: { task_text: string; priority?: 'low' | 'medium' | 'high'; due_date?: string; assignee_id?: number }) => {
+    if (!opp?.lead_id) return
+    const task = await crmApi.createLeadTask(opp.lead_id, { task_text: data.task_text, priority: data.priority, due_date: data.due_date, bucket: 'today', assignee_id: data.assignee_id })
+    setTasks([task, ...tasks])
+    setShowNewTask(false)
   }
 
   const handleToggleTask = async (task: CRMTask) => {
-    if (!leadId) return
+    if (!opp?.lead_id) return
     const newStatus = task.status === 'done' ? 'active' : 'done'
-    const updated = await crmApi.updateLeadTask(Number(leadId), task.id, { status: newStatus })
+    const updated = await crmApi.updateLeadTask(opp.lead_id, task.id, { status: newStatus })
     setTasks(tasks.map((t) => (t.id === task.id ? updated : t)))
   }
 
   const handleDeleteNote = async (noteId: string) => {
-    if (!leadId) return
+    if (!opp?.lead_id) return
     try {
-      await crmApi.deleteLeadNote(Number(leadId), noteId)
+      await crmApi.deleteLeadNote(opp.lead_id, noteId)
       setNotes(notes.filter((n) => n.id !== noteId))
     } catch { /* ignore */ }
   }
 
-  const handleSendSms = async (message: string) => {
-    if (!leadId || !message.trim()) return
-    await crmApi.sendSMS(Number(leadId), { message: message.trim() })
-    const refreshed = await crmApi.getLeadNotes(Number(leadId), { pageSize: 50 }).catch(() => ({ notes: [] }))
-    setNotes((refreshed as any).notes || [])
-    setShowSmsModal(false)
-  }
+  // Pre-screen handlers
+  const resetPreScreenForm = () => setPreScreenForm({})
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!leadId || !e.target.files?.length) return
-    setUploadingFile(true)
+  const handleCreatePreScreen = async () => {
+    if (!opp?.lead_id) return
     try {
-      const f = await crmApi.uploadLeadFile(Number(leadId), e.target.files[0])
-      setLeadFiles([f, ...leadFiles])
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setUploadingFile(false)
-      e.target.value = '' // Reset input
+      const ps = await crmApi.createLeadPreScreen(opp.lead_id, preScreenForm)
+      setPreScreens([ps, ...preScreens])
+      setShowNewPreScreen(false)
+      resetPreScreenForm()
+    } catch { /* ignore */ }
+  }
+
+  const handleUpdatePreScreen = async () => {
+    if (!opp?.lead_id || !editingPreScreen) return
+    try {
+      const ps = await crmApi.updateLeadPreScreen(opp.lead_id, editingPreScreen.id, preScreenForm)
+      setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p))
+      setEditingPreScreen(null)
+      resetPreScreenForm()
+    } catch { /* ignore */ }
+  }
+
+  const handleSendToClinical = async () => {
+    if (!opp?.lead_id || !sendToClinicalId || !selectedClinicalUserId) return
+    try {
+      const ps = await crmApi.sendPreScreenToClinical(opp.lead_id, sendToClinicalId, selectedClinicalUserId)
+      setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p))
+      setSendToClinicalId(null)
+      setSelectedClinicalUserId(null)
+    } catch { /* ignore */ }
+  }
+
+  const handleClearPreScreen = async (prescreenId: string) => {
+    if (!opp?.lead_id) return
+    try {
+      const ps = await crmApi.clearPreScreen(opp.lead_id, prescreenId)
+      setPreScreens(preScreens.map(p => p.id === ps.id ? ps : p))
+    } catch { /* ignore */ }
+  }
+
+  const openEditPreScreen = (ps: PreScreenRecord) => {
+    setEditingPreScreen(ps)
+    const copy: Record<string, any> = {}
+    const skipKeys = new Set(['id', 'organization_id', 'lead_id', 'submitted_by_user_id', 'submitted_by_name',
+      'assigned_clinical_user_id', 'assigned_clinical_name', 'status', 'cleared_at', 'cleared_by_user_id',
+      'cleared_by_name', 'created_at', 'updated_at'])
+    for (const [k, v] of Object.entries(ps)) {
+      if (!skipKeys.has(k) && v != null) copy[k] = v
     }
+    setPreScreenForm(copy)
   }
 
-  const handleFileDelete = async (fileId: string) => {
-    if (!leadId || !confirm('Delete this file?')) return
-    await crmApi.deleteLeadFile(Number(leadId), fileId)
-    setLeadFiles(leadFiles.filter((f) => f.id !== fileId))
+  const RISK_COLORS: Record<string, string> = {
+    none: 'bg-gray-500/20 text-(--ink-soft)',
+    low: 'bg-(--ok-soft) text-(--ok)',
+    moderate: 'bg-(--warn-soft) text-(--warn)',
+    high: 'bg-(--accent-2-soft) text-(--accent-2)',
   }
 
-  const handleSendEmail = async (subject: string, body: string) => {
-    if (!leadId || !subject.trim() || !body.trim()) return
-    await crmApi.sendLeadEmail(Number(leadId), { subject: subject.trim(), body: body.trim() })
-    const refreshed = await crmApi.getLeadNotes(Number(leadId), { pageSize: 50 }).catch(() => ({ notes: [] }))
-    setNotes((refreshed as any).notes || [])
-    setShowEmailModal(false)
+  const STATUS_COLORS: Record<string, string> = {
+    draft: 'bg-gray-500/20 text-(--ink-soft)',
+    submitted: 'bg-(--accent-soft) text-(--accent)',
+    in_review: 'bg-(--warn-soft) text-(--warn)',
+    cleared: 'bg-(--ok-soft) text-(--ok)',
+    rejected: 'bg-(--accent-2-soft) text-(--accent-2)',
   }
+
+  const stageOptions = STAGES.map((s) => ({ value: s, label: s }))
+  const leadSourceOptions = [
+    { value: 'Google Ads', label: 'Google Ads' },
+    { value: 'Meta Ads', label: 'Meta Ads' },
+    { value: 'Referral', label: 'Referral' },
+    { value: 'Inbound Call', label: 'Inbound Call' },
+    { value: 'Website', label: 'Website' },
+    { value: 'Manual Entry', label: 'Manual Entry' },
+    { value: 'Salesforce', label: 'Salesforce' },
+    { value: 'Other', label: 'Other' },
+  ]
+
+  // -------------------------------------------------------------------------
+  // Render
+  // -------------------------------------------------------------------------
 
   if (loading) {
     return (
-      <CRMLayout
-        loading={true}
-        loadingMessage="Loading opportunity..."
+      <CRMLayout loading loadingMessage="Loading opportunity..."
         breadcrumbs={[
           { label: 'Sales Hub', path: crmBase },
           { label: 'Opportunities', path: `${crmBase}/opportunities` },
-          { label: `Opportunity #${leadId}` },
+          { label: `Opportunity` },
         ]}
       >
         <></>
@@ -1178,21 +1484,28 @@ export const OpportunityDetail = () => {
     )
   }
 
-  if (!lead) {
+  if (!opp) {
+    const is403 = loadError?.includes('403')
+    const is500 = loadError?.includes('500')
     return (
-      <CRMLayout
-        breadcrumbs={[
-          { label: 'Sales Hub', path: crmBase },
-          { label: 'Opportunities', path: `${crmBase}/opportunities` },
-          { label: 'Not Found' },
-        ]}
-      >
+      <CRMLayout breadcrumbs={[
+        { label: 'Sales Hub', path: crmBase },
+        { label: 'Opportunities', path: `${crmBase}/opportunities` },
+        { label: is403 ? 'Access Denied' : 'Not Found' },
+      ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
-          <p className="text-white">Opportunity not found.</p>
-          <button
-            onClick={() => navigate(`${crmBase}/opportunities`)}
-            className="px-4 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20"
-          >
+          <p className="text-(--ink)">
+            {is403
+              ? 'You do not have access to this opportunity.'
+              : is500
+                ? 'Something went wrong loading this opportunity. Please try again.'
+                : 'Opportunity not found.'}
+          </p>
+          {loadError && (
+            <p className="text-xs text-(--ink-mute) max-w-md text-center">{loadError}</p>
+          )}
+          <button onClick={() => navigate(`${crmBase}/opportunities`)}
+            className="px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft)">
             Back to Opportunities
           </button>
         </div>
@@ -1200,1613 +1513,1162 @@ export const OpportunityDetail = () => {
     )
   }
 
-  const actionButtons = (
-    <div className="flex items-center gap-1.5 flex-wrap">
-      {/* Primary actions */}
-      <div className="flex items-center gap-1.5 bg-navy-800/40 rounded-lg p-1 border border-navy-700/30">
-        <button
-          onClick={() => setShowNewVOB(true)}
-          className="px-3 py-1.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 text-xs font-medium flex items-center gap-1.5 transition-colors"
-        >
-          <ShieldCheck className="w-3.5 h-3.5" /> VOB
-        </button>
-        <button
-          onClick={() => setShowPrescreenModal(true)}
-          className="px-3 py-1.5 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium flex items-center gap-1.5 transition-colors"
-        >
-          <Clipboard className="w-3.5 h-3.5" /> Prescreen
-        </button>
-        <button
-          onClick={() => setShowNewTask(true)}
-          className="px-3 py-1.5 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium flex items-center gap-1.5 transition-colors"
-        >
-          <ListChecks className="w-3.5 h-3.5" /> Task
-        </button>
-        <button
-          onClick={() => {
-            const el = document.querySelector<HTMLTextAreaElement>('textarea[placeholder*="update"]')
-            el?.focus()
-            el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          }}
-          className="px-3 py-1.5 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium flex items-center gap-1.5 transition-colors"
-        >
-          <FileText className="w-3.5 h-3.5" /> Note
-        </button>
-        <button
-          onClick={() => setShowPitchNoteModal(true)}
-          className="px-3 py-1.5 rounded-md bg-purple-500/10 border border-purple-500/30 text-purple-300 hover:bg-purple-500/20 text-xs font-medium flex items-center gap-1.5 transition-colors"
-        >
-          <FileCheck className="w-3.5 h-3.5" /> Pitch
-        </button>
-        <button
-          onClick={() => setShowSmsModal(true)}
-          className="px-3 py-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20 text-xs font-medium flex items-center gap-1.5 transition-colors"
-        >
-          <MessageSquare className="w-3.5 h-3.5" /> SMS
-        </button>
-        <button
-          onClick={() => setShowEmailModal(true)}
-          className="px-3 py-1.5 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium flex items-center gap-1.5 transition-colors"
-        >
-          <Send className="w-3.5 h-3.5" /> Email
-        </button>
-      </div>
+  const pendingTasks = tasks.filter((t) => t.status !== 'done')
+  const doneTasks = tasks.filter((t) => t.status === 'done')
+  const amount = formatAmount(opp.amount)
 
-      {/* Utility actions */}
-      <button
-        onClick={() => setFollowing(!following)}
-        className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors ${
-          following
-            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
-            : 'bg-navy-800/60 border-navy-700/50 text-gray-400 hover:text-white hover:bg-navy-700'
-        }`}
-      >
-        <Star className={`w-3.5 h-3.5 ${following ? 'fill-amber-300' : ''}`} />
-        {following ? 'Following' : 'Follow'}
-      </button>
-      <button
-        onClick={() => setEditMode(!editMode)}
-        className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors ${
-          editMode
-            ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
-            : 'bg-navy-800/60 border-navy-700/50 text-gray-400 hover:text-white hover:bg-navy-700'
-        }`}
-      >
-        <Edit className="w-3.5 h-3.5" /> {editMode ? 'Done' : 'Edit'}
-      </button>
-
-      {/* Destructive — separated */}
-      <div className="w-px h-6 bg-navy-700/50 mx-1" />
-      <button
-        onClick={handleDelete}
-        disabled={deleting}
-        className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20 text-xs flex items-center gap-1.5 disabled:opacity-40 transition-colors"
-      >
-        <Trash2 className="w-3.5 h-3.5" /> {deleting ? '...' : 'Delete'}
-      </button>
-    </div>
-  )
-
-  return (
-    <CRMLayout
-      breadcrumbs={[
+  // Lead-backed records: render the Salesforce-style opportunity header
+  // followed by the full lead detail page (embedded, without its own nav).
+  if (isLead && opp.lead_id) {
+    return (
+      <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
         { label: 'Opportunities', path: `${crmBase}/opportunities` },
-        { label: opportunityName || `Opportunity #${leadId}` },
-      ]}
-      headerActions={actionButtons}
-    >
-
-      {/* Account summary strip */}
-      <div className="px-6 pt-4">
-        <div className="rounded-2xl border-2 border-cyan-500/30 bg-navy-800/80 shadow-lg shadow-cyan-500/5 px-6 py-4 backdrop-blur-sm">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <Field label="Account Name" value={lead.facility_name} fieldKey="facility_name" onSave={handleFieldSave} />
-            <Field label="Opportunity Owner" value={ownerName} fieldKey="lead_owner_user_id" fieldType="select" options={teamMemberOptions} onSave={handleFieldSave} />
-            <Field label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
-          </div>
-        </div>
-      </div>
-
-      {/* Stage pipeline */}
-      <div className="px-6 pt-4">
-        <div className="rounded-2xl border-2 border-navy-700/50 bg-navy-800/80 shadow-lg backdrop-blur-sm p-4">
-          <StagePipeline currentStage={currentStage} onStageClick={handleStageClick} stages={STAGES} />
-          <div className="flex items-center justify-between mt-3">
-            {/* Probability indicator */}
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] uppercase tracking-wider text-gray-500">Probability</span>
-                <div className="w-24 h-2 rounded-full bg-navy-700/60 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      probability >= 70 ? 'bg-emerald-500' : probability >= 40 ? 'bg-cyan-500' : probability >= 20 ? 'bg-amber-500' : 'bg-slate-500'
-                    }`}
-                    style={{ width: `${probability}%` }}
-                  />
+        { label: opportunityName },
+      ]}>
+        <div className="max-w-[1400px] mx-auto px-6 pt-8">
+          {/* ── Header ── */}
+          <div className="mb-8">
+            {/* Name + Meta + Actions */}
+            <div className="flex items-start justify-between gap-8 mb-6">
+              <div className="min-w-0">
+                <h1 className="text-2xl font-bold text-(--ink) tracking-tight mb-2.5">{opportunityName}</h1>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-(--accent-soft) text-(--accent) border border-(--accent-line)">
+                    {currentStage}
+                  </span>
+                  {opp.lead_source && (
+                    <span className="text-sm text-(--ink-mute)">{opp.lead_source}</span>
+                  )}
+                  <span className="text-(--ink-mute)">·</span>
+                  <div className="flex items-center gap-1.5">
+                    {ownerName !== '—' && <MiniAvatar name={ownerName} />}
+                    <span className="text-sm text-(--ink-soft)">{ownerName !== '—' ? ownerName : 'Unassigned'}</span>
+                  </div>
                 </div>
-                <span className={`text-sm font-bold ${
-                  probability >= 70 ? 'text-emerald-400' : probability >= 40 ? 'text-cyan-400' : probability >= 20 ? 'text-amber-400' : 'text-slate-400'
-                }`}>{probability}%</span>
               </div>
-              <span className="text-[11px] text-gray-500 border-l border-navy-700/50 pl-3">
-                Stage: <span className="text-white font-medium">{currentStage}</span>
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                <button
+                  onClick={handleToggleFollow}
+                  disabled={followLoading || !opp.lead_id}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-40 ${
+                    followStatus.is_following
+                      ? 'bg-(--accent-soft) text-(--accent) hover:bg-(--accent)/25'
+                      : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)'
+                  }`}
+                >
+                  {followStatus.is_following ? <Heart className="w-3.5 h-3.5 fill-cyan-400" /> : <Plus className="w-3.5 h-3.5" />}
+                  {followStatus.is_following ? 'Following' : 'Follow'}
+                  {followStatus.follower_count > 0 && <span className="text-[10px] opacity-70">({followStatus.follower_count})</span>}
+                </button>
+                <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
+                  New VOB
+                </button>
+                <button onClick={() => { window.dispatchEvent(new CustomEvent('open-prescreen-form')) }}
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
+                  Prescreen
+                </button>
+                <button onClick={() => setShowNewTask(true)}
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
+                  Task
+                </button>
+                <button onClick={() => setShowNoteModal(true)}
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
+                  Note
+                </button>
+                <button onClick={() => setShowPitchNoteModal(true)}
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
+                  Pitch Note
+                </button>
+                <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
+                  Create VOB
+                </button>
+                <button onClick={() => setShowDeleteConfirm(true)}
+                  className="px-3 py-1.5 rounded-md text-(--ink-mute) text-xs font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) transition-all">
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            <button
-              onClick={advanceStage}
-              disabled={STAGES.indexOf(currentStage) >= STAGES.length - 1}
-              className="px-4 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20 text-sm font-medium flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              <CheckCircle2 className="w-4 h-4" /> Mark Stage as Complete
-            </button>
-          </div>
-        </div>
-      </div>
 
-      {/* Main grid: chatter | details | related */}
-      <div className="p-6 grid grid-cols-1 lg:grid-cols-[300px_1fr_280px] gap-4">
-        {/* Chatter / Activity feed */}
-        <div className="rounded-2xl border-2 border-navy-700/50 bg-navy-800/80 shadow-lg backdrop-blur-sm overflow-hidden flex flex-col">
-          <div className="px-4 py-3 border-b border-navy-700/50 flex items-center gap-2">
-            <Megaphone className="w-4 h-4 text-cyan-400" />
-            <span className="text-sm font-semibold text-white">Collaborate</span>
-          </div>
-          <div className="p-3">
-            <MentionAutocomplete
-              value={newNote}
-              onChange={setNewNote}
-              placeholder="Share an update… (type @ to mention)"
-              rows={2}
-            />
-            <div className="flex justify-end mt-2">
-              <button
-                onClick={postNote}
-                disabled={posting || !newNote.trim()}
-                className="px-4 py-1.5 rounded-lg bg-cyan-500 text-white text-sm font-medium hover:bg-cyan-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {posting ? 'Posting…' : 'Share'}
-              </button>
-            </div>
-          </div>
-          <div className="border-t border-navy-700/50 px-3 py-2 text-[11px] text-gray-400 uppercase tracking-wider">
-            Most Recent Activity
-          </div>
-          <div className="flex-1 overflow-y-auto max-h-[500px]">
-            {notes.length === 0 ? (
-              <div className="p-4 text-center text-xs text-gray-500">
-                No activity yet. Start talking with your colleagues about this record.
-              </div>
-            ) : (
-              <ul className="divide-y divide-navy-700/50">
-                {notes.map((note) => {
-                  const typeBadge: Record<string, { label: string; cls: string }> = {
-                    prescreen: { label: 'Pre-Screen', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-                    pitch_note: { label: 'Pitch', cls: 'bg-purple-500/15 text-purple-300 border-purple-500/30' },
-                    mh_prescreen: { label: 'MH Pre-Screen', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' },
-                    call_note: { label: 'Call Note', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-                    follow_up: { label: 'Follow-Up', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
-                    status_change: { label: 'Status', cls: 'bg-slate-500/15 text-slate-300 border-slate-500/30' },
-                    assignment: { label: 'Assignment', cls: 'bg-slate-500/15 text-slate-300 border-slate-500/30' },
-                    system: { label: 'System', cls: 'bg-gray-500/15 text-gray-400 border-gray-500/30' },
-                  }
-                  const badge = typeBadge[note.note_type] || (note.metadata_json?.subtype ? typeBadge[note.metadata_json.subtype as string] : null)
+            {/* Stage stepper — dot + line style */}
+            <div className="relative pt-1 pb-6">
+              {/* Track line */}
+              <div className="absolute top-[9px] left-0 right-0 h-[2px] bg-(--surface-3) rounded-full" />
+              {/* Progress fill */}
+              <div
+                className="absolute top-[9px] left-0 h-[2px] bg-(--ok)/70 rounded-full transition-all duration-500"
+                style={{ width: `${STAGES.indexOf(currentStage) >= 0 ? (STAGES.indexOf(currentStage) / Math.max(STAGES.length - 1, 1)) * 100 : 0}%` }}
+              />
+              <div className="relative flex justify-between">
+                {STAGES.map((stage, i) => {
+                  const idx = STAGES.indexOf(currentStage)
+                  const isDone = idx >= 0 && i < idx
+                  const isCurrent = i === idx
                   return (
-                    <li key={note.id} className="p-3 group/note">
-                      <div className="flex items-center gap-2 mb-1">
-                        <div className="w-6 h-6 rounded-full bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-[10px] text-cyan-300 font-semibold shrink-0">
-                          {(note.user_name || 'U').charAt(0).toUpperCase()}
-                        </div>
-                        <span className="text-xs text-white truncate">{note.user_name || 'User'}</span>
-                        {badge && (
-                          <span className={`px-1.5 py-0.5 rounded-full border text-[9px] font-medium ${badge.cls}`}>
-                            {badge.label}
-                          </span>
-                        )}
-                        <button
-                          onClick={() => handleDeleteNote(note.id)}
-                          title="Delete note"
-                          className="opacity-0 group-hover/note:opacity-100 text-gray-600 hover:text-rose-400 transition-all shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                        <span className="text-[10px] text-gray-500 ml-auto shrink-0">
-                          {new Date(note.created_at).toLocaleDateString()}
-                        </span>
+                    <button
+                      key={stage}
+                      onClick={() => handleStageClick(stage)}
+                      className="flex flex-col items-center group"
+                    >
+                      <div className={`w-[18px] h-[18px] rounded-full border-2 transition-all ${
+                        isCurrent
+                          ? 'border-(--accent) bg-(--accent) shadow-lg shadow-(--shadow-md) scale-110'
+                          : isDone
+                          ? 'border-(--ok) bg-(--ok)'
+                          : 'border-(--hairline-2) bg-(--surface) group-hover:border-(--hairline-2)'
+                      }`}>
+                        {isDone && <CheckCircle2 className="w-full h-full text-(--ink) p-[1px]" />}
                       </div>
-                      <p className="text-xs text-gray-300 whitespace-pre-wrap">{renderMentions(note.content)}</p>
-                    </li>
+                      <span className={`mt-2 text-[10px] whitespace-nowrap transition-colors ${
+                        isCurrent ? 'text-(--accent) font-semibold' :
+                        isDone ? 'text-(--ok)/60' :
+                        'text-(--ink-mute) group-hover:text-(--ink-soft)'
+                      }`}>
+                        {stage}
+                      </span>
+                    </button>
                   )
                 })}
-              </ul>
-            )}
+              </div>
+            </div>
+          </div>
+
+          {/* Lead detail body */}
+          <LeadDetailSalesforce leadIdProp={String(opp.lead_id)} embedded />
+        </div>
+
+        {/* Pre-Screen is rendered inside LeadDetailSalesforce tabs */}
+        {false /* dead code — pre-screen moved to embedded tabs */ && (
+          <div className="hidden">
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden border-l-[3px] border-l-violet-500">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-(--hairline) bg-violet-500/5">
+                <div className="flex items-center gap-2">
+                  <ClipboardList className="w-3.5 h-3.5 text-(--accent-2)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Pre-Screens</span>
+                  {preScreens.length > 0 && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-2-soft) text-violet-300 font-medium">{preScreens.length}</span>
+                  )}
+                </div>
+                <button
+                  onClick={() => { resetPreScreenForm(); setEditingPreScreen(null); setShowNewPreScreen(true); setTimeout(() => document.getElementById('prescreen-panel-lead')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100) }}
+                  className="text-(--accent-2) hover:text-violet-300 transition-colors" title="New Pre-Screen"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-3 space-y-3">
+                {(showNewPreScreen || editingPreScreen) && (() => {
+                  const f = preScreenForm
+                  const set = (key: string, val: any) => setPreScreenForm({ ...f, [key]: val })
+                  const ic = 'mt-1 w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-violet-500/40'
+                  const lc = 'text-[10px] uppercase tracking-wider text-(--ink-mute)'
+                  const Inp = ({ label: l, k, type = 'text' }: { label: string; k: string; type?: string }) => (
+                    <div><label className={lc}>{l}</label><input type={type} value={f[k] ?? ''} onChange={e => set(k, type === 'number' ? (e.target.value ? Number(e.target.value) : '') : e.target.value)} className={ic} /></div>
+                  )
+                  const Txt = ({ label: l, k }: { label: string; k: string }) => (
+                    <div><label className={lc}>{l}</label><textarea rows={2} value={f[k] ?? ''} onChange={e => set(k, e.target.value)} className={ic + ' resize-none'} /></div>
+                  )
+                  const Chk = ({ label: l, k }: { label: string; k: string }) => (
+                    <label className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!f[k]} onChange={e => set(k, e.target.checked)} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{l}</label>
+                  )
+                  const CGrid = ({ jk, items }: { jk: string; items: { key: string; label: string }[] }) => {
+                    const obj = (f[jk] || {}) as Record<string, boolean>
+                    return (<div className="grid grid-cols-2 md:grid-cols-3 gap-2">{items.map(it => (<label key={it.key} className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!obj[it.key]} onChange={e => set(jk, { ...obj, [it.key]: e.target.checked })} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{it.label}</label>))}</div>)
+                  }
+                  const PSec = ({ title: t, children: ch, open: o = false }: { title: string; children: React.ReactNode; open?: boolean }) => {
+                    const [isO, setO] = useState(o)
+                    return (<div className="border border-(--hairline) rounded-lg overflow-hidden"><button type="button" onClick={() => setO(!isO)} className="w-full flex items-center justify-between px-3 py-2 bg-(--surface-2) text-xs font-semibold text-(--ink-soft) hover:text-(--ink) transition-colors">{t}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${isO ? 'rotate-180' : ''}`} /></button>{isO && <div className="p-3 space-y-3">{ch}</div>}</div>)
+                  }
+                  return (
+                  <div className="rounded-lg bg-(--surface-2) border border-(--hairline) p-4 space-y-3">
+                    <p className="text-xs font-semibold text-(--ink)">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
+                    <PSec title="1. Identity / Header" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Pre Screen Name" k="pre_screen_name" /><Inp label="First Name Last Initial" k="first_name_last_initial" /><Inp label="Age" k="age" type="number" /><Inp label="BMI" k="bmi" type="number" /><Inp label="Insurance Provider" k="ps_insurance_provider" /><Inp label="Created Date" k="created_date_custom" type="date" /></div></PSec>
+                    <PSec title="2. Consequences"><Txt label="Consequences / Contributing Factors" k="consequences_contributing_factors" /></PSec>
+                    <PSec title="3. Alcohol Use"><Chk label="Alcohol Use" k="alcohol_use" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Last Use" k="alcohol_last_use" /><Inp label="Amount" k="alcohol_amount" /><Inp label="Frequency" k="alcohol_frequency" /><Inp label="Length of Use" k="alcohol_length_of_use" /></div></PSec>
+                    <PSec title="4. Substances">{[1, 2, 3].map(n => (<div key={n} className="space-y-2"><p className="text-[10px] font-semibold text-(--ink-soft) uppercase">Substance {n}</p><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Substance" k={`substance_${n}_name`} /><Inp label="DOLU" k={`substance_${n}_dolu`} /><Inp label="Amount" k={`substance_${n}_amount`} /><Inp label="Frequency" k={`substance_${n}_frequency`} /><Inp label="Length of Use" k={`substance_${n}_length_of_use`} /></div></div>))}<Txt label="Other Substances" k="other_substances" /></PSec>
+                    <PSec title="5. Overdose / Withdrawal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Ever Overdosed?" k="ever_overdosed" /><Txt label="Seizures/Blackouts/DTs?" k="seizures_blackouts_dts" /><Txt label="Current/Past Withdrawal?" k="current_past_withdrawal" /><Txt label="Other Addictions?" k="other_addictions" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Withdrawal Symptoms</p><CGrid jk="withdrawal_symptoms_checklist" items={[{key:'agitation',label:'Agitation'},{key:'hypersensitivity',label:'Hypersensitivity'},{key:'anxiety',label:'Anxiety'},{key:'insomnia',label:'Insomnia'},{key:'chills',label:'Chills'},{key:'nausea',label:'Nausea'},{key:'depression',label:'Depression'},{key:'shakes_tremors',label:'Shakes/Tremors'},{key:'diarrhea',label:'Diarrhea'},{key:'sweats',label:'Sweats'},{key:'high_blood_pressure',label:'High BP'},{key:'vomiting',label:'Vomiting'}]} /></PSec>
+                    <PSec title="6. Treatment History"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Been to Treatment?" k="been_to_treatment" /><Inp label="How Many Times?" k="treatment_times" type="number" /><Txt label="Last 3 Centers" k="last_3_treatment_centers" /><Txt label="LOC & Length of Stay" k="loc_length_of_stay" /><Txt label="12-Step?" k="twelve_step_involvement" /><Inp label="Longest Sobriety" k="longest_sobriety" /></div></PSec>
+                    <PSec title="7. Mental Health"><Txt label="MH History (notes)" k="mental_health_history" /><CGrid jk="mh_conditions_checklist" items={[{key:'anxiety',label:'Anxiety'},{key:'schizophrenia',label:'Schizophrenia'},{key:'depression',label:'Depression'},{key:'schizoaffective',label:'Schizoaffective'},{key:'bipolar',label:'Bi-polar'},{key:'ocd',label:'OCD'},{key:'ptsd',label:'PTSD'},{key:'add',label:'ADD'},{key:'adhd',label:'ADHD'},{key:'learning_disability',label:'Learning Disability'}]} /></PSec>
+                    <PSec title="8. Risk Assessment" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Suicide Risk Assessment" k="suicide_risk_assessment" /><div><label className={lc}>Suicide Risk Level</label><select value={f.suicide_risk_level ?? ''} onChange={e => set('suicide_risk_level', e.target.value)} className={ic}><option value="">— Select —</option><option value="none">None</option><option value="low">Low</option><option value="moderate">Moderate</option><option value="high">High</option></select></div><Txt label="Helplessness?" k="helplessness_hopelessness" /><Txt label="Abuse History?" k="abuse_history" /><Txt label="Paranoia/Hallucinations?" k="paranoia_hallucinations" /><Txt label="Traumatic Events?" k="traumatic_events" /><Txt label="Self-Harm?" k="self_harm_history" /><Txt label="Eating Disorder?" k="eating_disorder" /><Txt label="Sex Offender?" k="sex_offender_registry" /><Txt label="Fire History?" k="fire_history" /></div></PSec>
+                    <PSec title="9. ADLs / Social"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="ADL Impact?" k="adl_impact" /><Txt label="Marital Problems?" k="marital_problems" /><Txt label="Employed?" k="currently_employed" /><Txt label="Occupation Jeopardy?" k="occupation_jeopardy" /><Txt label="FMLA?" k="short_term_disability_fmla" /><Txt label="Living Situation?" k="living_situation" /><Txt label="Children?" k="children" /><Txt label="Family Support?" k="family_support" /><Txt label="Family Addiction/MH?" k="family_addiction_mh_history" /></div></PSec>
+                    <PSec title="10. Legal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Legal History" k="legal_history" /><Txt label="Pending Court Cases?" k="pending_court_cases" /></div></PSec>
+                    <PSec title="11. Pregnancy / Hospitalization"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Pregnant?" k="is_pregnant" /><Txt label="Recent Hospitalizations?" k="recent_hospitalizations" /><Txt label="Nicotine Use?" k="nicotine_use" /><Txt label="When/Why Hospitalized?" k="when_why_hospitalized" /></div></PSec>
+                    <PSec title="12. Physical / Medical"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Height" k="pt_height" /><Inp label="Weight" k="pt_weight" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Conditions</p><CGrid jk="physical_conditions_checklist" items={[{key:'high_blood_pressure',label:'High BP'},{key:'heart_chest_pain',label:'Heart/Chest Pain'},{key:'asthma_copd',label:'Asthma/COPD'},{key:'heart_disease',label:'Heart Disease'},{key:'seizures',label:'Seizures'},{key:'hiv_aids',label:'HIV/AIDS'},{key:'liver_disease',label:'Liver Disease'},{key:'tuberculosis',label:'Tuberculosis'},{key:'chronic_pain',label:'Chronic Pain'},{key:'ulcers_gi',label:'Ulcers/GI'},{key:'hepatitis_c',label:'Hepatitis C'},{key:'bloody_cough',label:'Bloody Cough'},{key:'obesity',label:'Obesity'}]} /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Txt label="Other Details" k="physical_other_details" /><Txt label="Rx Medications" k="prescription_medications_detail" /><Txt label="Allergies" k="known_allergies" /><Txt label="Prescribed Med History" k="prescribed_medication_history" /><Txt label="Dietary Restrictions?" k="dietary_restrictions" /><Txt label="Willing to Change Meds?" k="willing_to_change_medications" /></div></PSec>
+                    <PSec title="13. Completion / Approval"><Chk label="Pre Screen Complete" k="pre_screen_complete" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Program" k="ps_program" /><Inp label="Approval Status" k="ps_approval_status" /><Txt label="Clinical Info Needed" k="clinical_info_needed" /><Inp label="PA Reviewed By" k="pa_reviewed_by_name" /><Txt label="Medical Info Needed" k="medical_info_needed" /></div></PSec>
+                    <div className="flex gap-2 pt-1">
+                      <button onClick={editingPreScreen ? handleUpdatePreScreen : handleCreatePreScreen} className="px-3 py-1.5 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-xs font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
+                      <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPreScreenForm() }} className="px-3 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-soft) text-xs hover:text-(--ink) transition-colors">Cancel</button>
+                    </div>
+                  </div>)
+                })()}
+
+                {sendToClinicalId && (
+                  <div className="rounded-lg bg-(--surface-2) border border-(--warn-line) p-4 space-y-3">
+                    <p className="text-xs font-semibold text-(--warn)">Assign to Clinical Reviewer</p>
+                    <select value={selectedClinicalUserId || ''} onChange={e => setSelectedClinicalUserId(e.target.value ? Number(e.target.value) : null)}
+                      className="w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-(--warn-line)">
+                      <option value="">— Select team member —</option>
+                      {teamMembers.map(m => { const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email; return <option key={m.user_id} value={String(m.user_id)}>{name}</option> })}
+                    </select>
+                    <div className="flex gap-2">
+                      <button onClick={handleSendToClinical} disabled={!selectedClinicalUserId} className="px-3 py-1.5 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-xs font-medium hover:bg-(--warn)/30 transition-colors disabled:opacity-40">Send to Clinical</button>
+                      <button onClick={() => { setSendToClinicalId(null); setSelectedClinicalUserId(null) }} className="px-3 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-soft) text-xs hover:text-(--ink) transition-colors">Cancel</button>
+                    </div>
+                  </div>
+                )}
+
+                {preScreens.length === 0 && !showNewPreScreen && (
+                  <p className="text-xs text-(--ink-mute) py-2 text-center">No pre-screens yet</p>
+                )}
+                {preScreens.map(ps => (
+                  <div key={ps.id} className="rounded-lg bg-(--surface-2) border border-(--hairline) p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${STATUS_COLORS[ps.status] || STATUS_COLORS.draft}`}>{ps.status.replace('_', ' ')}</span>
+                        {ps.suicide_risk_level && ps.suicide_risk_level !== 'none' && (<span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${RISK_COLORS[ps.suicide_risk_level] || RISK_COLORS.none}`}>Risk: {ps.suicide_risk_level}</span>)}
+                        <span className="text-[10px] text-(--ink-mute)">{new Date(ps.created_at).toLocaleDateString()}</span>
+                        {ps.pre_screen_name && <span className="text-xs text-(--ink) font-medium">{ps.pre_screen_name}</span>}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {ps.status !== 'cleared' && ps.status !== 'rejected' && (<>
+                          <button onClick={() => openEditPreScreen(ps)} className="p-1 text-(--ink-mute) hover:text-(--accent) transition-colors" title="Edit"><Edit className="w-3.5 h-3.5" /></button>
+                          <button onClick={() => setSendToClinicalId(ps.id)} className="p-1 text-(--ink-mute) hover:text-(--warn) transition-colors" title="Send to Clinical"><UserPlus className="w-3.5 h-3.5" /></button>
+                        </>)}
+                        {(ps.status === 'in_review' || ps.status === 'submitted') && (
+                          <button onClick={() => handleClearPreScreen(ps.id)} className="p-1 text-(--ink-mute) hover:text-(--ok) transition-colors" title="Mark Cleared"><CheckCircle2 className="w-3.5 h-3.5" /></button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-3 text-[10px] text-(--ink-mute)">
+                      {ps.submitted_by_name && <span>By {ps.submitted_by_name}</span>}
+                      {ps.assigned_clinical_name && <span>Assigned to {ps.assigned_clinical_name}</span>}
+                      {ps.cleared_by_name && <span>Cleared by {ps.cleared_by_name}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showNewTask && (
+          <NewTaskModal onClose={() => setShowNewTask(false)} onCreate={handleCreateTask} teamMembers={teamMembers} relatedName={opportunityName} />
+        )}
+        {showVobModal && opp.lead_id && leadData && (
+          <RunVobCheckModal
+            isOpen={showVobModal}
+            onClose={() => setShowVobModal(false)}
+            lead={{ ...leadData, id: opp.lead_id } as any}
+            onSuccess={handleVobCheckSuccess}
+          />
+        )}
+
+        {/* Delete confirmation modal */}
+        {showDeleteConfirm && (
+          <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
+              <div className="px-6 py-4 border-b border-(--hairline-2)">
+                <h3 className="text-base font-bold text-(--ink)">Delete Opportunity</h3>
+              </div>
+              <div className="px-6 py-5">
+                <p className="text-sm text-(--ink-soft)">
+                  Are you sure you want to delete <span className="font-semibold text-(--ink)">{opportunityName}</span>?
+                </p>
+                <p className="text-xs text-(--ink-mute) mt-2">This action can be restored later.</p>
+              </div>
+              <div className="px-6 py-4 border-t border-(--hairline-2) bg-(--surface-2)/80 flex items-center justify-end gap-3">
+                <button onClick={() => setShowDeleteConfirm(false)} disabled={deleting}
+                  className="px-5 py-2 rounded-lg border border-(--hairline-2)/60 text-(--ink-soft) text-sm font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors disabled:opacity-40">
+                  Cancel
+                </button>
+                <button onClick={handleDelete} disabled={deleting}
+                  className="px-5 py-2 rounded-lg bg-(--accent-2) text-(--ink) text-sm font-semibold hover:bg-(--accent-2) transition-colors disabled:opacity-40">
+                  {deleting ? 'Deleting\u2026' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        <NoteModal
+          open={showNoteModal}
+          onClose={() => setShowNoteModal(false)}
+          onSave={(title, body) => postNote(title, body)}
+          relatedName={opportunityName}
+          saving={posting}
+        />
+        <PitchNoteModal
+          open={showPitchNoteModal}
+          onClose={() => setShowPitchNoteModal(false)}
+          onSave={handleSavePitchNote}
+          saving={pitchNoteSaving}
+        />
+      </CRMLayout>
+    )
+  }
+
+  return (
+    <CRMLayout breadcrumbs={[
+      { label: 'Sales Hub', path: crmBase },
+      { label: 'Opportunities', path: `${crmBase}/opportunities` },
+      { label: opportunityName },
+    ]}>
+      <div className="p-6 max-w-[1400px] mx-auto">
+
+        {/* ================================================================
+            SALESFORCE-STYLE HEADER CARD
+        ================================================================ */}
+        <div className="rounded-xl border border-(--hairline) bg-(--surface-2) overflow-hidden mb-6 shadow-lg">
+          {/* Row 1: Icon + Name + Action Buttons */}
+          <div className="px-5 py-4 border-b border-(--hairline)">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-12 h-12 rounded-lg bg-(--warn-soft)0/15 border border-(--warn)/25 flex items-center justify-center shrink-0">
+                  <Trophy className="w-6 h-6 text-(--warn)" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Opportunity</p>
+                  <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{opportunityName}</h1>
+                </div>
+              </div>
+              {/* Action buttons */}
+              <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                <button className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors flex items-center gap-1">
+                  <Plus className="w-3 h-3" /> Follow
+                </button>
+                <button className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors">
+                  New VOB
+                </button>
+                <button
+                  onClick={() => { if (opp.lead_id) { resetPreScreenForm(); setEditingPreScreen(null); setShowNewPreScreen(true); setTimeout(() => document.getElementById('prescreen-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100) } }}
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
+                >
+                  New Prescreen
+                </button>
+                <button
+                  onClick={() => setShowNewTask(true)}
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
+                >
+                  New Task
+                </button>
+                <button
+                  onClick={() => setShowNoteModal(true)}
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
+                >
+                  New Note
+                </button>
+                <button
+                  onClick={() => setShowDeleteConfirm(true)}
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) hover:border-(--accent-2-line) transition-colors disabled:opacity-40"
+                >
+                  Delete
+                </button>
+                <button
+                  onClick={() => setShowPitchNoteModal(true)}
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
+                >
+                  New Pitch Note
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Row 2: Key fields */}
+          <div className="px-5 py-3 border-b border-(--hairline) flex items-center gap-10 flex-wrap">
+            <div>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Account Name</p>
+              <p className="text-sm text-(--accent) font-medium cursor-pointer hover:underline">
+                {opp.contact_name || opportunityName}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Opportunity Owner</p>
+              <div className="flex items-center gap-1.5">
+                {ownerName !== '—' && <MiniAvatar name={ownerName} />}
+                <p className="text-sm text-(--ink) font-medium">{ownerName}</p>
+              </div>
+            </div>
+            <div>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Prospect Source</p>
+              <p className="text-sm text-(--ink)">{opp.lead_source || '—'}</p>
+            </div>
+          </div>
+
+          {/* Row 3: Stage pipeline */}
+          <div className="px-5 py-3">
+            <StagePipeline
+              currentStage={currentStage}
+              stages={STAGES}
+              onStageClick={handleStageClick}
+              onChangeClosedStage={() => {
+                const closedStages = STAGES.filter(s => s.toLowerCase().startsWith('closed'))
+                if (closedStages.length > 1) {
+                  const next = closedStages.find(s => s !== currentStage) || closedStages[0]
+                  handleStageClick(next)
+                }
+              }}
+            />
           </div>
         </div>
 
-        {/* Middle — Details sections */}
-        <div>
-          {/* Details */}
-          <Section icon={Info} title="Details">
-            <Field label="Account Name" value={lead.facility_name} fieldKey="facility_name" onSave={handleFieldSave} />
-            <Field label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
-            <Field label="Opportunity Owner" value={ownerName} fieldKey="lead_owner_user_id" fieldType="select" options={teamMemberOptions} onSave={handleFieldSave} />
-            <Field label="Inbound Referral Organization" value={lead.referred_by} fieldKey="referred_by" onSave={handleFieldSave} />
-            <Field label="Referral Source" value={lead.referral_source} fieldKey="referral_source" onSave={handleFieldSave} />
-            <Field label="How Did You Hear" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={handleFieldSave} />
-            <Field label="Lead Status Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" fieldType="select" options={statusFlagOptions} onSave={handleFieldSave} />
-            <Field label="Stage" value={currentStage} fieldKey="status" fieldType="select" options={stageOptions} onSave={handleFieldSave} />
-            <Field label="Disposition" value={lead.disposition} fieldKey="disposition" fieldType="select" options={dispositionOptions} onSave={handleFieldSave} />
-            <Field label="Closer" value={resolveUserName(lead.closer_user_id)} fieldKey="closer_user_id" fieldType="select" options={teamMemberOptions} onSave={handleFieldSave} />
-            <Field label="Assigned Agent" value={resolveUserName(lead.assigned_to_user_id)} fieldKey="assigned_to_user_id" fieldType="select" options={teamMemberOptions} onSave={handleFieldSave} />
-            <Field label="Is Form" value={lead.is_form ? 'Yes' : 'No'} fieldKey="is_form" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Form Name" value={lead.form_name} fieldKey="form_name" onSave={handleFieldSave} />
-            <Field label="Email Opt-in" value={lead.email_opt_in ? 'Yes' : 'No'} fieldKey="email_opt_in" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Is Hotlist" value={lead.is_hotlist ? 'Yes' : 'No'} fieldKey="is_hotlist" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Hotlist Note" value={lead.hotlist_note} fieldKey="hotlist_note" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Alumni F/U Stage" value={lead.alumni_followup_stage} fieldKey="alumni_followup_stage" onSave={handleFieldSave} />
-            <Field label="Comments" value={lead.notes} fieldKey="notes" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Call Note" value={lead.call_note} fieldKey="call_note" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Next Follow Up" value={lead.next_follow_up_at ? new Date(lead.next_follow_up_at).toLocaleDateString() : null} fieldKey="next_follow_up_at" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Follow Up Notes" value={lead.follow_up_notes} fieldKey="follow_up_notes" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Last Activity" value={lead.last_activity_at ? new Date(lead.last_activity_at).toLocaleString() : null} editable={false} />
-            <Field label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
-          </Section>
+        {/* ================================================================
+            TWO-COLUMN BODY
+        ================================================================ */}
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
 
-          {/* Patient Details */}
-          <Section icon={HeartPulse} title="Patient Details" accent="emerald">
-            <Field label="Patient Name" value={lead.patient_name || lead.contact_name} fieldKey="patient_name" onSave={handleFieldSave} />
-            <Field label="Contact Name" value={lead.contact_name} fieldKey="contact_name" onSave={handleFieldSave} />
-            <Field label="Caller is Patient" value={lead.caller_is_patient ? 'Yes' : 'No'} fieldKey="caller_is_patient" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Guest Phone" value={lead.contact_phone} fieldKey="contact_phone" onSave={handleFieldSave} />
-            <Field label="Guest Email" value={lead.contact_email} fieldKey="contact_email" onSave={handleFieldSave} />
-            <Field label="Patient Email Opt-in" value={lead.patient_email_opt_in ? 'Yes' : 'No'} fieldKey="patient_email_opt_in" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Address" value={lead.contact_address} fieldKey="contact_address" onSave={handleFieldSave} />
-            <Field label="City" value={lead.contact_city} fieldKey="contact_city" onSave={handleFieldSave} />
-            <Field label="Home State" value={lead.contact_state} fieldKey="contact_state" onSave={handleFieldSave} />
-            <Field label="Zip" value={lead.contact_zip} fieldKey="contact_zip" onSave={handleFieldSave} />
-            <Field label="Date of Birth" value={lead.patient_dob} fieldKey="patient_dob" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Age" value={lead.patient_age} fieldKey="patient_age" fieldType="number" onSave={handleFieldSave} />
-            <Field label="Birth Sex" value={lead.patient_gender} fieldKey="patient_gender" fieldType="select" options={genderOptions} onSave={handleFieldSave} />
-            <Field label="Marketing Phone" value={lead.marketing_phone} fieldKey="marketing_phone" onSave={handleFieldSave} />
-            <Field label="Company" value={lead.company} fieldKey="company" onSave={handleFieldSave} />
-          </Section>
+          {/* LEFT: Main detail sections */}
+          <div className="xl:col-span-2 space-y-0">
 
-          {/* Emergency Contacts */}
-          <Section icon={Phone} title="Emergency Contacts" defaultOpen={false} accent="emerald">
-            <Field label="EC - Name" value={lead.ec1_name} fieldKey="ec1_name" onSave={handleFieldSave} />
-            <Field label="EC2 - Name" value={lead.ec2_name} fieldKey="ec2_name" onSave={handleFieldSave} />
-            <Field label="EC Relationship" value={lead.ec1_relationship} fieldKey="ec1_relationship" onSave={handleFieldSave} />
-            <Field label="EC2 Relationship" value={lead.ec2_relationship} fieldKey="ec2_relationship" onSave={handleFieldSave} />
-            <Field label="EC - Phone" value={lead.ec1_phone} fieldKey="ec1_phone" onSave={handleFieldSave} />
-            <Field label="EC2 Phone" value={lead.ec2_phone} fieldKey="ec2_phone" onSave={handleFieldSave} />
-            <Field label="EC - Email" value={lead.ec1_email} fieldKey="ec1_email" onSave={handleFieldSave} />
-            <Field label="EC2 Email" value={lead.ec2_email} fieldKey="ec2_email" onSave={handleFieldSave} />
-          </Section>
+            {/* Opportunity Details */}
+            <Section icon={Trophy} title="Opportunity Details" accent="emerald">
+              <Field label="Name" value={opp.name} fieldKey="name" onSave={handleFieldSave} />
+              <Field label="Stage" value={currentStage} fieldKey="stage_name" fieldType="select" options={stageOptions} onSave={handleFieldSave} />
+              <Field label="Amount" value={opp.amount != null ? String(opp.amount) : null} fieldKey="amount" fieldType="number" prefix="$" onSave={handleFieldSave} />
+              <Field label="Probability" value={opp.probability != null ? String(opp.probability) : null} fieldKey="probability" fieldType="number" suffix="%" onSave={handleFieldSave} />
+              <Field label="Expected Revenue" value={opp.expected_revenue != null ? String(opp.expected_revenue) : null} fieldKey="expected_revenue" fieldType="number" prefix="$" onSave={handleFieldSave} />
+              <Field label="Close Date" value={opp.close_date ? new Date(opp.close_date).toLocaleDateString() : null} fieldKey="close_date" fieldType="date" onSave={handleFieldSave} />
+              <Field label="Is Won" value={opp.is_won ? 'Yes' : 'No'} fieldKey="is_won" fieldType="boolean" onSave={handleFieldSave} />
+              <Field label="Is Closed" value={opp.is_closed ? 'Yes' : 'No'} fieldKey="is_closed" fieldType="boolean" onSave={handleFieldSave} />
+              <Field label="Opportunity Type" value={opp.opportunity_type} fieldKey="opportunity_type" onSave={handleFieldSave} />
+              <Field label="Prospect Source" value={opp.lead_source} fieldKey="lead_source" fieldType="select" options={leadSourceOptions} onSave={handleFieldSave} />
+              <Field label="Next Step" value={opp.next_step} fieldKey="next_step" onSave={handleFieldSave} span2 />
+              <Field label="Description" value={opp.description} fieldKey="description" fieldType="textarea" onSave={handleFieldSave} span2 />
+            </Section>
 
-          {/* Insurance Detail */}
-          <Section icon={ShieldCheck} title="Insurance Detail (Primary)" accent="purple">
-            <Field label="Insurance Provider" value={lead.insurance_name || lead.insurance_picklist} fieldKey="insurance_name" onSave={handleFieldSave} />
-            <Field label="Subscriber Name" value={lead.primary_subscriber} fieldKey="primary_subscriber" fieldType="select" options={subscriberOptions} onSave={handleFieldSave} />
-            <Field label="Member ID" value={lead.policy_number} fieldKey="policy_number" onSave={handleFieldSave} />
-            <Field label="Group Number" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
-            <Field label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={handleFieldSave} />
-            <Field label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" fieldType="date" onSave={handleFieldSave} />
-            <Field label="VerifyTX Info" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={handleFieldSave} />
-            <Field label="Rate" value={lead.rate != null ? `$${lead.rate}` : null} fieldKey="rate" fieldType="number" onSave={handleFieldSave} />
-            <Field label="VOB Status" value={lead.vob_status} fieldKey="vob_status" onSave={handleFieldSave} />
-            <Field label="VOB Complete" value={lead.vob_verified ? 'Yes' : 'No'} fieldKey="vob_verified" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Assessment" value={lead.assessment_status} fieldKey="assessment_status" onSave={handleFieldSave} />
-          </Section>
+            {/* Contact Information */}
+            <Section icon={Users} title="Contact Information" accent="cyan">
+              <Field label="Contact Name" value={opp.contact_name} fieldKey="contact_name" onSave={handleFieldSave} />
+              <Field label="Facility / Account" value={opp.facility_name} fieldKey="facility_name" onSave={handleFieldSave} />
+              <Field label="Phone" value={opp.contact_phone} fieldKey="contact_phone" onSave={handleFieldSave} />
+              <Field label="Email" value={opp.contact_email} fieldKey="contact_email" onSave={handleFieldSave} />
+            </Section>
 
-          {/* Secondary Insurance */}
-          <Section icon={ShieldCheck} title="Secondary Insurance" defaultOpen={false} accent="purple">
-            <Field label="Insurance Provider" value={lead.sec_insurance_provider} fieldKey="sec_insurance_provider" onSave={handleFieldSave} />
-            <Field label="Subscriber Name" value={lead.sec_subscriber_name} fieldKey="sec_subscriber_name" onSave={handleFieldSave} />
-            <Field label="Member ID" value={lead.sec_member_id} fieldKey="sec_member_id" onSave={handleFieldSave} />
-            <Field label="Group Number" value={lead.sec_group_number} fieldKey="sec_group_number" onSave={handleFieldSave} />
-            <Field label="Subscriber Employer" value={lead.sec_subscriber_employer} fieldKey="sec_subscriber_employer" onSave={handleFieldSave} />
-            <Field label="Subscriber DOB" value={lead.sec_subscriber_dob} fieldKey="sec_subscriber_dob" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Plan Type" value={lead.sec_plan_type} fieldKey="sec_plan_type" onSave={handleFieldSave} />
-            <Field label="Provider Phone" value={lead.sec_provider_phone} fieldKey="sec_provider_phone" onSave={handleFieldSave} />
-          </Section>
-
-          {/* Manager / Approvals */}
-          <Section icon={BadgeCheck} title="Manager / Approvals" defaultOpen={false} accent="slate">
-            <p className="text-xs text-slate-400 mb-3 italic">VOB and PA approval fields are managed per-VOB record in the VOBs related list. Fields below are lead-level system metadata.</p>
-            <Field label="Lead Record Type" value={lead.lead_record_type} fieldKey="lead_record_type" onSave={handleFieldSave} />
-            <Field label="Ad Campaign" value={lead.ad_campaign_name} fieldKey="ad_campaign_name" onSave={handleFieldSave} />
-            <Field label="Ad Group" value={lead.ad_group_assignment} fieldKey="ad_group_assignment" onSave={handleFieldSave} />
-          </Section>
-
-          {/* HFA / Finance */}
-          <Section icon={DollarSign} title="HFA / Finance Details" defaultOpen={false} accent="amber">
-            <Field label="Total Amount Collected" value={lead.total_amount_collected != null ? `$${lead.total_amount_collected}` : null} fieldKey="total_amount_collected" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Billing Account #" value={lead.billing_account_number} fieldKey="billing_account_number" onSave={handleFieldSave} />
-            <Field label="Amount Collected" value={lead.amount_collected != null ? `$${lead.amount_collected}` : null} fieldKey="amount_collected" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Date Processed" value={lead.date_processed} fieldKey="date_processed" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Type of Payment" value={lead.type_of_payment} fieldKey="type_of_payment" fieldType="select" options={paymentTypeOptions} onSave={handleFieldSave} />
-            <Field label="Processed By" value={resolveUserName(lead.processed_by_user_id)} fieldKey="processed_by_user_id" fieldType="select" options={teamMemberOptions} onSave={handleFieldSave} />
-            <Field label="Funds Collected" value={lead.funds_collected != null ? `$${lead.funds_collected}` : null} fieldKey="funds_collected" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Additional Funds Collected" value={lead.additional_funds_collected != null ? `$${lead.additional_funds_collected}` : null} fieldKey="additional_funds_collected" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Additional Funds Date" value={lead.additional_funds_date} fieldKey="additional_funds_date" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Additional Funds By" value={resolveUserName(lead.additional_funds_by_user_id)} fieldKey="additional_funds_by_user_id" fieldType="select" options={teamMemberOptions} onSave={handleFieldSave} />
-            <Field label="HFA Discussed for Flight/PR" value={lead.hfa_discussed_for_travel != null ? (lead.hfa_discussed_for_travel ? 'Yes' : 'No') : null} fieldKey="hfa_discussed_for_travel" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Ct HFA'd Travel" value={lead.cost_hfa_travel != null ? `$${lead.cost_hfa_travel}` : null} fieldKey="cost_hfa_travel" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Deductible" value={lead.deductible != null ? `$${lead.deductible}` : null} fieldKey="deductible" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Deductible Met" value={lead.deductible_met != null ? `$${lead.deductible_met}` : null} fieldKey="deductible_met" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Deductible Remaining" value={lead.deductible_remaining != null ? `$${lead.deductible_remaining}` : null} fieldKey="deductible_remaining" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Out of Pocket Max" value={lead.out_of_pocket_max != null ? `$${lead.out_of_pocket_max}` : null} fieldKey="out_of_pocket_max" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="OOP Met" value={lead.oop_met != null ? `$${lead.oop_met}` : null} fieldKey="oop_met" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="OOP Remaining" value={lead.oop_remaining != null ? `$${lead.oop_remaining}` : null} fieldKey="oop_remaining" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Coinsurance %" value={lead.coinsurance_percent != null ? `${lead.coinsurance_percent}%` : null} fieldKey="coinsurance_percent" fieldType="number" suffix="%" onSave={handleFieldSave} />
-            <Field label="Copay" value={lead.copay != null ? `$${lead.copay}` : null} fieldKey="copay" fieldType="number" prefix="$" onSave={handleFieldSave} />
-            <Field label="Financial Notes" value={lead.financial_notes} fieldKey="financial_notes" fieldType="textarea" onSave={handleFieldSave} />
-          </Section>
-
-          {/* Travel */}
-          <Section icon={Plane} title="Travel" defaultOpen={false} accent="cyan">
-            <Field label="Travel Type" value={lead.travel_type} fieldKey="travel_type" fieldType="select" options={travelTypeOptions} onSave={handleFieldSave} />
-            <Field label="Airport Location" value={lead.airport_location} fieldKey="airport_location" onSave={handleFieldSave} />
-            <Field label="Airline / Flight" value={lead.airline_flight} fieldKey="airline_flight" onSave={handleFieldSave} />
-            <Field label="Flight Route" value={lead.flight_route} fieldKey="flight_route" onSave={handleFieldSave} />
-            <Field label="Flight Cost" value={lead.flight_cost != null ? `$${lead.flight_cost}` : null} fieldKey="flight_cost" fieldType="number" onSave={handleFieldSave} />
-            <Field label="Airline Name" value={lead.airline_name} fieldKey="airline_name" onSave={handleFieldSave} />
-            <Field label="Flight Number" value={lead.flight_number} fieldKey="flight_number" onSave={handleFieldSave} />
-            <Field label="Flight Confirmation" value={lead.flight_confirmation} fieldKey="flight_confirmation" onSave={handleFieldSave} />
-            <Field label="Departure City/State" value={lead.departure_city_state} fieldKey="departure_city_state" onSave={handleFieldSave} />
-            <Field label="Arrival City/State" value={lead.arrival_city_state} fieldKey="arrival_city_state" onSave={handleFieldSave} />
-            <Field label="Departure Date/Time" value={lead.departure_datetime} fieldKey="departure_datetime" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Arrival Date/Time" value={lead.arrival_datetime} fieldKey="arrival_datetime" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Appearance Description" value={lead.appearance_description} fieldKey="appearance_description" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Travel Notes" value={lead.travel_notes} fieldKey="travel_notes" fieldType="textarea" onSave={handleFieldSave} />
-          </Section>
-
-          {/* Admit Alert */}
-          <Section icon={MapPin} title="Admit Alert Details" defaultOpen={false} accent="emerald">
-            <Field label="First Name Last Initial" value={lead.first_name_last_initial} fieldKey="first_name_last_initial" onSave={handleFieldSave} />
-            <Field label="Admit Alert Facility" value={lead.admit_alert_facility} fieldKey="admit_alert_facility" onSave={handleFieldSave} />
-            <Field label="Date of Commitment (DOC)" value={lead.date_of_commitment} fieldKey="date_of_commitment" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Projected Admit Date/Time" value={lead.projected_admit_datetime} fieldKey="projected_admit_datetime" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Projected LOC" value={lead.projected_loc} fieldKey="projected_loc" onSave={handleFieldSave} />
-            <Field label="Committed Length of Stay" value={lead.committed_length_of_stay} fieldKey="committed_length_of_stay" onSave={handleFieldSave} />
-            <Field label="Projected Discharge Plan" value={lead.projected_discharge_plan} fieldKey="projected_discharge_plan" fieldType="select" options={dischargePlanOptions} onSave={handleFieldSave} />
-            <Field label="Discussed Treatment Plan" value={lead.discussed_treatment_plan} fieldKey="discussed_treatment_plan" onSave={handleFieldSave} />
-            <Field label="How Pt Remaining Insured" value={lead.how_pt_remaining_insured} fieldKey="how_pt_remaining_insured" fieldType="select" options={insuranceOptions} onSave={handleFieldSave} />
-            <Field label="Needs FMLA/COBRA" value={lead.needs_fmla_cobra} fieldKey="needs_fmla_cobra" fieldType="select" options={fmlaOptions} onSave={handleFieldSave} />
-            <Field label="Special Notes" value={lead.special_notes} fieldKey="special_notes" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Medical Conditions" value={lead.medical_issues} fieldKey="medical_issues" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Psych Diagnosis" value={lead.psych_issues} fieldKey="psych_issues" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Current Medications" value={lead.current_medications} fieldKey="current_medications" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Substance Usage" value={lead.substance_usage} fieldKey="substance_usage" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Prior Treatment" value={lead.prior_treatment} fieldKey="prior_treatment" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Current Legal Issues" value={lead.current_legal_issues} fieldKey="current_legal_issues" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Admitted" value={lead.admitted ? 'Yes' : 'No'} fieldKey="admitted" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Did Pt Admit?" value={lead.did_pt_admit ? 'Yes' : 'No'} fieldKey="did_pt_admit" fieldType="boolean" onSave={handleFieldSave} />
-          </Section>
-
-          {/* Refer Out / INN Transfer */}
-          <Section icon={ArrowRightLeft} title="Refer Out / INN Transfer" defaultOpen={false} accent="rose">
-            <Field label="Is Refer Out" value={lead.is_refer_out != null ? (lead.is_refer_out ? 'Yes' : 'No') : null} fieldKey="is_refer_out" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Insurance Type" value={lead.refer_out_insurance_type} fieldKey="refer_out_insurance_type" onSave={handleFieldSave} />
-            <Field label="Willing to Travel?" value={lead.willing_to_travel} fieldKey="willing_to_travel" fieldType="select" options={willingToTravelOptions} onSave={handleFieldSave} />
-            <Field label="SA / MH" value={lead.sa_or_mh} fieldKey="sa_or_mh" fieldType="select" options={saMhOptions} onSave={handleFieldSave} />
-            <Field label="Desired LOC" value={lead.desired_loc} fieldKey="desired_loc" onSave={handleFieldSave} />
-            <Field label="Transferred To" value={lead.transferred_to} fieldKey="transferred_to" onSave={handleFieldSave} />
-            <Field label="Refer Out Note" value={lead.refer_out_note} fieldKey="refer_out_note" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Reason for Refer Out" value={lead.reason_for_refer_out} fieldKey="reason_for_refer_out" fieldType="textarea" onSave={handleFieldSave} />
-            <Field label="Referred To (Legacy)" value={lead.referred_to} fieldKey="referred_to" onSave={handleFieldSave} />
-            <Field label="Facility Buckets" value={lead.facility_buckets} fieldKey="facility_buckets" onSave={handleFieldSave} />
-          </Section>
-
-          {/* Outbound Referral Detail */}
-          <Section icon={ExternalLink} title="Outbound Referral Detail" defaultOpen={false} accent="rose">
-            <Field label="Outbound Referral Organization" value={lead.outbound_referral_org} fieldKey="outbound_referral_org" onSave={handleFieldSave} />
-            <Field label="Outbound Representative" value={lead.outbound_representative} fieldKey="outbound_representative" onSave={handleFieldSave} />
-            <Field label="Outbound Referral Contact" value={lead.outbound_referral_contact} fieldKey="outbound_referral_contact" onSave={handleFieldSave} />
-            <Field label="Step Down Referral Status" value={lead.step_down_referral_status} fieldKey="step_down_referral_status" fieldType="select" options={stepDownStatusOptions} onSave={handleFieldSave} />
-            <Field label="Discharge Date" value={lead.discharge_date} fieldKey="discharge_date" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Discharge Location" value={lead.discharge_location} fieldKey="discharge_location" onSave={handleFieldSave} />
-            <Field label="Discharge Type" value={lead.discharge_type} fieldKey="discharge_type" fieldType="select" options={dischargeTypeOptions} onSave={handleFieldSave} />
-            <Field label="Alumni / Discharge Notes" value={lead.alumni_discharge_notes} fieldKey="alumni_discharge_notes" fieldType="textarea" onSave={handleFieldSave} />
-          </Section>
-
-          {/* Marketing Tracking */}
-          <Section icon={Megaphone} title="Marketing Tracking" accent="slate">
-            <Field label="Chat ID" value={lead.chat_id} fieldKey="chat_id" onSave={handleFieldSave} />
-            <Field label="UTM Source" value={lead.utm_source} fieldKey="utm_source" onSave={handleFieldSave} />
-            <Field label="UTM Medium" value={lead.utm_medium} fieldKey="utm_medium" onSave={handleFieldSave} />
-            <Field label="UTM Campaign" value={lead.utm_campaign} fieldKey="utm_campaign" onSave={handleFieldSave} />
-            <Field label="UTM Term" value={lead.utm_term} fieldKey="utm_term" onSave={handleFieldSave} />
-            <Field label="UTM Content" value={lead.utm_content} fieldKey="utm_content" onSave={handleFieldSave} />
-            <Field label="Campaign ID" value={lead.campid} fieldKey="campid" onSave={handleFieldSave} />
-            <Field label="Ad Group ID" value={lead.adgid} fieldKey="adgid" onSave={handleFieldSave} />
-            <Field label="Landing URL (CTM)" value={lead.landing_url_ctm} fieldKey="landing_url_ctm" onSave={handleFieldSave} />
-            <Field label="Meta Chat URL" value={lead.meta_chat_url} fieldKey="meta_chat_url" onSave={handleFieldSave} />
-            <Field label="Missed Call" value={lead.missed_call ? 'Yes' : 'No'} fieldKey="missed_call" fieldType="boolean" onSave={handleFieldSave} />
-            <Field label="Last Missed Call" value={lead.last_missed_call_datetime} fieldKey="last_missed_call_datetime" fieldType="date" onSave={handleFieldSave} />
-            <Field label="GCLID" value={lead.gclid} editable={false} />
-            <Field label="Ad Campaign" value={lead.campaign_name} fieldKey="ad_campaign_name" onSave={handleFieldSave} />
-            <Field label="Conversion Time" value={lead.conversion_time} fieldKey="conversion_time" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Upload Date/Time" value={lead.lead_created_at ? new Date(lead.lead_created_at).toLocaleString() : null} editable={false} />
-          </Section>
-
-          {/* Custom Fields */}
-          <CustomFieldsSection fields={lead.custom_fields} onSave={handleCustomFieldsSave} />
-
-          {/* System Info */}
-          <Section icon={Info} title="System Information" defaultOpen={false} accent="slate">
-            <Field label="Created By" value={resolveUserName(lead.created_by_user_id)} editable={false} />
-            <Field label="Last Modified By" value={resolveUserName(lead.last_modified_by_user_id)} editable={false} />
-            <Field label="Created At" value={lead.created_at ? new Date(lead.created_at).toLocaleString() : null} editable={false} />
-            <Field label="Updated At" value={lead.updated_at ? new Date(lead.updated_at).toLocaleString() : null} editable={false} />
-            <Field label="Probability (%)" value={`${probability}%`} editable={false} />
-            <Field label="Lead ID" value={lead.lead_id} editable={false} />
-            <Field label="CTM Call ID" value={lead.ctm_call_id} fieldKey="ctm_call_id" onSave={handleFieldSave} />
-            <Field label="Company" value={lead.company} fieldKey="company" onSave={handleFieldSave} />
-            <Field label="Lead Record Type" value={lead.lead_record_type} fieldKey="lead_record_type" onSave={handleFieldSave} />
-          </Section>
-        </div>
-
-        {/* Right — Related List Quick Links */}
-        <div className="space-y-4">
-          <div className="rounded-2xl border-2 border-cyan-500/30 bg-navy-800/80 shadow-lg shadow-cyan-500/5 backdrop-blur-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-navy-700/50 flex items-center gap-2">
-              <ListChecks className="w-4 h-4 text-cyan-400" />
-              <span className="text-sm font-semibold text-white">Related List Quick Links</span>
-            </div>
-            <div className="p-3 space-y-2">
-              <RelatedListLink icon={Clipboard} label="Pre Screens" count={prescreens.length} accent="emerald" onClick={() => setShowPrescreenModal(true)} />
-              <RelatedListLink icon={FileCheck} label="Pitch Notes" count={pitchNotes.length} accent="purple" onClick={() => setShowPitchNoteModal(true)} />
-              <RelatedListLink icon={MapPin} label="MH Pre Screens" count={mhPrescreens.length} accent="cyan" onClick={() => setShowMhPrescreenModal(true)} />
-              <RelatedListLink icon={CalendarCheck} label="Tasks" count={tasks.length} accent="cyan" />
-              <RelatedListLink icon={ShieldCheck} label="VOBs" count={vobs.length} accent="emerald" />
-              <RelatedListLink icon={Files} label="Files" count={leadFiles.length} accent="rose" />
-              <RelatedListLink icon={FileText} label="Notes" count={notes.length} accent="cyan" />
-            </div>
-          </div>
-
-          {/* Admit Readiness Checklist */}
-          <AdmitReadinessPanel leadId={lead.id} />
-
-          {/* Tasks panel */}
-          <div className="rounded-2xl border-2 border-cyan-500/30 bg-navy-800/80 shadow-lg shadow-cyan-500/5 backdrop-blur-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-navy-700/50 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CalendarCheck className="w-4 h-4 text-cyan-400" />
-                <span className="text-sm font-semibold text-white">Tasks</span>
-                <span className="text-[11px] text-gray-400">({tasks.length})</span>
+            {/* Related Contacts (Contact Roles) */}
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-pink-500">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-(--hairline) bg-pink-500/5">
+                <div className="flex items-center gap-2">
+                  <Heart className="w-3.5 h-3.5 text-pink-400" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Related Contacts</span>
+                  {contactRoles.length > 0 && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/10 text-pink-300 font-medium">{contactRoles.length}</span>
+                  )}
+                </div>
+                <button
+                  onClick={() => { setShowAddContactRole(true); setContactSearchQuery(''); setContactSearchResults([]); setContactRoleForm({ contact_id: '', relationship_type: 'mother', is_primary: false, notes: '' }) }}
+                  className="text-pink-400 hover:text-pink-300 transition-colors" title="Add Related Contact"
+                >
+                  <UserPlus className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                onClick={() => setShowNewTask(true)}
-                className="text-cyan-400 hover:text-cyan-300"
-                title="New Task"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-3 max-h-[280px] overflow-y-auto">
-              {tasks.length === 0 ? (
-                <p className="text-xs text-gray-500 text-center py-4">
-                  No tasks yet. Click + to add one.
-                </p>
-              ) : (
-                <ul className="space-y-2">
-                  {tasks.slice(0, 8).map((t) => {
-                    const overdue = t.due_date && new Date(t.due_date) < new Date() && t.status !== 'done'
-                    return (
-                      <li
-                        key={t.id}
-                        className="px-2 py-1.5 rounded-md bg-navy-900/40 border border-navy-700/50 text-xs flex items-start gap-2"
-                      >
-                        <button
-                          onClick={() => handleToggleTask(t)}
-                          title={t.status === 'done' ? 'Mark active' : 'Mark done'}
-                          className="mt-0.5 shrink-0"
-                        >
-                          <CheckCircle2
-                            className={`w-3.5 h-3.5 transition-colors ${
-                              t.status === 'done' ? 'text-emerald-400' : 'text-gray-500 hover:text-emerald-400'
-                            }`}
-                          />
-                        </button>
-                        <div className="flex-1 min-w-0">
-                          <p className={`text-white truncate ${t.status === 'done' ? 'line-through text-gray-500' : ''}`}>
-                            {t.task_text}
-                          </p>
-                          {t.due_date && (
-                            <p className={`text-[10px] mt-0.5 ${overdue ? 'text-rose-400' : 'text-gray-500'}`}>
-                              Due {new Date(t.due_date).toLocaleDateString()}
-                              {overdue && ' (overdue)'}
-                            </p>
-                          )}
-                        </div>
-                        {t.priority && (
-                          <span
-                            className={`text-[9px] px-1.5 py-0.5 rounded-full uppercase font-medium ${
-                              t.priority === 'high'
-                                ? 'bg-rose-500/20 text-rose-300'
-                                : t.priority === 'medium'
-                                ? 'bg-cyan-500/20 text-cyan-300'
-                                : 'bg-gray-500/20 text-gray-400'
-                            }`}
-                          >
-                            {t.priority}
-                          </span>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
 
-          {/* VOBs panel */}
-          <div className="rounded-2xl border-2 border-emerald-500/30 bg-navy-800/80 shadow-lg shadow-emerald-500/10 backdrop-blur-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-navy-700/50 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span className="text-sm font-semibold text-white">VOBs</span>
-                <span className="text-[11px] text-gray-400">({vobs.length})</span>
-              </div>
-              <button
-                onClick={() => setShowNewVOB(true)}
-                className="text-emerald-400 hover:text-emerald-300"
-                title="Create VOB"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-3 max-h-[340px] overflow-y-auto">
-              {vobs.length === 0 ? (
-                <p className="text-xs text-gray-500 text-center py-4">
-                  No VOB records. Click + to create one.
-                </p>
-              ) : (
-                <ul className="space-y-2">
-                  {vobs.map((v) => (
-                    <VOBCard
-                      key={v.id}
-                      vob={v}
-                      resolveUserName={resolveUserName}
-                      teamMemberOptions={teamMemberOptions}
-                      onUpdate={handleUpdateVOB}
-                      onDelete={handleDeleteVOB}
-                    />
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
+              <div className="p-3 space-y-2">
+                {contactRoles.length === 0 && !showAddContactRole && (
+                  <p className="text-xs text-(--ink-mute) text-center py-4">No related contacts yet</p>
+                )}
 
-          {/* Files panel */}
-          <div className="rounded-2xl border-2 border-rose-500/30 bg-navy-800/80 shadow-lg shadow-rose-500/10 backdrop-blur-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-navy-700/50 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Files className="w-4 h-4 text-rose-400" />
-                <span className="text-sm font-semibold text-white">Files</span>
-                <span className="text-[11px] text-gray-400">({leadFiles.length})</span>
-              </div>
-              <label className="text-rose-400 hover:text-rose-300 cursor-pointer" title="Upload File">
-                <Plus className="w-4 h-4" />
-                <input type="file" className="hidden" onChange={handleFileUpload} disabled={uploadingFile} />
-              </label>
-            </div>
-            <div className="p-3 max-h-[240px] overflow-y-auto">
-              {uploadingFile && <p className="text-xs text-cyan-400 animate-pulse mb-2">Uploading…</p>}
-              {leadFiles.length === 0 && !uploadingFile ? (
-                <p className="text-xs text-gray-500 text-center py-4">No files. Click + to upload.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {leadFiles.map((f) => (
-                    <li key={f.id} className="px-2 py-1.5 rounded-md bg-navy-900/40 border border-navy-700/50 text-xs flex items-center gap-2 group">
-                      <div className="flex-1 min-w-0">
-                        {f.download_url ? (
-                          <a href={f.download_url} target="_blank" rel="noopener noreferrer" className="text-white hover:text-cyan-400 truncate block">{f.file_name}</a>
-                        ) : (
-                          <span className="text-white truncate block">{f.file_name}</span>
-                        )}
-                        <span className="text-[10px] text-gray-500">
-                          {f.file_size ? `${(f.file_size / 1024).toFixed(0)} KB` : ''} {f.uploaded_by_name ? `• ${f.uploaded_by_name}` : ''}
+                {contactRoles.map((role) => (
+                  <div key={role.id} className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-(--surface-2) border border-(--hairline) group">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-pink-500/10 flex items-center justify-center flex-shrink-0">
+                        <span className="text-xs font-bold text-pink-400 uppercase">
+                          {role.contact_name?.charAt(0) || '?'}
                         </span>
                       </div>
-                      <button onClick={() => handleFileDelete(f.id)} className="opacity-0 group-hover:opacity-100 text-gray-600 hover:text-rose-400 shrink-0">
-                        <Trash2 className="w-3 h-3" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-(--ink) truncate">{role.contact_name || 'Unknown'}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/10 text-pink-300 font-medium capitalize">{role.relationship_type}</span>
+                          {role.is_primary && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) font-medium">Primary</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 text-[11px] text-(--ink-mute) mt-0.5">
+                          {role.contact_phone && <span>{role.contact_phone}</span>}
+                          {role.contact_email && <span>{role.contact_email}</span>}
+                        </div>
+                        {role.notes && <p className="text-[11px] text-(--ink-soft) mt-0.5">{role.notes}</p>}
+                      </div>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        if (!confirm('Remove this contact from this opportunity?')) return
+                        try {
+                          await crmApi.removeContactRole(oppId, role.id)
+                          setContactRoles(contactRoles.filter(r => r.id !== role.id))
+                        } catch (e) { console.error(e) }
+                      }}
+                      className="opacity-0 group-hover:opacity-100 p-1.5 rounded hover:bg-(--surface-3) text-(--ink-mute) hover:text-(--crit) transition-all"
+                      title="Remove"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+
+                {/* Add Contact Role Form */}
+                {showAddContactRole && (
+                  <div className="rounded-lg border border-pink-500/30 bg-pink-500/5 p-3 space-y-3">
+                    {/* Contact search */}
+                    <div>
+                      <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1 block">Search Contact</label>
+                      <input
+                        type="text"
+                        value={contactSearchQuery}
+                        onChange={async (e) => {
+                          const q = e.target.value
+                          setContactSearchQuery(q)
+                          if (q.length < 2) { setContactSearchResults([]); return }
+                          try {
+                            const res = await contactApi.list({ search: q, page_size: 10 })
+                            setContactSearchResults((res.contacts || []).map((c: any) => ({
+                              id: c.id, full_name: c.full_name, phone: c.phone, email: c.email,
+                            })))
+                          } catch { setContactSearchResults([]) }
+                        }}
+                        placeholder="Type a name or phone..."
+                        className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) focus:outline-none focus:border-pink-400"
+                      />
+                      {contactSearchResults.length > 0 && !contactRoleForm.contact_id && (
+                        <div className="mt-1 rounded-lg border border-(--hairline) bg-(--surface) max-h-40 overflow-y-auto">
+                          {contactSearchResults.map((c) => (
+                            <button
+                              key={c.id}
+                              onClick={() => {
+                                setContactRoleForm({ ...contactRoleForm, contact_id: c.id })
+                                setContactSearchQuery(c.full_name)
+                                setContactSearchResults([])
+                              }}
+                              className="w-full text-left px-3 py-2 hover:bg-(--surface-2) text-sm text-(--ink) border-b border-(--hairline) last:border-0"
+                            >
+                              <span className="font-medium">{c.full_name}</span>
+                              {c.phone && <span className="text-(--ink-mute) ml-2 text-xs">{c.phone}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {contactRoleForm.contact_id && (
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="text-xs text-pink-300">Selected: {contactSearchQuery}</span>
+                          <button onClick={() => { setContactRoleForm({ ...contactRoleForm, contact_id: '' }); setContactSearchQuery('') }} className="text-xs text-(--ink-mute) hover:text-(--crit)">Clear</button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Relationship select */}
+                    <div>
+                      <label className="text-[10px] text-(--ink-mute) uppercase tracking-wider font-semibold mb-1 block">Relationship</label>
+                      <select
+                        value={contactRoleForm.relationship_type}
+                        onChange={(e) => setContactRoleForm({ ...contactRoleForm, relationship_type: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) focus:outline-none focus:border-pink-400"
+                      >
+                        <option value="self">Self (Patient)</option>
+                        <option value="mother">Mother</option>
+                        <option value="father">Father</option>
+                        <option value="spouse">Spouse</option>
+                        <option value="sibling">Sibling</option>
+                        <option value="child">Child</option>
+                        <option value="friend">Friend</option>
+                        <option value="guardian">Legal Guardian</option>
+                        <option value="counselor">Counselor / Therapist</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+
+                    {/* Primary + Notes */}
+                    <div className="flex items-center gap-4">
+                      <label className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={contactRoleForm.is_primary}
+                          onChange={(e) => setContactRoleForm({ ...contactRoleForm, is_primary: e.target.checked })}
+                          className="rounded border-(--hairline-2)"
+                        />
+                        Primary Contact
+                      </label>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={contactRoleForm.notes}
+                      onChange={(e) => setContactRoleForm({ ...contactRoleForm, notes: e.target.value })}
+                      placeholder="Notes (optional)"
+                      className="w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline-2) text-sm text-(--ink) focus:outline-none focus:border-pink-400"
+                    />
+
+                    {/* Actions */}
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        onClick={() => setShowAddContactRole(false)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium text-(--ink-soft) hover:text-(--ink)"
+                      >
+                        Cancel
                       </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          {/* Pre Screens panel */}
-          {prescreens.length > 0 && (
-            <TypedNotePanel
-              icon={Clipboard}
-              title="Pre Screens"
-              accent="emerald"
-              notes={prescreens}
-              onAdd={() => setShowPrescreenModal(true)}
-            />
-          )}
-
-          {/* Pitch Notes panel */}
-          {pitchNotes.length > 0 && (
-            <TypedNotePanel
-              icon={FileCheck}
-              title="Pitch Notes"
-              accent="purple"
-              notes={pitchNotes}
-              onAdd={() => setShowPitchNoteModal(true)}
-            />
-          )}
-
-          {/* MH Pre Screens panel */}
-          {mhPrescreens.length > 0 && (
-            <TypedNotePanel
-              icon={MapPin}
-              title="MH Pre Screens"
-              accent="cyan"
-              notes={mhPrescreens}
-              onAdd={() => setShowMhPrescreenModal(true)}
-            />
-          )}
-
-          {/* Notes preview */}
-          <div className="rounded-2xl border-2 border-navy-700/50 bg-navy-800/80 shadow-lg backdrop-blur-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-navy-700/50 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-cyan-400" />
-                <span className="text-sm font-semibold text-white">Notes</span>
+                      <button
+                        disabled={!contactRoleForm.contact_id || contactRoleSaving}
+                        onClick={async () => {
+                          setContactRoleSaving(true)
+                          try {
+                            const role = await crmApi.addContactRole(oppId, {
+                              contact_id: contactRoleForm.contact_id,
+                              relationship_type: contactRoleForm.relationship_type,
+                              is_primary: contactRoleForm.is_primary,
+                              notes: contactRoleForm.notes || undefined,
+                            })
+                            setContactRoles([...contactRoles, role])
+                            setShowAddContactRole(false)
+                          } catch (e: any) {
+                            alert(e.message || 'Failed to add contact role')
+                          } finally {
+                            setContactRoleSaving(false)
+                          }
+                        }}
+                        className="px-4 py-1.5 rounded-lg bg-pink-500 text-white text-xs font-semibold hover:bg-pink-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      >
+                        {contactRoleSaving ? 'Adding...' : 'Add'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-              <span className="text-[11px] text-gray-400">({notes.length})</span>
             </div>
-            <div className="p-3">
-              {notes.length === 0 ? (
-                <p className="text-xs text-gray-500 text-center py-2">No notes yet.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {notes.slice(0, 3).map((n) => (
-                    <li key={n.id} className="text-xs text-gray-300 line-clamp-2">
-                      {n.content}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
 
-          {/* Field History */}
-          <div className="rounded-2xl border-2 border-navy-700/50 bg-navy-800/80 shadow-lg backdrop-blur-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-navy-700/50 flex items-center gap-2">
-              <History className="w-4 h-4 text-slate-400" />
-              <span className="text-sm font-semibold text-white">Field History</span>
-              <span className="text-[11px] text-gray-400">({fieldHistory.length})</span>
-            </div>
-            <div className="p-3 max-h-[300px] overflow-y-auto">
-              {fieldHistoryLoading ? (
-                <p className="text-xs text-gray-500 text-center py-4">Loading…</p>
-              ) : fieldHistory.length === 0 ? (
-                <p className="text-xs text-gray-500 text-center py-4">No field changes recorded.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {fieldHistory.slice(0, 20).map((h, i) => (
-                    <li key={i} className="px-2 py-1.5 rounded-md bg-navy-900/40 border border-navy-700/50 text-xs">
-                      <div className="flex items-center justify-between mb-0.5">
-                        <span className="text-white font-medium">{h.field.replace(/_/g, ' ')}</span>
-                        <span className="text-[10px] text-gray-500">{new Date(h.timestamp).toLocaleDateString()}</span>
+            {/* ---- Lead-specific sections (only for lead-backed records) ---- */}
+            {isLead && leadData && (
+              <>
+                {/* Lead Info */}
+                <Section icon={ClipboardList} title="Prospect Information" accent="emerald">
+                  <Field label="Prospect Status" value={leadData.status}
+                    editable fieldKey={'status' as any} fieldType="select"
+                    options={[
+                      { value: 'new', label: 'New' }, { value: 'open', label: 'Open' },
+                      { value: 'contacted', label: 'Contacted' }, { value: 'qualified', label: 'Qualified' },
+                      { value: 'vob', label: 'VOB' }, { value: 'admitted', label: 'Admitted' },
+                      { value: 'lost', label: 'Lost' },
+                    ]}
+                    onSave={(_, v) => handleLeadFieldSave('status', v)} />
+                  <Field label="Disposition" value={leadData.disposition}
+                    editable fieldKey={'disposition' as any} fieldType="select"
+                    options={[
+                      { value: '', label: '--None--' },
+                      { value: 'no_answer', label: 'No Answer' }, { value: 'left_voicemail', label: 'Left Voicemail' },
+                      { value: 'callback_scheduled', label: 'Callback Scheduled' }, { value: 'not_interested', label: 'Not Interested' },
+                      { value: 'wrong_number', label: 'Wrong Number' }, { value: 'qualified', label: 'Qualified' },
+                      { value: 'appointment_set', label: 'Appointment Set' }, { value: 'admitted', label: 'Admitted' },
+                    ]}
+                    onSave={(_, v) => handleLeadFieldSave('disposition', v)} />
+                  <Field label="Facility" value={leadData.facility_name}
+                    editable fieldKey={'facility_name' as any}
+                    onSave={(_, v) => handleLeadFieldSave('facility_name', v)} />
+                  <Field label="VOB Verified" value={leadData.vob_verified ? 'Yes' : 'No'}
+                    editable fieldKey={'vob_verified' as any} fieldType="boolean"
+                    onSave={(_, v) => handleLeadFieldSave('vob_verified', v)} />
+                  <Field label="VOB Status" value={leadData.vob_status}
+                    editable fieldKey={'vob_status' as any}
+                    onSave={(_, v) => handleLeadFieldSave('vob_status', v)} />
+                  <Field label="Admitted" value={leadData.admitted ? 'Yes' : 'No'}
+                    editable fieldKey={'admitted' as any} fieldType="boolean"
+                    onSave={(_, v) => handleLeadFieldSave('admitted', v)} />
+                  <Field label="Rate" value={leadData.rate != null ? String(leadData.rate) : null}
+                    editable fieldKey={'rate' as any} fieldType="number" prefix="$"
+                    onSave={(_, v) => handleLeadFieldSave('rate', v)} />
+                  <Field label="Prospect Score" value={leadData.lead_score != null ? String(leadData.lead_score) : '0'} editable={false} />
+                  <Field label="Status Flag" value={
+                    leadData.lead_status_flag && leadData.lead_status_flag !== 'none' ? (
+                      <span className={`inline-block w-3 h-3 rounded-full ${
+                        leadData.lead_status_flag === 'red' ? 'bg-(--crit)' :
+                        leadData.lead_status_flag === 'yellow' ? 'bg-(--warn-soft)0' :
+                        leadData.lead_status_flag === 'green' ? 'bg-(--ok)' : ''
+                      }`} />
+                    ) : 'None'
+                  } editable={false} />
+                  <Field label="Assigned To" value={resolveUserName(leadData.assigned_to_user_id)} editable={false} />
+                  <Field label="Closer" value={resolveUserName(leadData.closer_user_id)} editable={false} />
+                  <Field label="Next Follow-up" value={leadData.next_follow_up_at ? new Date(leadData.next_follow_up_at).toLocaleString() : null}
+                    editable fieldKey={'next_follow_up_at' as any} fieldType="date"
+                    onSave={(_, v) => handleLeadFieldSave('next_follow_up_at', v)} />
+                  <Field label="Follow-up Notes" value={leadData.follow_up_notes}
+                    editable fieldKey={'follow_up_notes' as any} fieldType="textarea"
+                    onSave={(_, v) => handleLeadFieldSave('follow_up_notes', v)} />
+                  <Field label="Last Activity" value={leadData.last_activity_at ? new Date(leadData.last_activity_at).toLocaleString() : null} editable={false} />
+                </Section>
+
+                {/* Patient Address */}
+                <Section icon={MapPin} title="Patient Address" accent="cyan">
+                  <Field label="Street Address" value={leadData.contact_address}
+                    editable fieldKey={'contact_address' as any}
+                    onSave={(_, v) => handleLeadFieldSave('contact_address', v)} span2 />
+                  <Field label="City" value={leadData.contact_city}
+                    editable fieldKey={'contact_city' as any}
+                    onSave={(_, v) => handleLeadFieldSave('contact_city', v)} />
+                  <Field label="State" value={leadData.contact_state}
+                    editable fieldKey={'contact_state' as any}
+                    onSave={(_, v) => handleLeadFieldSave('contact_state', v)} />
+                  <Field label="ZIP Code" value={leadData.contact_zip}
+                    editable fieldKey={'contact_zip' as any}
+                    onSave={(_, v) => handleLeadFieldSave('contact_zip', v)} />
+                </Section>
+
+                {/* Call / Chat Info */}
+                <Section icon={MessageSquare} title="Call & Chat" defaultOpen={false} accent="amber">
+                  <Field label="Call Note" value={leadData.call_note}
+                    editable fieldKey={'call_note' as any} fieldType="textarea"
+                    onSave={(_, v) => handleLeadFieldSave('call_note', v)} />
+                  <Field label="Chat ID" value={leadData.chat_id}
+                    editable fieldKey={'chat_id' as any}
+                    onSave={(_, v) => handleLeadFieldSave('chat_id', v)} />
+                </Section>
+
+                {/* VOB / Insurance (B.E.N.) */}
+                {(leadData.ben_payer_name || leadData.ben_coverage_status || leadData.vob_verified) && (
+                  <Section icon={Shield} title="VOB / Insurance" defaultOpen={false} accent="rose">
+                    <Field label="Payer" value={leadData.ben_payer_name} editable={false} />
+                    <Field label="Plan" value={leadData.ben_plan_name} editable={false} />
+                    <Field label="Coverage Status" value={leadData.ben_coverage_status} editable={false} />
+                    <Field label="Active" value={leadData.ben_is_active != null ? (leadData.ben_is_active ? 'Yes' : 'No') : null} editable={false} />
+                    <Field label="Deductible Remaining" value={leadData.ben_deductible_remaining != null ? `$${leadData.ben_deductible_remaining.toFixed(2)}` : null} editable={false} />
+                    <Field label="OOP Remaining" value={leadData.ben_oop_remaining != null ? `$${leadData.ben_oop_remaining.toFixed(2)}` : null} editable={false} />
+                    <Field label="Copay" value={leadData.ben_copay_amount != null ? `$${leadData.ben_copay_amount.toFixed(2)}` : null} editable={false} />
+                    <Field label="Prior Auth Required" value={leadData.ben_prior_auth_required != null ? (leadData.ben_prior_auth_required ? 'Yes' : 'No') : null} editable={false} />
+                  </Section>
+                )}
+
+              </>
+            )}
+
+            {/* Pre-Screen Records — renders for ANY opportunity with a lead_id */}
+            {opp.lead_id && (
+                <div id="prescreen-panel" className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-violet-500">
+                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-(--hairline) bg-violet-500/5">
+                    <div className="flex items-center gap-2">
+                      <ClipboardList className="w-3.5 h-3.5 text-(--accent-2)" />
+                      <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Pre-Screens</span>
+                      {preScreens.length > 0 && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-2-soft) text-violet-300 font-medium">{preScreens.length}</span>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => { resetPreScreenForm(); setEditingPreScreen(null); setShowNewPreScreen(true); setTimeout(() => document.getElementById('prescreen-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100) }}
+                      className="text-(--accent-2) hover:text-violet-300 transition-colors" title="New Pre-Screen"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="p-3 space-y-3">
+                    {/* Create / Edit form */}
+                    {(showNewPreScreen || editingPreScreen) && (() => {
+                      const f = preScreenForm
+                      const set = (key: string, val: any) => setPreScreenForm({ ...f, [key]: val })
+                      const ic = 'mt-1 w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-violet-500/40'
+                      const lc = 'text-[10px] uppercase tracking-wider text-(--ink-mute)'
+                      const Inp = ({ label: l, k, type = 'text' }: { label: string; k: string; type?: string }) => (
+                        <div><label className={lc}>{l}</label><input type={type} value={f[k] ?? ''} onChange={e => set(k, type === 'number' ? (e.target.value ? Number(e.target.value) : '') : e.target.value)} className={ic} /></div>
+                      )
+                      const Txt = ({ label: l, k }: { label: string; k: string }) => (
+                        <div><label className={lc}>{l}</label><textarea rows={2} value={f[k] ?? ''} onChange={e => set(k, e.target.value)} className={ic + ' resize-none'} /></div>
+                      )
+                      const Chk = ({ label: l, k }: { label: string; k: string }) => (
+                        <label className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!f[k]} onChange={e => set(k, e.target.checked)} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{l}</label>
+                      )
+                      const CGrid = ({ jk, items }: { jk: string; items: { key: string; label: string }[] }) => {
+                        const obj = (f[jk] || {}) as Record<string, boolean>
+                        return (<div className="grid grid-cols-2 md:grid-cols-3 gap-2">{items.map(it => (<label key={it.key} className="flex items-center gap-2 text-xs text-(--ink-soft) cursor-pointer"><input type="checkbox" checked={!!obj[it.key]} onChange={e => set(jk, { ...obj, [it.key]: e.target.checked })} className="rounded border-(--hairline-2) bg-(--surface-2) text-(--accent-2)" />{it.label}</label>))}</div>)
+                      }
+                      const PSec = ({ title: t, children: ch, open: o = false }: { title: string; children: React.ReactNode; open?: boolean }) => {
+                        const [isO, setO] = useState(o)
+                        return (<div className="border border-(--hairline) rounded-lg overflow-hidden"><button type="button" onClick={() => setO(!isO)} className="w-full flex items-center justify-between px-3 py-2 bg-(--surface-2) text-xs font-semibold text-(--ink-soft) hover:text-(--ink) transition-colors">{t}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${isO ? 'rotate-180' : ''}`} /></button>{isO && <div className="p-3 space-y-3">{ch}</div>}</div>)
+                      }
+                      return (
+                      <div className="rounded-lg bg-(--surface-2) border border-(--hairline) p-4 space-y-3">
+                        <p className="text-xs font-semibold text-(--ink)">{editingPreScreen ? 'Edit Pre-Screen' : 'New Pre-Screen'}</p>
+                        <PSec title="1. Identity / Header" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Pre Screen Name" k="pre_screen_name" /><Inp label="First Name Last Initial" k="first_name_last_initial" /><Inp label="Age" k="age" type="number" /><Inp label="BMI" k="bmi" type="number" /><Inp label="Insurance Provider" k="ps_insurance_provider" /><Inp label="Created Date" k="created_date_custom" type="date" /></div></PSec>
+                        <PSec title="2. Consequences"><Txt label="Consequences / Contributing Factors" k="consequences_contributing_factors" /></PSec>
+                        <PSec title="3. Alcohol Use"><Chk label="Alcohol Use" k="alcohol_use" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Last Use" k="alcohol_last_use" /><Inp label="Amount" k="alcohol_amount" /><Inp label="Frequency" k="alcohol_frequency" /><Inp label="Length of Use" k="alcohol_length_of_use" /></div></PSec>
+                        <PSec title="4. Substances">{[1, 2, 3].map(n => (<div key={n} className="space-y-2"><p className="text-[10px] font-semibold text-(--ink-soft) uppercase">Substance {n}</p><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Substance" k={`substance_${n}_name`} /><Inp label="DOLU" k={`substance_${n}_dolu`} /><Inp label="Amount" k={`substance_${n}_amount`} /><Inp label="Frequency" k={`substance_${n}_frequency`} /><Inp label="Length of Use" k={`substance_${n}_length_of_use`} /></div></div>))}<Txt label="Other Substances" k="other_substances" /></PSec>
+                        <PSec title="5. Overdose / Withdrawal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Ever Overdosed?" k="ever_overdosed" /><Txt label="Seizures/Blackouts/DTs?" k="seizures_blackouts_dts" /><Txt label="Current/Past Withdrawal?" k="current_past_withdrawal" /><Txt label="Other Addictions?" k="other_addictions" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Withdrawal Symptoms</p><CGrid jk="withdrawal_symptoms_checklist" items={[{key:'agitation',label:'Agitation'},{key:'hypersensitivity',label:'Hypersensitivity'},{key:'anxiety',label:'Anxiety'},{key:'insomnia',label:'Insomnia'},{key:'chills',label:'Chills'},{key:'nausea',label:'Nausea'},{key:'depression',label:'Depression'},{key:'shakes_tremors',label:'Shakes/Tremors'},{key:'diarrhea',label:'Diarrhea'},{key:'sweats',label:'Sweats'},{key:'high_blood_pressure',label:'High BP'},{key:'vomiting',label:'Vomiting'}]} /></PSec>
+                        <PSec title="6. Treatment History"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Been to Treatment?" k="been_to_treatment" /><Inp label="How Many Times?" k="treatment_times" type="number" /><Txt label="Last 3 Centers" k="last_3_treatment_centers" /><Txt label="LOC & Length of Stay" k="loc_length_of_stay" /><Txt label="12-Step?" k="twelve_step_involvement" /><Inp label="Longest Sobriety" k="longest_sobriety" /></div></PSec>
+                        <PSec title="7. Mental Health"><Txt label="MH History (notes)" k="mental_health_history" /><CGrid jk="mh_conditions_checklist" items={[{key:'anxiety',label:'Anxiety'},{key:'schizophrenia',label:'Schizophrenia'},{key:'depression',label:'Depression'},{key:'schizoaffective',label:'Schizoaffective'},{key:'bipolar',label:'Bi-polar'},{key:'ocd',label:'OCD'},{key:'ptsd',label:'PTSD'},{key:'add',label:'ADD'},{key:'adhd',label:'ADHD'},{key:'learning_disability',label:'Learning Disability'}]} /></PSec>
+                        <PSec title="8. Risk Assessment" open><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Suicide Risk Assessment" k="suicide_risk_assessment" /><div><label className={lc}>Suicide Risk Level</label><select value={f.suicide_risk_level ?? ''} onChange={e => set('suicide_risk_level', e.target.value)} className={ic}><option value="">— Select —</option><option value="none">None</option><option value="low">Low</option><option value="moderate">Moderate</option><option value="high">High</option></select></div><Txt label="Helplessness?" k="helplessness_hopelessness" /><Txt label="Abuse History?" k="abuse_history" /><Txt label="Paranoia/Hallucinations?" k="paranoia_hallucinations" /><Txt label="Traumatic Events?" k="traumatic_events" /><Txt label="Self-Harm?" k="self_harm_history" /><Txt label="Eating Disorder?" k="eating_disorder" /><Txt label="Sex Offender?" k="sex_offender_registry" /><Txt label="Fire History?" k="fire_history" /></div></PSec>
+                        <PSec title="9. ADLs / Social"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="ADL Impact?" k="adl_impact" /><Txt label="Marital Problems?" k="marital_problems" /><Txt label="Employed?" k="currently_employed" /><Txt label="Occupation Jeopardy?" k="occupation_jeopardy" /><Txt label="FMLA?" k="short_term_disability_fmla" /><Txt label="Living Situation?" k="living_situation" /><Txt label="Children?" k="children" /><Txt label="Family Support?" k="family_support" /><Txt label="Family Addiction/MH?" k="family_addiction_mh_history" /></div></PSec>
+                        <PSec title="10. Legal"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Legal History" k="legal_history" /><Txt label="Pending Court Cases?" k="pending_court_cases" /></div></PSec>
+                        <PSec title="11. Pregnancy / Hospitalization"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Txt label="Pregnant?" k="is_pregnant" /><Txt label="Recent Hospitalizations?" k="recent_hospitalizations" /><Txt label="Nicotine Use?" k="nicotine_use" /><Txt label="When/Why Hospitalized?" k="when_why_hospitalized" /></div></PSec>
+                        <PSec title="12. Physical / Medical"><div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Inp label="Height" k="pt_height" /><Inp label="Weight" k="pt_weight" /></div><p className="text-[10px] font-semibold text-(--ink-soft) uppercase mt-2">Conditions</p><CGrid jk="physical_conditions_checklist" items={[{key:'high_blood_pressure',label:'High BP'},{key:'heart_chest_pain',label:'Heart/Chest Pain'},{key:'asthma_copd',label:'Asthma/COPD'},{key:'heart_disease',label:'Heart Disease'},{key:'seizures',label:'Seizures'},{key:'hiv_aids',label:'HIV/AIDS'},{key:'liver_disease',label:'Liver Disease'},{key:'tuberculosis',label:'Tuberculosis'},{key:'chronic_pain',label:'Chronic Pain'},{key:'ulcers_gi',label:'Ulcers/GI'},{key:'hepatitis_c',label:'Hepatitis C'},{key:'bloody_cough',label:'Bloody Cough'},{key:'obesity',label:'Obesity'}]} /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Txt label="Other Details" k="physical_other_details" /><Txt label="Rx Medications" k="prescription_medications_detail" /><Txt label="Allergies" k="known_allergies" /><Txt label="Prescribed Med History" k="prescribed_medication_history" /><Txt label="Dietary Restrictions?" k="dietary_restrictions" /><Txt label="Willing to Change Meds?" k="willing_to_change_medications" /></div></PSec>
+                        <PSec title="13. Completion / Approval"><Chk label="Pre Screen Complete" k="pre_screen_complete" /><div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2"><Inp label="Program" k="ps_program" /><Inp label="Approval Status" k="ps_approval_status" /><Txt label="Clinical Info Needed" k="clinical_info_needed" /><Inp label="PA Reviewed By" k="pa_reviewed_by_name" /><Txt label="Medical Info Needed" k="medical_info_needed" /></div></PSec>
+                        <div className="flex gap-2 pt-1">
+                          <button onClick={editingPreScreen ? handleUpdatePreScreen : handleCreatePreScreen} className="px-3 py-1.5 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-violet-300 text-xs font-medium hover:bg-violet-500/30 transition-colors">{editingPreScreen ? 'Save Changes' : 'Create Pre-Screen'}</button>
+                          <button onClick={() => { setShowNewPreScreen(false); setEditingPreScreen(null); resetPreScreenForm() }} className="px-3 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-soft) text-xs hover:text-(--ink) transition-colors">Cancel</button>
+                        </div>
+                      </div>)
+                    })()
+                    }
+
+                    {/* Send to Clinical modal */}
+                    {sendToClinicalId && (
+                      <div className="rounded-lg bg-(--surface-2) border border-(--warn-line) p-4 space-y-3">
+                        <p className="text-xs font-semibold text-(--warn)">Assign to Clinical Reviewer</p>
+                        <select value={selectedClinicalUserId || ''}
+                          onChange={e => setSelectedClinicalUserId(e.target.value ? Number(e.target.value) : null)}
+                          className="w-full px-2 py-1.5 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-(--warn-line)">
+                          <option value="">— Select team member —</option>
+                          {teamMembers.map(m => {
+                            const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
+                            return <option key={m.user_id} value={String(m.user_id)}>{name}</option>
+                          })}
+                        </select>
+                        <div className="flex gap-2">
+                          <button onClick={handleSendToClinical} disabled={!selectedClinicalUserId}
+                            className="px-3 py-1.5 rounded-lg bg-(--warn-soft) border border-(--warn-line) text-(--warn) text-xs font-medium hover:bg-(--warn)/30 transition-colors disabled:opacity-40"
+                          >
+                            Send to Clinical
+                          </button>
+                          <button onClick={() => { setSendToClinicalId(null); setSelectedClinicalUserId(null) }}
+                            className="px-3 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-soft) text-xs hover:text-(--ink) transition-colors"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
-                      <div className="text-[10px] text-gray-400">
-                        {h.old_value && <span className="line-through text-gray-600 mr-1">{h.old_value}</span>}
-                        {h.new_value && <span className="text-emerald-300">{h.new_value}</span>}
+                    )}
+
+                    {/* Pre-screen record list */}
+                    {preScreens.length === 0 && !showNewPreScreen && (
+                      <p className="text-xs text-(--ink-mute) py-2 text-center">No pre-screens yet</p>
+                    )}
+                    {preScreens.map(ps => (
+                      <div key={ps.id} className="rounded-lg bg-(--surface-2) border border-(--hairline) p-3 space-y-2">
+                        {/* Header row */}
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${STATUS_COLORS[ps.status] || STATUS_COLORS.draft}`}>
+                              {ps.status.replace('_', ' ')}
+                            </span>
+                            {ps.suicide_risk_level && ps.suicide_risk_level !== 'none' && (
+                              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${RISK_COLORS[ps.suicide_risk_level] || RISK_COLORS.none}`}>
+                                Risk: {ps.suicide_risk_level}
+                              </span>
+                            )}
+                            <span className="text-[10px] text-(--ink-mute)">
+                              {new Date(ps.created_at).toLocaleDateString()}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {ps.status !== 'cleared' && ps.status !== 'rejected' && (
+                              <>
+                                <button onClick={() => openEditPreScreen(ps)} className="p-1 text-(--ink-mute) hover:text-(--accent) transition-colors" title="Edit">
+                                  <Edit className="w-3.5 h-3.5" />
+                                </button>
+                                <button onClick={() => setSendToClinicalId(ps.id)} className="p-1 text-(--ink-mute) hover:text-(--warn) transition-colors" title="Send to Clinical">
+                                  <UserPlus className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                            {(ps.status === 'in_review' || ps.status === 'submitted') && (
+                              <button onClick={() => handleClearPreScreen(ps.id)} className="p-1 text-(--ink-mute) hover:text-(--ok) transition-colors" title="Mark Cleared">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Detail fields */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                          {ps.substance_history && (
+                            <div><span className="text-(--ink-mute)">Substance History:</span> <span className="text-(--ink-soft)">{ps.substance_history}</span></div>
+                          )}
+                          {ps.mental_health_history && (
+                            <div><span className="text-(--ink-mute)">MH History:</span> <span className="text-(--ink-soft)">{ps.mental_health_history}</span></div>
+                          )}
+                          {ps.current_medications && (
+                            <div><span className="text-(--ink-mute)">Medications:</span> <span className="text-(--ink-soft)">{ps.current_medications}</span></div>
+                          )}
+                          {ps.medical_conditions && (
+                            <div><span className="text-(--ink-mute)">Conditions:</span> <span className="text-(--ink-soft)">{ps.medical_conditions}</span></div>
+                          )}
+                          {ps.prior_treatment && (
+                            <div><span className="text-(--ink-mute)">Prior Treatment:</span> <span className="text-(--ink-soft)">{ps.prior_treatment}</span></div>
+                          )}
+                          {ps.clinical_notes && (
+                            <div className="md:col-span-2"><span className="text-(--ink-mute)">Clinical Notes:</span> <span className="text-(--ink-soft)">{ps.clinical_notes}</span></div>
+                          )}
+                        </div>
+
+                        {/* Footer: who submitted / assigned / cleared */}
+                        <div className="flex flex-wrap gap-3 text-[10px] text-(--ink-mute) pt-1 border-t border-(--hairline)">
+                          {ps.submitted_by_name && <span>Submitted by {ps.submitted_by_name}</span>}
+                          {ps.assigned_clinical_name && <span>Assigned to {ps.assigned_clinical_name}</span>}
+                          {ps.cleared_by_name && <span>Cleared by {ps.cleared_by_name} on {ps.cleared_at ? new Date(ps.cleared_at).toLocaleDateString() : ''}</span>}
+                        </div>
                       </div>
-                      {h.user_name && <p className="text-[10px] text-gray-500 mt-0.5">by {h.user_name}</p>}
-                    </li>
+                    ))}
+                  </div>
+                </div>
+            )}
+
+            {/* Marketing Attribution */}
+            <Section icon={Megaphone} title="Marketing Attribution" defaultOpen={false} accent="purple">
+              <Field label="UTM Source" value={opp.utm_source} fieldKey="utm_source" onSave={handleFieldSave} />
+              <Field label="UTM Medium" value={opp.utm_medium} fieldKey="utm_medium" onSave={handleFieldSave} />
+              <Field label="UTM Campaign" value={opp.utm_campaign} fieldKey="utm_campaign" onSave={handleFieldSave} />
+              <Field label="GCLID" value={opp.gclid} fieldKey="gclid" onSave={handleFieldSave} />
+            </Section>
+
+            {/* Custom Fields */}
+            <CustomFieldsSection fields={opp.custom_fields} onSave={handleCustomFieldsSave} />
+
+            {/* Tasks (only if linked to a lead) */}
+            {opp.lead_id && (
+              <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-cyan-500">
+                <div className="flex items-center justify-between px-4 py-2.5 border-b border-(--hairline) bg-(--accent-soft)">
+                  <div className="flex items-center gap-2">
+                    <ListChecks className="w-3.5 h-3.5 text-(--accent)" />
+                    <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Tasks</span>
+                    {pendingTasks.length > 0 && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) font-medium">{pendingTasks.length} pending</span>
+                    )}
+                  </div>
+                  <button onClick={() => setShowNewTask(true)} className="text-(--accent) hover:text-(--accent) transition-colors" title="New Task">
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="p-3 space-y-1.5">
+                  {tasks.length === 0 && (
+                    <p className="text-xs text-(--ink-mute) py-2 text-center">No tasks yet</p>
+                  )}
+                  {pendingTasks.map((task) => (
+                    <div key={task.id} className="flex items-center gap-2 px-3 py-2 rounded-md bg-(--surface-2) border border-(--hairline) group">
+                      <button onClick={() => handleToggleTask(task)} className="text-(--ink-mute) hover:text-(--ok) shrink-0 transition-colors">
+                        <CheckCircle2 className="w-4 h-4" />
+                      </button>
+                      <span className="text-xs text-(--ink) flex-1 truncate">{task.task_text}</span>
+                      {task.priority === 'high' && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--accent-2-soft) text-(--accent-2)">High</span>}
+                      {task.due_date && <span className="text-[10px] text-(--ink-mute)">{new Date(task.due_date).toLocaleDateString()}</span>}
+                    </div>
                   ))}
-                </ul>
-              )}
-            </div>
+                  {doneTasks.length > 0 && (
+                    <p className="text-[10px] text-(--ink-mute) px-3 pt-1">{doneTasks.length} completed</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Notes feed (only if linked to a lead) */}
+            {opp.lead_id && (
+              <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-amber-500">
+                <div className="px-4 py-2.5 border-b border-(--hairline) bg-(--warn-soft) flex items-center gap-2">
+                  <FileText className="w-3.5 h-3.5 text-(--warn)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Activity &amp; Notes</span>
+                  <span className="text-[10px] text-(--ink-mute)">({notes.length})</span>
+                </div>
+
+                {/* Compose trigger */}
+                <div className="px-4 py-3 border-b border-(--hairline)">
+                  <button
+                    onClick={() => setShowNoteModal(true)}
+                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink-mute) text-sm hover:border-(--accent-line) hover:text-(--ink-soft) transition-all cursor-text"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" />
+                    <span>Add a note...</span>
+                  </button>
+                </div>
+
+                {/* Note list */}
+                <div className="p-3 space-y-2 max-h-[400px] overflow-y-auto">
+                  {notes.length === 0 && (
+                    <p className="text-xs text-(--ink-mute) py-4 text-center">No notes yet</p>
+                  )}
+                  {notes.map((note) => (
+                    <div key={note.id} className="group px-3 py-2 rounded-md bg-(--surface-2) border border-(--hairline) text-xs">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[10px] font-medium text-(--ink-soft)">{note.user_name || 'System'}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-(--ink-mute)">{new Date(note.created_at).toLocaleString()}</span>
+                          <button
+                            onClick={() => handleDeleteNote(note.id)}
+                            className="opacity-0 group-hover:opacity-100 transition-opacity text-(--ink-mute) hover:text-(--accent-2)"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-(--ink) whitespace-pre-wrap break-words leading-relaxed">{renderMentions(note.content)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
+
+          {/* RIGHT: Sidebar */}
+          <div className="space-y-4">
+
+            {/* Owner card */}
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-(--hairline) flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <UserPlus className="w-3.5 h-3.5 text-(--accent)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Owner</span>
+                </div>
+              </div>
+              <div className="p-4">
+                {ownerName !== '—' ? (
+                  <div className="flex items-center gap-2">
+                    <MiniAvatar name={ownerName} />
+                    <span className="text-sm text-(--ink)">{ownerName}</span>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="text-xs text-(--ink-mute) mb-2">Unassigned</p>
+                  </div>
+                )}
+                <div className="mt-3">
+                  <label className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Reassign</label>
+                  <select
+                    value={opp.owner_user_id ? String(opp.owner_user_id) : ''}
+                    onChange={(e) => handleFieldSave('owner_user_id', e.target.value ? Number(e.target.value) : null)}
+                    className="mt-1 w-full px-2 py-1.5 rounded-lg bg-(--surface-2) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-(--accent-line)"
+                  >
+                    <option value="">— Unassigned —</option>
+                    {teamMembers.map((m) => {
+                      const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
+                      return <option key={m.user_id} value={String(m.user_id)}>{name}</option>
+                    })}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Record info */}
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-(--hairline) flex items-center gap-2">
+                <Activity className="w-3.5 h-3.5 text-(--ink-soft)" />
+                <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Record Info</span>
+              </div>
+              <div className="divide-y divide-(--hairline)">
+                <div className="px-4 py-2">
+                  <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Source</p>
+                  <p className="text-xs text-(--ink) mt-0.5">{opp.source_crm || 'Manual'}</p>
+                </div>
+                {opp.salesforce_id && (
+                  <div className="px-4 py-2">
+                    <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Salesforce ID</p>
+                    <p className="text-xs text-(--accent) font-mono mt-0.5">{opp.salesforce_id}</p>
+                  </div>
+                )}
+                <div className="px-4 py-2">
+                  <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Created</p>
+                  <p className="text-xs text-(--ink-soft) mt-0.5">{opp.created_at ? new Date(opp.created_at).toLocaleDateString() : '—'}</p>
+                </div>
+                <div className="px-4 py-2">
+                  <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Last Updated</p>
+                  <p className="text-xs text-(--ink-soft) mt-0.5">{opp.updated_at ? new Date(opp.updated_at).toLocaleDateString() : '—'}</p>
+                </div>
+                {opp.lead_id && (
+                  <div className="px-4 py-2">
+                    <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Linked Prospect</p>
+                    <button
+                      onClick={() => navigate(`${crmBase}/opportunities/${opp.lead_id}`)}
+                      className="text-xs text-(--accent) hover:text-(--accent) mt-0.5 flex items-center gap-1"
+                    >
+                      Prospect #{opp.lead_id}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Quick stats */}
+            {(opp.amount || opp.probability != null || opp.expected_revenue) && (
+              <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-(--hairline) flex items-center gap-2">
+                  <DollarSign className="w-3.5 h-3.5 text-(--ok)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Pipeline Value</span>
+                </div>
+                <div className="divide-y divide-(--hairline)">
+                  {opp.amount && (
+                    <div className="px-4 py-2">
+                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Amount</p>
+                      <p className="text-sm text-(--ok) font-semibold mt-0.5">{amount}</p>
+                    </div>
+                  )}
+                  {opp.probability != null && (
+                    <div className="px-4 py-2">
+                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Probability</p>
+                      <div className="flex items-center gap-2 mt-1">
+                        <div className="flex-1 h-1.5 rounded-full bg-(--surface-3)">
+                          <div className="h-1.5 rounded-full bg-(--accent)" style={{ width: `${opp.probability}%` }} />
+                        </div>
+                        <span className="text-xs text-(--accent) font-medium">{opp.probability}%</span>
+                      </div>
+                    </div>
+                  )}
+                  {opp.expected_revenue && (
+                    <div className="px-4 py-2">
+                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Expected Revenue</p>
+                      <p className="text-sm text-(--ink-soft) font-medium mt-0.5">{formatAmount(opp.expected_revenue)}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
         </div>
       </div>
 
-      {showPrescreenModal && (
-        <NoteModal
-          title="New Pre-Screen"
-          icon={Clipboard}
-          accent="emerald"
-          placeholder="Enter pre-screen notes: substances, prior treatment, medical/psych history, legal issues..."
-          onClose={() => setShowPrescreenModal(false)}
-          onSave={handleCreatePrescreen}
+      {/* Modals */}
+      {showNewTask && opp.lead_id && (
+        <NewTaskModal onClose={() => setShowNewTask(false)} onCreate={handleCreateTask} />
+      )}
+      {showVobModal && opp.lead_id && (
+        <RunVobCheckModal
+          isOpen={showVobModal}
+          onClose={() => setShowVobModal(false)}
+          lead={{ ...(leadData || {}), id: opp.lead_id, contact_name: opp.contact_name, contact_phone: opp.contact_phone } as any}
+          onSuccess={handleVobCheckSuccess}
         />
       )}
-      {showPitchNoteModal && (
-        <NoteModal
-          title="New Pitch Note"
-          icon={FileCheck}
-          accent="purple"
-          placeholder="Pitch details: facility recommendation, talking points, objections addressed..."
-          onClose={() => setShowPitchNoteModal(false)}
-          onSave={handleCreatePitchNote}
-        />
-      )}
-      {showMhPrescreenModal && (
-        <NoteModal
-          title="New MH Pre-Screen"
-          icon={MapPin}
-          accent="cyan"
-          placeholder="Mental health pre-screen: psych diagnosis, medications, suicidal ideation, self-harm history, psychiatric hospitalizations..."
-          onClose={() => setShowMhPrescreenModal(false)}
-          onSave={handleCreateMhPrescreen}
-        />
-      )}
-      {showSmsModal && (
-        <SmsModal
-          phone={lead.contact_phone || ''}
-          onClose={() => setShowSmsModal(false)}
-          onSend={handleSendSms}
-        />
-      )}
-      {showEmailModal && (
-        <EmailComposeModal
-          email={lead.contact_email || ''}
-          leadName={lead.contact_name || lead.patient_name || ''}
-          onClose={() => setShowEmailModal(false)}
-          onSend={handleSendEmail}
-        />
-      )}
-      {showNewTask && <NewTaskModal onClose={() => setShowNewTask(false)} onCreate={handleCreateTask} />}
-      {showNewVOB && (
-        <NewVOBModal
-          defaults={{
-            insurance_provider: lead.insurance_name || lead.insurance_picklist || undefined,
-            member_id: lead.policy_number || undefined,
-            facility_name: lead.facility_name || undefined,
-            deductible: lead.deductible ?? undefined,
-            out_of_pocket_max: lead.out_of_pocket_max ?? undefined,
-            coinsurance_percent: lead.coinsurance_percent ?? undefined,
-          }}
-          onClose={() => setShowNewVOB(false)}
-          onCreate={handleCreateVOB}
-        />
-      )}
-    </CRMLayout>
-  )
-}
 
-// ---------------------------------------------------------------------------
-
-const VOBCard = ({
-  vob: v,
-  resolveUserName,
-  teamMemberOptions,
-  onUpdate,
-  onDelete,
-}: {
-  vob: VOBRecord
-  resolveUserName: (userId: number | null | undefined) => string
-  teamMemberOptions: { value: string; label: string }[]
-  onUpdate: (vobId: string, data: any) => Promise<void>
-  onDelete: (vobId: string) => void
-}) => {
-  const [expanded, setExpanded] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [draft, setDraft] = useState({
-    status: v.status,
-    pa_approval_status: v.pa_approval_status || '',
-    pa_reviewed_by_user_id: v.pa_reviewed_by_user_id != null ? String(v.pa_reviewed_by_user_id) : '',
-    pa_approval_notes: v.pa_approval_notes || '',
-    program: v.program || '',
-    minimum_amount_needed: v.minimum_amount_needed != null ? String(v.minimum_amount_needed) : '',
-    file_priority: v.file_priority || '',
-    loss_qa: v.loss_qa ?? false,
-    loss_review_by_user_id: v.loss_review_by_user_id != null ? String(v.loss_review_by_user_id) : '',
-    notes: v.notes || '',
-    submit_to_google: v.submit_to_google ?? false,
-  })
-
-  const saveEdits = async () => {
-    setSaving(true)
-    try {
-      const num = (s: string) => (s === '' ? undefined : Number(s))
-      await onUpdate(v.id, {
-        status: draft.status,
-        pa_approval_status: draft.pa_approval_status || undefined,
-        pa_reviewed_by_user_id: num(draft.pa_reviewed_by_user_id),
-        pa_approval_notes: draft.pa_approval_notes || undefined,
-        program: draft.program || undefined,
-        minimum_amount_needed: num(draft.minimum_amount_needed),
-        file_priority: draft.file_priority || undefined,
-        loss_qa: draft.loss_qa,
-        loss_review_by_user_id: num(draft.loss_review_by_user_id),
-        notes: draft.notes || undefined,
-        submit_to_google: draft.submit_to_google,
-      })
-      setExpanded(false)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const statusColor =
-    v.status === 'complete'
-      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-      : v.status === 'denied'
-      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-      : v.status === 'pending_approval'
-      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50'
-      : v.status === 'expired'
-      ? 'bg-gray-500/20 text-gray-400 border-gray-500/40'
-      : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
-
-  const MiniSelect = ({ label, value, onChange, children }: { label: string; value: string; onChange: (v: string) => void; children: React.ReactNode }) => (
-    <div>
-      <label className="text-[10px] uppercase tracking-wider text-gray-500">{label}</label>
-      <select value={value} onChange={(e) => onChange(e.target.value)} className="mt-0.5 w-full px-2 py-1 rounded bg-navy-900/70 border border-navy-700/50 text-white text-[11px] focus:outline-none focus:border-emerald-500/50">
-        {children}
-      </select>
-    </div>
-  )
-
-  const MiniInput = ({ label, value, onChange, type = 'text' }: { label: string; value: string; onChange: (v: string) => void; type?: string }) => (
-    <div>
-      <label className="text-[10px] uppercase tracking-wider text-gray-500">{label}</label>
-      <input type={type} value={value} onChange={(e) => onChange(e.target.value)} className="mt-0.5 w-full px-2 py-1 rounded bg-navy-900/70 border border-navy-700/50 text-white text-[11px] focus:outline-none focus:border-emerald-500/50" />
-    </div>
-  )
-
-  return (
-    <li className="px-3 py-2 rounded-md bg-navy-900/40 border border-navy-700/50 text-xs">
-      <div className="flex items-center justify-between mb-1.5">
-        <span className={`px-2 py-0.5 rounded-full border font-medium uppercase text-[9px] ${statusColor}`}>
-          {v.status.replace('_', ' ')}
-        </span>
-        <div className="flex items-center gap-1">
-          <button onClick={() => setExpanded(!expanded)} title="Edit VOB" className="text-gray-500 hover:text-cyan-400">
-            <Edit className="w-3.5 h-3.5" />
-          </button>
-          {v.status !== 'complete' && v.status !== 'denied' && (
-            <button onClick={() => onUpdate(v.id, { status: 'complete', approved: true })} title="Mark Complete" className="text-emerald-400 hover:text-emerald-300">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button onClick={() => onDelete(v.id)} title="Delete" className="text-gray-500 hover:text-rose-400">
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-      <p className="text-white font-medium truncate">{v.insurance_provider || '(no provider)'}</p>
-      <div className="text-[10px] text-gray-400 mt-0.5 flex flex-wrap gap-x-2">
-        {v.member_id && <span>ID: {v.member_id}</span>}
-        {v.deductible != null && <span>Ded: ${v.deductible}</span>}
-        {v.out_of_pocket_max != null && <span>OOP: ${v.out_of_pocket_max}</span>}
-        {v.coinsurance_percent != null && <span>{v.coinsurance_percent}% coins</span>}
-      </div>
-      {(v.pa_approval_status || v.program || v.file_priority || v.loss_qa) && (
-        <div className="text-[10px] text-gray-400 mt-0.5 flex flex-wrap gap-x-2">
-          {v.pa_approval_status && <span>PA: {v.pa_approval_status}</span>}
-          {v.pa_reviewed_by_user_id && <span>Reviewed: {resolveUserName(v.pa_reviewed_by_user_id)}</span>}
-          {v.program && <span>Program: {v.program}</span>}
-          {v.file_priority && <span>Priority: {v.file_priority}</span>}
-          {v.minimum_amount_needed != null && <span>Min: ${v.minimum_amount_needed}</span>}
-          {v.loss_qa && <span className="text-amber-400">Loss QA</span>}
-          {v.loss_review_by_user_id && <span>Loss Review: {resolveUserName(v.loss_review_by_user_id)}</span>}
-        </div>
-      )}
-      <div className="text-[10px] text-gray-500 mt-0.5">
-        {new Date(v.created_at).toLocaleDateString()}
-        {v.submit_to_google && <span className="ml-2 text-emerald-400">• Submit to Google</span>}
-      </div>
-
-      {/* Inline edit panel */}
-      {expanded && (
-        <div className="mt-2 pt-2 border-t border-navy-700/40 space-y-2">
-          <div className="grid grid-cols-2 gap-2">
-            <MiniSelect label="Status" value={draft.status} onChange={(s: string) => setDraft({ ...draft, status: s as typeof draft.status })}>
-              <option value="working">Working</option>
-              <option value="pending_approval">Pending Approval</option>
-              <option value="complete">Complete</option>
-              <option value="denied">Denied</option>
-              <option value="expired">Expired</option>
-            </MiniSelect>
-            <MiniSelect label="PA Approval" value={draft.pa_approval_status} onChange={(s) => setDraft({ ...draft, pa_approval_status: s })}>
-              <option value="">—</option>
-              <option value="pending">Pending</option>
-              <option value="approved">Approved</option>
-              <option value="denied">Denied</option>
-            </MiniSelect>
-            <MiniSelect label="PA Reviewed By" value={draft.pa_reviewed_by_user_id} onChange={(s) => setDraft({ ...draft, pa_reviewed_by_user_id: s })}>
-              <option value="">—</option>
-              {teamMemberOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </MiniSelect>
-            <MiniSelect label="File Priority" value={draft.file_priority} onChange={(s) => setDraft({ ...draft, file_priority: s })}>
-              <option value="">—</option>
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-              <option value="urgent">Urgent</option>
-            </MiniSelect>
-            <MiniInput label="Program" value={draft.program} onChange={(s) => setDraft({ ...draft, program: s })} />
-            <MiniInput label="Min Amount" value={draft.minimum_amount_needed} onChange={(s) => setDraft({ ...draft, minimum_amount_needed: s })} type="number" />
-            <MiniSelect label="Loss Review By" value={draft.loss_review_by_user_id} onChange={(s) => setDraft({ ...draft, loss_review_by_user_id: s })}>
-              <option value="">—</option>
-              {teamMemberOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </MiniSelect>
-            <div className="flex items-end gap-3 pb-0.5">
-              <label className="flex items-center gap-1.5 text-[10px] text-gray-400 cursor-pointer">
-                <input type="checkbox" checked={draft.loss_qa} onChange={(e) => setDraft({ ...draft, loss_qa: e.target.checked })} className="rounded border-navy-600 bg-navy-900 text-emerald-500 focus:ring-emerald-500/30 w-3.5 h-3.5" />
-                Loss QA
-              </label>
-              <label className="flex items-center gap-1.5 text-[10px] text-gray-400 cursor-pointer">
-                <input type="checkbox" checked={draft.submit_to_google} onChange={(e) => setDraft({ ...draft, submit_to_google: e.target.checked })} className="rounded border-navy-600 bg-navy-900 text-emerald-500 focus:ring-emerald-500/30 w-3.5 h-3.5" />
-                Submit to Google
-              </label>
+      {/* Delete confirmation modal */}
+      {showDeleteConfirm && (
+          <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
+              <div className="px-6 py-4 border-b border-(--hairline-2)">
+                <h3 className="text-base font-bold text-(--ink)">Delete Opportunity</h3>
+              </div>
+              <div className="px-6 py-5">
+                <p className="text-sm text-(--ink-soft)">
+                  Are you sure you want to delete <span className="font-semibold text-(--ink)">{opportunityName}</span>?
+                </p>
+                <p className="text-xs text-(--ink-mute) mt-2">This action can be restored later.</p>
+              </div>
+              <div className="px-6 py-4 border-t border-(--hairline-2) bg-(--surface-2)/80 flex items-center justify-end gap-3">
+                <button onClick={() => setShowDeleteConfirm(false)} disabled={deleting}
+                  className="px-5 py-2 rounded-lg border border-(--hairline-2)/60 text-(--ink-soft) text-sm font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors disabled:opacity-40">
+                  Cancel
+                </button>
+                <button onClick={handleDelete} disabled={deleting}
+                  className="px-5 py-2 rounded-lg bg-(--accent-2) text-(--ink) text-sm font-semibold hover:bg-(--accent-2) transition-colors disabled:opacity-40">
+                {deleting ? 'Deleting\u2026' : 'Delete'}
+                </button>
+              </div>
             </div>
-          </div>
-          <div>
-            <label className="text-[10px] uppercase tracking-wider text-gray-500">PA Notes</label>
-            <textarea value={draft.pa_approval_notes} onChange={(e) => setDraft({ ...draft, pa_approval_notes: e.target.value })} rows={2} className="mt-0.5 w-full px-2 py-1 rounded bg-navy-900/70 border border-navy-700/50 text-white text-[11px] focus:outline-none focus:border-emerald-500/50 resize-none" />
-          </div>
-          <div>
-            <label className="text-[10px] uppercase tracking-wider text-gray-500">Notes</label>
-            <textarea value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} rows={2} className="mt-0.5 w-full px-2 py-1 rounded bg-navy-900/70 border border-navy-700/50 text-white text-[11px] focus:outline-none focus:border-emerald-500/50 resize-none" />
-          </div>
-          <div className="flex justify-end gap-1.5">
-            <button onClick={() => setExpanded(false)} className="px-2 py-1 rounded text-[11px] text-gray-400 hover:text-white hover:bg-navy-700/50">Cancel</button>
-            <button onClick={saveEdits} disabled={saving} className="px-2.5 py-1 rounded bg-emerald-500 text-white text-[11px] font-medium hover:bg-emerald-600 disabled:opacity-40">
-              {saving ? '…' : 'Save'}
-            </button>
-          </div>
         </div>
       )}
-    </li>
-  )
-}
-
-// ---------------------------------------------------------------------------
-
-const NewTaskModal = ({
-  onClose,
-  onCreate,
-}: {
-  onClose: () => void
-  onCreate: (data: { task_text: string; priority?: 'low' | 'medium' | 'high'; due_date?: string }) => Promise<void>
-}) => {
-  const [text, setText] = useState('')
-  const [priority, setPriority] = useState<'low' | 'medium' | 'high' | ''>('')
-  const [dueDate, setDueDate] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const submit = async () => {
-    if (!text.trim()) {
-      setError('Task description is required')
-      return
-    }
-    setSaving(true)
-    setError(null)
-    try {
-      await onCreate({
-        task_text: text.trim(),
-        priority: priority || undefined,
-        due_date: dueDate || undefined,
-      })
-    } catch (e: any) {
-      setError(e?.message || 'Failed to create task')
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div
-      onClick={() => !saving && onClose()}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl border-2 border-cyan-500/30 bg-navy-800/50 shadow-2xl shadow-cyan-500/20"
-      >
-        <div className="px-5 py-4 border-b border-navy-700/50 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center">
-              <ListChecks className="w-4 h-4 text-cyan-400" />
-            </div>
-            <h3 className="text-sm font-bold text-white">New Task</h3>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-white">✕</button>
-        </div>
-
-        <div className="p-5 space-y-4">
-          <div>
-            <label className="text-[11px] uppercase tracking-wider text-gray-400">
-              Task <span className="text-rose-400">*</span>
-            </label>
-            <input
-              autoFocus
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && submit()}
-              placeholder="e.g. Follow up on VOB"
-              className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-[11px] uppercase tracking-wider text-gray-400">Priority</label>
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as any)}
-                className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-cyan-500/40"
-              >
-                <option value="">—</option>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-[11px] uppercase tracking-wider text-gray-400">Due Date</label>
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-cyan-500/40"
-              />
-            </div>
-          </div>
-          {error && (
-            <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-              {error}
-            </div>
-          )}
-        </div>
-
-        <div className="px-5 py-4 border-t border-navy-700/50 flex items-center justify-end gap-2">
-          <button
-            onClick={onClose}
-            disabled={saving}
-            className="px-4 py-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 text-sm disabled:opacity-40"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={submit}
-            disabled={saving}
-            className="px-4 py-1.5 rounded-lg bg-cyan-500 text-white text-sm font-medium hover:bg-cyan-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
-          >
-            {saving ? 'Creating…' : <><Plus className="w-4 h-4" /> Create Task</>}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-
-const NewVOBModal = ({
-  onClose,
-  onCreate,
-  defaults,
-}: {
-  onClose: () => void
-  onCreate: (data: any) => Promise<void>
-  defaults: {
-    insurance_provider?: string
-    member_id?: string
-    facility_name?: string
-    deductible?: number
-    out_of_pocket_max?: number
-    coinsurance_percent?: number
-  }
-}) => {
-  const [form, setForm] = useState({
-    insurance_provider: defaults.insurance_provider || '',
-    member_id: defaults.member_id || '',
-    plan_type: '',
-    status: 'working' as 'working' | 'complete' | 'denied' | 'pending_approval',
-    facility_name: defaults.facility_name || '',
-    deductible: defaults.deductible != null ? String(defaults.deductible) : '',
-    deductible_met: '',
-    out_of_pocket_max: defaults.out_of_pocket_max != null ? String(defaults.out_of_pocket_max) : '',
-    oop_met: '',
-    coinsurance_percent: defaults.coinsurance_percent != null ? String(defaults.coinsurance_percent) : '',
-    copay: '',
-    notes: '',
-    pa_approval_status: '',
-    pa_approval_notes: '',
-    program: '',
-    minimum_amount_needed: '',
-    file_priority: '',
-  })
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const submit = async () => {
-    setSaving(true)
-    setError(null)
-    try {
-      const num = (v: string) => (v === '' ? undefined : Number(v))
-      await onCreate({
-        insurance_provider: form.insurance_provider.trim() || undefined,
-        member_id: form.member_id.trim() || undefined,
-        plan_type: form.plan_type.trim() || undefined,
-        status: form.status,
-        facility_name: form.facility_name.trim() || undefined,
-        deductible: num(form.deductible),
-        deductible_met: num(form.deductible_met),
-        out_of_pocket_max: num(form.out_of_pocket_max),
-        oop_met: num(form.oop_met),
-        coinsurance_percent: num(form.coinsurance_percent),
-        copay: num(form.copay),
-        notes: form.notes.trim() || undefined,
-        pa_approval_status: form.pa_approval_status.trim() || undefined,
-        pa_approval_notes: form.pa_approval_notes.trim() || undefined,
-        program: form.program.trim() || undefined,
-        minimum_amount_needed: num(form.minimum_amount_needed),
-        file_priority: form.file_priority.trim() || undefined,
-      })
-    } catch (e: any) {
-      setError(e?.message || 'Failed to create VOB')
-      setSaving(false)
-    }
-  }
-
-  const InputField = ({
-    label,
-    value,
-    onChange,
-    type = 'text',
-    placeholder,
-  }: {
-    label: string
-    value: string
-    onChange: (v: string) => void
-    type?: string
-    placeholder?: string
-  }) => (
-    <div>
-      <label className="text-[11px] uppercase tracking-wider text-gray-400">{label}</label>
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-emerald-500/50 focus:ring-2 focus:ring-emerald-500/20 transition-all"
+      <NoteModal
+        open={showNoteModal}
+        onClose={() => setShowNoteModal(false)}
+        onSave={(title, body) => postNote(title, body)}
+        relatedName={opportunityName}
+        saving={posting}
       />
-    </div>
-  )
-
-  return (
-    <div
-      onClick={() => !saving && onClose()}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-2xl border-2 border-emerald-500/30 bg-navy-800/50 shadow-2xl shadow-emerald-500/20 max-h-[90vh] overflow-y-auto"
-      >
-        <div className="px-5 py-4 border-b border-navy-700/50 flex items-center justify-between sticky top-0 bg-navy-900/95 backdrop-blur-sm z-10">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-emerald-300">New VOB</p>
-              <h3 className="text-sm font-bold text-white">Verification of Benefits</h3>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-white">✕</button>
-        </div>
-
-        <div className="p-5 space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <InputField
-              label="Insurance Provider"
-              value={form.insurance_provider}
-              onChange={(v) => setForm({ ...form, insurance_provider: v })}
-              placeholder="e.g. BCBS"
-            />
-            <InputField
-              label="Member ID"
-              value={form.member_id}
-              onChange={(v) => setForm({ ...form, member_id: v })}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <InputField
-              label="Plan Type"
-              value={form.plan_type}
-              onChange={(v) => setForm({ ...form, plan_type: v })}
-              placeholder="PPO, HMO, etc."
-            />
-            <div>
-              <label className="text-[11px] uppercase tracking-wider text-gray-400">Status</label>
-              <select
-                value={form.status}
-                onChange={(e) => setForm({ ...form, status: e.target.value as any })}
-                className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-emerald-500/50"
-              >
-                <option value="working">Working</option>
-                <option value="pending_approval">Pending Approval</option>
-                <option value="complete">Complete</option>
-                <option value="denied">Denied</option>
-              </select>
-            </div>
-          </div>
-
-          <InputField
-            label="Facility"
-            value={form.facility_name}
-            onChange={(v) => setForm({ ...form, facility_name: v })}
-          />
-
-          <div>
-            <p className="text-[11px] uppercase tracking-wider text-gray-400 mb-2">Financials</p>
-            <div className="grid grid-cols-3 gap-3">
-              <InputField
-                label="Deductible"
-                value={form.deductible}
-                onChange={(v) => setForm({ ...form, deductible: v })}
-                type="number"
-              />
-              <InputField
-                label="Deductible Met"
-                value={form.deductible_met}
-                onChange={(v) => setForm({ ...form, deductible_met: v })}
-                type="number"
-              />
-              <InputField
-                label="Copay"
-                value={form.copay}
-                onChange={(v) => setForm({ ...form, copay: v })}
-                type="number"
-              />
-              <InputField
-                label="OOP Max"
-                value={form.out_of_pocket_max}
-                onChange={(v) => setForm({ ...form, out_of_pocket_max: v })}
-                type="number"
-              />
-              <InputField
-                label="OOP Met"
-                value={form.oop_met}
-                onChange={(v) => setForm({ ...form, oop_met: v })}
-                type="number"
-              />
-              <InputField
-                label="Coinsurance %"
-                value={form.coinsurance_percent}
-                onChange={(v) => setForm({ ...form, coinsurance_percent: v })}
-                type="number"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-[11px] uppercase tracking-wider text-gray-400">Notes</label>
-            <textarea
-              value={form.notes}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              rows={3}
-              placeholder="Benefits, exclusions, authorizations, etc."
-              className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-emerald-500/50 focus:ring-2 focus:ring-emerald-500/20 transition-all resize-none"
-            />
-          </div>
-
-          <div>
-            <p className="text-[11px] uppercase tracking-wider text-gray-400 mb-2">Manager / Approval</p>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] uppercase tracking-wider text-gray-400">PA Approval Status</label>
-                <select
-                  value={form.pa_approval_status}
-                  onChange={(e) => setForm({ ...form, pa_approval_status: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-emerald-500/50"
-                >
-                  <option value="">-- None --</option>
-                  <option value="pending">Pending</option>
-                  <option value="approved">Approved</option>
-                  <option value="denied">Denied</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] uppercase tracking-wider text-gray-400">File Priority</label>
-                <select
-                  value={form.file_priority}
-                  onChange={(e) => setForm({ ...form, file_priority: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-emerald-500/50"
-                >
-                  <option value="">-- None --</option>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </div>
-              <InputField
-                label="Program"
-                value={form.program}
-                onChange={(v) => setForm({ ...form, program: v })}
-              />
-              <InputField
-                label="Min Amount Needed"
-                value={form.minimum_amount_needed}
-                onChange={(v) => setForm({ ...form, minimum_amount_needed: v })}
-                type="number"
-              />
-            </div>
-            <div className="mt-2">
-              <label className="text-[11px] uppercase tracking-wider text-gray-400">PA Approval Notes</label>
-              <textarea
-                value={form.pa_approval_notes}
-                onChange={(e) => setForm({ ...form, pa_approval_notes: e.target.value })}
-                rows={2}
-                placeholder="Prior authorization notes..."
-                className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-emerald-500/50 focus:ring-2 focus:ring-emerald-500/20 transition-all resize-none"
-              />
-            </div>
-          </div>
-
-          {error && (
-            <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-              {error}
-            </div>
-          )}
-        </div>
-
-        <div className="px-5 py-4 border-t border-navy-700/50 flex items-center justify-end gap-2 sticky bottom-0 bg-navy-900/95 backdrop-blur-sm">
-          <button
-            onClick={onClose}
-            disabled={saving}
-            className="px-4 py-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 text-sm disabled:opacity-40"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={submit}
-            disabled={saving}
-            className="px-4 py-1.5 rounded-lg bg-emerald-500 text-white text-sm font-medium hover:bg-emerald-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
-          >
-            {saving ? 'Creating…' : <><ShieldCheck className="w-4 h-4" /> Create VOB</>}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-
-const SmsModal = ({
-  phone,
-  onClose,
-  onSend,
-}: {
-  phone: string
-  onClose: () => void
-  onSend: (message: string) => Promise<void>
-}) => {
-  const [message, setMessage] = useState('')
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const submit = async () => {
-    setSending(true)
-    setError(null)
-    try {
-      await onSend(message)
-    } catch (e: any) {
-      setError(e?.message || 'Failed to send SMS')
-      setSending(false)
-    }
-  }
-
-  return (
-    <div onClick={() => !sending && onClose()} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl border-2 border-emerald-500/30 bg-navy-800/50 shadow-2xl shadow-emerald-500/20">
-        <div className="px-5 py-4 border-b border-navy-700/50 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-              <MessageSquare className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-emerald-300">Send SMS</p>
-              <h3 className="text-sm font-bold text-white">{phone || 'No phone on file'}</h3>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-white">✕</button>
-        </div>
-        <div className="p-5 space-y-3">
-          <textarea
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            rows={4}
-            placeholder="Type your message..."
-            className="w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-emerald-500/50 focus:ring-2 focus:ring-emerald-500/20 resize-none"
-            autoFocus
-          />
-          {error && <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">{error}</div>}
-        </div>
-        <div className="px-5 py-4 border-t border-navy-700/50 flex items-center justify-between">
-          <span className="text-[10px] text-gray-500">{message.length} chars</span>
-          <div className="flex gap-2">
-            <button onClick={onClose} disabled={sending} className="px-4 py-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 text-sm disabled:opacity-40">Cancel</button>
-            <button onClick={submit} disabled={sending || !message.trim() || !phone} className="px-4 py-1.5 rounded-lg bg-emerald-500 text-white text-sm font-medium hover:bg-emerald-600 disabled:opacity-40 flex items-center gap-1.5">
-              {sending ? 'Sending…' : <><Send className="w-3.5 h-3.5" /> Send</>}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-
-const EmailComposeModal = ({
-  email,
-  leadName,
-  onClose,
-  onSend,
-}: {
-  email: string
-  leadName: string
-  onClose: () => void
-  onSend: (subject: string, body: string) => Promise<void>
-}) => {
-  const [subject, setSubject] = useState('')
-  const [body, setBody] = useState('')
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const submit = async () => {
-    setSending(true)
-    setError(null)
-    try {
-      await onSend(subject, body)
-    } catch (e: any) {
-      setError(e?.message || 'Failed to send email')
-      setSending(false)
-    }
-  }
-
-  return (
-    <div onClick={() => !sending && onClose()} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg rounded-2xl border-2 border-cyan-500/30 bg-navy-800/50 shadow-2xl shadow-cyan-500/20">
-        <div className="px-5 py-4 border-b border-navy-700/50 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center">
-              <Send className="w-4 h-4 text-cyan-400" />
-            </div>
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-cyan-300">Send Email</p>
-              <h3 className="text-sm font-bold text-white truncate max-w-[280px]">{email || 'No email on file'}</h3>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-white">✕</button>
-        </div>
-        <div className="p-5 space-y-3">
-          <div>
-            <label className="text-[11px] uppercase tracking-wider text-gray-400">To</label>
-            <p className="text-sm text-white mt-0.5">{leadName} &lt;{email}&gt;</p>
-          </div>
-          <div>
-            <label className="text-[11px] uppercase tracking-wider text-gray-400">Subject</label>
-            <input
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="Email subject..."
-              className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 focus:ring-2 focus:ring-cyan-500/20"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="text-[11px] uppercase tracking-wider text-gray-400">Body</label>
-            <textarea
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              rows={8}
-              placeholder="Compose your email..."
-              className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 focus:ring-2 focus:ring-cyan-500/20 resize-none"
-            />
-          </div>
-          {error && <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">{error}</div>}
-        </div>
-        <div className="px-5 py-4 border-t border-navy-700/50 flex items-center justify-end gap-2">
-          <button onClick={onClose} disabled={sending} className="px-4 py-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 text-sm disabled:opacity-40">Cancel</button>
-          <button onClick={submit} disabled={sending || !subject.trim() || !body.trim() || !email} className="px-4 py-1.5 rounded-lg bg-cyan-500 text-white text-sm font-medium hover:bg-cyan-600 disabled:opacity-40 flex items-center gap-1.5">
-            {sending ? 'Sending…' : <><Send className="w-3.5 h-3.5" /> Send Email</>}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-
-const NoteModal = ({
-  title,
-  icon: Icon,
-  accent = 'cyan',
-  placeholder,
-  onClose,
-  onSave,
-}: {
-  title: string
-  icon: React.ComponentType<any>
-  accent?: string
-  placeholder: string
-  onClose: () => void
-  onSave: (content: string) => Promise<void>
-}) => {
-  const [content, setContent] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const accentColors: Record<string, { border: string; bg: string; icon: string; btn: string }> = {
-    cyan: { border: 'border-cyan-500/30', bg: 'shadow-cyan-500/20', icon: 'text-cyan-400', btn: 'bg-cyan-500 hover:bg-cyan-600' },
-    emerald: { border: 'border-emerald-500/30', bg: 'shadow-emerald-500/20', icon: 'text-emerald-400', btn: 'bg-emerald-500 hover:bg-emerald-600' },
-    purple: { border: 'border-purple-500/30', bg: 'shadow-purple-500/20', icon: 'text-purple-400', btn: 'bg-purple-500 hover:bg-purple-600' },
-  }
-  const c = accentColors[accent] || accentColors.cyan
-
-  const submit = async () => {
-    if (!content.trim()) { setError('Content is required'); return }
-    setSaving(true)
-    setError(null)
-    try {
-      await onSave(content)
-    } catch (e: any) {
-      setError(e?.message || 'Failed to save')
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div
-      onClick={() => !saving && onClose()}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-lg rounded-2xl border-2 ${c.border} bg-navy-800/50 shadow-2xl ${c.bg}`}
-      >
-        <div className="px-5 py-4 border-b border-navy-700/50 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className={`w-8 h-8 rounded-lg bg-navy-700/50 border border-navy-700/50 flex items-center justify-center`}>
-              <Icon className={`w-4 h-4 ${c.icon}`} />
-            </div>
-            <h3 className="text-sm font-bold text-white">{title}</h3>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-white">✕</button>
-        </div>
-        <div className="p-5 space-y-3">
-          <textarea
-            autoFocus
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            rows={6}
-            placeholder={placeholder}
-            className="w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all resize-none"
-          />
-          {error && (
-            <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">{error}</div>
-          )}
-        </div>
-        <div className="px-5 py-4 border-t border-navy-700/50 flex items-center justify-end gap-2">
-          <button onClick={onClose} disabled={saving} className="px-4 py-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 text-sm disabled:opacity-40">Cancel</button>
-          <button
-            onClick={submit}
-            disabled={saving || !content.trim()}
-            className={`px-4 py-1.5 rounded-lg text-white text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 ${c.btn}`}
-          >
-            {saving ? 'Saving...' : 'Save'}
-          </button>
-        </div>
-      </div>
-    </div>
+      <PitchNoteModal
+        open={showPitchNoteModal}
+        onClose={() => setShowPitchNoteModal(false)}
+        onSave={handleSavePitchNote}
+        saving={pitchNoteSaving}
+      />
+    </CRMLayout>
   )
 }

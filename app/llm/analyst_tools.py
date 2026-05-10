@@ -45,11 +45,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "metrics_focus": {
                     "type": "array",
@@ -92,11 +100,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "include_demographics": {
                     "type": "boolean",
@@ -125,11 +141,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
             },
             "required": ["start_date", "end_date"],
@@ -193,11 +217,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "properties": {
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "data_sections": {
                     "type": "array",
@@ -249,11 +281,19 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "properties": {
                 "start_date": {
                     "type": "string",
-                    "description": "Start date in YYYY-MM-DD format.",
+                    "description": (
+                        "Start date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "end_date": {
                     "type": "string",
-                    "description": "End date in YYYY-MM-DD format.",
+                    "description": (
+                        "End date in YYYY-MM-DD format. Interpreted as a "
+                        "whole calendar day in the organization's timezone "
+                        "(see TODAY'S DATE in the system prompt)."
+                    ),
                 },
                 "focus": {
                     "type": "array",
@@ -457,6 +497,7 @@ class AnalystToolExecutor:
         accessible_meta_accounts: Optional[List[str]] = None,
         user_type: str = "saas",
         is_rep_admin: bool = False,
+        org_timezone: Optional[str] = None,
         # Phase 4 Track B — conversation context so the
         # recall_project_thread tool can resolve the active project.
         # Optional + defaulted to None so callers that don't care
@@ -469,6 +510,7 @@ class AnalystToolExecutor:
         self.accessible_meta_accounts = accessible_meta_accounts
         self.user_type = user_type
         self.is_rep_admin = is_rep_admin
+        self.org_timezone = org_timezone
         self.conversation_id = conversation_id
         self.fetched_summaries: List[Dict[str, Any]] = []
         # Additive capture for V3 block adapters: stores {tool, tool_input, data}
@@ -496,7 +538,8 @@ class AnalystToolExecutor:
         if self._google_fetcher is None:
             from app.llm.data_fetcher import EnhancedDataFetcher
             self._google_fetcher = EnhancedDataFetcher(
-                self.db, organization_id=self.organization_id
+                self.db, organization_id=self.organization_id,
+                org_timezone=self.org_timezone,
             )
         return self._google_fetcher
 
@@ -505,7 +548,8 @@ class AnalystToolExecutor:
         if self._meta_fetcher is None:
             from app.llm.meta_data_fetcher import MetaDataFetcher
             self._meta_fetcher = MetaDataFetcher(
-                self.db, organization_id=self.organization_id
+                self.db, organization_id=self.organization_id,
+                org_timezone=self.org_timezone,
             )
         return self._meta_fetcher
 
@@ -514,7 +558,8 @@ class AnalystToolExecutor:
         if self._ga4_fetcher is None:
             from app.llm.ga4_fetcher import GA4DataFetcher
             self._ga4_fetcher = GA4DataFetcher(
-                self.db, organization_id=self.organization_id
+                self.db, organization_id=self.organization_id,
+                org_timezone=self.org_timezone,
             )
         return self._ga4_fetcher
 
@@ -683,7 +728,26 @@ class AnalystToolExecutor:
             "data": data,
         })
 
-        return _format_data_for_claude(data, "Google Ads", max_chars=self._parallel_max_chars or 200_000)
+        data_summary = _build_data_summary(
+            tool_name="fetch_google_ads_data",
+            platforms=["google_ads"],
+            start_date=start_date,
+            end_date=end_date,
+            organization_id=self.organization_id,
+            source_filters_applied={
+                "facility_name": facility_name,
+                "campaign_ids": campaign_ids,
+                "customer_ids": customer_ids,
+                "metrics_focus": metrics_focus,
+            },
+        )
+
+        return _format_data_for_claude(
+            data,
+            "Google Ads",
+            max_chars=self._parallel_max_chars or 200_000,
+            data_summary=data_summary,
+        )
 
     async def _handle_meta_ads(self, params: Dict[str, Any]) -> str:
         """Fetch Meta Ads data with org-scoping."""
@@ -736,7 +800,26 @@ class AnalystToolExecutor:
             "data": data,
         })
 
-        return _format_data_for_claude(data, "Meta Ads", max_chars=self._parallel_max_chars or 200_000)
+        data_summary = _build_data_summary(
+            tool_name="fetch_meta_ads_data",
+            platforms=["meta"],
+            start_date=start_date,
+            end_date=end_date,
+            organization_id=self.organization_id,
+            source_filters_applied={
+                "facility_name": facility_name,
+                "account_ids": account_ids,
+                "include_demographics": include_demographics,
+                "include_creatives": include_creatives,
+            },
+        )
+
+        return _format_data_for_claude(
+            data,
+            "Meta Ads",
+            max_chars=self._parallel_max_chars or 200_000,
+            data_summary=data_summary,
+        )
 
     async def _handle_ga4(self, params: Dict[str, Any]) -> str:
         """Fetch GA4 website data with org-scoping."""
@@ -773,7 +856,24 @@ class AnalystToolExecutor:
             "data": data,
         })
 
-        return _format_data_for_claude(data, "GA4 Website", max_chars=self._parallel_max_chars or 200_000)
+        data_summary = _build_data_summary(
+            tool_name="fetch_ga4_website_data",
+            platforms=["ga4"],
+            start_date=start_date,
+            end_date=end_date,
+            organization_id=self.organization_id,
+            source_filters_applied={
+                "facility_name": facility_name,
+                "customer_ids": customer_ids,
+            },
+        )
+
+        return _format_data_for_claude(
+            data,
+            "GA4 Website",
+            max_chars=self._parallel_max_chars or 200_000,
+            data_summary=data_summary,
+        )
 
     async def _handle_call_notes(self, params: Dict[str, Any]) -> str:
         """Search call notes with org-scoping."""
@@ -943,7 +1043,24 @@ class AnalystToolExecutor:
             "data": data,
         })
 
-        return _format_data_for_claude(data, "Salesforce CRM", max_chars=self._parallel_max_chars or 200_000)
+        data_summary = _build_data_summary(
+            tool_name="fetch_salesforce_data",
+            platforms=["salesforce"],
+            start_date=start_date,
+            end_date=end_date,
+            organization_id=self.organization_id,
+            source_filters_applied={
+                "source_group_filter": source_group_filter,
+                "data_sections": data_sections,
+            },
+        )
+
+        return _format_data_for_claude(
+            data,
+            "Salesforce CRM",
+            max_chars=self._parallel_max_chars or 200_000,
+            data_summary=data_summary,
+        )
 
     async def _handle_dialer_analytics(self, params: Dict[str, Any]) -> str:
         """
@@ -1058,9 +1175,22 @@ class AnalystToolExecutor:
             "data": payload,
         })
 
+        data_summary = _build_data_summary(
+            tool_name="fetch_dialer_analytics",
+            platforms=["power_dialer"],
+            start_date=start_date,
+            end_date=end_date,
+            organization_id=self.organization_id,
+            source_filters_applied={
+                "sections": sections,
+                "rep_filter": rep_filter or None,
+            },
+        )
+
         return _format_data_for_claude(
             payload, "Power Dialer",
             max_chars=self._parallel_max_chars or 200_000,
+            data_summary=data_summary,
         )
 
     async def _handle_emit_takeaways(self, params: Dict[str, Any]) -> str:
@@ -1103,7 +1233,10 @@ class AnalystToolExecutor:
     ) -> Dict[str, Any]:
         """Fetch per-owner lead performance with funnel-mapped admit rates."""
         from collections import defaultdict
-        from app.services.sf_mapping_context import apply_cumulative_funnel
+        from app.services.sf_mapping_context import (
+            apply_cumulative_funnel,
+            resolve_lead_funnel_stage,
+        )
 
         query = self.db.query(OrganizationSalesforceLead).filter(
             OrganizationSalesforceLead.organization_id == self.organization_id,
@@ -1124,7 +1257,12 @@ class AnalystToolExecutor:
         for lead in leads:
             owner = lead.owner_name or "Unassigned"
             owner_totals[owner] += 1
-            fs = ctx.lead_value_to_funnel.get(lead.status) or ctx.lead_value_to_funnel.get(lead.stage_status)
+            # See PR #183 §2.1 — tie-break to the more-advanced funnel stage
+            # so owners aren't under-credited when a lead's `status` maps to
+            # an early stage while `stage_status` maps to a later one.
+            fs = resolve_lead_funnel_stage(
+                ctx.lead_value_to_funnel, lead.status, lead.stage_status,
+            )
             if fs and fs != "new":
                 owner_funnel[owner][fs] += 1
 
@@ -1315,23 +1453,83 @@ def _parse_date(date_str: str) -> date:
         return date.today()
 
 
-def _format_data_for_claude(data: Dict[str, Any], platform_label: str, max_chars: int = 200_000) -> str:
+def _format_data_for_claude(
+    data: Dict[str, Any],
+    platform_label: str,
+    max_chars: int = 200_000,
+    data_summary: Optional[Dict[str, Any]] = None,
+) -> str:
     """
     Format fetched data as a readable string for Claude.
 
     Converts the dict to a structured text representation that fits
     within reasonable context window limits. max_chars is reduced
     during parallel multi-tool execution.
+
+    If data_summary is provided, prepend a deterministic <data_summary>
+    block Claude can cite verbatim (prevents hallucinated "Data Summary"
+    footers — bug #5).
     """
     if not data:
-        return f"No {platform_label} data found for the specified date range."
+        body = f"No {platform_label} data found for the specified date range."
+    else:
+        try:
+            text = json.dumps(data, indent=2, default=str)
+            if len(text) > max_chars:
+                text = text[:max_chars] + "\n\n... [data truncated for size]"
+            body = f"## {platform_label} Data\n\n```json\n{text}\n```"
+        except (TypeError, ValueError) as e:
+            logger.warning(f"Failed to serialize {platform_label} data: {e}")
+            return f"Error formatting {platform_label} data: {str(e)}"
 
-    # Use JSON with size limit for structured data
-    try:
-        text = json.dumps(data, indent=2, default=str)
-        if len(text) > max_chars:
-            text = text[:max_chars] + "\n\n... [data truncated for size]"
-        return f"## {platform_label} Data\n\n```json\n{text}\n```"
-    except (TypeError, ValueError) as e:
-        logger.warning(f"Failed to serialize {platform_label} data: {e}")
-        return f"Error formatting {platform_label} data: {str(e)}"
+    if data_summary:
+        try:
+            summary_json = json.dumps(data_summary, indent=2, default=str)
+        except (TypeError, ValueError):
+            summary_json = str(data_summary)
+        header = (
+            f"<data_summary>\n{summary_json}\n</data_summary>\n\n"
+            "# The block above is the authoritative source for any "
+            "'Data Summary' footer you write. Do not invent dates, "
+            "platforms, source filters, or organization IDs — copy them "
+            "verbatim from <data_summary> or omit the field.\n\n"
+        )
+        return header + body
+
+    return body
+
+
+def _build_data_summary(
+    tool_name: str,
+    platforms: List[str],
+    start_date: date,
+    end_date: date,
+    organization_id: Optional[str],
+    source_filters_applied: Optional[Dict[str, Any]] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Build the deterministic data_summary block attached to every tool result.
+
+    Fields:
+      date_range          — actual start/end used for this fetch
+      platforms           — the platforms the tool queried (google_ads, meta, salesforce, etc.)
+      source_filters_applied — any source/platform filter in effect (None if none)
+      organization_id     — tenant the query ran against
+      fetched_at          — UTC timestamp when the tool result was produced
+      tool                — name of the tool that emitted this block
+    """
+    summary: Dict[str, Any] = {
+        "tool": tool_name,
+        "platforms": platforms,
+        "date_range": {
+            "start": start_date.isoformat() if start_date else None,
+            "end": end_date.isoformat() if end_date else None,
+        },
+        "source_filters_applied": source_filters_applied or None,
+        "organization_id": organization_id,
+        "fetched_at": datetime.utcnow().isoformat() + "Z",
+    }
+    if extra:
+        summary.update(extra)
+    return summary

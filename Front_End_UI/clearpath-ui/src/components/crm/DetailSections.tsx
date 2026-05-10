@@ -18,12 +18,12 @@ import type { LeadDetail } from '../../services/crmApi'
 // Section wrapper
 // ---------------------------------------------------------------------------
 const ACCENTS: Record<string, { border: string; icon: string; bg: string }> = {
-  cyan:    { border: 'border-l-cyan-500',    icon: 'text-cyan-400',    bg: 'bg-cyan-500/5' },
-  emerald: { border: 'border-l-emerald-500', icon: 'text-emerald-400', bg: 'bg-emerald-500/5' },
-  amber:   { border: 'border-l-amber-500',   icon: 'text-amber-400',   bg: 'bg-amber-500/5' },
-  rose:    { border: 'border-l-rose-500',     icon: 'text-rose-400',    bg: 'bg-rose-500/5' },
-  purple:  { border: 'border-l-purple-500',   icon: 'text-purple-400',  bg: 'bg-purple-500/5' },
-  slate:   { border: 'border-l-slate-500',    icon: 'text-slate-400',   bg: 'bg-slate-500/5' },
+  cyan:    { border: 'border-l-(--accent)',   icon: 'text-(--accent)',   bg: 'bg-(--accent-soft)' },
+  emerald: { border: 'border-l-(--ok)',       icon: 'text-(--ok)',       bg: 'bg-(--ok-soft)' },
+  amber:   { border: 'border-l-(--warn)',     icon: 'text-(--warn)',     bg: 'bg-(--warn-soft)' },
+  rose:    { border: 'border-l-(--accent-2)', icon: 'text-(--accent-2)', bg: 'bg-(--accent-2-soft)' },
+  purple:  { border: 'border-l-(--accent-2)', icon: 'text-(--accent-2)', bg: 'bg-(--accent-2-soft)' },
+  slate:   { border: 'border-l-(--ink-mute)', icon: 'text-(--ink-soft)', bg: 'bg-(--surface-2)' },
 }
 
 export const DetailSection: React.FC<{
@@ -39,20 +39,20 @@ export const DetailSection: React.FC<{
   const a = ACCENTS[accent] || ACCENTS.cyan
 
   return (
-    <div className={`rounded-xl border border-navy-700/50 bg-navy-900/40 backdrop-blur-sm overflow-hidden mb-4 border-l-[3px] ${a.border}`}>
+    <div className={`rounded-xl border border-(--hairline) bg-(--surface) overflow-hidden mb-4 border-l-[3px] ${a.border}`}>
       <button
         onClick={() => setOpen(!open)}
-        className={`w-full flex items-center gap-2 px-4 py-2.5 border-b border-navy-700/30 hover:bg-navy-700/40 transition-colors ${!open ? 'bg-navy-800/30' : a.bg}`}
+        className={`w-full flex items-center gap-2 px-4 py-2.5 border-b border-(--hairline) hover:bg-(--surface-2) transition-colors ${!open ? 'bg-(--surface-2)' : a.bg}`}
       >
         {open ? (
           <ChevronDown className={`w-3.5 h-3.5 ${a.icon}`} />
         ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-gray-500" />
+          <ChevronRight className="w-3.5 h-3.5 text-(--ink-mute)" />
         )}
         <Icon className={`w-3.5 h-3.5 ${a.icon}`} />
-        <span className="text-xs font-semibold text-white uppercase tracking-wide flex-1 text-left">{title}</span>
+        <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide flex-1 text-left">{title}</span>
         {badge != null && (
-          <span className="text-[10px] text-gray-400 bg-navy-700/50 px-2 py-0.5 rounded-full">{badge}</span>
+          <span className="text-[10px] text-(--ink-soft) bg-(--surface-3) px-2 py-0.5 rounded-full">{badge}</span>
         )}
         {actions && <div onClick={e => e.stopPropagation()}>{actions}</div>}
       </button>
@@ -67,12 +67,12 @@ export const DetailSection: React.FC<{
 const BoolBadge: React.FC<{ value: React.ReactNode }> = ({ value }) => {
   const str = String(value).toLowerCase()
   if (str === 'yes' || str === 'true') {
-    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Yes</span>
+    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-(--ok-soft) text-(--ok) border border-(--ok-line)">Yes</span>
   }
   if (str === 'no' || str === 'false') {
-    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/15 text-slate-400 border border-slate-500/30">No</span>
+    return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-(--surface-2) text-(--ink-soft) border border-(--hairline-2)">No</span>
   }
-  return <span className="text-gray-600">&mdash;</span>
+  return <span className="text-(--ink-mute)">&mdash;</span>
 }
 
 export const DetailField: React.FC<{
@@ -119,14 +119,14 @@ export const DetailField: React.FC<{
 
   const renderDisplay = () => {
     if (fieldType === 'boolean') return <BoolBadge value={value} />
-    if (value == null || value === '' || value === undefined) return <span className="text-gray-600">&mdash;</span>
-    return <span className="text-sm text-white">{value}</span>
+    if (value == null || value === '' || value === undefined) return <span className="text-(--ink-mute)">&mdash;</span>
+    return <span className="text-sm text-(--ink)">{value}</span>
   }
 
   return (
-    <div className={`group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-navy-700/30 hover:bg-navy-800/30 transition-colors ${span2 || fieldType === 'textarea' ? 'md:col-span-2' : ''}`}>
+    <div className={`group flex items-start justify-between gap-3 px-4 py-2.5 border-b border-(--hairline) hover:bg-(--surface-2) transition-colors ${span2 || fieldType === 'textarea' ? 'md:col-span-2' : ''}`}>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] uppercase tracking-wider text-gray-500 mb-0.5">{label}</p>
+        <p className="text-[11px] uppercase tracking-wider text-(--ink-mute) mb-0.5">{label}</p>
         {editing ? (
           <div className="flex items-center gap-2 mt-1">
             {fieldType === 'textarea' ? (
@@ -135,37 +135,37 @@ export const DetailField: React.FC<{
                 value={draft}
                 onChange={e => setDraft(e.target.value)}
                 rows={3}
-                className="flex-1 px-2 py-1.5 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-500/30 resize-none"
+                className="flex-1 px-2 py-1.5 rounded-md bg-(--surface-2) border border-(--accent-line) text-(--ink) text-sm focus:outline-none focus:border-(--accent) focus:ring-1 focus:ring-(--accent-soft) resize-none"
               />
             ) : fieldType === 'boolean' ? (
-              <select autoFocus value={draft} onChange={e => setDraft(e.target.value)} className="flex-1 px-2 py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400">
+              <select autoFocus value={draft} onChange={e => setDraft(e.target.value)} className="flex-1 px-2 py-1 rounded-md bg-(--surface-2) border border-(--accent-line) text-(--ink) text-sm focus:outline-none focus:border-(--accent)">
                 <option value="">&mdash;</option>
                 <option value="true">Yes</option>
                 <option value="false">No</option>
               </select>
             ) : fieldType === 'select' && options ? (
-              <select autoFocus value={draft} onChange={e => setDraft(e.target.value)} className="flex-1 px-2 py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400">
+              <select autoFocus value={draft} onChange={e => setDraft(e.target.value)} className="flex-1 px-2 py-1 rounded-md bg-(--surface-2) border border-(--accent-line) text-(--ink) text-sm focus:outline-none focus:border-(--accent)">
                 <option value="">&mdash;</option>
                 {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             ) : (
               <div className="flex-1 relative">
-                {prefix && <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">{prefix}</span>}
+                {prefix && <span className="absolute left-2 top-1/2 -translate-y-1/2 text-(--ink-mute) text-sm pointer-events-none">{prefix}</span>}
                 <input
                   autoFocus
                   type={fieldType === 'number' ? 'number' : fieldType === 'date' ? 'date' : 'text'}
                   value={draft}
                   onChange={e => setDraft(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel() }}
-                  className={`w-full py-1 rounded-md bg-navy-900/70 border border-cyan-500/40 text-white text-sm focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-500/30 ${prefix ? 'pl-5 pr-2' : 'px-2'}`}
+                  className={`w-full py-1 rounded-md bg-(--surface-2) border border-(--accent-line) text-(--ink) text-sm focus:outline-none focus:border-(--accent) focus:ring-1 focus:ring-(--accent-soft) ${prefix ? 'pl-5 pr-2' : 'px-2'}`}
                 />
-                {suffix && <span className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">{suffix}</span>}
+                {suffix && <span className="absolute right-2 top-1/2 -translate-y-1/2 text-(--ink-mute) text-sm pointer-events-none">{suffix}</span>}
               </div>
             )}
-            <button onClick={save} disabled={saving} className="px-2.5 py-1 rounded-md bg-cyan-500 text-white text-xs font-medium hover:bg-cyan-600 disabled:opacity-40 transition-colors">
+            <button onClick={save} disabled={saving} className="px-2.5 py-1 rounded-md bg-(--accent) text-(--accent-ink) text-xs font-medium hover:brightness-110 disabled:opacity-40 transition-colors">
               {saving ? '\u2026' : 'Save'}
             </button>
-            <button onClick={cancel} className="px-2 py-1 rounded-md text-xs text-gray-400 hover:text-white hover:bg-navy-700/50 transition-colors">
+            <button onClick={cancel} className="px-2 py-1 rounded-md text-xs text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) transition-colors">
               Cancel
             </button>
           </div>
@@ -174,7 +174,7 @@ export const DetailField: React.FC<{
         )}
       </div>
       {canEdit && !editing && (
-        <button onClick={start} className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-cyan-400 shrink-0 mt-4">
+        <button onClick={start} className="opacity-0 group-hover:opacity-100 transition-opacity text-(--ink-mute) hover:text-(--accent) shrink-0 mt-4">
           <Edit className="w-3.5 h-3.5" />
         </button>
       )}
@@ -201,12 +201,12 @@ export const DetailsSection: React.FC<SectionConfig & {
 }> = ({ lead, onSave, teamMemberOptions = [], resolveUserName, currentStage, stageOptions, dispositionOptions, statusFlagOptions }) => (
   <DetailSection icon={Info} title="Details">
     <DetailField label="Account Name" value={lead.facility_name} fieldKey="facility_name" onSave={onSave} />
-    <DetailField label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={onSave} />
+    <DetailField label="Prospect Source" value={lead.lead_source} fieldKey="lead_source" onSave={onSave} />
     <DetailField label="Opportunity Owner" value={resolveUserName?.(lead.lead_owner_user_id ?? lead.assigned_to_user_id) ?? '\u2014'} fieldKey="lead_owner_user_id" fieldType="select" options={teamMemberOptions} onSave={onSave} />
     <DetailField label="Inbound Referral" value={lead.referred_by} fieldKey="referred_by" onSave={onSave} />
     <DetailField label="Referral Source" value={lead.referral_source} fieldKey="referral_source" onSave={onSave} />
     <DetailField label="How Did You Hear" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={onSave} />
-    <DetailField label="Lead Status Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" fieldType="select" options={statusFlagOptions} onSave={onSave} />
+    <DetailField label="Prospect Status Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" fieldType="select" options={statusFlagOptions} onSave={onSave} />
     <DetailField label="Stage" value={currentStage} fieldKey="status" fieldType="select" options={stageOptions} onSave={onSave} />
     <DetailField label="Disposition" value={lead.disposition} fieldKey="disposition" fieldType="select" options={dispositionOptions} onSave={onSave} />
     <DetailField label="Closer" value={resolveUserName?.(lead.closer_user_id) ?? '\u2014'} fieldKey="closer_user_id" fieldType="select" options={teamMemberOptions} onSave={onSave} />

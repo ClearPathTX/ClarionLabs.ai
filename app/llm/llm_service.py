@@ -10,6 +10,7 @@ import json
 import time
 from datetime import datetime
 from typing import Optional, List, Dict, Any, Callable, AsyncGenerator, Union
+from zoneinfo import ZoneInfo
 import httpx
 import anthropic
 from loguru import logger
@@ -25,6 +26,25 @@ from app.llm.prompt_security import (
 )
 from app.llm.cost_monitoring import track_usage
 from app.llm.tracer import llm_tracer, StatusCode, Status
+
+
+def _build_today_header(org_timezone: Optional[str]) -> str:
+    """
+    Build the TODAY'S DATE header injected at the top of every Claude
+    system prompt. When ``org_timezone`` is provided, the date is rendered
+    in that IANA timezone and the TZ name is included so Claude can
+    interpret relative phrases like "yesterday" / "this week" correctly.
+    """
+    tz_name = org_timezone or "America/New_York"
+    try:
+        now = datetime.now(ZoneInfo(tz_name))
+    except Exception:
+        now = datetime.now(ZoneInfo("America/New_York"))
+        tz_name = "America/New_York"
+    return (
+        f"TODAY'S DATE: {now.strftime('%Y-%m-%d (%A)')} "
+        f"— interpret all relative dates in the {tz_name} timezone.\n\n"
+    )
 
 
 class ClaudeService:
@@ -109,6 +129,9 @@ class ClaudeService:
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_executor: Optional[Callable] = None,
         max_tool_rounds: int = 5,
+        # Timezone awareness — pass the org's IANA TZ so "today" in the
+        # injected system header reflects the user's calendar, not server time.
+        org_timezone: Optional[str] = None,
     ) -> str:
         """
         Generate an insight using Claude based on user query and context data.
@@ -165,7 +188,7 @@ class ClaudeService:
             })
 
             # Prepend current date so Claude always knows what "today" is
-            today_header = f"TODAY'S DATE: {datetime.now().strftime('%Y-%m-%d (%A)')}\n\n"
+            today_header = _build_today_header(org_timezone)
             # SECURITY: Add defense-in-depth prompt injection protection
             enhanced_system_prompt = today_header + system_prompt + get_injection_defense_prompt()
 
@@ -320,6 +343,8 @@ class ClaudeService:
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_executor: Optional[Callable] = None,
         max_tool_rounds: int = 5,
+        # Timezone awareness — see generate_insight() for details.
+        org_timezone: Optional[str] = None,
     ):
         """
         Stream an insight using Claude for real-time responses.
@@ -378,7 +403,7 @@ class ClaudeService:
             })
 
             # Prepend current date so Claude always knows what "today" is
-            today_header = f"TODAY'S DATE: {datetime.now().strftime('%Y-%m-%d (%A)')}\n\n"
+            today_header = _build_today_header(org_timezone)
             # SECURITY: Add defense-in-depth prompt injection protection
             enhanced_system_prompt = today_header + system_prompt + get_injection_defense_prompt()
 
@@ -1590,10 +1615,18 @@ class ClaudeService:
                         )
                     context_parts.append("\n")
 
-                # Show top 10 keywords by conversions (with spend)
-                keywords_with_conv = [k for k in keywords if k.get('conversions', 0) > 0]
-                if keywords_with_conv:
+                # Show top 10 keywords by conversions — prefer pre-computed
+                # rankings from the fetcher (built from FULL aggregation before
+                # truncation) to avoid re-ranking the already-truncated sample.
+                # See ClickUp 86e0tac6e.
+                kw_rankings = context_data.get("keyword_performance_rankings") or {}
+                pre_top_conv = kw_rankings.get('_top_by_conversions') or []
+                if pre_top_conv:
+                    top_keywords_conv = [k for k in pre_top_conv if k.get('conversions', 0) > 0][:10]
+                else:
+                    keywords_with_conv = [k for k in keywords if k.get('conversions', 0) > 0]
                     top_keywords_conv = sorted(keywords_with_conv, key=lambda k: k.get('conversions', 0), reverse=True)[:10]
+                if top_keywords_conv:
                     context_parts.append("**Top 10 Keywords by Conversions:**\n")
                     for kw in top_keywords_conv:
                         cpa = kw.get('cost_per_conversion')

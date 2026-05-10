@@ -23,38 +23,54 @@ STANDARD_FIELD_CONCEPTS = {
         "required": True,
         "expected_field_types": ["phone", "string"],
         "category": "required",
+        "object_scope": "Lead",
     },
     "lead_status": {
-        "label": "Lead Status / Pipeline Stage",
+        "label": "Lead Status (Lead object)",
         "description": (
-            "The primary status or disposition field that tracks where a lead is "
-            "in your intake pipeline. This could be a standard Status picklist or "
-            "a custom Stage_Status field."
+            "The status/disposition picklist on the Lead object that tracks where a lead "
+            "is in your intake pipeline. Usually the standard Status field, but may be a "
+            "custom field like Stage_Status__c."
         ),
         "required": True,
         "expected_field_types": ["picklist"],
         "category": "required",
+        "object_scope": "Lead",
     },
     "lead_source": {
-        "label": "Lead Source",
+        "label": "Lead Source (Lead object)",
         "description": (
-            "The field that indicates where the lead originated (e.g., Google Ads, Facebook, Referral). "
-            "Most orgs use the standard LeadSource field, but some use a custom field. "
-            "Used for channel attribution in reports."
+            "The field on the Lead object that indicates where the lead originated "
+            "(e.g., Google Ads, Facebook, Referral). Most orgs use the standard LeadSource "
+            "field, but some use a custom tracking-source field. Used for channel attribution."
         ),
-        "required": False,
+        "required": True,
         "expected_field_types": ["picklist", "string"],
         "category": "attribution",
+        "object_scope": "Lead",
     },
     "opp_stage": {
-        "label": "Opportunity Stage",
+        "label": "Opportunity Stage (Opportunity object)",
         "description": (
-            "The primary stage field on the Opportunity object (typically StageName). "
-            "Used to map Opportunity stages to standardized pipeline stages for funnel reporting."
+            "The stage picklist on the Opportunity object (usually StageName). "
+            "Used to map opportunity stages to standardized pipeline stages for funnel reporting."
         ),
-        "required": False,
+        "required": True,
         "expected_field_types": ["picklist"],
         "category": "opportunity",
+        "object_scope": "Opportunity",
+    },
+    "opp_lead_source": {
+        "label": "Lead Source (Opportunity object)",
+        "description": (
+            "The field on the Opportunity object that indicates where the opportunity originated. "
+            "Often the standard LeadSource field is unused on Opportunity and the real attribution "
+            "lives in a custom tracking-source field — pick whichever your team actually populates."
+        ),
+        "required": True,
+        "expected_field_types": ["picklist", "string"],
+        "category": "attribution",
+        "object_scope": "Opportunity",
     },
 }
 
@@ -82,10 +98,9 @@ ALL_FIELD_CONCEPTS = set(STANDARD_FIELD_CONCEPTS.keys())
 STANDARD_STAGES = {
     "new": {
         "label": "New",
-        "description": "Total lead count — every lead is counted as new regardless of current stage.",
+        "description": "Leads whose status maps to the new stage.",
         "color": "#60a5fa",
         "order": 1,
-        "auto": True,  # Not user-mappable; always equals total count
     },
     "pending_vob": {
         "label": "Pending VOB",
@@ -140,7 +155,7 @@ ADMIT_STAGES = {"admitted"}
 SYNTH_FUNNEL_STAGES = {
     "new": {
         "label": "New",
-        "description": "Total lead count — every lead is new regardless of current stage.",
+        "description": "Leads whose status maps to the new stage.",
         "color": "#60a5fa",
         "order": 1,
         "includes": {"new"},

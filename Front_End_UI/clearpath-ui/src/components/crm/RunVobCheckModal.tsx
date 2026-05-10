@@ -3,6 +3,7 @@ import { X, Shield, Search, CheckCircle, XCircle, AlertCircle, Loader2 } from 'l
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
 import type { LeadDetail, RunVobCheckRequest, RunVobCheckResponse } from '../../services/crmApi'
+import { getCoverageStatusUI } from '../../pages/BEN'
 
 interface Payer {
   id: string
@@ -206,6 +207,20 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
       setError('Please enter date of birth')
       return
     }
+    // Without subscriber names + relationship, the backend silently falls back
+    // to a "self" 270 — payers (Aetna in particular) then validate the member
+    // ID and return the primary policyholder, which produces a wrong-name VOB
+    // and skewed benefits.
+    if (!isSubscriber) {
+      if (!subscriberFirstName || !subscriberLastName) {
+        setError('Subscriber first and last name are required when patient is a dependent')
+        return
+      }
+      if (relationship === 'self') {
+        setError('Choose a relationship (spouse, child, other) when patient is a dependent')
+        return
+      }
+    }
 
     setIsSubmitting(true)
     setError(null)
@@ -248,24 +263,24 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
 
       {/* Modal */}
-      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900 rounded-2xl border-2 border-cyan-500/30 shadow-2xl shadow-cyan-500/10">
+      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-(--canvas) rounded-2xl border-2 border-(--accent-line) shadow-2xl shadow-(--shadow-sm)">
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between px-6 py-4 bg-navy-900/90 backdrop-blur border-b border-cyan-500/20">
+        <div className="sticky top-0 z-10 flex items-center justify-between px-6 py-4 bg-(--surface)/90 border-b border-(--accent-line)">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-gradient-to-br from-green-500/20 to-emerald-500/10 border border-green-500/30">
-              <Shield className="w-5 h-5 text-green-400" />
+            <div className="p-2 rounded-xl bg-gradient-to-br from-green-500/20 to-emerald-500/10 border border-(--ok-line)">
+              <Shield className="w-5 h-5 text-(--ok)" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-white">Run VOB Check</h2>
-              <p className="text-xs text-gray-400">Verify insurance eligibility via Stedi</p>
+              <h2 className="text-lg font-bold text-(--ink)">Run VOB Check</h2>
+              <p className="text-xs text-(--ink-soft)">Verify insurance eligibility via Stedi</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-lg hover:bg-navy-700/50 text-gray-400 hover:text-white transition-colors"
+            className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -277,42 +292,42 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
             <form onSubmit={handleSubmit} className="space-y-6">
               {/* Patient Information */}
               <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-cyan-400 uppercase tracking-wider">Patient Information</h3>
+                <h3 className="text-sm font-semibold text-(--accent) uppercase tracking-wider">Patient Information</h3>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">First Name *</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">First Name *</label>
                     <input
                       type="text"
                       value={firstName}
                       onChange={(e) => setFirstName(e.target.value)}
-                      className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                      className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
                       required
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Last Name *</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Last Name *</label>
                     <input
                       type="text"
                       value={lastName}
                       onChange={(e) => setLastName(e.target.value)}
-                      className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                      className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
                       required
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Date of Birth *</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Date of Birth *</label>
                     <input
                       type="date"
                       value={dateOfBirth}
                       onChange={(e) => setDateOfBirth(e.target.value)}
-                      className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                      className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
                       required
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1">Gender</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Gender</label>
                     <Select value={gender || '__none__'} onValueChange={(val) => setGender(val === '__none__' ? '' : val)}>
-                      <SelectTrigger className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none">
+                      <SelectTrigger className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none">
                         <SelectValue placeholder="Select..." />
                       </SelectTrigger>
                       <SelectContent>
@@ -328,11 +343,11 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
 
               {/* Insurance Information */}
               <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-cyan-400 uppercase tracking-wider">Insurance Information</h3>
+                <h3 className="text-sm font-semibold text-(--accent) uppercase tracking-wider">Insurance Information</h3>
                 <div className="space-y-4">
                   {/* Payer Search */}
                   <div className="relative">
-                    <label className="block text-xs text-gray-400 mb-1">Insurance Payer *</label>
+                    <label className="block text-xs text-(--ink-soft) mb-1">Insurance Payer *</label>
                     <div className="relative">
                       <input
                         type="text"
@@ -344,31 +359,31 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                           }
                         }}
                         placeholder="Search for insurance payer..."
-                        className="w-full px-3 py-2 pl-9 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                        className="w-full px-3 py-2 pl-9 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
                       />
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-(--ink-mute)" />
                       {isSearching && (
-                        <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-500 animate-spin" />
+                        <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-(--accent) animate-spin" />
                       )}
                     </div>
                     {selectedPayer && (
-                      <p className="mt-1 text-xs text-green-400 flex items-center gap-1">
+                      <p className="mt-1 text-xs text-(--ok) flex items-center gap-1">
                         <CheckCircle className="w-3 h-3" /> {selectedPayer.name} selected
                       </p>
                     )}
                     {/* Payer dropdown */}
                     {payers.length > 0 && !selectedPayer && (
-                      <div className="absolute z-20 w-full mt-1 bg-navy-800 border border-navy-600/50 rounded-xl shadow-xl max-h-48 overflow-y-auto">
+                      <div className="absolute z-20 w-full mt-1 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl shadow-xl max-h-48 overflow-y-auto">
                         {payers.map((payer) => (
                           <button
                             key={payer.id}
                             type="button"
                             onClick={() => handleSelectPayer(payer)}
-                            className="w-full px-3 py-2 text-left text-sm text-gray-300 hover:bg-navy-700/50 hover:text-white transition-colors first:rounded-t-xl last:rounded-b-xl"
+                            className="w-full px-3 py-2 text-left text-sm text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) transition-colors first:rounded-t-xl last:rounded-b-xl"
                           >
                             {payer.name}
                             {payer.states && payer.states.length > 0 && (
-                              <span className="text-xs text-gray-500 ml-2">({payer.states.slice(0, 3).join(', ')})</span>
+                              <span className="text-xs text-(--ink-mute) ml-2">({payer.states.slice(0, 3).join(', ')})</span>
                             )}
                           </button>
                         ))}
@@ -378,24 +393,24 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs text-gray-400 mb-1">Member ID *</label>
+                      <label className="block text-xs text-(--ink-soft) mb-1">Member ID *</label>
                       <input
                         type="text"
                         value={memberId}
                         onChange={(e) => setMemberId(e.target.value)}
                         placeholder="Policy/Member ID"
-                        className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                        className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
                         required
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-gray-400 mb-1">Group Number</label>
+                      <label className="block text-xs text-(--ink-soft) mb-1">Group Number</label>
                       <input
                         type="text"
                         value={groupNumber}
                         onChange={(e) => setGroupNumber(e.target.value)}
                         placeholder="Optional"
-                        className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                        className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
                       />
                     </div>
                   </div>
@@ -409,46 +424,48 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                     type="checkbox"
                     checked={!isSubscriber}
                     onChange={(e) => setIsSubscriber(!e.target.checked)}
-                    className="w-4 h-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+                    className="w-4 h-4 rounded border-(--hairline-2) text-(--accent) focus:ring-(--accent)"
                   />
-                  <span className="text-sm text-gray-300">Patient is not the subscriber (dependent)</span>
+                  <span className="text-sm text-(--ink-soft)">Patient is not the subscriber (dependent)</span>
                 </label>
 
                 {!isSubscriber && (
-                  <div className="p-4 bg-navy-800/40 rounded-xl border border-navy-600/30 space-y-4">
-                    <h4 className="text-sm font-semibold text-gray-300">Subscriber Information</h4>
+                  <div className="p-4 bg-(--surface-2) rounded-xl border border-(--hairline-2)/30 space-y-4">
+                    <h4 className="text-sm font-semibold text-(--ink-soft)">Subscriber Information</h4>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs text-gray-400 mb-1">Subscriber First Name</label>
+                        <label className="block text-xs text-(--ink-soft) mb-1">Subscriber First Name *</label>
                         <input
                           type="text"
                           value={subscriberFirstName}
                           onChange={(e) => setSubscriberFirstName(e.target.value)}
-                          className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                          className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
+                          required
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-gray-400 mb-1">Subscriber Last Name</label>
+                        <label className="block text-xs text-(--ink-soft) mb-1">Subscriber Last Name *</label>
                         <input
                           type="text"
                           value={subscriberLastName}
                           onChange={(e) => setSubscriberLastName(e.target.value)}
-                          className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                          className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
+                          required
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-gray-400 mb-1">Subscriber DOB</label>
+                        <label className="block text-xs text-(--ink-soft) mb-1">Subscriber DOB</label>
                         <input
                           type="date"
                           value={subscriberDob}
                           onChange={(e) => setSubscriberDob(e.target.value)}
-                          className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                          className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-gray-400 mb-1">Relationship</label>
+                        <label className="block text-xs text-(--ink-soft) mb-1">Relationship</label>
                         <Select value={relationship} onValueChange={setRelationship}>
-                          <SelectTrigger className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none">
+                          <SelectTrigger className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none">
                             <SelectValue placeholder="Select relationship" />
                           </SelectTrigger>
                           <SelectContent>
@@ -465,25 +482,25 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
 
               {/* Error */}
               {error && (
-                <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center gap-2 text-red-400 text-sm">
+                <div className="p-3 bg-(--crit-soft) border border-(--crit-line) rounded-xl flex items-center gap-2 text-(--crit) text-sm">
                   <AlertCircle className="w-4 h-4 flex-shrink-0" />
                   {error}
                 </div>
               )}
 
               {/* Submit */}
-              <div className="flex justify-end gap-3 pt-4 border-t border-navy-700/50">
+              <div className="flex justify-end gap-3 pt-4 border-t border-(--hairline-2)">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 text-sm font-medium text-gray-400 hover:text-white transition-colors"
+                  className="px-4 py-2 text-sm font-medium text-(--ink-soft) hover:text-(--ink) transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="inline-flex items-center gap-2 px-6 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white font-semibold rounded-xl shadow-lg shadow-green-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                  className="inline-flex items-center gap-2 px-6 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) font-semibold rounded-xl shadow-lg shadow-green-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                 >
                   {isSubmitting ? (
                     <>
@@ -504,86 +521,252 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
             <div className="space-y-6">
               {result?.success ? (
                 <>
-                  {/* Success Banner */}
-                  <div className={`rounded-xl p-4 border-2 ${
-                    result.is_active
-                      ? 'bg-gradient-to-r from-green-500/20 to-emerald-500/10 border-green-500/30'
-                      : 'bg-gradient-to-r from-red-500/20 to-orange-500/10 border-red-500/30'
-                  }`}>
-                    <div className="flex items-center gap-3">
-                      {result.is_active ? (
-                        <CheckCircle className="w-8 h-8 text-green-400" />
-                      ) : (
-                        <XCircle className="w-8 h-8 text-red-400" />
-                      )}
-                      <div>
-                        <p className={`text-xl font-bold ${result.is_active ? 'text-green-400' : 'text-red-400'}`}>
-                          {result.is_active ? 'Active Coverage' : 'Inactive Coverage'}
+                  {/* Result Banner. Uses the shared getCoverageStatusUI helper so
+                      Mixed/Unknown render as amber NEEDS FOLLOW-UP and Payer
+                      Rejected (AAA error) renders as red PAYER REJECTED — instead
+                      of being collapsed into the binary Active/Inactive that the
+                      old inline ternary would produce. */}
+                  {(() => {
+                    const { label, textColor } = getCoverageStatusUI(result)
+                    const isActive = label === 'ACTIVE'
+                    const isAmber = textColor === 'text-amber-400'
+                    const bg = isActive
+                      ? 'bg-gradient-to-r from-green-500/20 to-emerald-500/10 border-(--ok-line)'
+                      : isAmber
+                      ? 'bg-gradient-to-r from-amber-500/20 to-yellow-500/10 border-(--warn-line)'
+                      : 'bg-gradient-to-r from-red-500/20 to-orange-500/10 border-(--crit-line)'
+                    const tokenColor = isActive ? 'text-(--ok)' : isAmber ? 'text-(--warn)' : 'text-(--crit)'
+                    const Icon = isActive ? CheckCircle : isAmber ? AlertCircle : XCircle
+                    return (
+                      <div className={`rounded-xl p-4 border-2 ${bg}`}>
+                        <div className="flex items-center gap-3">
+                          <Icon className={`w-8 h-8 ${tokenColor}`} />
+                          <div>
+                            <p className={`text-xl font-bold ${tokenColor}`}>{label}</p>
+                            <p className="text-sm text-(--ink-soft)">
+                              {result.payer_name} • {result.plan_name || 'Plan'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
+                  {/* Payer Rejected — supplementary details. Shows the AAA code
+                      and Stedi's resolution hint so the agent knows exactly what
+                      to fix (member ID, name, DOB, NPI, etc.) before re-running. */}
+                  {(result.coverage_status || '').toLowerCase() === 'payer rejected' && (
+                    <div className="p-4 bg-(--crit-soft) border border-(--crit-line) rounded-xl">
+                      <div className="flex items-start gap-3">
+                        <AlertCircle className="w-4 h-4 text-(--crit) mt-0.5 flex-shrink-0" />
+                        <div className="flex-1 space-y-2 text-sm">
+                          <p className="text-(--crit) font-medium">
+                            {result.payer_error_user_message
+                              || result.payer_error_description
+                              || 'The payer rejected the eligibility lookup. Verify the entered patient and policy details, then re-run.'}
+                          </p>
+                          <div className="flex items-center gap-2 flex-wrap text-xs">
+                            {result.payer_error_code && (
+                              <span className="font-mono px-2 py-0.5 rounded bg-(--crit-soft) text-(--crit)">
+                                AAA {result.payer_error_code}
+                              </span>
+                            )}
+                            {result.payer_error_location && (
+                              <span className="px-2 py-0.5 rounded bg-navy-700 text-(--ink-soft)">
+                                Location: {result.payer_error_location}
+                              </span>
+                            )}
+                          </div>
+                          {result.payer_error_resolution && (
+                            <details className="text-xs text-(--ink-soft)">
+                              <summary className="cursor-pointer text-(--ink-soft) hover:text-(--ink)">
+                                Resolution hint from Stedi
+                              </summary>
+                              <p className="mt-2 whitespace-pre-line pl-2 border-l border-navy-600">
+                                {result.payer_error_resolution}
+                              </p>
+                            </details>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/*
+                    Subscriber-vs-patient mismatch banner. When the 271's
+                    subscriber name doesn't share a surname with the entered
+                    patient, the policy is most likely held by someone else
+                    (parent, spouse). Surfacing this at the moment of
+                    verification — the UI used to silently store the entered
+                    name and return Active without any indication that the
+                    benefits returned belong to a different person on the
+                    plan.
+                  */}
+                  {result.subscriber_name && (() => {
+                    // 271 NM103/NM104 segments arrive in two common shapes:
+                    //   "LAST, FIRST [MIDDLE]"  (Aetna, BCBS often)
+                    //   "FIRST [MIDDLE] LAST [SUFFIX]"
+                    // Comma-form: take the part before the comma, then its last
+                    // token (handles unusual "LAST FIRST, JR" too). Otherwise
+                    // strip a known suffix off the tail before taking the last
+                    // token. Without these, "SMITH, JOHN" yields "JOHN" and
+                    // "JOHN SMITH JR" yields "JR" — both false-positive mismatches.
+                    const SUFFIX_RE = /^(JR|SR|II|III|IV|V|MD|DO|PHD|ESQ)\.?$/i
+                    const raw = result.subscriber_name.trim()
+                    let surnamePart: string
+                    if (raw.includes(',')) {
+                      surnamePart = raw.split(',')[0]
+                    } else {
+                      const tokens = raw.split(/\s+/).filter(t => !SUFFIX_RE.test(t))
+                      surnamePart = tokens.length ? tokens.join(' ') : raw
+                    }
+                    const subscriberLast = surnamePart
+                      .trim()
+                      .split(/\s+/)
+                      .pop()
+                      ?.toUpperCase() || ''
+                    const enteredLast = lastName.trim().toUpperCase()
+                    const mismatch = subscriberLast && enteredLast && subscriberLast !== enteredLast
+                    return (
+                      <div className={`rounded-xl p-3 border ${
+                        mismatch
+                          ? 'bg-(--warn-soft) border-(--warn-line)'
+                          : 'bg-(--surface-2) border-(--hairline-2)/30'
+                      }`}>
+                        <div className="flex items-start gap-2">
+                          {mismatch && <AlertCircle className="w-4 h-4 text-(--warn) shrink-0 mt-0.5" />}
+                          <div className="text-sm">
+                            <p className="text-(--ink-soft)">
+                              <span className="text-(--ink-mute)">Policy subscriber:</span>{' '}
+                              <span className={mismatch ? 'text-(--warn) font-semibold' : 'text-(--ink)'}>
+                                {result.subscriber_name}
+                              </span>
+                            </p>
+                            {mismatch && (
+                              <p className="text-xs text-(--warn) mt-1">
+                                Subscriber surname differs from the entered patient ({lastName}). The policy is likely held by someone other than the patient — confirm the dependent relationship was set correctly.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
+                  {/* In-Network Benefits Summary */}
+                  <div>
+                    <p className="text-xs font-semibold text-(--accent) uppercase tracking-wider mb-2">In-Network</p>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                        <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Deductible Remaining</p>
+                        <p className="text-2xl font-bold text-(--accent)">
+                          {result.ind_deductible_remaining != null ? `$${result.ind_deductible_remaining.toLocaleString()}` : '—'}
                         </p>
-                        <p className="text-sm text-gray-400">
-                          {result.payer_name} • {result.plan_name || 'Plan'}
+                      </div>
+                      <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                        <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">OOP Remaining</p>
+                        <p className="text-2xl font-bold text-(--accent-2)">
+                          {result.ind_oop_remaining != null ? `$${result.ind_oop_remaining.toLocaleString()}` : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                        <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Copay</p>
+                        <p className="text-2xl font-bold text-(--ok)">
+                          {result.copay_amount != null ? `$${result.copay_amount.toLocaleString()}` : '—'}
+                        </p>
+                      </div>
+                      <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                        <p className="text-xs text-(--ink-mute) uppercase tracking-wider mb-1">Coinsurance</p>
+                        <p className="text-2xl font-bold text-(--warn)">
+                          {result.coinsurance_percent != null ? `${result.coinsurance_percent}%` : '—'}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  {/* Benefits Summary */}
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Deductible Remaining</p>
-                      <p className="text-2xl font-bold text-cyan-400">
-                        {result.ind_deductible_remaining != null ? `$${result.ind_deductible_remaining.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">OOP Remaining</p>
-                      <p className="text-2xl font-bold text-purple-400">
-                        {result.ind_oop_remaining != null ? `$${result.ind_oop_remaining.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
-                      <p className="text-2xl font-bold text-green-400">
-                        {result.copay_amount != null ? `$${result.copay_amount.toLocaleString()}` : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
-                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
-                      <p className="text-2xl font-bold text-amber-400">
-                        {result.coinsurance_percent != null ? `${result.coinsurance_percent}%` : '—'}
-                      </p>
-                    </div>
-                  </div>
+                  {/*
+                    Out-of-Network. Render when the parser surfaced any OON
+                    value at either coverage level. Many Aetna POS plans
+                    return OON only at the family level (with `coverageLevelCode:
+                    FAM` and `inPlanNetworkIndicatorCode: N`) — the individual
+                    fields stay null and a strict-individual check would hide a
+                    populated family deductible. Display individual when
+                    available, otherwise fall back to family with a "(Family)"
+                    label.
+                  */}
+                  {(() => {
+                    const oonDed = result.ind_deductible_oon_remaining ?? result.fam_deductible_oon_remaining
+                    const oonDedIsFamily = result.ind_deductible_oon_remaining == null && result.fam_deductible_oon_remaining != null
+                    const oonOop = result.ind_oop_oon_remaining ?? result.fam_oop_oon_remaining
+                    const oonOopIsFamily = result.ind_oop_oon_remaining == null && result.fam_oop_oon_remaining != null
+                    const hasAnyOon = oonDed != null || oonOop != null || result.copay_oon_amount != null || result.coinsurance_oon_percent != null
+                    if (!hasAnyOon) return null
+                    return (
+                      <div>
+                        <p className="text-xs font-semibold text-orange-400 uppercase tracking-wider mb-2">Out-of-Network</p>
+                        <div className="grid grid-cols-2 gap-4">
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">
+                              Deductible Remaining{oonDedIsFamily && <span className="ml-1 text-gray-600 normal-case">(Family)</span>}
+                            </p>
+                            <p className="text-2xl font-bold text-cyan-400">
+                              {oonDed != null ? `$${oonDed.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">
+                              OOP Remaining{oonOopIsFamily && <span className="ml-1 text-gray-600 normal-case">(Family)</span>}
+                            </p>
+                            <p className="text-2xl font-bold text-purple-400">
+                              {oonOop != null ? `$${oonOop.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
+                            <p className="text-2xl font-bold text-green-400">
+                              {result.copay_oon_amount != null ? `$${result.copay_oon_amount.toLocaleString()}` : '—'}
+                            </p>
+                          </div>
+                          <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
+                            <p className="text-2xl font-bold text-amber-400">
+                              {result.coinsurance_oon_percent != null ? `${result.coinsurance_oon_percent}%` : '—'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
 
                   {/* Prior Auth */}
                   {result.prior_auth_required !== null && (
                     <div className={`p-4 rounded-xl border ${
                       result.prior_auth_required
-                        ? 'bg-amber-500/10 border-amber-500/30'
-                        : 'bg-green-500/10 border-green-500/30'
+                        ? 'bg-(--warn-soft) border-(--warn-line)'
+                        : 'bg-(--ok-soft) border-(--ok-line)'
                     }`}>
                       <div className="flex items-center gap-2">
-                        <AlertCircle className={`w-5 h-5 ${result.prior_auth_required ? 'text-amber-400' : 'text-green-400'}`} />
-                        <span className={`font-semibold ${result.prior_auth_required ? 'text-amber-400' : 'text-green-400'}`}>
+                        <AlertCircle className={`w-5 h-5 ${result.prior_auth_required ? 'text-(--warn)' : 'text-(--ok)'}`} />
+                        <span className={`font-semibold ${result.prior_auth_required ? 'text-(--warn)' : 'text-(--ok)'}`}>
                           Prior Authorization: {result.prior_auth_required ? 'Required' : 'Not Required'}
                         </span>
                       </div>
                     </div>
                   )}
 
-                  <p className="text-xs text-gray-500 text-center">
-                    VOB data has been synced to this lead. The B.E.N. Eligibility section will now show this information.
+                  <p className="text-xs text-(--ink-mute) text-center">
+                    VOB data has been synced to this prospect and a VOB record has been created in the biller queue for review.
                   </p>
                 </>
               ) : (
                 /* Error Result */
                 <div className="text-center py-8">
-                  <XCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
-                  <h3 className="text-xl font-bold text-red-400 mb-2">VOB Check Failed</h3>
-                  <p className="text-gray-400 mb-4">{result?.error_message || 'An error occurred while running the VOB check'}</p>
+                  <XCircle className="w-16 h-16 text-(--crit) mx-auto mb-4" />
+                  <h3 className="text-xl font-bold text-(--crit) mb-2">VOB Check Failed</h3>
+                  <p className="text-(--ink-soft) mb-4">{result?.error_message || 'An error occurred while running the VOB check'}</p>
                   <button
                     onClick={() => setStep('form')}
-                    className="px-4 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-xl transition-colors"
+                    className="px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink-soft) rounded-xl transition-colors"
                   >
                     Try Again
                   </button>
@@ -591,10 +774,10 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
               )}
 
               {/* Close Button */}
-              <div className="flex justify-center pt-4 border-t border-navy-700/50">
+              <div className="flex justify-center pt-4 border-t border-(--hairline-2)">
                 <button
                   onClick={onClose}
-                  className="px-6 py-2 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 border border-cyan-500/30 text-cyan-400 font-medium rounded-xl hover:border-cyan-400/50 transition-all"
+                  className="px-6 py-2 bg-gradient-to-r border border-(--accent-line) text-(--accent) font-medium rounded-xl hover:border-(--accent)/50 transition-all"
                 >
                   Close
                 </button>

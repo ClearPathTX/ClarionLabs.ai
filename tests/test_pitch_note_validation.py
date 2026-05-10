@@ -2,12 +2,11 @@
 Pitch Note Validation — Test Suite
 
 Tests:
-  1. Pitch note with all required metadata → 201
-  2. Pitch note missing 'outcome' → 422
-  3. Pitch note missing 'treatment_discussed' → 422
-  4. Pitch note missing 'objections' → 422
-  5. Pitch note with no metadata_json at all → 422
-  6. Non-pitch note types skip validation → 201
+  1. Pitch note with pitcher_name → 201
+  2. Pitch note with full metadata → 201
+  3. Pitch note missing pitcher_name → 422
+  4. Pitch note with no metadata_json at all → 422
+  5. Non-pitch note types skip validation → 201
 """
 
 import os
@@ -138,17 +137,15 @@ def client(db, seed):
 
 # ── Tests ────────────────────────────────────────────────────────────────
 
-def test_pitch_note_valid_metadata(client, seed):
-    """Pitch note with all required fields → 201."""
+def test_pitch_note_with_pitcher_name(client, seed):
+    """Pitch note with pitcher_name (minimum required) → 201."""
     resp = client.post(
         f"/crm/leads/{seed['lead'].id}/notes",
         json={
             "content": "Pitched residential treatment",
             "note_type": "pitch_note",
             "metadata_json": {
-                "outcome": "interested",
-                "treatment_discussed": "30-day residential",
-                "objections": "cost concern",
+                "pitcher_name": "John Smith",
             },
         },
     )
@@ -156,55 +153,48 @@ def test_pitch_note_valid_metadata(client, seed):
     assert resp.json()["note_type"] == "pitch_note"
 
 
-def test_pitch_note_missing_outcome(client, seed):
-    """Pitch note without 'outcome' → 422."""
+def test_pitch_note_full_metadata(client, seed):
+    """Pitch note with all Salesforce-parity fields → 201."""
+    resp = client.post(
+        f"/crm/leads/{seed['lead'].id}/notes",
+        json={
+            "content": "Full pitch note",
+            "note_type": "pitch_note",
+            "metadata_json": {
+                "pitcher_name": "Jane Doe",
+                "pitched_facility": "Wellness Haven",
+                "primary_objection": "Price / Cost",
+                "secondary_objection": "Location / Distance",
+                "objection_explanation": "Client concerned about out-of-network costs",
+                "ec_involved": True,
+                "ec_supportive": "Yes",
+                "ec_not_contacted_reason": "",
+                "oon_explained": True,
+            },
+        },
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["note_type"] == "pitch_note"
+    assert data["metadata_json"]["pitcher_name"] == "Jane Doe"
+    assert data["metadata_json"]["pitched_facility"] == "Wellness Haven"
+
+
+def test_pitch_note_missing_pitcher_name(client, seed):
+    """Pitch note without pitcher_name → 422."""
     resp = client.post(
         f"/crm/leads/{seed['lead'].id}/notes",
         json={
             "content": "Pitched treatment",
             "note_type": "pitch_note",
             "metadata_json": {
-                "treatment_discussed": "detox",
-                "objections": "none",
+                "pitched_facility": "Some Facility",
+                "primary_objection": "Cost",
             },
         },
     )
     assert resp.status_code == 422
-    assert "outcome" in resp.json()["detail"]
-
-
-def test_pitch_note_missing_treatment(client, seed):
-    """Pitch note without 'treatment_discussed' → 422."""
-    resp = client.post(
-        f"/crm/leads/{seed['lead'].id}/notes",
-        json={
-            "content": "Pitched treatment",
-            "note_type": "pitch_note",
-            "metadata_json": {
-                "outcome": "interested",
-                "objections": "none",
-            },
-        },
-    )
-    assert resp.status_code == 422
-    assert "treatment_discussed" in resp.json()["detail"]
-
-
-def test_pitch_note_missing_objections(client, seed):
-    """Pitch note without 'objections' → 422."""
-    resp = client.post(
-        f"/crm/leads/{seed['lead'].id}/notes",
-        json={
-            "content": "Pitched treatment",
-            "note_type": "pitch_note",
-            "metadata_json": {
-                "outcome": "interested",
-                "treatment_discussed": "IOP",
-            },
-        },
-    )
-    assert resp.status_code == 422
-    assert "objections" in resp.json()["detail"]
+    assert "pitcher_name" in resp.json()["detail"]
 
 
 def test_pitch_note_no_metadata_at_all(client, seed):
@@ -217,7 +207,7 @@ def test_pitch_note_no_metadata_at_all(client, seed):
         },
     )
     assert resp.status_code == 422
-    assert "outcome" in resp.json()["detail"]
+    assert "pitcher_name" in resp.json()["detail"]
 
 
 def test_non_pitch_note_skips_validation(client, seed):

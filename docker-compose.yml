@@ -253,6 +253,10 @@ services:
       - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
       - TWILIO_WEBHOOK_BASE_URL=${TWILIO_WEBHOOK_BASE_URL}
       - WEBSOCKET_HOST=${WEBSOCKET_HOST}
+      # Must mirror the backend's DIALER_MODE — auto_dialer_service.py
+      # branches on this to pick the standalone vs. ctm transfer path.
+      # Defaults to "ctm" if unset (safe production default).
+      - DIALER_MODE=${DIALER_MODE:-ctm}
 
       # ElevenLabs API (for Voice)
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
@@ -391,6 +395,10 @@ services:
         VITE_API_URL: ${VITE_API_URL:-}
         VITE_API_KEY: ${VITE_API_KEY:-clearpath-ml-dev-key-2024}
         VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY}
+        # Vite inlines env vars at build time. Must match backend
+        # DIALER_MODE — controls which phone widget renders + whether
+        # the Twilio Voice Device registers in the browser.
+        VITE_DIALER_MODE: ${VITE_DIALER_MODE:-ctm}
     container_name: clearpath-frontend
     ports:
       - "3002:80"

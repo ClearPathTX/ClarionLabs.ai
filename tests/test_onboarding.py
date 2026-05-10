@@ -192,29 +192,49 @@ class TestTrialEnforcement:
         remaining_seconds = (trial_end - now).total_seconds()
         assert remaining_seconds < 0  # Expired
 
-    def test_grace_period(self):
-        """Verify grace period calculation (3 days after expiry)."""
-        from app.core.tenant import TRIAL_GRACE_DAYS
+    def test_grace_period_banner_only_window(self):
+        """Days 0-3 of grace are banner_only (writes still allowed)."""
+        from app.core.access import (
+            GRACE_BANNER_ONLY_DAYS,
+            get_subscription_access_level,
+        )
+        from types import SimpleNamespace
         now = datetime.utcnow()
-        trial_end = now - timedelta(days=1)  # Expired 1 day ago
-        grace_deadline = trial_end + timedelta(days=TRIAL_GRACE_DAYS)
-        assert now <= grace_deadline  # Still in grace
+        trial_end = now - timedelta(days=1)
+        grace_end = trial_end + timedelta(days=7)
+        org = SimpleNamespace(
+            subscription_status="grace_period",
+            trial_ends_at=trial_end,
+            grace_ends_at=grace_end,
+        )
+        assert get_subscription_access_level(org, now=now) == "banner_only"
+        assert (now - trial_end).days <= GRACE_BANNER_ONLY_DAYS
+
+    def test_grace_period_read_only_window(self):
+        """Days 4-7 of grace are read_only (writes blocked)."""
+        from app.core.access import get_subscription_access_level
+        from types import SimpleNamespace
+        now = datetime.utcnow()
+        trial_end = now - timedelta(days=5)
+        grace_end = trial_end + timedelta(days=7)
+        org = SimpleNamespace(
+            subscription_status="grace_period",
+            trial_ends_at=trial_end,
+            grace_ends_at=grace_end,
+        )
+        assert get_subscription_access_level(org, now=now) == "read_only"
 
     def test_past_grace_period(self):
-        """Verify past-grace detection."""
-        from app.core.tenant import TRIAL_GRACE_DAYS
+        """After grace ends, status flips to trial_expired → locked."""
+        from app.core.access import get_subscription_access_level
+        from types import SimpleNamespace
         now = datetime.utcnow()
-        trial_end = now - timedelta(days=TRIAL_GRACE_DAYS + 1)
-        grace_deadline = trial_end + timedelta(days=TRIAL_GRACE_DAYS)
-        assert now > grace_deadline  # Past grace
-
-    def test_exempt_paths(self):
-        """Verify billing/profile paths are exempt from trial block."""
-        from app.core.tenant import TRIAL_EXEMPT_PREFIXES
-        assert any("/saas/billing/plans".startswith(p) for p in TRIAL_EXEMPT_PREFIXES)
-        assert any("/saas/profile".startswith(p) for p in TRIAL_EXEMPT_PREFIXES)
-        assert any("/saas/settings".startswith(p) for p in TRIAL_EXEMPT_PREFIXES)
-        assert not any("/saas/analyst".startswith(p) for p in TRIAL_EXEMPT_PREFIXES)
+        org = SimpleNamespace(
+            subscription_status="trial_expired",
+            trial_ends_at=now - timedelta(days=10),
+            grace_ends_at=now - timedelta(days=3),
+        )
+        assert get_subscription_access_level(org, now=now) == "locked"
 
 
 # =============================================================================

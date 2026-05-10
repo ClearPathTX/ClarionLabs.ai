@@ -1,15 +1,13 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ConfirmationModal } from '../../components/ui/ConfirmationModal'
 import { saasApi } from '../../services/saasApi'
 import type { ConnectionStatus, ServiceConnectionDetail, DiscoveryPlatformStatus, DiscoveredGoogleAdsAccount, DiscoveredGA4Property } from '../../services/saasApi'
-import { ProductTour, getConnectionsTourSteps } from '../../components/saas/ProductTour'
 import {
   CheckCircle2,
   Trash2,
   RefreshCw,
   BarChart3,
-  ArrowLeft,
   AlertCircle,
   Loader2,
   ChevronDown,
@@ -20,7 +18,6 @@ import {
   Plus,
   X,
 } from 'lucide-react'
-import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { AccountPicker } from '../../components/saas/AccountPicker'
 import { CTMCredentialsModal } from '../../components/saas/CTMCredentialsModal'
 import { MetaConnectModal } from '../../components/saas/MetaConnectModal'
@@ -34,7 +31,7 @@ const SERVICE_META: Record<string, {
   bgColor: string
   borderColor: string
   description: string
-  connectionType: 'oauth' | 'api_key' | 'token'
+  connectionType: 'oauth' | 'api_key' | 'token' | 'custom'
   oauthService?: 'google-ads' | 'ga4' | 'meta-ads' | 'salesforce'
 }> = {
   google_ads: {
@@ -75,7 +72,7 @@ const SERVICE_META: Record<string, {
     oauthService: 'meta-ads',
   },
   ctm: {
-    name: 'Call Tracking Metrics',
+    name: 'CTM Analytics Sync',
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none"
         stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -85,8 +82,22 @@ const SERVICE_META: Record<string, {
     color: 'text-(--ok)',
     bgColor: 'bg-(--ok-soft)',
     borderColor: 'border-(--ok-line)',
-    description: 'Call tracking & attribution',
+    description: 'Historical call data for dashboards & reporting',
     connectionType: 'api_key',
+  },
+  ctm_webhook: {
+    name: 'CTM → CRM Lead Capture',
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+      </svg>
+    ),
+    color: 'text-(--accent)',
+    bgColor: 'bg-(--accent-soft)',
+    borderColor: 'border-(--accent-line)',
+    description: 'Real-time calls & forms into your CRM as leads',
+    connectionType: 'custom',
   },
   salesforce: {
     name: 'Salesforce',
@@ -111,7 +122,7 @@ const SERVICE_META: Record<string, {
 const SERVICE_GROUPS: { eyebrow: string; services: string[] }[] = [
   { eyebrow: 'AD PLATFORMS',         services: ['google_ads', 'meta_ads'] },
   { eyebrow: 'WEB ANALYTICS',        services: ['ga4'] },
-  { eyebrow: 'CALL TRACKING',        services: ['ctm'] },
+  { eyebrow: 'CALL TRACKING',        services: ['ctm', 'ctm_webhook'] },
   { eyebrow: 'CRM & ATTRIBUTION',    services: ['salesforce'] },
 ]
 
@@ -601,6 +612,37 @@ export const ConnectionsPanel = () => {
                   const meta = SERVICE_META[serviceKey]
                   const connections = getConnectionsByService(serviceKey)
                   const hasConnections = connections.length > 0
+
+                  {/* Custom connection type (CTM → CRM) — self-contained card linking to dedicated page */}
+                  if (meta.connectionType === 'custom') {
+                    return (
+                      <div
+                        key={serviceKey}
+                        className="rounded-2xl border border-(--hairline) bg-(--surface) shadow-(--shadow-card) overflow-hidden transition-all hover:border-(--hairline-2)"
+                      >
+                        <div className="flex items-center gap-4 px-5 py-5">
+                          <div className={`relative flex items-center justify-center w-12 h-12 rounded-xl ${meta.bgColor} ${meta.color} ring-1 ring-(--hairline)`}>
+                            {meta.icon}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <h3 className="font-semibold text-(--ink) text-[16px] tracking-tight">{meta.name}</h3>
+                            <p className="text-[13px] text-(--ink-soft) mt-1 leading-snug">{meta.description}</p>
+                          </div>
+                          <a
+                            href="/saas/ctm-integration"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-(--accent) hover:opacity-90 text-(--accent-ink) shadow-sm transition-all"
+                            style={{
+                              fontFamily: FONT.sans, fontSize: 12.5, fontWeight: 600,
+                              letterSpacing: '-0.005em',
+                            }}
+                          >
+                            Set Up
+                            <span aria-hidden className="inline-block">→</span>
+                          </a>
+                        </div>
+                      </div>
+                    )
+                  }
 
                   return (
                     <div
@@ -1284,53 +1326,3 @@ const SalesforceMappingBanner = () => {
   )
 }
 
-/**
- * Full-page connections view (standalone /saas/connections route)
- */
-export const SaaSConnections = () => {
-  const navigate = useNavigate()
-  const [showTour, setShowTour] = useState(false)
-
-  const handleTourCompleted = useCallback((tourId: string) => {
-    saasApi.markTourCompleted(tourId).catch(() => {})
-  }, [])
-
-  return (
-    <div className="min-h-screen bg-(--surface)">
-      {/* Product Tour */}
-      {showTour && (
-        <ProductTour
-          steps={getConnectionsTourSteps()}
-          tourId="connections"
-          onComplete={() => setShowTour(false)}
-          onDismiss={() => setShowTour(false)}
-          onTourCompleted={handleTourCompleted}
-        />
-      )}
-
-      <div className="border-b border-(--hairline) bg-(--surface) backdrop-blur-md sticky top-0 z-10">
-        <div className="max-w-3xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => navigate('/saas/dashboard')}
-                className="p-1.5 rounded-lg hover:bg-(--surface-2) transition-colors"
-              >
-                <ArrowLeft className="w-5 h-5 text-(--ink-mute)" />
-              </button>
-              <div>
-                <h1 className="text-lg font-semibold text-(--ink)">Connections</h1>
-                <p className="text-xs text-(--ink-mute)">Manage your marketing platform connections</p>
-              </div>
-            </div>
-            <SaaSProfileButton onStartTour={() => setShowTour(true)} />
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-3xl mx-auto px-6 py-8">
-        <ConnectionsPanel />
-      </div>
-    </div>
-  )
-}

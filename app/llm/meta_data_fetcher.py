@@ -42,9 +42,15 @@ class MetaDataFetcher(
     orchestration and summary logic in this facade.
     """
 
-    def __init__(self, db: Session, organization_id: Optional[str] = None):
+    def __init__(
+        self,
+        db: Session,
+        organization_id: Optional[str] = None,
+        org_timezone: Optional[str] = None,
+    ):
         self.db = db
         self.organization_id = organization_id
+        self.org_timezone = org_timezone
 
     def fetch_comprehensive_data(
         self,

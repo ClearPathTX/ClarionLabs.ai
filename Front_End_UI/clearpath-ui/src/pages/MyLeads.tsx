@@ -39,13 +39,13 @@ interface BucketCounts {
 }
 
 const BUCKET_TILES: { key: BucketKey; label: string; icon: any; tone: string }[] = [
-  { key: 'total', label: 'Total', icon: Inbox, tone: 'from-slate-500/20 to-slate-600/20 text-slate-200' },
-  { key: 'no_activity', label: 'No Activity', icon: Sparkles, tone: 'from-gray-500/20 to-gray-600/20 text-gray-300' },
-  { key: 'idle', label: 'Idle', icon: Clock, tone: 'from-cyan-500/20 to-cyan-600/20 text-cyan-300' },
-  { key: 'no_upcoming', label: 'No Upcoming', icon: Calendar, tone: 'from-blue-500/20 to-blue-600/20 text-blue-300' },
-  { key: 'overdue', label: 'Overdue', icon: AlertCircle, tone: 'from-red-500/20 to-red-600/20 text-red-300' },
-  { key: 'due_today', label: 'Due Today', icon: CalendarDays, tone: 'from-yellow-500/20 to-yellow-600/20 text-yellow-300' },
-  { key: 'upcoming', label: 'Upcoming', icon: CalendarCheck, tone: 'from-emerald-500/20 to-emerald-600/20 text-emerald-300' },
+  { key: 'total', label: 'Total', icon: Inbox, tone: 'from-slate-500/20 to-slate-600/20 text-(--ink-soft)' },
+  { key: 'no_activity', label: 'No Activity', icon: Sparkles, tone: 'from-gray-500/20 to-gray-600/20 text-(--ink-soft)' },
+  { key: 'idle', label: 'Idle', icon: Clock, tone: 'from-cyan-500/20 to-cyan-600/20 text-(--accent)' },
+  { key: 'no_upcoming', label: 'No Upcoming', icon: Calendar, tone: 'from-blue-500/20 to-blue-600/20 text-(--accent)' },
+  { key: 'overdue', label: 'Overdue', icon: AlertCircle, tone: 'from-red-500/20 to-red-600/20 text-(--crit)' },
+  { key: 'due_today', label: 'Due Today', icon: CalendarDays, tone: 'from-yellow-500/20 to-yellow-600/20 text-(--warn)' },
+  { key: 'upcoming', label: 'Upcoming', icon: CalendarCheck, tone: 'from-emerald-500/20 to-emerald-600/20 text-(--ok)' },
 ]
 
 const EMPTY_COUNTS: BucketCounts = {
@@ -165,7 +165,7 @@ export default function MyLeads() {
   }
 
   const activeBucketLabel = useMemo(
-    () => BUCKET_TILES.find((t) => t.key === activeBucket)?.label ?? 'Total Leads',
+    () => BUCKET_TILES.find((t) => t.key === activeBucket)?.label ?? 'Total Prospects',
     [activeBucket],
   )
 
@@ -200,8 +200,8 @@ export default function MyLeads() {
                   onClick={() => setActiveBucket(tile.key)}
                   className={`relative text-left rounded-lg p-3.5 border transition-all bg-gradient-to-br ${tile.tone} ${
                     selected
-                      ? 'border-cyan-400/50 shadow-md shadow-cyan-500/10 ring-1 ring-cyan-400/30'
-                      : 'border-navy-700/30 hover:border-navy-600/50'
+                      ? 'border-(--accent)/50 shadow-md shadow-(--shadow-sm) ring-1 ring-cyan-400/30'
+                      : 'border-(--hairline) hover:border-(--hairline-2)/50'
                   }`}
                 >
                   <div className="flex items-center justify-between">
@@ -216,14 +216,14 @@ export default function MyLeads() {
           </div>
 
           {/* Filters + bulk toolbar */}
-          <div className="rounded-lg border border-navy-700/30 bg-navy-900/40 p-3.5 flex flex-wrap items-center gap-3">
+          <div className="rounded-lg border border-(--hairline) bg-(--surface) p-3.5 flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2 text-sm">
-              <Filter className="h-4 w-4 text-cyan-400" />
-              <span className="text-gray-400">Created</span>
+              <Filter className="h-4 w-4 text-(--accent)" />
+              <span className="text-(--ink-soft)">Created</span>
               <select
                 value={created}
                 onChange={(e) => setCreated(e.target.value as any)}
-                className="bg-navy-800/50 border border-navy-600 rounded-md text-sm px-2 py-1.5"
+                className="bg-(--surface-2) border border-(--hairline-2) rounded-md text-sm px-2 py-1.5"
               >
                 {CREATED_RANGES.map((r) => (
                   <option key={r.value} value={r.value}>
@@ -233,11 +233,11 @@ export default function MyLeads() {
               </select>
             </div>
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-gray-400">Owner</span>
+              <span className="text-(--ink-soft)">Owner</span>
               <select
                 value={owner}
                 onChange={(e) => setOwner(e.target.value as any)}
-                className="bg-navy-800/50 border border-navy-600 rounded-md text-sm px-2 py-1.5"
+                className="bg-(--surface-2) border border-(--hairline-2) rounded-md text-sm px-2 py-1.5"
               >
                 <option value="me">Me</option>
                 <option value="all">All users</option>
@@ -246,7 +246,7 @@ export default function MyLeads() {
 
             <div className="flex-1" />
 
-            <div className="flex items-center gap-2 text-xs text-gray-400">
+            <div className="flex items-center gap-2 text-xs text-(--ink-soft)">
               {selectedIds.size > 0 ? <span>{selectedIds.size} selected</span> : null}
             </div>
             <Button variant="secondary" size="sm" disabled={!selectedIds.size} onClick={onChangeStatus}>
@@ -261,40 +261,40 @@ export default function MyLeads() {
           </div>
 
           {/* Leads table */}
-          <div className="rounded-lg border border-navy-700/30 bg-navy-900/40 overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-navy-700/30 flex items-center justify-between">
-              <div className="text-sm text-gray-300">
-                <span className="text-white font-semibold">{leads.length}</span>{' '}
+          <div className="rounded-lg border border-(--hairline) bg-(--surface) overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-(--hairline) flex items-center justify-between">
+              <div className="text-sm text-(--ink-soft)">
+                <span className="text-(--ink) font-semibold">{leads.length}</span>{' '}
                 {activeBucket === 'total' ? 'opportunities' : `in ${activeBucketLabel.toLowerCase()}`} • Filtered
                 by Created{' '}
-                <span className="text-cyan-300">
+                <span className="text-(--accent)">
                   {CREATED_RANGES.find((r) => r.value === created)?.label}
                 </span>
-                , Owner <span className="text-cyan-300">{owner === 'me' ? 'Me' : 'All'}</span>
+                , Owner <span className="text-(--accent)">{owner === 'me' ? 'Me' : 'All'}</span>
               </div>
             </div>
 
             {error && (
-              <div className="px-4 py-3 text-sm text-red-300 bg-red-500/10 border-b border-red-500/30">
+              <div className="px-4 py-3 text-sm text-(--crit) bg-(--crit-soft) border-b border-(--crit-line)">
                 {error}
               </div>
             )}
 
             {loading ? (
-              <div className="p-12 text-center text-gray-400 text-sm">Loading…</div>
+              <div className="p-12 text-center text-(--ink-soft) text-sm">Loading…</div>
             ) : leads.length === 0 ? (
               <div className="p-12 text-center">
-                <div className="mx-auto mb-3 h-12 w-12 rounded-full bg-navy-800/50 flex items-center justify-center">
-                  <Sparkles className="h-5 w-5 text-cyan-400" />
+                <div className="mx-auto mb-3 h-12 w-12 rounded-full bg-(--surface-2) flex items-center justify-center">
+                  <Sparkles className="h-5 w-5 text-(--accent)" />
                 </div>
-                <p className="text-gray-300 font-medium">Get your pipeline flowing</p>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-(--ink-soft) font-medium">Get your pipeline flowing</p>
+                <p className="text-xs text-(--ink-mute) mt-1">
                   When there are opportunities that match your selections, you'll see them here.
                 </p>
               </div>
             ) : (
               <table className="w-full text-sm">
-                <thead className="bg-navy-800/50/80 text-gray-400 text-xs uppercase tracking-wide">
+                <thead className="bg-(--surface-2)/80 text-(--ink-soft) text-xs uppercase tracking-wide">
                   <tr>
                     <th className="px-3 py-2 w-8">
                       <input
@@ -316,7 +316,7 @@ export default function MyLeads() {
                   {leads.map((lead) => (
                     <tr
                       key={lead.id}
-                      className="border-t border-navy-700/30 hover:bg-navy-800/50/60 cursor-pointer"
+                      className="border-t border-(--hairline) hover:bg-(--surface-2)/60 cursor-pointer"
                       onClick={() => navigate(`${getCrmBase()}/opportunities/${lead.id}`)}
                     >
                       <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
@@ -326,25 +326,25 @@ export default function MyLeads() {
                           onChange={() => toggleSelect(lead.id)}
                         />
                       </td>
-                      <td className="px-3 py-2 text-cyan-300 font-medium">
+                      <td className="px-3 py-2 text-(--accent) font-medium">
                         {lead.contact_name || lead.lead_id}
                       </td>
-                      <td className="px-3 py-2 text-gray-300">{lead.contact_phone || '—'}</td>
-                      <td className="px-3 py-2 text-gray-300">{(lead as any).contact_email || '—'}</td>
+                      <td className="px-3 py-2 text-(--ink-soft)">{lead.contact_phone || '—'}</td>
+                      <td className="px-3 py-2 text-(--ink-soft)">{(lead as any).contact_email || '—'}</td>
                       <td className="px-3 py-2">
-                        <span className="px-2 py-0.5 rounded-full bg-navy-800/50 text-xs text-gray-200">
+                        <span className="px-2 py-0.5 rounded-full bg-(--surface-2) text-xs text-(--ink)">
                           {lead.status || 'new'}
                         </span>
                       </td>
-                      <td className="px-3 py-2 text-gray-400 text-xs">
+                      <td className="px-3 py-2 text-(--ink-soft) text-xs">
                         {lead.activity_bucket || '—'}
                       </td>
-                      <td className="px-3 py-2 text-gray-400 text-xs">
+                      <td className="px-3 py-2 text-(--ink-soft) text-xs">
                         {lead.last_activity_at
                           ? new Date(lead.last_activity_at).toLocaleDateString()
                           : '—'}
                       </td>
-                      <td className="px-3 py-2 text-gray-400 text-xs">
+                      <td className="px-3 py-2 text-(--ink-soft) text-xs">
                         {lead.next_follow_up_at
                           ? new Date(lead.next_follow_up_at).toLocaleDateString()
                           : '—'}
@@ -359,39 +359,39 @@ export default function MyLeads() {
 
         {/* Side panel */}
         <aside className="col-span-12 lg:col-span-3 space-y-4">
-          <div className="rounded-lg border border-navy-700/30 bg-navy-900/40 overflow-hidden">
-            <div className="flex border-b border-navy-700/30">
+          <div className="rounded-lg border border-(--hairline) bg-(--surface) overflow-hidden">
+            <div className="flex border-b border-(--hairline)">
               {(['notes', 'history', 'todo'] as const).map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setSideTab(tab)}
                   className={`flex-1 text-[10px] uppercase tracking-wider py-2 ${
                     sideTab === tab
-                      ? 'text-cyan-300 border-b-2 border-cyan-400 bg-navy-800/30'
-                      : 'text-gray-500 hover:text-gray-300'
+                      ? 'text-(--accent) border-b-2 border-(--accent) bg-(--surface-2)'
+                      : 'text-(--ink-mute) hover:text-(--ink-soft)'
                   }`}
                 >
                   {tab === 'todo' ? 'To Do List' : tab.charAt(0).toUpperCase() + tab.slice(1)}
                 </button>
               ))}
             </div>
-            <div className="p-4 text-sm text-gray-400 min-h-[200px] max-h-[400px] overflow-y-auto">
+            <div className="p-4 text-sm text-(--ink-soft) min-h-[200px] max-h-[400px] overflow-y-auto">
               {sideTab === 'notes' && (
                 <div className="space-y-3">
                   {leads.filter(l => l.last_activity_at).slice(0, 8).map((l) => (
                     <div
                       key={l.id}
-                      className="p-2 rounded-lg bg-navy-800/50/60 border border-navy-700/50 cursor-pointer hover:border-cyan-500/30"
+                      className="p-2 rounded-lg bg-(--surface-2)/60 border border-(--hairline-2) cursor-pointer hover:border-(--accent-line)"
                       onClick={() => navigate(`${getCrmBase()}/opportunities/${l.id}`)}
                     >
-                      <div className="text-xs text-cyan-300 font-medium truncate">{l.contact_name || l.lead_id}</div>
-                      <div className="text-xs text-gray-500 mt-0.5">
+                      <div className="text-xs text-(--accent) font-medium truncate">{l.contact_name || l.lead_id}</div>
+                      <div className="text-xs text-(--ink-mute) mt-0.5">
                         Last activity: {l.last_activity_at ? new Date(l.last_activity_at).toLocaleDateString() : '—'}
                       </div>
                     </div>
                   ))}
                   {leads.filter(l => l.last_activity_at).length === 0 && (
-                    <p className="text-xs text-gray-500">No recent activity on your opportunities.</p>
+                    <p className="text-xs text-(--ink-mute)">No recent activity on your opportunities.</p>
                   )}
                 </div>
               )}
@@ -399,31 +399,31 @@ export default function MyLeads() {
                 <div className="space-y-3">
                   {leads.filter(l => l.status).slice(0, 10).map((l) => (
                     <div key={l.id} className="flex items-center gap-2 text-xs">
-                      <span className="px-1.5 py-0.5 rounded bg-navy-700 text-gray-300">{l.status}</span>
-                      <span className="text-gray-500 truncate">{l.contact_name || l.lead_id}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-(--surface-3) text-(--ink-soft)">{l.status}</span>
+                      <span className="text-(--ink-mute) truncate">{l.contact_name || l.lead_id}</span>
                     </div>
                   ))}
-                  {leads.length === 0 && <p className="text-xs text-gray-500">No history yet.</p>}
+                  {leads.length === 0 && <p className="text-xs text-(--ink-mute)">No history yet.</p>}
                 </div>
               )}
               {sideTab === 'todo' && (
                 <div className="space-y-2">
                   {myTasks.length === 0 && (
-                    <p className="text-xs text-gray-500">No tasks assigned to you.</p>
+                    <p className="text-xs text-(--ink-mute)">No tasks assigned to you.</p>
                   )}
                   {myTasks.slice(0, 10).map((t) => (
                     <div
                       key={t.id}
                       className={`p-2 rounded-lg border text-xs ${
                         t.status === 'done'
-                          ? 'border-green-500/20 bg-green-500/5 text-green-300 line-through'
+                          ? 'border-(--ok-line) bg-(--ok-soft) text-(--ok) line-through'
                           : t.priority === 'high'
-                          ? 'border-red-500/30 bg-red-500/5 text-gray-200'
-                          : 'border-navy-700/50 bg-navy-800/50/60 text-gray-300'
+                          ? 'border-(--crit-line) bg-(--crit-soft) text-(--ink)'
+                          : 'border-(--hairline-2) bg-(--surface-2)/60 text-(--ink-soft)'
                       }`}
                     >
                       <div className="font-medium truncate">{t.task_text}</div>
-                      <div className="flex items-center gap-2 mt-1 text-gray-500">
+                      <div className="flex items-center gap-2 mt-1 text-(--ink-mute)">
                         {t.due_date && <span>Due {new Date(t.due_date).toLocaleDateString()}</span>}
                         {t.priority && <span className="capitalize">{t.priority}</span>}
                       </div>
