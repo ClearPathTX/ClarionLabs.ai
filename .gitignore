@@ -200,3 +200,4 @@ monitoring/grafana_data/
 
 # Working directories (not for version control)
 images toedit/
+graphify-out/
