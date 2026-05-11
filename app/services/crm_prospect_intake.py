@@ -28,20 +28,20 @@ DEFAULT_PROSPECT_STATUS = "new"
 def _get_initial_status(db: Session, org_id: str) -> str:
     """Return the initial lead status based on the org's CRM settings.
 
-    If ``skip_prospect_stage`` is True (the default), new leads enter the
-    pipeline immediately as ``'new'``.  When False, they land as ``'prospect'``
-    and must be manually converted to enter the pipeline.
+    Default: leads land as ``'prospect'`` so Meta/CTM auto-intake feeds the
+    Prospects tab (the inbox). Orgs that opt into ``skip_prospect_stage=True``
+    bypass the prospect stage and land directly in the pipeline as ``'new'``.
     """
     from app.models.sqlalchemy_models import Organization
 
     try:
         org = db.query(Organization).filter(Organization.id == org_id).first()
         if org:
-            skip = (org.settings or {}).get("crm", {}).get("skip_prospect_stage", True)
+            skip = (org.settings or {}).get("crm", {}).get("skip_prospect_stage", False)
             return "new" if skip else "prospect"
     except Exception as e:
         logger.warning(f"[PROSPECT-INTAKE] Failed to read org settings: {e}")
-    return DEFAULT_PROSPECT_STATUS
+    return "prospect"
 
 
 def create_prospect_from_source(
