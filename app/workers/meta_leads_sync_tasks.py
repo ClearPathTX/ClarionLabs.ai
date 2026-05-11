@@ -265,6 +265,12 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
 
     sync_org_id = org_id or CLEARPATH_ORG_ID
 
+    # Demo orgs never call Meta — placeholder tokens would explode against the API.
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(sync_org_id):
+        logger.info(f"sync_single_form_task: skipping demo organization {sync_org_id}")
+        return {"synced": 0, "duplicates_skipped": 0, "errors": 0, "forms_processed": [], "skipped": "demo_org"}
+
     # Block ignored forms early (before any DB or API calls)
     from app.routes.meta_leads_api import _BLOCKED_FORM_IDS
     if form_id in _BLOCKED_FORM_IDS:
