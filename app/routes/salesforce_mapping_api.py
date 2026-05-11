@@ -87,21 +87,18 @@ _CONCEPT_TABLE_MAP = {
     "opp_lead_source": ("organization_salesforce_opportunities",  "lead_source"),
 }
 
-# Concepts subject to the cross-org SF-Lead-Transfer allowlist filter. Only
-# the lead_source family is filtered — statuses/stages are mapped manually
-# and shouldn't be silently dropped.
-_LEAD_SOURCE_FILTERED_CONCEPTS = {"lead_source", "opp_lead_source"}
+# Concepts subject to the cross-org SF-Lead-Transfer allowlist filter. The
+# transfer worker (meta_lead_transfer_tasks) only copies Lead rows, so only
+# Lead-side lead_source can carry drift from another org — opp_lead_source
+# is filled exclusively from the org's own Opportunity sync.
+_LEAD_SOURCE_FILTERED_CONCEPTS = {"lead_source"}
 
 # Tables on which the per-org `source_lead_sources` allowlist applies in the
-# wizard. For tables in _TRANSFER_DISCRIMINATOR_TABLES we additionally allow
-# values present on native (non-transferred) rows; for others (e.g. the
-# opportunities table, which has no source_salesforce_id column) the filter
-# degrades to allowlist-only — which is what we want, since there's no way
-# to tell a row that "really belongs to this org" from a row that bled in
-# via a shared SF connection.
+# wizard. Mirrors _LEAD_SOURCE_FILTERED_CONCEPTS — the transfer worker only
+# deposits rows into organization_salesforce_leads, so that's the only table
+# where allowlist filtering is meaningful.
 _PER_ORG_ALLOWLIST_TABLES = {
     "organization_salesforce_leads",
-    "organization_salesforce_opportunities",
 }
 
 # Subset of _PER_ORG_ALLOWLIST_TABLES that carry a source_salesforce_id
@@ -783,8 +780,8 @@ async def get_picklist_values(
             filter_active = True
             table, expr = source
             # Only tables with a transfer discriminator can identify "native"
-            # rows; opportunities has no source_salesforce_id, so the filter
-            # degrades to allowlist-only there.
+            # rows. Today that's just organization_salesforce_leads — the only
+            # table the transfer worker writes to.
             if table in _TRANSFER_DISCRIMINATOR_TABLES:
                 try:
                     native_rows = db.execute(
@@ -1365,9 +1362,9 @@ async def get_lead_source_values(
 
         native_value_set: set[str] = set()
         # Only tables with a source_salesforce_id discriminator can resolve a
-        # native-row set; for opportunities (no discriminator) the filter
-        # degrades to allowlist-only, which is what we want — there's no way
-        # to tell a real-Flagler opp from a ClearPath bleed-through opp.
+        # native-row set. Today that's just organization_salesforce_leads —
+        # the transfer worker only deposits Lead rows, so it's also the only
+        # table where the filter activates at all.
         if (
             field_filter_active
             and source is not None
