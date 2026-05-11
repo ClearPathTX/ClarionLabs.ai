@@ -34,7 +34,10 @@ def _first_name_last_initial(lead):
     return name
 
 def _arrival_date_time(lead):
-    val = getattr(lead, "arrival_date_time", None) or getattr(lead, "admit_date", None)
+    val = (
+        getattr(lead, "arrival_datetime", None)
+        or getattr(lead, "projected_admit_datetime", None)
+    )
     if val is None:
         return "TBD"
     if hasattr(val, "strftime"):
@@ -42,7 +45,7 @@ def _arrival_date_time(lead):
     return str(val)
 
 def _departure_date_time(lead):
-    val = getattr(lead, "departure_date_time", None)
+    val = getattr(lead, "departure_datetime", None)
     if val is None:
         return "TBD"
     if hasattr(val, "strftime"):
@@ -54,20 +57,29 @@ def _safe(lead, attr, default=""):
     return str(val) if val else default
 
 
+def _date_of_birth(lead):
+    val = getattr(lead, "patient_dob", None)
+    if val is None:
+        return ""
+    if hasattr(val, "strftime"):
+        return val.strftime("%m/%d/%Y")
+    return str(val)
+
+
 FIELD_MAP = {
-    # Patient Info
+    # Patient Info — column names verified against CRMEnhancement model
     "patient_name":          _patient_name,
     "first_name_last_initial": _first_name_last_initial,
     "name":                  _patient_name,
-    "state":                 lambda l: _safe(l, "contact_state"),
-    "home_state":            lambda l: _safe(l, "contact_state"),
-    "gender":                lambda l: _safe(l, "gender"),
-    "date_of_birth":         lambda l: _safe(l, "date_of_birth"),
-    "birthdate":             lambda l: _safe(l, "date_of_birth"),
-    "phone":                 lambda l: _safe(l, "contact_phone"),
-    "mobile":                lambda l: _safe(l, "contact_phone"),
+    "state":                 lambda l: _safe(l, "contact_state") or _safe(l, "state"),
+    "home_state":            lambda l: _safe(l, "contact_state") or _safe(l, "state"),
+    "gender":                lambda l: _safe(l, "patient_gender"),
+    "date_of_birth":         _date_of_birth,
+    "birthdate":             _date_of_birth,
+    "phone":                 lambda l: _safe(l, "guest_phone") or _safe(l, "contact_phone"),
+    "mobile":                lambda l: _safe(l, "guest_phone") or _safe(l, "contact_phone"),
     "email":                 lambda l: _safe(l, "contact_email"),
-    "description":           lambda l: _safe(l, "call_note"),
+    "description":           lambda l: _safe(l, "appearance_description") or _safe(l, "travel_description") or _safe(l, "call_note"),
 
     # Insurance
     "insurance_provider":    lambda l: _safe(l, "insurance_name") or _safe(l, "insurance_picklist"),
@@ -75,16 +87,16 @@ FIELD_MAP = {
     "rx_bin":                lambda l: _safe(l, "rx_bin"),
     "rx_group":              lambda l: _safe(l, "rx_group"),
     "rx_pcn":                lambda l: _safe(l, "rx_pcn"),
-    "how_is_pt_insured":     lambda l: _safe(l, "how_is_pt_insured"),
+    "how_is_pt_insured":     lambda l: _safe(l, "how_pt_remaining_insured"),
 
     # Clinical
-    "doc_or_mh":             lambda l: _safe(l, "doc_or_mh") or _safe(l, "substance_history"),
-    "projected_loc":         lambda l: _safe(l, "projected_loc") or _safe(l, "level_of_care"),
-    "medical_conditions":    lambda l: _safe(l, "medical_conditions"),
-    "medications":           lambda l: _safe(l, "current_medications") or _safe(l, "prescription_medications_detail"),
-    "psych_diagnosis":       lambda l: _safe(l, "psych_diagnosis") or _safe(l, "mental_health_history"),
-    "los":                   lambda l: _safe(l, "length_of_stay") or _safe(l, "los"),
-    "special_notes":         lambda l: _safe(l, "special_notes") or _safe(l, "call_note"),
+    "doc_or_mh":             lambda l: _safe(l, "sa_or_mh") or _safe(l, "substance_usage"),
+    "projected_loc":         lambda l: _safe(l, "projected_loc") or _safe(l, "desired_loc"),
+    "medical_conditions":    lambda l: _safe(l, "medical_issues"),
+    "medications":           lambda l: _safe(l, "current_medications"),
+    "psych_diagnosis":       lambda l: _safe(l, "psych_issues"),
+    "los":                   lambda l: _safe(l, "committed_length_of_stay"),
+    "special_notes":         lambda l: _safe(l, "special_notes"),
 
     # Travel
     "travel_type":           lambda l: _safe(l, "travel_type"),
@@ -93,11 +105,11 @@ FIELD_MAP = {
     "departure_date_time":   _departure_date_time,
     "arrival_date_time":     _arrival_date_time,
     "flight_route":          lambda l: _safe(l, "flight_route"),
-    "confirmation_number":   lambda l: _safe(l, "flight_confirmation"),
+    "confirmation_number":   lambda l: _safe(l, "flight_confirmation") or _safe(l, "confirmation_number"),
 
     # Lead Source
     "lead_source":           lambda l: _safe(l, "lead_source"),
-    "inbound_referral_organization": lambda l: _safe(l, "inbound_referral_org"),
+    "inbound_referral_organization": lambda l: _safe(l, "referred_by") or _safe(l, "referral_source"),
 
     # Facility
     "facility_name":         lambda l: _safe(l, "facility_name"),
@@ -254,38 +266,80 @@ def render_and_send_template(
 
 WELCOME_LETTER_HTML = """\
 <table border="0" width="100%" cellspacing="0" cellpadding="0">
-<tr><td style="padding: 0;">
-<table style="border: 1px solid #cccccc;" border="0" width="600" cellspacing="0" cellpadding="0" align="center">
-<tr><td style="padding: 20px 0 0; font-size: 28px; font-weight: bold; font-family: Arial, sans-serif; background: #000;" align="center">
-  <img style="max-width:80%; height:auto;" src="{{facility_logo_url}}" alt="{{facility_name}}">
+<tr><td style="padding:0;">
+<table style="border:1px solid #cccccc; border-collapse:collapse;" border="0" width="600" cellspacing="0" cellpadding="0" align="center">
+<tr><td style="padding:20px 0; font-family:Arial, sans-serif; background:#000;" align="center">
+  {{facility_logo_url}}
 </td></tr>
-<tr><td style="padding: 40px 30px;" bgcolor="#ffffff">
+<tr><td style="padding:40px 30px;" bgcolor="#ffffff">
 <table border="0" width="100%" cellspacing="0" cellpadding="0">
-<tr><td style="color: #250787; font-family: Arial, sans-serif; font-size: 20px;">
+<tr><td style="color:#250787; font-family:Arial, sans-serif; font-size:20px;">
   <strong>Welcome to {{facility_name}}</strong>
 </td></tr>
-<tr><td style="padding: 20px 0 30px; color: #000; font-family: Arial, sans-serif; font-size: 16px; line-height: 22px;">
+<tr><td style="padding:20px 0 30px; color:#000; font-family:Arial, sans-serif; font-size:16px; line-height:22px;">
+
 <p>Hi {{first_name_last_initial}},</p>
+
 <p>We would like to take this opportunity in welcoming you to {{facility_name}}. We look forward to helping you take the first step on the lifelong journey of recovery! Your time at {{facility_name}} will provide the tools and skills to lead a full, rewarding and recovery filled life through support, education and treatment.</p>
-<p>We have you scheduled to arrive at {{facility_name}} on <strong>{{arrival_date_time}}</strong>. Please call Admissions once you are en route to the airport so we may properly prepare for your arrival.</p>
-<p>Our staff will be tracking your flight and will be waiting in baggage claim for you. On arrival to the facility, you will be greeted by members of our nursing and technician staff who will assist you and begin the intake process.</p>
-<p>{{facility_name}} encourages family, friends and loved ones to be part of your treatment process. You will complete a consent form upon arrival to designate whom you wish to remain in contact with.</p>
-<h2 style="color: #250787;">What to pack:</h2>
+
+<p>We have you scheduled to arrive at {{facility_name}} on <strong>{{arrival_date_time}}</strong>. I will also ask you to call {{facility_name}} Admissions at <strong>{{facility_phone}}</strong> once you are en route to the airport, this will assure we may properly prepare for your arrival.</p>
+
+<p><strong>The address for {{facility_name}}</strong> is {{facility_address}}. Your travel itinerary will be provided by your Admissions Coordinator. Please be certain to arrive at the airport at least two hours prior to your departure time. Our staff will be tracking your flight and will be waiting in baggage claim for you. On arrival to the facility, you will be greeted by members of our nursing and technician staff who will assist you and begin the intake process.</p>
+
+<p>{{facility_name}} will encourage family, friends and loved ones to be part of your treatment process by sending letters, cards and arranging phone calls while you are in treatment. Your privacy is important to us. It will be necessary for you to add person(s) you wish to be in contact with by placing them on consent. This active consent form will allow us to receive mail and other forms of communication with specific people you wish to remain in contact with while you are in our facility. Our address has been provided if you would like to give it to your family. This active consent will be completed upon your arrival.</p>
+
+<p>You or a family member will be able to set up a client account following admission. This can be used to cover incidental expenses such as additional clothing, toiletries, medication co-pays, tobacco products, and other store items.</p>
+
+<p>Also, please see below what to bring. It has been a pleasure and privilege to participate in the start of your new life.</p>
+
+<p>If you have any questions or concerns before or during travel, please feel free to call <strong>{{facility_phone}}</strong>.</p>
+
+<h2 style="color:#250787;">What to pack for your stay at {{facility_name}}:</h2>
+
 <h3>Documents:</h3>
-<ul><li>Picture ID</li><li>Insurance Card</li><li>Any additional medical records</li></ul>
+<ul>
+  <li>Picture ID</li>
+  <li>Insurance Card</li>
+  <li>Any additional medical records</li>
+</ul>
+
 <h3>Clothing:</h3>
-<ul><li>Appropriate, non-revealing clothing with no drug/alcohol/sexual themes</li><li>Comfortable clothing for 7-10 days (Laundry facilities and supplies provided)</li><li>Exercise attire</li></ul>
+<ul>
+  <li>Appropriate, non-revealing clothing with no drug/alcohol/sexual themes</li>
+  <li>Comfortable clothing for 7-10 days (Laundry facilities and supplies provided)</li>
+  <li>Bathing Suit (during summer months)</li>
+  <li>Exercise attire</li>
+</ul>
+
 <h3>Personal Hygiene Supplies:</h3>
-<ul><li>Essential toiletries (toothbrush, toothpaste, shampoo, conditioner, soap, deodorant, shaving gear, nail clippers, etc.)</li><li>Products containing alcohol will be locked up for community safety</li></ul>
+<ul>
+  <li>Bring essential toiletries (toothbrush/toothpaste, dental floss, shampoo/conditioner, soap, hair products and tools, deodorant, shaving gear, nail clippers, blow dryer, etc.)</li>
+  <li>Any products containing alcohol will be locked up for the safety of the community</li>
+</ul>
+
+<h3>Don't forget:</h3>
+<ul>
+  <li>Labeled prescription medications</li>
+  <li>Stamps and envelopes for writing letters home</li>
+  <li>Recovery-Related literature (e.g., inspirational or self-help books and magazines)</li>
+  <li>Tobacco: Cigarettes, e-cigarettes*, smokeless tobacco — <em>*Please only bring unopened containers/pods/liquid. Only sealed packages will be allowed for use. Any opened cigarette packs, vape juice, etc. will be locked up for the safety of the community.</em></li>
+</ul>
+
 <h3>Please do not bring:</h3>
-<ul><li>Items containing alcohol (mouthwash, hand sanitizer, sprays)</li><li>Electronic devices (cameras, laptops, tablets, mp3 players)</li><li>Valuables or large amounts of money</li><li>Firearms, knives or weapons of any kind</li></ul>
+<ul>
+  <li>Any item containing alcohol including mouthwash, hand sanitizer or sprays containing alcohol</li>
+  <li>Electronic devices such as cameras, laptops, tablets, mp3 players, iPod, etc.</li>
+  <li>No perfume, cologne, scented lotions, nail polish, nail polish remover, hair dye, straight edge razors, hats, hair coverings, etc.</li>
+  <li>Magazines</li>
+  <li>Valuables such as expensive jewelry, large amounts of money, etc.</li>
+  <li>No firearms, knives or weapons of any kind</li>
+</ul>
+
 <p>The {{facility_name}} Team is looking forward to your arrival and hope you have a safe trip.</p>
-</td></tr>
-</table>
-</td></tr>
-</table>
-</td></tr>
-</table>
+
+</td></tr></table>
+</td></tr></table>
+</td></tr></table>
 """
 
 ADMIN_ALERT_HTML = """\
@@ -333,8 +387,8 @@ def seed_default_templates(db: Session, org_id: str) -> int:
     """Seed welcome_letter and admin_alert templates for an org. Idempotent."""
     inserted = 0
     for ttype, subject, body in [
-        ("welcome_letter", "Welcome to {{facility_name}}", WELCOME_LETTER_HTML),
-        ("admin_alert", "Admit Alert: {{patient_name}}", ADMIN_ALERT_HTML),
+        ("welcome_letter", "Welcome to {{facility_name}} — your arrival details", WELCOME_LETTER_HTML),
+        ("admin_alert", "Admit Alert: {{patient_name}} — {{arrival_date_time}}", ADMIN_ALERT_HTML),
     ]:
         exists = db.query(CRMEmailTemplate).filter(
             CRMEmailTemplate.organization_id == org_id,
