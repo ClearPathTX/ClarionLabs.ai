@@ -1677,7 +1677,7 @@ const ProspectDetailInner = () => {
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Note
                 </button>
-                {opp.vob_verified && (
+                {leadData?.vob_verified && (
                   <button onClick={() => setShowPitchNoteModal(true)}
                     className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                     Pitch Note
