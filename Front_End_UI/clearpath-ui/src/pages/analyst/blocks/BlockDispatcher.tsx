@@ -9,6 +9,11 @@ import { MethodologyCalloutBlockView } from './MethodologyCalloutBlockView'
 import { KeyTakeawaysBlockView } from './KeyTakeawaysBlockView'
 import { ComparisonSummaryBlockView } from './ComparisonSummaryBlockView'
 import { TrendSummaryBlockView } from './TrendSummaryBlockView'
+import {
+  ConversationalBridgeView,
+  ConversationalOpenerView,
+  ConversationalOutroView,
+} from './ConversationalBlockView'
 
 interface BlockDispatcherProps {
   block: AnalystBlock
@@ -48,6 +53,12 @@ export function BlockDispatcher(props: BlockDispatcherProps) {
       // Phase 5 Track C1 — chips are rendered inside MessageBubble
       // (not as a standalone card), so the dispatcher is a no-op here.
       return null
+    case 'conversational_opener':
+      return <ConversationalOpenerView block={props.block} />
+    case 'conversational_bridge':
+      return <ConversationalBridgeView block={props.block} />
+    case 'conversational_outro':
+      return <ConversationalOutroView block={props.block} />
     default:
       return null
   }

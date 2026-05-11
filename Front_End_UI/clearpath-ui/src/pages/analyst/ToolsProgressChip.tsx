@@ -13,14 +13,29 @@ import { Check, Loader2 } from 'lucide-react'
  * data-summary block surface so the user sees consistent terminology.
  */
 
-const TOOL_LABELS: Record<string, string> = {
-  fetch_google_ads_data: 'Google Ads',
-  fetch_meta_ads_data: 'Meta Ads',
-  fetch_ga4_website_data: 'GA4',
-  fetch_salesforce_data: 'Salesforce',
-  fetch_call_data: 'CTM calls',
-  search_call_notes: 'call notes',
-  fetch_dialer_analytics: 'Power Dialer',
+/** Active-state copy (shown with a spinner). Reads as "the analyst is in
+ *  the process of getting this." Past-tense / noun-ish phrases below are
+ *  for the done state. Keep both tables aligned 1:1. */
+const TOOL_LABELS_ACTIVE: Record<string, string> = {
+  fetch_google_ads_data: 'Pulling your Google Ads data',
+  fetch_meta_ads_data: 'Pulling your Meta Ads data',
+  fetch_ga4_website_data: 'Pulling your GA4 traffic data',
+  fetch_salesforce_data: 'Pulling your Salesforce funnel',
+  fetch_call_data: 'Pulling your CTM call data',
+  search_call_notes: 'Searching your call notes',
+  fetch_dialer_analytics: 'Pulling your Power Dialer analytics',
+  emit_takeaways: 'Synthesizing key takeaways',
+}
+
+const TOOL_LABELS_DONE: Record<string, string> = {
+  fetch_google_ads_data: 'Google Ads data',
+  fetch_meta_ads_data: 'Meta Ads data',
+  fetch_ga4_website_data: 'GA4 traffic data',
+  fetch_salesforce_data: 'Salesforce funnel',
+  fetch_call_data: 'CTM call data',
+  search_call_notes: 'Call notes',
+  fetch_dialer_analytics: 'Power Dialer analytics',
+  emit_takeaways: 'Key takeaways',
 }
 
 export interface ToolPhase {
@@ -30,10 +45,12 @@ export interface ToolPhase {
   done: boolean
 }
 
-export function friendlyToolLabel(tool: string): string {
-  if (TOOL_LABELS[tool]) return TOOL_LABELS[tool]
+export function friendlyToolLabel(tool: string, done = false): string {
+  const table = done ? TOOL_LABELS_DONE : TOOL_LABELS_ACTIVE
+  if (table[tool]) return table[tool]
   // Fallback: drop a `fetch_` prefix and replace underscores with spaces.
-  return tool.replace(/^fetch_/, '').replace(/_/g, ' ')
+  const cleaned = tool.replace(/^fetch_/, '').replace(/_/g, ' ')
+  return done ? cleaned : `Pulling ${cleaned}`
 }
 
 export function ToolsProgressChip({
@@ -51,7 +68,7 @@ export function ToolsProgressChip({
   return (
     <div className="cla-tools-progress" role="status" aria-live="polite">
       {phases.map((phase, i) => {
-        const label = friendlyToolLabel(phase.tool)
+        const label = friendlyToolLabel(phase.tool, phase.done)
         return (
           <span
             key={`${phase.tool}-${i}`}
@@ -65,14 +82,14 @@ export function ToolsProgressChip({
             ) : (
               <Loader2 size={11} className="cla-tools-progress-spin" aria-hidden />
             )}
-            <span>{phase.done ? label : `Fetching ${label}`}</span>
+            <span>{label}</span>
           </span>
         )
       })}
       {analyzing ? (
         <span className="cla-tools-progress-step cla-tools-progress-active">
           <Loader2 size={11} className="cla-tools-progress-spin" aria-hidden />
-          <span>Analyzing&hellip;</span>
+          <span>Synthesizing your read&hellip;</span>
         </span>
       ) : null}
     </div>

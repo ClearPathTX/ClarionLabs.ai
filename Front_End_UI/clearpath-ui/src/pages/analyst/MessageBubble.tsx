@@ -8,6 +8,7 @@ import type {
   MessagePart,
 } from '../../types/analystBlocks'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
+import { CollapsibleBlock } from './blocks/CollapsibleBlock'
 import { MessageActionRow } from './MessageActionRow'
 import { MessageChipRow } from './MessageChipRow'
 import { TimeWindowChip } from './TimeWindowChip'
@@ -41,6 +42,18 @@ export interface AnalystMessage {
   dateRange?: { start: string; end: string }
   /** Contextual follow-up chips populated after the assistant turn finishes. */
   followUpChips?: string[]
+  /** First-message framing line emitted by the backend's intent
+   *  classifier ("Let me pull your Google Ads data."). Rendered
+   *  immediately under the assistant avatar from t=0 — long before the
+   *  deliberate-reveal of structured blocks begins. */
+  intentLine?: string
+  /** Buffer for blocks + text that arrived during the SSE stream but
+   *  haven't been revealed yet. The deliberate-reveal animator drains
+   *  this into `parts` with paced timing once `response_complete` fires.
+   *  An empty/missing buffer means the message has already played out
+   *  (either because reveal finished or this message was persisted from
+   *  the DB rather than mid-stream). */
+  revealQueue?: MessagePart[]
 }
 
 interface MessageBubbleProps {
@@ -101,6 +114,42 @@ function partsToPlainText(parts: MessagePart[]): string {
     .trim()
 }
 
+/**
+ * Decide whether a block should be wrapped in <CollapsibleBlock>. Returns
+ * null when the block stays inline (always visible: headline, takeaways,
+ * KPI, chart, comparison/trend, conversational frame, follow-up chips).
+ * Returns a label/hint pair when the block is supporting evidence that
+ * should hide behind a disclosure by default.
+ *
+ * The aggressive-collapse rule from the ClickUp redesign: only the
+ * verdict + headline KPIs + 1 chart are visible at first glance. Tables,
+ * recommendations, data summary, and methodology all collapse.
+ */
+function collapsibleSpec(
+  block: AnalystBlock,
+): { label: string; hint?: string } | null {
+  switch (block.block_type) {
+    case 'table': {
+      const rows = block.rows?.length ?? 0
+      const title = block.title || 'Details'
+      return { label: title, hint: rows ? `${rows} rows` : undefined }
+    }
+    case 'recommendations': {
+      const n = block.items?.length ?? 0
+      return {
+        label: block.title || 'Recommendations',
+        hint: n ? `${n} suggested` : undefined,
+      }
+    }
+    case 'data_summary':
+      return { label: 'Data sources & freshness' }
+    case 'methodology_callout':
+      return { label: 'Methodology note' }
+    default:
+      return null
+  }
+}
+
 export function MessageBubble({
   message,
   projectId,
@@ -152,6 +201,20 @@ export function MessageBubble({
     ((message.toolPhases && message.toolPhases.length > 0) ||
       message.analyzing === true)
 
+  // Reserve the top "Clarion's read" slot while the real headline/takeaways
+  // block is still being assembled. Without this, KPI/table blocks stream in
+  // first and the verdict pops in last, which reads out-of-order. The
+  // placeholder occupies the top slot from t=0 and is replaced atomically
+  // once the real block arrives.
+  const isStreamingAssistant = isAssistant && hasProgressChip
+  const hasRealHeadline = isAssistant && message.parts.some((p) => {
+    if (p.kind !== 'block') return false
+    const t = (p.block as AnalystBlock).block_type
+    return t === 'headline' || t === 'takeaways' ||
+      t === 'comparison_summary' || t === 'trend_summary'
+  })
+  const showHeadlinePlaceholder = isStreamingAssistant && !hasRealHeadline
+
   return (
     <div
       className={`cla-msg ${isUser ? 'cla-msg-user' : 'cla-msg-assistant'}`}
@@ -167,6 +230,9 @@ export function MessageBubble({
             <span className="cla-msg-time">{formatTime(message.timestamp)}</span>
           ) : null}
         </div>
+        {isAssistant && message.intentLine ? (
+          <p className="cla-intent-line">{message.intentLine}</p>
+        ) : null}
         {hasProgressChip ? (
           <ToolsProgressChip
             phases={message.toolPhases ?? []}
@@ -179,6 +245,22 @@ export function MessageBubble({
           </div>
         ) : null}
         <div className="cla-msg-prose">
+          {showHeadlinePlaceholder ? (
+            <div className="cla-headline cla-headline-placeholder" aria-busy="true">
+              <div className="cla-headline-head">
+                <span className="cla-headline-eyebrow">
+                  CLARION&rsquo;S READ
+                  <span className="cla-headline-eyebrow-meta">
+                    <span className="cla-headline-skeleton-pill" />
+                  </span>
+                </span>
+              </div>
+              <div className="cla-headline-skeleton-title">
+                <span className="cla-headline-skeleton-bar" style={{ width: '38%' }} />
+                <span className="cla-headline-skeleton-bar" style={{ width: '64%' }} />
+              </div>
+            </div>
+          ) : null}
           {(featureFlags.analystPhase2
             ? sortPartsByPyramid(message.parts)
             : message.parts
@@ -192,7 +274,7 @@ export function MessageBubble({
               )
             }
             const block = part.block as AnalystBlock
-            return (
+            const dispatcher = (
               <BlockDispatcher
                 key={block.block_id || idx}
                 block={block}
@@ -202,6 +284,17 @@ export function MessageBubble({
                 sourceConversationId={conversationId ?? undefined}
                 onViewPinned={onViewPinned}
               />
+            )
+            const collapse = collapsibleSpec(block)
+            if (!collapse) return dispatcher
+            return (
+              <CollapsibleBlock
+                key={block.block_id || idx}
+                label={collapse.label}
+                hint={collapse.hint}
+              >
+                {dispatcher}
+              </CollapsibleBlock>
             )
           })}
         </div>

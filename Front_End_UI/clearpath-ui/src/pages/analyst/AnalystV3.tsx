@@ -299,6 +299,17 @@ function AnalystV3Surface() {
       setCurrentConversation(null)
       return
     }
+    // CRITICAL: do NOT reload-from-DB while a stream is in flight.
+    // handleSend creates a brand-new conversation mid-stream and then
+    // calls setActiveConversationId(created.id) — which fires this
+    // effect. Without the guard, this overwrites the in-memory
+    // streaming `messages` array with restored-from-DB copies that have
+    // DIFFERENT ids, orphaning the streaming assistant message. The
+    // deliberate-reveal animator then can't find the message it's
+    // supposed to drain. Skip the reload while streaming; the
+    // post-stream `onDone` persists the final message so the next
+    // navigation to this conversation will rehydrate correctly.
+    if (isStreaming) return
     let cancelled = false
     conversationApi
       .getConversation(activeConversationId)
@@ -388,10 +399,39 @@ function AnalystV3Surface() {
     setMessages([])
   }, [])
 
+  /**
+   * Append a text chunk to the assistant message's REVEAL QUEUE.
+   *
+   * During an in-flight stream, text chunks arriving from the SSE
+   * `content` event are buffered in `revealQueue` rather than pushed
+   * straight into `parts`. The deliberate-reveal animator (triggered by
+   * `response_complete`) is the only thing that drains the queue into
+   * `parts` — that's how we control the pacing.
+   *
+   * Critically, each streamed text chunk is kept as a SEPARATE queue
+   * entry (no coalescing here). The animator ticks once per entry with
+   * a short gap (~15ms), which gives the user the "typewriter" feel
+   * even though the chunks were already received in bulk. Coalescing
+   * happens at reveal time so the rendered DOM stays one <ReactMarkdown>
+   * node per prose blob.
+   *
+   * If the stream has already finished revealing (no queue, or the
+   * caller is appending after onDone — e.g. legacy code paths), fall
+   * back to writing directly into `parts` so the message still updates.
+   */
   const appendAssistantText = (assistantId: string | number, chunk: string) => {
     setMessages((prev) =>
       prev.map((msg) => {
         if (msg.id !== assistantId) return msg
+        // Buffering mode: queue is initialized (even if empty).
+        if (msg.revealQueue !== undefined) {
+          return {
+            ...msg,
+            revealQueue: [...msg.revealQueue, { kind: 'text', text: chunk }],
+            toolsStatus: null,
+          }
+        }
+        // Fallback: legacy path, write directly to parts.
         const parts = [...msg.parts]
         const last = parts[parts.length - 1]
         if (last && last.kind === 'text') {
@@ -406,12 +446,111 @@ function AnalystV3Surface() {
 
   const appendAssistantBlock = (assistantId: string | number, block: AnalystBlock) => {
     setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== assistantId) return msg
+        if (msg.revealQueue !== undefined) {
+          return {
+            ...msg,
+            revealQueue: [...msg.revealQueue, { kind: 'block', block }],
+            toolsStatus: null,
+          }
+        }
+        return {
+          ...msg,
+          parts: [...msg.parts, { kind: 'block', block }],
+          toolsStatus: null,
+        }
+      })
+    )
+  }
+
+  /** Set the intent-line text on the assistant message. Wired to the
+   *  backend's `intent_line` SSE event which fires immediately on stream
+   *  open (before any tool calls). The line stays visible for the life
+   *  of the message — it's not part of the deliberate-reveal queue. */
+  const setAssistantIntentLine = (assistantId: string | number, text: string) => {
+    setMessages((prev) =>
       prev.map((msg) =>
-        msg.id === assistantId
-          ? { ...msg, parts: [...msg.parts, { kind: 'block', block }], toolsStatus: null }
-          : msg
+        msg.id === assistantId ? { ...msg, intentLine: text } : msg
       )
     )
+  }
+
+  /**
+   * Deliberate-reveal animator.
+   *
+   * Drains the message's `revealQueue` into `parts` one entry at a time
+   * with paced timing so the response builds top-down at a comfortable
+   * reading speed. Conversational blocks (opener / bridge / outro) get
+   * a longer pause after they're revealed so the typewriter inside the
+   * <ConversationalBlockView> has time to finish before the next block
+   * crashes in.
+   *
+   * Called from `onResponseComplete` — the backend tells us "all blocks
+   * + text are buffered on your side now, play it back."
+   */
+  const startDeliberateReveal = (assistantId: string | number) => {
+    const REVEAL_BASE_MS = 280  // gap between non-conversational blocks
+    const REVEAL_CONVERSATIONAL_MS = 700  // gap after opener/bridge/outro
+    const REVEAL_TAKEAWAYS_MS = 500  // gap after the verdict slab
+    // Tight gap between streamed prose chunks. Each chunk is appended
+    // to the previous text part (coalesced at reveal time) so the user
+    // sees a single growing paragraph rather than dozens of separate
+    // markdown blocks. 15ms keeps a typewriter feel without dragging.
+    const REVEAL_TEXT_MS = 15
+
+    const tick = () => {
+      setMessages((cur) => {
+        const m = cur.find((x) => x.id === assistantId)
+        if (!m) return cur
+        const remaining = m.revealQueue ?? []
+        if (remaining.length === 0) {
+          return cur.map((x) =>
+            x.id === assistantId ? { ...x, revealQueue: undefined } : x
+          )
+        }
+        const [next, ...rest] = remaining
+        // Coalesce consecutive text chunks so the prose body doesn't
+        // fragment into many tiny <ReactMarkdown> blocks.
+        const parts = [...m.parts]
+        const last = parts[parts.length - 1]
+        if (next.kind === 'text' && last && last.kind === 'text') {
+          parts[parts.length - 1] = {
+            kind: 'text',
+            text: last.text + next.text,
+          }
+        } else {
+          parts.push(next)
+        }
+        // Pick the delay for the NEXT tick based on what we just revealed.
+        let delayMs: number = REVEAL_BASE_MS
+        if (next.kind === 'block') {
+          const t = next.block.block_type
+          if (
+            t === 'conversational_opener' ||
+            t === 'conversational_bridge' ||
+            t === 'conversational_outro'
+          ) {
+            delayMs = REVEAL_CONVERSATIONAL_MS
+          } else if (t === 'takeaways') {
+            delayMs = REVEAL_TAKEAWAYS_MS
+          }
+        } else if (next.kind === 'text') {
+          delayMs = REVEAL_TEXT_MS
+        }
+        if (rest.length > 0) {
+          window.setTimeout(tick, delayMs)
+        }
+        return cur.map((x) =>
+          x.id === assistantId
+            ? { ...x, parts, revealQueue: rest }
+            : x
+        )
+      })
+    }
+    // First tick fires on the next event-loop turn so React commits
+    // the response_complete state before we mutate the queue.
+    window.setTimeout(tick, 0)
   }
 
   const setAssistantTools = (assistantId: string | number, status: string | null) => {
@@ -587,6 +726,12 @@ function AnalystV3Surface() {
               resolvedRange = { start, end }
               attachUserDateRange(assistantId, { start, end })
             },
+            onIntentLine: (text) => {
+              setAssistantIntentLine(assistantId, text)
+            },
+            onResponseComplete: () => {
+              startDeliberateReveal(assistantId)
+            },
             onChunk: (text) => {
               // First text chunk implies fetches are done — stay in
               // analyzing mode until onDone clears it.
@@ -607,7 +752,17 @@ function AnalystV3Surface() {
                 const finalMsg = prev.find((m) => m.id === assistantId)
                 if (!finalMsg) return prev
 
-                const body = finalMsg.parts
+                // The reveal animator may still be draining revealQueue
+                // into parts at this point. For PERSISTENCE we want the
+                // full message body — anything visible PLUS anything
+                // still queued — so the saved row matches what the user
+                // will eventually see. The animator continues to drain
+                // into the live UI independently.
+                const allParts: MessagePart[] = [
+                  ...finalMsg.parts,
+                  ...(finalMsg.revealQueue ?? []),
+                ]
+                const body = allParts
                   .filter((p) => p.kind === 'text')
                   .map((p) => (p as { kind: 'text'; text: string }).text)
                   .join('')
@@ -616,7 +771,7 @@ function AnalystV3Surface() {
                   // Phase 1 Track C — collect any per-block confidence
                   // reasoning so the chip survives a page refresh.
                   const reasoningMap: Record<string, string> = {}
-                  for (const part of finalMsg.parts) {
+                  for (const part of allParts) {
                     if (part.kind !== 'block') continue
                     const blk = part.block as
                       | (AnalystBlock & {
@@ -648,7 +803,7 @@ function AnalystV3Surface() {
                     .addMessage(conversationId, {
                       role: 'assistant',
                       content: body,
-                      data_summary: { parts: finalMsg.parts },
+                      data_summary: { parts: allParts },
                       time_window: resolvedRange ?? undefined,
                       confidence_reasoning:
                         Object.keys(reasoningMap).length > 0
@@ -721,6 +876,7 @@ function AnalystV3Surface() {
       id: newMessageId('asst'),
       role: 'assistant',
       parts: [],
+      revealQueue: [],
       timestamp: new Date().toISOString(),
       toolPhases: [],
       analyzing: false,
@@ -833,6 +989,7 @@ function AnalystV3Surface() {
       id: newMessageId('asst'),
       role: 'assistant',
       parts: [],
+      revealQueue: [],
       timestamp: new Date().toISOString(),
       toolPhases: [],
       analyzing: false,
@@ -894,6 +1051,7 @@ function AnalystV3Surface() {
         id: newMessageId('asst'),
         role: 'assistant',
         parts: [],
+        revealQueue: [],
         timestamp: new Date().toISOString(),
         toolsStatus: 'Thinking…',
       }
@@ -977,6 +1135,7 @@ function AnalystV3Surface() {
         id: newMessageId('asst'),
         role: 'assistant',
         parts: [],
+        revealQueue: [],
         timestamp: new Date().toISOString(),
         toolPhases: [],
         analyzing: false,

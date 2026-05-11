@@ -9,6 +9,7 @@ Data Isolation:
 - SaaS users: Only see data from their connected accounts
 """
 
+import asyncio
 import json
 import os
 from datetime import datetime
@@ -40,8 +41,13 @@ from app.llm.query_classifier import classify_query
 from app.llm.conversation_budget import assemble_conversation
 from app.llm.block_adapters import (
     adapt_tool_output,
+    build_conversational_bridge,
+    build_conversational_opener,
+    build_conversational_outro,
     build_data_summary_block,
     build_follow_up_chips_block,
+    parse_conversational_frame,
+    strip_conversational_frame_tag,
     strip_follow_up_chips_tag,
     synthesize_headline,
 )
@@ -831,6 +837,21 @@ async def analyst_chat_stream(
 
     async def event_stream():
         try:
+            # Emit the intent line as the very first SSE event so the
+            # frontend can render Clarion's "let me look into your X
+            # data" framing immediately under the assistant avatar,
+            # before any tool calls begin. Runs ~200ms (Haiku) — small
+            # cost for a dramatically better wait-state UX. Falls back
+            # to a deterministic heuristic if the LLM call fails.
+            from app.llm.intent_line import generate_intent_line
+            try:
+                intent_line = await generate_intent_line(request.message)
+                yield (
+                    f"data: {json.dumps({'type': 'intent_line', 'text': intent_line})}\n\n"
+                )
+            except Exception as e:
+                logger.warning(f"intent_line emit failed: {e}")
+
             data_summary_sent = False
             emit_blocks = _blocks_enabled()
             # Which raw_tool_outputs indices have we already adapted + emitted?
@@ -847,11 +868,24 @@ async def analyst_chat_stream(
             accumulated_text = ""
             chip_filter_buffer = ""
             follow_up_chips_block_emitted = False
+            # Conversational frame blocks — one-shot flags so each emits
+            # at most once per turn. Opener + bridge fire alongside the
+            # headline (when fetcher data first lands); outro fires at
+            # the end, just above the follow-up chips.
+            opener_emitted = False
+            bridge_emitted = False
+            outro_emitted = False
             # Phase 1 Track C — emit a single "time_window" SSE event the
             # moment any tool resolves a date range, so the chat surface
             # can render the resolved-window chip under the user message
             # mid-stream. Only fired once per turn.
             time_window_emitted = False
+            # Top-down streaming guard: while tools are still running we
+            # buffer ALL block emission so the user never sees KPI/table
+            # blocks land before the opener+takeaways+bridge that should
+            # frame them. The buffer is released exactly once, on the
+            # first text chunk, in strict inverted-pyramid order.
+            blocks_released = False
 
             def _emit_time_window_if_ready():
                 nonlocal time_window_emitted
@@ -888,10 +922,16 @@ async def analyst_chat_stream(
                 return lines
 
             def _emit_headline_if_ready():
-                """Emit the headline block once, as soon as we have at least
-                one summary to build it from. This ensures the hero banner
-                renders immediately when narration begins."""
-                nonlocal headline_emitted
+                """Emit the conversational opener, the headline block, and
+                the bridge line in a single batch as soon as we have at
+                least one summary to build them from. Opener anchors the
+                top of the response, headline carries the verdict +
+                confidence, bridge segues into the supporting evidence
+                that streams in below. Opener and bridge wording comes
+                from Claude's `<conversational_frame>` tag when present
+                (parsed from accumulated_text); falls back to a
+                deterministic template otherwise."""
+                nonlocal headline_emitted, opener_emitted, bridge_emitted
                 if not emit_blocks or headline_emitted:
                     return []
                 if not executor.fetched_summaries:
@@ -901,10 +941,58 @@ async def analyst_chat_stream(
                 )
                 if not headline:
                     return []
+                # Parse Claude's conversational_frame tag from whatever
+                # text has streamed so far. The tag is emitted at the
+                # very start of Claude's response so by the time tool
+                # calls finish and we land here it's usually present.
+                # `custom` keys default to None when the tag is missing.
+                custom = parse_conversational_frame(accumulated_text)
+                lines: List[str] = []
+                if not opener_emitted:
+                    opener = build_conversational_opener(
+                        executor.fetched_summaries,
+                        custom_body=custom.get("opener"),
+                    )
+                    if opener is not None:
+                        opener_emitted = True
+                        for e in block_to_sse_events(opener):
+                            lines.append(f"data: {json.dumps(e)}\n\n")
                 headline_emitted = True
+                for e in block_to_sse_events(headline):
+                    lines.append(f"data: {json.dumps(e)}\n\n")
+                if not bridge_emitted:
+                    bridge = build_conversational_bridge(
+                        executor.fetched_summaries,
+                        custom_body=custom.get("bridge"),
+                    )
+                    if bridge is not None:
+                        bridge_emitted = True
+                        for e in block_to_sse_events(bridge):
+                            lines.append(f"data: {json.dumps(e)}\n\n")
+                return lines
+
+            def _emit_outro_if_ready():
+                """Emit the closing conversational outro line just before
+                the follow-up chip row. Only fires on data turns (skipped
+                when no fetcher ran). Wording from Claude's
+                `<conversational_frame>` tag when present, deterministic
+                fallback otherwise."""
+                nonlocal outro_emitted
+                if not emit_blocks or outro_emitted:
+                    return []
+                if not executor.fetched_summaries:
+                    return []
+                custom = parse_conversational_frame(accumulated_text)
+                outro = build_conversational_outro(
+                    executor.fetched_summaries,
+                    custom_body=custom.get("outro"),
+                )
+                if outro is None:
+                    return []
+                outro_emitted = True
                 return [
                     f"data: {json.dumps(e)}\n\n"
-                    for e in block_to_sse_events(headline)
+                    for e in block_to_sse_events(outro)
                 ]
 
             def _emit_data_summary_block_if_ready():
@@ -921,6 +1009,154 @@ async def analyst_chat_stream(
                     f"data: {json.dumps(e)}\n\n"
                     for e in block_to_sse_events(ds_block)
                 ]
+
+            async def _release_buffered_blocks():
+                """Async generator that yields buffered blocks in strict
+                top-down priority order with small sleeps between each
+                so the response builds progressively in the UI rather
+                than flashing in all at once.
+
+                The order mirrors blockOrdering.ts on the frontend:
+                  1. Conversational opener  (typewritten on FE)
+                  2. Headline               (hoisted to floating hero)
+                  3. KeyTakeawaysBlock      — the verdict
+                  4. Conversational bridge  (typewritten on FE)
+                  5. KPI / chart / table / recommendations
+                  6. Data summary
+                  7. Methodology callouts
+                Outro + follow-up chips fire later, after the text
+                stream completes.
+
+                Called exactly once — when the first content chunk lands
+                or at end-of-stream if no text was produced (defensive).
+                Subsequent calls are no-ops."""
+                nonlocal blocks_released, headline_emitted
+                nonlocal opener_emitted, bridge_emitted
+                nonlocal blocks_consumed_index, data_summary_block_emitted
+                if blocks_released:
+                    return
+                if not emit_blocks:
+                    blocks_released = True
+                    return
+                if not executor.fetched_summaries:
+                    # No data to frame — nothing to release. Leave the
+                    # flag unset so an end-of-stream call retries.
+                    return
+
+                # Parse Claude's conversational_frame tag if it has
+                # landed in accumulated_text yet. On the first text
+                # chunk it almost always has (Claude is instructed to
+                # emit the tag before any prose).
+                custom = parse_conversational_frame(accumulated_text)
+
+                # Bucket adapter blocks by type so we can interleave
+                # them between the conversational frames at the right
+                # slots. Other types (HeadlineBlock from adapters, etc.)
+                # are yielded immediately after the headline slot.
+                from app.llm.block_schemas import (
+                    ChartBlock as _ChartBlock,
+                    KeyTakeawaysBlock as _KeyTakeawaysBlock,
+                    KpiBlock as _KpiBlock,
+                    MethodologyCalloutBlock as _MethCalloutBlock,
+                    RecommendationsBlock as _RecBlock,
+                    TableBlock as _TableBlock,
+                )
+                takeaways_blocks = []
+                kpi_blocks = []
+                chart_blocks = []
+                table_blocks = []
+                rec_blocks = []
+                methodology_blocks = []
+                misc_blocks = []  # anything else from adapters
+                raw = executor.raw_tool_outputs
+                while blocks_consumed_index < len(raw):
+                    tool_output = raw[blocks_consumed_index]
+                    blocks_consumed_index += 1
+                    for block in adapt_tool_output(tool_output):
+                        if isinstance(block, _KeyTakeawaysBlock):
+                            takeaways_blocks.append(block)
+                        elif isinstance(block, _KpiBlock):
+                            kpi_blocks.append(block)
+                        elif isinstance(block, _ChartBlock):
+                            chart_blocks.append(block)
+                        elif isinstance(block, _TableBlock):
+                            table_blocks.append(block)
+                        elif isinstance(block, _RecBlock):
+                            rec_blocks.append(block)
+                        elif isinstance(block, _MethCalloutBlock):
+                            methodology_blocks.append(block)
+                        else:
+                            misc_blocks.append(block)
+
+                # Slot 0 — Opener (typewritten on FE)
+                if not opener_emitted:
+                    opener = build_conversational_opener(
+                        executor.fetched_summaries,
+                        custom_body=custom.get("opener"),
+                    )
+                    if opener is not None:
+                        opener_emitted = True
+                        for e in block_to_sse_events(opener):
+                            yield f"data: {json.dumps(e)}\n\n"
+                # Slot 0.5 — Headline (hoisted to floating hero by
+                # ChatStream.findHeroBlock; filtered OUT of in-bubble
+                # parts by extractPartsExcludingHero).
+                if not headline_emitted:
+                    headline = synthesize_headline(
+                        executor.fetched_summaries, request.message
+                    )
+                    if headline is not None:
+                        headline_emitted = True
+                        for e in block_to_sse_events(headline):
+                            yield f"data: {json.dumps(e)}\n\n"
+                # Slot 1 — Takeaways (the verdict)
+                for tb in takeaways_blocks:
+                    for e in block_to_sse_events(tb):
+                        yield f"data: {json.dumps(e)}\n\n"
+                # Slot 2 — Bridge (typewritten on FE)
+                if not bridge_emitted:
+                    bridge = build_conversational_bridge(
+                        executor.fetched_summaries,
+                        custom_body=custom.get("bridge"),
+                    )
+                    if bridge is not None:
+                        bridge_emitted = True
+                        for e in block_to_sse_events(bridge):
+                            yield f"data: {json.dumps(e)}\n\n"
+                # Slots 3-7 — supporting evidence in priority order,
+                # one block at a time with a small breath between each.
+                for kb in kpi_blocks:
+                    for e in block_to_sse_events(kb):
+                        yield f"data: {json.dumps(e)}\n\n"
+                for cb in chart_blocks:
+                    for e in block_to_sse_events(cb):
+                        yield f"data: {json.dumps(e)}\n\n"
+                for tb in table_blocks:
+                    for e in block_to_sse_events(tb):
+                        yield f"data: {json.dumps(e)}\n\n"
+                for rb in rec_blocks:
+                    for e in block_to_sse_events(rb):
+                        yield f"data: {json.dumps(e)}\n\n"
+                # Anything we didn't recognize falls in here. Less
+                # important than the typed slots above — keep it
+                # together at the tail of the supporting evidence.
+                for mb in misc_blocks:
+                    for e in block_to_sse_events(mb):
+                        yield f"data: {json.dumps(e)}\n\n"
+                # Slot 8 — Data summary
+                if not data_summary_block_emitted:
+                    ds_block = build_data_summary_block(
+                        executor.fetched_summaries
+                    )
+                    if ds_block is not None:
+                        data_summary_block_emitted = True
+                        for e in block_to_sse_events(ds_block):
+                            yield f"data: {json.dumps(e)}\n\n"
+                # Slot 9 — Methodology callouts (caveats about the data)
+                for mb in methodology_blocks:
+                    for e in block_to_sse_events(mb):
+                        yield f"data: {json.dumps(e)}\n\n"
+                blocks_released = True
 
             def _filter_chips_tag_streaming(text: str) -> str:
                 """Strip any `<follow_up_chips>...</follow_up_chips>` tag
@@ -943,20 +1179,25 @@ async def analyst_chat_stream(
                 combined = chip_filter_buffer + text
                 chip_filter_buffer = ""
 
-                # Strip any complete tags that landed in this chunk.
+                # Strip any complete tags that landed in this chunk —
+                # both the follow_up_chips block at the tail of the
+                # response and the conversational_frame block near the
+                # start.
                 combined = strip_follow_up_chips_tag(combined)
+                combined = strip_conversational_frame_tag(combined)
 
-                # If a `<` could be the start of `<follow_up_chips>`, hold
+                # If a `<` could be the start of either gated tag, hold
                 # everything from that `<` onward until we see more text.
-                # We only need to hold up to len("<follow_up_chips>") bytes
-                # back.
-                hold_marker = "<follow_up_chips"
-                # Find the rightmost prefix of hold_marker that matches the
-                # tail of `combined`. If found, withhold from that index.
-                tail_n = min(len(combined), len(hold_marker))
+                # We need to hold back up to the longer marker's length.
+                hold_markers = ("<follow_up_chips", "<conversational_frame")
+                longest = max(len(m) for m in hold_markers)
+                tail_n = min(len(combined), longest)
+                # Walk from longest possible suffix down so we catch the
+                # earliest hold-point. If any marker starts with the
+                # current suffix, we withhold.
                 for i in range(tail_n, 0, -1):
                     suffix = combined[-i:]
-                    if hold_marker.startswith(suffix):
+                    if any(m.startswith(suffix) for m in hold_markers):
                         chip_filter_buffer = combined[-i:]
                         return combined[:-i]
                 return combined
@@ -965,18 +1206,21 @@ async def analyst_chat_stream(
                 """End-of-stream flush of the chip filter. Strips any
                 complete tag, drops any stranded partial open marker
                 (Claude shouldn't end mid-tag, but we don't want raw
-                `<follow_up_chips` in the user-visible text)."""
+                `<follow_up_chips` or `<conversational_frame` in the
+                user-visible text)."""
                 nonlocal chip_filter_buffer
                 pending = chip_filter_buffer
                 chip_filter_buffer = ""
                 if not pending:
                     return ""
                 stripped = strip_follow_up_chips_tag(pending)
+                stripped = strip_conversational_frame_tag(stripped)
                 # If a partial open tag survived, drop it — nothing useful
-                # follows a `<follow_up_chips` we never closed.
-                idx = stripped.find("<follow_up_chips")
-                if idx >= 0:
-                    stripped = stripped[:idx].rstrip()
+                # follows an open tag we never closed.
+                for marker in ("<follow_up_chips", "<conversational_frame"):
+                    idx = stripped.find(marker)
+                    if idx >= 0:
+                        stripped = stripped[:idx].rstrip()
                 return stripped
 
             def _emit_follow_up_chips_block_if_ready():
@@ -1037,17 +1281,24 @@ async def analyst_chat_stream(
                         )
                         data_summary_sent = True
 
-                    # ADDITIVE: after a tool finishes, flush its adapted blocks.
+                    # On tool 'done' we ONLY emit the time-window pill —
+                    # all block emission (KPI, tables, takeaways, etc.)
+                    # is buffered until the first text chunk lands so the
+                    # response builds top-down from the conversational
+                    # opener rather than back-filling around mid-stream
+                    # KPI blocks.
                     if status == "done":
                         for line in _emit_time_window_if_ready():
                             yield line
-                        for line in _flush_block_events():
-                            yield line
-                        for line in _emit_data_summary_block_if_ready():
-                            yield line
 
                 elif isinstance(event, str) and event:
-                    # Send data_summary before first text chunk if not sent yet
+                    # Accumulate the unfiltered text first so the
+                    # release function can see Claude's
+                    # `<conversational_frame>` tag (which Claude emits
+                    # before any prose) when it parses below.
+                    accumulated_text += event
+
+                    # Send data_summary header event before first content chunk
                     if executor.fetched_summaries and not data_summary_sent:
                         summary = _build_data_summary(executor.fetched_summaries)
                         # Phase 2: forward classified intent on the data_summary
@@ -1059,34 +1310,30 @@ async def analyst_chat_stream(
                         )
                         data_summary_sent = True
 
-                    # ADDITIVE: ensure any late-arriving blocks are emitted before
-                    # narration and that the headline appears first.
+                    # Release the full block payload in priority order on
+                    # the first content chunk (and only once). After
+                    # that, _release_buffered_blocks is a no-op so
+                    # subsequent text chunks just stream.
                     for line in _emit_time_window_if_ready():
                         yield line
-                    for line in _flush_block_events():
-                        yield line
-                    for line in _emit_headline_if_ready():
-                        yield line
-                    for line in _emit_data_summary_block_if_ready():
+                    async for line in _release_buffered_blocks():
                         yield line
 
-                    # Phase 5 Track C1 — accumulate the full text for
-                    # downstream chips-block parsing, then run a streaming
-                    # filter that withholds any partial `<follow_up_chips>`
-                    # tag fragments so the raw tag never reaches the UI.
-                    accumulated_text += event
+                    # Phase 5 Track C1 — run a streaming filter that
+                    # withholds any partial `<follow_up_chips>` or
+                    # `<conversational_frame>` tag fragments so the raw
+                    # tags never reach the UI.
                     visible = _filter_chips_tag_streaming(event)
                     if visible:
                         yield f"data: {json.dumps({'type': 'content', 'text': visible})}\n\n"
 
-            # Final flush in case any tools finished after the last content chunk.
+            # End-of-stream defensive flush. If for some reason no text
+            # ever arrived (rare — model returned only tool calls), the
+            # release didn't fire mid-stream; do it now so the blocks
+            # still surface in the bubble.
             for line in _emit_time_window_if_ready():
                 yield line
-            for line in _flush_block_events():
-                yield line
-            for line in _emit_headline_if_ready():
-                yield line
-            for line in _emit_data_summary_block_if_ready():
+            async for line in _release_buffered_blocks():
                 yield line
 
             # Phase 5 Track C1 — drain any held-back chip-filter buffer
@@ -1094,9 +1341,20 @@ async def analyst_chat_stream(
             final_visible = _final_flush_filter()
             if final_visible:
                 yield f"data: {json.dumps({'type': 'content', 'text': final_visible})}\n\n"
+            for line in _emit_outro_if_ready():
+                yield line
             for line in _emit_follow_up_chips_block_if_ready():
                 yield line
 
+            # Signal to the frontend that all block + text + chip payloads
+            # have been emitted and it can begin the deliberate-reveal
+            # animation. Up to this point the frontend has been buffering
+            # blocks in memory rather than pushing them into the visible
+            # message bubble. The `response_complete` event flips that
+            # buffer into "play it" mode. Distinct from `done`, which is
+            # the legacy stream-end marker still emitted last for the
+            # client to release isStreaming state.
+            yield f"data: {json.dumps({'type': 'response_complete'})}\n\n"
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
         except CircuitBreakerOpen:

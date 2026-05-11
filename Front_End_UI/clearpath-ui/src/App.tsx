@@ -151,7 +151,8 @@ const SaaSMetaDashboard = lazyNamed(() => import('./pages/saas/SaaSMetaDashboard
 const SaaSGoogleAdsDashboard = lazyNamed(() => import('./pages/saas/SaaSGoogleAdsDashboard'), 'SaaSGoogleAdsDashboard')
 const SaaSSyncDashboard = lazyNamed(() => import('./pages/saas/SaaSSyncDashboard'), 'SaaSSyncDashboard')
 const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboard'), 'SaaSUsageDashboard')
-const SaaSUnifiedSettings = lazyNamed(() => import('./pages/saas/SaaSUnifiedSettings'), 'SaaSUnifiedSettings')
+// SaaSUnifiedSettings retired — /saas/settings now mounts the unified Settings
+// component from src/pages/Settings.tsx (URL-driven tab state + legacy ?tab= remap).
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
@@ -422,7 +423,10 @@ function App() {
         {/* Redirect /saas/login to unified login - all users login the same way */}
         <Route path="/saas/login" element={<Navigate to="/login" replace />} />
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/settings" element={<SaaSProtectedRoute><SaaSUnifiedSettings /></SaaSProtectedRoute>} />
+        {/* Settings is unified: same component serves internal + SaaS users. The
+         *  tab state is URL-driven (?tab=...) with legacy-id remap so existing
+         *  `/saas/settings?tab=mappings`-style redirects keep working. */}
+        <Route path="/saas/settings" element={<SaaSProtectedRoute><Settings /></SaaSProtectedRoute>} />
         <Route path="/saas/connections" element={<Navigate to="/saas/settings?tab=connections" replace />} />
         <Route path="/saas/ctm-integration" element={<SaaSProtectedRoute><CTMIntegrationPage /></SaaSProtectedRoute>} />
         <Route path="/saas/salesforce-mapping" element={<SalesforceMappingLanding />} />

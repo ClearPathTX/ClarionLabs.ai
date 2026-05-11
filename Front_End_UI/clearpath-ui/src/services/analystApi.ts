@@ -91,6 +91,19 @@ export interface AnalystStreamCallbacks {
   /** Phase 1 Track C — fired once per turn the moment any tool resolves
    *  a date range. Drives the TimeWindowChip under the user message. */
   onTimeWindow?: (start: string, end: string) => void
+  /** Fired exactly once as the FIRST SSE event. The backend's mini
+   *  classifier looks at the user's message and returns a single short
+   *  sentence ("Let me pull your Google Ads data.") that the UI shows
+   *  immediately under the assistant avatar — long before tool calls or
+   *  the deliberate-reveal phase. Optional — clients that don't render
+   *  this can ignore. */
+  onIntentLine?: (text: string) => void
+  /** Fired once when the backend has finished emitting every block, text
+   *  chunk, and chip. Signals to the frontend that it can flip from
+   *  "buffering" mode into "deliberate reveal" mode and start the paced
+   *  reveal animation. Distinct from `onDone`, which fires immediately
+   *  after and releases the isStreaming state. */
+  onResponseComplete?: () => void
   /** Called when the stream completes */
   onDone: () => void
   /** Called on error */
@@ -223,6 +236,12 @@ class AnalystApiService {
             callbacks.onBlock?.(block)
             break
           }
+          case 'intent_line':
+            callbacks.onIntentLine?.(event.text as string)
+            break
+          case 'response_complete':
+            callbacks.onResponseComplete?.()
+            break
           case 'done':
             callbacks.onDone()
             break

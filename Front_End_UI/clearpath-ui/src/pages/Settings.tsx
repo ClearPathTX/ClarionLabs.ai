@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { User, Lock, Save, AlertCircle, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, Users, UserCog, Globe, Loader2, AlertTriangle, Settings as SettingsIcon } from 'lucide-react'
+import { User, Lock, Save, AlertCircle, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, Users, UserCog, Globe, Loader2, AlertTriangle, Bell, Settings as SettingsIcon } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -19,8 +19,9 @@ import { DataExportButton } from '../components/settings/DataExportButton'
 import { TimezoneSelect } from '../components/settings/TimezoneSelect'
 import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
 import { DEFAULT_TIMEZONE, TIMEZONES } from '../constants/timezones'
+import { usePreferences } from '../hooks/usePreferences'
 
-type TabType = 'account' | 'facility' | 'mappings' | 'usage' | 'team' | 'user-groups' | 'lead-transfer' | 'organization'
+type TabType = 'account' | 'notifications' | 'facility' | 'mappings' | 'usage' | 'team' | 'user-groups' | 'lead-transfer' | 'organization'
 
 interface OrgSettings {
   timezone: string
@@ -81,6 +82,9 @@ export const Settings = () => {
   const [isLoading, setIsLoading] = useState(false)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  // Per-user notification preferences (anomaly alerting controls)
+  const { prefs: userPrefs, update: updatePrefs } = usePreferences()
 
   // Account Settings State
   const user = authApi.getUser()
@@ -591,6 +595,7 @@ export const Settings = () => {
 
   const tabs = [
     { id: 'account' as TabType, label: 'Account', icon: User },
+    { id: 'notifications' as TabType, label: 'Notifications', icon: Bell },
     { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
     ...(authApi.isAdmin() ? [
       { id: 'mappings' as TabType, label: 'Salesforce Mapping', icon: ArrowRightLeft },
@@ -748,6 +753,125 @@ export const Settings = () => {
                   </div>
                 </div>
               </>
+            )}
+
+            {/* Notifications — per-user anomaly alerting controls (Phase 6 sensitivity tuning) */}
+            {activeTab === 'notifications' && (
+              <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
+                <div className="flex items-center gap-3 mb-6">
+                  <div className="w-12 h-12 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
+                    <Bell className="w-6 h-6 text-(--ink)" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-(--ink)">Anomaly notifications</h3>
+                    <p className="text-sm text-(--ink-mute)">
+                      Clarion can alert you when key metrics shift unexpectedly. Conservative defaults keep volume low.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-6">
+                  {/* Master switch */}
+                  <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
+                    <div>
+                      <div className="text-sm font-medium text-(--ink)">Get anomaly notifications</div>
+                      {!(userPrefs?.anomaly_notifications_enabled ?? true) && (
+                        <div className="text-xs text-(--ink-mute) mt-1">
+                          Anomaly notifications are paused for your account.
+                        </div>
+                      )}
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={userPrefs?.anomaly_notifications_enabled ?? true}
+                        onChange={(e) => updatePrefs({ anomaly_notifications_enabled: e.target.checked })}
+                        className="sr-only peer"
+                        aria-label="Get anomaly notifications"
+                      />
+                      <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
+                    </label>
+                  </div>
+
+                  {/* Sensitivity radio */}
+                  <fieldset
+                    className="space-y-2"
+                    disabled={!(userPrefs?.anomaly_notifications_enabled ?? true)}
+                  >
+                    <legend className="block text-sm font-medium text-(--ink-soft) mb-2">
+                      Sensitivity
+                    </legend>
+                    {([
+                      { value: 'low', title: 'Low', desc: 'Only the largest shifts (recommended for noise-averse teams)' },
+                      { value: 'medium', title: 'Medium', desc: 'Balanced (default — recommended for most accounts)' },
+                      { value: 'high', title: 'High', desc: 'More frequent alerts (recommended if you want broader coverage)' },
+                    ] as const).map((opt) => {
+                      const current = userPrefs?.anomaly_sensitivity ?? 'medium'
+                      const checked = current === opt.value
+                      const enabled = userPrefs?.anomaly_notifications_enabled ?? true
+                      return (
+                        <label
+                          key={opt.value}
+                          className={`flex items-start gap-3 p-3 rounded-2xl border transition-colors ${
+                            checked
+                              ? 'border-(--accent) bg-(--accent)/10'
+                              : 'border-(--hairline) bg-(--ink)/5 hover:bg-(--ink)/10'
+                          } ${enabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+                        >
+                          <input
+                            type="radio"
+                            name="anomaly-sensitivity"
+                            value={opt.value}
+                            checked={checked}
+                            onChange={() => updatePrefs({ anomaly_sensitivity: opt.value })}
+                            className="mt-1 text-(--accent) focus:ring-(--accent)"
+                          />
+                          <div className="flex-1">
+                            <div className="text-sm font-medium text-(--ink)">{opt.title}</div>
+                            <div className="text-xs text-(--ink-mute)">{opt.desc}</div>
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </fieldset>
+
+                  {/* Min confidence slider — visually subdued "advanced" treatment */}
+                  <div
+                    className="p-4 rounded-2xl border border-dashed border-(--hairline) opacity-80"
+                    aria-disabled={!(userPrefs?.anomaly_notifications_enabled ?? true)}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <label
+                        htmlFor="anomaly-min-confidence"
+                        className="block text-sm font-medium text-(--ink-soft)"
+                      >
+                        Minimum confidence
+                        <span className="ml-2 text-xs italic text-(--ink-mute)">Advanced</span>
+                      </label>
+                      <span className="text-sm font-mono text-(--ink-soft) tabular-nums">
+                        {(userPrefs?.anomaly_min_confidence ?? 0.6).toFixed(1)}
+                      </span>
+                    </div>
+                    <input
+                      id="anomaly-min-confidence"
+                      type="range"
+                      min={0.4}
+                      max={0.9}
+                      step={0.1}
+                      disabled={!(userPrefs?.anomaly_notifications_enabled ?? true)}
+                      value={userPrefs?.anomaly_min_confidence ?? 0.6}
+                      onChange={(e) =>
+                        updatePrefs({ anomaly_min_confidence: Number(e.target.value) })
+                      }
+                      className="w-full accent-(--accent) cursor-pointer disabled:cursor-not-allowed"
+                      aria-label="Minimum confidence"
+                    />
+                    <p className="text-xs italic text-(--ink-mute) mt-2">
+                      Lower values surface more uncertain signals. Default 0.6.
+                    </p>
+                  </div>
+                </div>
+              </div>
             )}
 
             {/* Facility Settings (for B.E.N. Insurance Eligibility) */}

@@ -30,6 +30,9 @@ from app.llm.block_schemas import (
     ChartSeriesPoint,
     ComparisonSide,
     ComparisonSummaryBlock,
+    ConversationalBridgeBlock,
+    ConversationalOpenerBlock,
+    ConversationalOutroBlock,
     DataPointer,
     DataSummaryBlock,
     FollowUpChip,
@@ -263,6 +266,80 @@ def _build_confidence_reasoning(
     if not parts:
         return None
     return "; ".join(parts)
+
+
+# Per-volume-key thresholds for the high/medium boundary. Chosen so a
+# typical week of behavioral-health search traffic (≥1k clicks, ≥100 leads,
+# ≥200 calls) qualifies as "high" sample, while smaller windows default
+# to medium.
+_HIGH_SAMPLE_THRESHOLDS: Dict[str, float] = {
+    "total_clicks": 1000,
+    "total_conversions": 100,
+    "total_leads": 100,
+    "total_calls": 200,
+}
+
+
+def _classify_confidence_level(
+    summary: Dict[str, Any],
+    *,
+    sample_keys: tuple[str, ...],
+    band_platform: Optional[str] = None,
+    band_summary_key: Optional[str] = None,
+) -> str:
+    """Derive a high/medium/low confidence level from data-quality signals.
+
+    Rules:
+      • low  — any meaningful sample key < 10, OR a missing-days/gap
+               warning is present, OR data is ≥7 days stale.
+      • high — sample meets the per-key threshold AND data is current
+               (≤1 day) AND no missing-days warning AND no review/action
+               band qualifier.
+      • medium — everything else (the safe middle).
+    """
+    # ---- Low signals (any one is sufficient) ----
+    # Sample size: pick the first present primary key.
+    sample_val: Optional[float] = None
+    sample_key_hit: Optional[str] = None
+    for k in sample_keys:
+        v = summary.get(k)
+        if isinstance(v, (int, float)):
+            sample_val = float(v)
+            sample_key_hit = k
+            break
+    if sample_val is not None and sample_val < 10:
+        return "low"
+
+    # Missing-days / gap warning.
+    if _missing_days_phrase(summary):
+        return "low"
+
+    # Freshness: ≥7 days stale → low.
+    fresh = _extract_freshness(summary)
+    days_stale = fresh.get("days_stale") if fresh else None
+    if isinstance(days_stale, (int, float)) and days_stale >= 7:
+        return "low"
+
+    # ---- High signals (must clear all gates) ----
+    high_sample = (
+        sample_val is not None
+        and sample_key_hit is not None
+        and sample_val >= _HIGH_SAMPLE_THRESHOLDS.get(sample_key_hit, 1000)
+    )
+    current = isinstance(days_stale, (int, float)) and days_stale <= 1
+    no_band_concern = True
+    if band_platform and band_summary_key:
+        bp = _band_phrase(
+            band_platform, band_summary_key, summary.get(band_summary_key)
+        )
+        # _band_phrase only returns a string for 'review' or 'action' —
+        # presence of any qualifier means the metric is outside the
+        # comfortable band.
+        no_band_concern = bp is None
+    if high_sample and current and no_band_concern:
+        return "high"
+
+    return "medium"
 
 
 # ---------- Google Ads ----------
@@ -1356,6 +1433,8 @@ def synthesize_headline(
     date_range_label: Optional[str] = None
     # Reasoning for the highlight chip — populated alongside `highlight`.
     headline_reasoning: Optional[str] = None
+    # Confidence level derived from the same signals that build reasoning.
+    confidence_level: str = "medium"
 
     for s in fetched_summaries:
         platform = s.get("platform") or s.get("tool") or "unknown"
@@ -1377,10 +1456,17 @@ def synthesize_headline(
                     f"Google Ads spent {_fmt_currency(cost)} with "
                     f"{_fmt_ratio(convs) if convs is not None else '—'} conversions."
                 )
+                _sample_keys = ("total_clicks", "total_conversions")
                 headline_reasoning = _build_confidence_reasoning(
                     summary,
-                    sample_keys=("total_clicks", "total_conversions"),
+                    sample_keys=_sample_keys,
                     sample_label="clicks",
+                    band_platform="google_ads",
+                    band_summary_key="overall_cpa",
+                )
+                confidence_level = _classify_confidence_level(
+                    summary,
+                    sample_keys=_sample_keys,
                     band_platform="google_ads",
                     band_summary_key="overall_cpa",
                 )
@@ -1394,10 +1480,17 @@ def synthesize_headline(
                     f"Meta spent {_fmt_currency(spend)} on {_fmt_int(leads)} leads "
                     f"at {_fmt_currency(cpl)} CPL."
                 )
+                _sample_keys = ("total_leads", "total_clicks")
                 headline_reasoning = _build_confidence_reasoning(
                     summary,
-                    sample_keys=("total_leads", "total_clicks"),
+                    sample_keys=_sample_keys,
                     sample_label="leads",
+                    band_platform="meta_ads",
+                    band_summary_key="overall_cpl",
+                )
+                confidence_level = _classify_confidence_level(
+                    summary,
+                    sample_keys=_sample_keys,
                     band_platform="meta_ads",
                     band_summary_key="overall_cpl",
                 )
@@ -1410,10 +1503,17 @@ def synthesize_headline(
                     f"Dialer made {_fmt_int(total_calls)} calls with "
                     f"{_fmt_pct(answer_rate)} answered."
                 )
+                _sample_keys = ("total_calls",)
                 headline_reasoning = _build_confidence_reasoning(
                     summary,
-                    sample_keys=("total_calls",),
+                    sample_keys=_sample_keys,
                     sample_label="calls",
+                    band_platform="ctm",
+                    band_summary_key="answer_rate",
+                )
+                confidence_level = _classify_confidence_level(
+                    summary,
+                    sample_keys=_sample_keys,
                     band_platform="ctm",
                     band_summary_key="answer_rate",
                 )
@@ -1431,10 +1531,225 @@ def synthesize_headline(
         highlight=highlight,
         body=" ".join(p for p in body_parts if p).strip(),
         sentiment="neutral",
-        confidence="medium",
+        confidence=confidence_level,
         date_range=date_range_label,
         confidence_reasoning=headline_reasoning,
     )
+
+
+# ---------- Conversational frame builders ----------
+# Deterministic templates that wrap a data response so it reads like a
+# thought rather than a dashboard. Backend-owned so tone stays consistent
+# across responses; LLM doesn't have to remember to be conversational.
+
+
+# Map of fetched-summary platform names → human-readable labels used in
+# the opener line. Keep in sync with the platform values used by
+# synthesize_headline. Only real DATA platforms appear here — tool names
+# like "emit_takeaways" or "recall_project_thread" are filtered out
+# before the label is built (see _opener_topic_label).
+_PLATFORM_LABELS: Dict[str, str] = {
+    "google": "Google Ads",
+    "meta": "Meta Ads",
+    "ga4": "GA4",
+    "salesforce": "Salesforce",
+    "power_dialer": "the dialer",
+    "ctm": "call tracking",
+    "call_notes": "call notes",
+}
+
+
+def _opener_topic_label(fetched_summaries: List[Dict[str, Any]]) -> str:
+    """Compose a topic phrase from the platforms queried this turn.
+    e.g. "your Google Ads", "your Meta Ads and Salesforce funnel".
+
+    Only real data platforms (those with an entry in _PLATFORM_LABELS)
+    contribute to the topic. Non-data tools like emit_takeaways and
+    recall_project_thread are skipped so they don't bleed into the
+    user-facing line as e.g. "your Google Ads and synthesis"."""
+    platforms: List[str] = []
+    for s in fetched_summaries or []:
+        p = s.get("platform") or s.get("tool")
+        if not isinstance(p, str) or not p:
+            continue
+        # Drop anything we don't recognize as a data platform. Unknown
+        # entries are almost always meta-tools (emit_takeaways,
+        # recall_project_thread, etc.) — better to under-label than to
+        # leak tool names into the opener.
+        if p not in _PLATFORM_LABELS:
+            continue
+        if p not in platforms:
+            platforms.append(p)
+    labels = [_PLATFORM_LABELS[p] for p in platforms]
+    if not labels:
+        return "your data"
+    if len(labels) == 1:
+        return f"your {labels[0]}"
+    if len(labels) == 2:
+        return f"your {labels[0]} and {labels[1]}"
+    head = ", ".join(labels[:-1])
+    return f"your {head}, and {labels[-1]}"
+
+
+# Caps on the conversational frame lines applied defensively in the
+# adapter — the prompt also instructs Claude to stay under these counts,
+# but we truncate anything longer rather than reject it (graceful
+# degradation). Word-based so Claude has a clear mental rule, but the
+# truncation operates on characters for safety.
+_OPENER_WORD_CAP = 16  # ≤15 words target, +1 slack
+_BRIDGE_WORD_CAP = 13
+_OUTRO_WORD_CAP = 13
+
+
+def _trim_to_words(text: str, max_words: int) -> str:
+    """Trim text to `max_words` words. Preserves trailing punctuation if
+    the trim falls on a sentence boundary; otherwise appends an ellipsis."""
+    if not text:
+        return text
+    words = text.split()
+    if len(words) <= max_words:
+        return text.strip()
+    trimmed = " ".join(words[:max_words]).rstrip(",;:")
+    if trimmed.endswith((".", "!", "?")):
+        return trimmed
+    return trimmed + "…"
+
+
+_DEFAULT_OPENER = "Here are my thoughts on your data."
+_DEFAULT_BRIDGE = "To support my read, here's a breakdown of the numbers:"
+_DEFAULT_OUTRO = "What would you like to dig into next?"
+
+
+def build_conversational_opener(
+    fetched_summaries: List[Dict[str, Any]],
+    custom_body: Optional[str] = None,
+) -> Optional[ConversationalOpenerBlock]:
+    """Soft framing line that sits above the takeaways. Skipped when no
+    fetcher ran (conversational-only turns get no opener). When
+    `custom_body` is provided (parsed from Claude's
+    `<conversational_frame>` tag), we use that text verbatim — trimmed
+    to the opener word cap. Otherwise falls back to a deterministic
+    platform-aware template."""
+    if not fetched_summaries:
+        return None
+    if isinstance(custom_body, str) and custom_body.strip():
+        body = _trim_to_words(custom_body.strip(), _OPENER_WORD_CAP)
+    else:
+        topic = _opener_topic_label(fetched_summaries)
+        body = f"Here are my thoughts on {topic}."
+    return ConversationalOpenerBlock(
+        block_id=_new_block_id(),
+        block_type="conversational_opener",
+        title="Opener",
+        body=body,
+    )
+
+
+def build_conversational_bridge(
+    fetched_summaries: List[Dict[str, Any]],
+    custom_body: Optional[str] = None,
+) -> Optional[ConversationalBridgeBlock]:
+    """Bridge line between the verdict and the supporting evidence. Only
+    emitted when there's actual data behind the takeaways to support."""
+    if not fetched_summaries:
+        return None
+    if isinstance(custom_body, str) and custom_body.strip():
+        body = _trim_to_words(custom_body.strip(), _BRIDGE_WORD_CAP)
+    else:
+        body = _DEFAULT_BRIDGE
+    return ConversationalBridgeBlock(
+        block_id=_new_block_id(),
+        block_type="conversational_bridge",
+        title="Bridge",
+        body=body,
+    )
+
+
+def build_conversational_outro(
+    fetched_summaries: List[Dict[str, Any]],
+    custom_body: Optional[str] = None,
+) -> Optional[ConversationalOutroBlock]:
+    """Closing invite that sits just above the follow-up chip row. Always
+    emitted on data turns — the chip row is the substance, this is just
+    the framing."""
+    if not fetched_summaries:
+        return None
+    if isinstance(custom_body, str) and custom_body.strip():
+        body = _trim_to_words(custom_body.strip(), _OUTRO_WORD_CAP)
+        # Outro must read as a question. If Claude forgot the '?', append it.
+        if not body.endswith("?"):
+            body = body.rstrip(".!,;:") + "?"
+    else:
+        body = _DEFAULT_OUTRO
+    return ConversationalOutroBlock(
+        block_id=_new_block_id(),
+        block_type="conversational_outro",
+        title="Outro",
+        body=body,
+    )
+
+
+# ---------- Conversational frame: tag parser ----------
+# Claude emits a single `<conversational_frame>{"opener": "...",
+# "bridge": "...", "outro": "..."}</conversational_frame>` tag early in
+# its response (before any prose) so all three lines can be parsed in one
+# pass. Same tag-then-tail pattern as follow_up_chips. The streaming
+# filter strips the tag from user-visible markdown so the raw JSON never
+# bleeds into the bubble.
+
+_CONVERSATIONAL_FRAME_RE = re.compile(
+    r"<conversational_frame>\s*(\{.*?\})\s*</conversational_frame>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def extract_conversational_frame_json(response_text: str) -> Optional[str]:
+    """Pull the inner JSON string from a `<conversational_frame>` tag.
+    Returns None if the tag is absent."""
+    if not response_text or not isinstance(response_text, str):
+        return None
+    m = _CONVERSATIONAL_FRAME_RE.search(response_text)
+    if not m:
+        return None
+    return m.group(1).strip() or None
+
+
+def strip_conversational_frame_tag(response_text: str) -> str:
+    """Remove the `<conversational_frame>` tag block from the response
+    text. The route emits parsed conversational blocks separately, so we
+    never want the raw tag bleeding into user-visible markdown."""
+    if not response_text or not isinstance(response_text, str):
+        return response_text
+    return _CONVERSATIONAL_FRAME_RE.sub("", response_text).lstrip()
+
+
+def parse_conversational_frame(
+    response_text: str,
+) -> Dict[str, Optional[str]]:
+    """Parse Claude's `<conversational_frame>` tag into a dict with
+    `opener`, `bridge`, `outro` keys. Each value is the raw string
+    Claude wrote (or None if absent / malformed). Caller is responsible
+    for passing these to the three build_conversational_* functions
+    which apply word-cap trimming and fallback defaults."""
+    raw = extract_conversational_frame_json(response_text)
+    out: Dict[str, Optional[str]] = {
+        "opener": None,
+        "bridge": None,
+        "outro": None,
+    }
+    if not raw:
+        return out
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return out
+    if not isinstance(data, dict):
+        return out
+    for key in ("opener", "bridge", "outro"):
+        v = data.get(key)
+        if isinstance(v, str) and v.strip():
+            out[key] = v.strip()
+    return out
 
 
 # ---------- Phase 5 Track C1: backend follow-up chips ----------

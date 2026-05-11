@@ -166,17 +166,44 @@ export function ChatStream({
   const [pinBusy, setPinBusy] = useState(false)
   const [overflowOpen, setOverflowOpen] = useState(false)
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false)
+  // Whether the user is "stuck to the bottom" — auto-scroll respects this.
+  // Flipped false when the user scrolls up while content is streaming.
+  const [stuckToBottom, setStuckToBottom] = useState(true)
   const toast = useToast()
 
-  // Auto-scroll to the bottom as new content streams in. Suppressed when a
-  // deep-link message scroll is pending so the user lands on the matched
-  // message instead of getting yanked to the bottom.
+  // Track whether the user is near the bottom (within ~120px). Only then do
+  // we auto-scroll on new content. Otherwise leave them anchored where they
+  // are and show a "↓ jump to latest" pill they can click to catch up.
+  useEffect(() => {
+    const el = streamRef.current
+    if (!el) return
+    const onScroll = () => {
+      const distanceFromBottom =
+        el.scrollHeight - el.scrollTop - el.clientHeight
+      setStuckToBottom(distanceFromBottom < 120)
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  // Auto-scroll to the bottom as new content streams in — only if the user
+  // is already near the bottom. Suppressed when a deep-link message scroll
+  // is pending so the user lands on the matched message instead of getting
+  // yanked to the bottom.
   useEffect(() => {
     const el = streamRef.current
     if (!el) return
     if (pendingScrollMessageIdRef?.current != null) return
+    if (!stuckToBottom) return
     el.scrollTop = el.scrollHeight
-  }, [messages, pendingScrollMessageIdRef])
+  }, [messages, pendingScrollMessageIdRef, stuckToBottom])
+
+  const jumpToLatest = () => {
+    const el = streamRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    setStuckToBottom(true)
+  }
 
   // ── Deep-link scroll-to-message (FE-C) ──────────────────────────────
   // After messages render for the active conversation, if a target id was
@@ -378,7 +405,19 @@ export function ChatStream({
 
         {messages.map((msg) => {
           const partsToRender = extractPartsExcludingHero(msg, heroBlockId)
-          if (partsToRender.length === 0 && !msg.toolsStatus) return null
+          // Keep the bubble visible during the wait state even when no
+          // parts have rendered yet — the intent line, tool-progress
+          // chips, and analyzing/synthesis pill all live above the
+          // parts and are meaningful on their own. Without this guard
+          // an assistant message can return null between the time
+          // toolsStatus is cleared and the first part lands.
+          const hasWaitContext =
+            !!msg.toolsStatus ||
+            !!msg.intentLine ||
+            (msg.toolPhases && msg.toolPhases.length > 0) ||
+            msg.analyzing === true ||
+            (msg.revealQueue && msg.revealQueue.length > 0)
+          if (partsToRender.length === 0 && !hasWaitContext) return null
           return (
             <MessageBubble
               key={msg.id}
@@ -399,6 +438,20 @@ export function ChatStream({
           )
         })}
       </div>
+
+      {/* Jump-to-latest pill — only shown when the user is scrolled up while
+          new content is streaming in. Clicking smooth-scrolls them back to
+          the bottom and re-engages the auto-scroll. */}
+      {!stuckToBottom && isStreaming ? (
+        <button
+          type="button"
+          className="cla-jump-to-latest"
+          onClick={jumpToLatest}
+          aria-label="Jump to latest"
+        >
+          ↓ New content
+        </button>
+      ) : null}
 
       {composerBanner}
 

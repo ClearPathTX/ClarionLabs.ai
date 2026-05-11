@@ -29,6 +29,11 @@ BlockType = Literal[
     "comparison_summary",
     "trend_summary",
     "follow_up_chips",
+    # Conversational frame around the structured answer. Renders as light
+    # narration so the response reads like a thought, not a dashboard.
+    "conversational_opener",
+    "conversational_bridge",
+    "conversational_outro",
 ]
 
 
@@ -299,6 +304,42 @@ class FollowUpChipsBlock(BlockEnvelope):
     chips: List[FollowUpChip] = Field(..., min_length=1, max_length=5)
 
 
+# ---------- Conversational frame blocks ----------
+# Three short narrative beats wrap the structured answer so it reads like
+# a thought rather than a dashboard. Opener sits above the takeaways,
+# bridge sits between takeaways and supporting evidence, outro sits at
+# the very end above the follow-up chips. Each carries a single line of
+# text — kept deterministic in code rather than left to LLM generation
+# so the tone is predictable across responses.
+
+
+class ConversationalOpenerBlock(BlockEnvelope):
+    """Opening narrative line, e.g. "Here are my thoughts on how your
+    Google Ads are performing this month." Renders immediately under
+    the assistant header, above the takeaways block."""
+
+    block_type: Literal["conversational_opener"] = "conversational_opener"
+    body: str
+
+
+class ConversationalBridgeBlock(BlockEnvelope):
+    """Bridge line between the verdict and the receipts, e.g. "To support
+    my read, here's a breakdown of your data." Renders between
+    takeaways/headline and KPI/chart/table blocks."""
+
+    block_type: Literal["conversational_bridge"] = "conversational_bridge"
+    body: str
+
+
+class ConversationalOutroBlock(BlockEnvelope):
+    """Closing prompt that invites the user to keep the conversation
+    going, e.g. "What would you like to dig into next?". Renders above
+    the follow-up chip row at the bottom of the message."""
+
+    block_type: Literal["conversational_outro"] = "conversational_outro"
+    body: str
+
+
 Block = (
     HeadlineBlock
     | KpiBlock
@@ -311,6 +352,9 @@ Block = (
     | ComparisonSummaryBlock
     | TrendSummaryBlock
     | FollowUpChipsBlock
+    | ConversationalOpenerBlock
+    | ConversationalBridgeBlock
+    | ConversationalOutroBlock
 )
 
 

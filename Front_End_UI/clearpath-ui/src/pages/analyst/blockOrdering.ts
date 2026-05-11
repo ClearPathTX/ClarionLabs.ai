@@ -3,36 +3,46 @@ import type { AnalystBlock, BlockType, MessagePart } from '../../types/analystBl
 /**
  * Inverted-pyramid priority — most important first.
  *
- * Slot 0  — KeyTakeaways slab (Clarion's read; always lead with the verdict)
- * Slot 1  — Comparison / Trend summary hero, or the legacy Headline hero
- * Slot 2  — Free-form narrative / prose
- * Slot 3+ — Supporting evidence (KPIs, charts, tables, recommendations,
+ * Slot 0  — Conversational opener ("Here are my thoughts on...")
+ * Slot 1  — KeyTakeaways slab (Clarion's read; the verdict)
+ * Slot 2  — Conversational bridge ("To support my read, here's...")
+ * Slot 3  — KPI tiles (headline numbers)
+ * Slot 4  — Chart (trend / comparison visualization)
+ * Slot 5  — Free-form narrative / interpretation prose
+ * Slot 6+ — Collapsed supporting evidence (tables, recommendations,
  *           data summary, methodology callouts)
+ * Slot 11 — Conversational outro ("What would you like to dig into next?")
+ * Slot 12 — Follow-up chips
  *
- * The 'text' slot sits between the hero block and the supporting evidence
- * so a streamed paragraph reads as the connective tissue between the
- * verdict and the receipts, rather than getting buried at the bottom.
- *
- * Phase 1 Track B's `methodology_callout` lands at the bottom alongside
- * data_summary — it's a caveat about the data, not the data itself, so it
- * reads best as a footnote after the supporting evidence.
+ * Headline / Comparison / Trend blocks are hoisted to the floating hero
+ * above the chat stream by `findHeroBlock` in ChatStream.tsx and filtered
+ * OUT of the in-bubble parts by `extractPartsExcludingHero`. They don't
+ * need a slot here — but the entries are kept so Record<BlockType, ...>
+ * exhaustiveness holds when the filter ever misses (defensive). Assigning
+ * them a very high slot means if they ever leak through they land at the
+ * bottom rather than above the takeaways.
  */
 const TYPE_PRIORITY: Record<BlockType | 'text', number> = {
-  takeaways: 0,
-  comparison_summary: 1,
-  trend_summary: 1,
-  headline: 1,
-  text: 2, // narrative
+  conversational_opener: 0,
+  takeaways: 1,
+  conversational_bridge: 2,
   kpi: 3,
   chart: 4,
-  table: 5,
-  recommendations: 6,
-  data_summary: 7,
-  methodology_callout: 8,
+  text: 5, // narrative
+  table: 6,
+  recommendations: 7,
+  data_summary: 8,
+  methodology_callout: 9,
+  conversational_outro: 10,
+  // Hoisted to floating hero; if these leak into the bubble they land
+  // at the bottom rather than above the verdict.
+  comparison_summary: 13,
+  trend_summary: 13,
+  headline: 13,
   // Phase 5 Track C1 — follow_up_chips renders inside MessageBubble, not
   // via BlockDispatcher, so this slot is effectively a no-op. We still
   // need the entry so Record<BlockType, ...> exhaustiveness holds.
-  follow_up_chips: 9,
+  follow_up_chips: 12,
 }
 
 /**

@@ -273,6 +273,142 @@
   margin: 8px 0 0;
 }
 
+/* Intent line — first thing the user sees under the assistant avatar
+   the moment they send a question. Rendered before tool pills, before
+   the deliberate reveal. Stays visible for the life of the message so
+   the user can always scroll up and see "what they asked Clarion to
+   do." */
+.cla .cla-intent-line {
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.55;
+  margin: 4px 0 8px;
+  font-family: 'Inter', sans-serif;
+  font-weight: 500;
+  font-style: italic;
+  opacity: 0.92;
+  animation: cla-intent-fade-in 360ms ease-out both;
+}
+@keyframes cla-intent-fade-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to   { opacity: 0.92; transform: translateY(0); }
+}
+
+/* Conversational frame lines — opener, bridge, outro. Rendered as plain
+   prose with light typographic emphasis so they read as Clarion's voice,
+   not another data slab. */
+.cla .cla-conversational {
+  font-size: 14px;
+  color: var(--ink-soft);
+  line-height: 1.55;
+  margin: 4px 0;
+  font-family: 'Inter', sans-serif;
+}
+.cla .cla-conversational-opener {
+  margin-top: 2px;
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.cla .cla-conversational-bridge {
+  margin-top: 10px;
+  margin-bottom: 6px;
+  color: var(--ink-soft);
+}
+.cla .cla-conversational-outro {
+  margin-top: 18px;
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* Collapsible supporting-evidence wrapper. Closed by default for tables,
+   recommendations, data_summary, and methodology_callout so the response
+   reads as Verdict + Headline KPIs + 1 chart at first glance. */
+.cla .cla-collapsible {
+  border-top: 1px solid var(--hairline);
+  margin-top: 6px;
+}
+.cla .cla-collapsible-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 10px 2px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-family: 'Inter', sans-serif;
+  text-align: left;
+  transition: color 120ms ease;
+}
+.cla .cla-collapsible-toggle:hover {
+  color: var(--ink);
+}
+.cla .cla-collapsible-chevron {
+  transition: transform 160ms ease;
+  flex-shrink: 0;
+  color: var(--ink-mute);
+}
+.cla .cla-collapsible.is-open .cla-collapsible-chevron {
+  transform: rotate(90deg);
+}
+.cla .cla-collapsible-label {
+  font-weight: 600;
+  letter-spacing: 0.005em;
+}
+.cla .cla-collapsible-hint {
+  color: var(--ink-mute);
+  font-size: 11.5px;
+  margin-left: 4px;
+}
+.cla .cla-collapsible-body {
+  padding: 6px 0 10px;
+}
+
+/* Placeholder rendered while the real headline block is still streaming.
+   Holds the top slot so KPIs/tables don't pop above the verdict. Replaced
+   atomically when the headline block arrives in message.parts. */
+.cla .cla-headline-placeholder {
+  opacity: 0.85;
+}
+@keyframes cla-skeleton-shimmer {
+  0% { background-position: -200px 0; }
+  100% { background-position: calc(200px + 100%) 0; }
+}
+.cla .cla-headline-skeleton-pill,
+.cla .cla-headline-skeleton-bar {
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 6px;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--ink) 8%, transparent) 0%,
+      color-mix(in srgb, var(--ink) 14%, transparent) 50%,
+      color-mix(in srgb, var(--ink) 8%, transparent) 100%
+    );
+  background-size: 200px 100%;
+  background-repeat: no-repeat;
+  animation: cla-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.cla .cla-headline-skeleton-pill {
+  width: 120px;
+  height: 14px;
+  border-radius: 999px;
+}
+.cla .cla-headline-skeleton-title {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-headline-skeleton-bar {
+  height: 22px;
+}
+
 /* --------------------------------------------------------------------------
    5. KPI tile — matches `.syn-kpi` (no gradient icon tiles)
    -------------------------------------------------------------------------- */
@@ -825,6 +961,34 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  position: relative; /* anchor for .cla-jump-to-latest pill */
+}
+
+.cla .cla-jump-to-latest {
+  position: absolute;
+  left: 50%;
+  bottom: 96px; /* sit just above the composer */
+  transform: translateX(-50%);
+  background: var(--accent);
+  color: var(--surface);
+  border: 1px solid var(--accent-line);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent);
+  z-index: 5;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.cla .cla-jump-to-latest:hover {
+  transform: translateX(-50%) translateY(-1px);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.cla .cla-jump-to-latest:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .cla .cla-chat-head {
   padding: 14px 20px;
@@ -1083,6 +1247,74 @@
   text-decoration: none;
 }
 .cla .cla-msg-prose a:hover { text-decoration: underline; }
+
+/* Markdown headings — Claude emits ###/####/##### for narrative sections.
+   Without these the body renders as flat black text. */
+.cla .cla-msg-prose h1,
+.cla .cla-msg-prose h2,
+.cla .cla-msg-prose h3,
+.cla .cla-msg-prose h4,
+.cla .cla-msg-prose h5,
+.cla .cla-msg-prose h6 {
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 14px 0 4px 0;
+  letter-spacing: -0.005em;
+}
+.cla .cla-msg-prose h1 { font-size: 18px; }
+.cla .cla-msg-prose h2 { font-size: 16px; }
+.cla .cla-msg-prose h3 { font-size: 14.5px; }
+.cla .cla-msg-prose h4,
+.cla .cla-msg-prose h5,
+.cla .cla-msg-prose h6 {
+  font-size: 13px;
+  color: var(--ink-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.cla .cla-msg-prose hr {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  margin: 14px 0;
+}
+
+/* Markdown tables — Claude often returns metric/value/assessment grids. */
+.cla .cla-msg-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  margin: 8px 0;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.cla .cla-msg-prose thead {
+  background: var(--surface-2);
+}
+.cla .cla-msg-prose th,
+.cla .cla-msg-prose td {
+  padding: 7px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+.cla .cla-msg-prose tbody tr:last-child td {
+  border-bottom: 0;
+}
+.cla .cla-msg-prose th {
+  color: var(--ink-soft);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.cla .cla-msg-prose tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+}
+.cla .cla-msg-prose td {
+  color: var(--ink);
+}
 
 /* --------------------------------------------------------------------------
    13. Tool-call indicator above streaming assistant messages

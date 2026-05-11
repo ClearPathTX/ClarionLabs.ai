@@ -12,7 +12,10 @@ export type BlockType =
   | 'takeaways'
   | 'comparison_summary'
   | 'trend_summary'
-  | 'follow_up_chips';
+  | 'follow_up_chips'
+  | 'conversational_opener'
+  | 'conversational_bridge'
+  | 'conversational_outro';
 
 export type MethodologySeverity = 'info' | 'warn' | 'critical';
 
@@ -242,6 +245,25 @@ export interface FollowUpChipsBlock extends BlockEnvelopeBase {
   chips: FollowUpChip[];
 }
 
+// Three short conversational lines that frame the structured answer:
+// opener above the takeaways, bridge between verdict and receipts,
+// outro just above the follow-up chip row. Each carries a single line
+// of `body` text — backend-templated for tone consistency.
+export interface ConversationalOpenerBlock extends BlockEnvelopeBase {
+  block_type: 'conversational_opener';
+  body: string;
+}
+
+export interface ConversationalBridgeBlock extends BlockEnvelopeBase {
+  block_type: 'conversational_bridge';
+  body: string;
+}
+
+export interface ConversationalOutroBlock extends BlockEnvelopeBase {
+  block_type: 'conversational_outro';
+  body: string;
+}
+
 export type AnalystBlock =
   | HeadlineBlock
   | KpiBlock
@@ -253,7 +275,10 @@ export type AnalystBlock =
   | KeyTakeawaysBlock
   | ComparisonSummaryBlock
   | TrendSummaryBlock
-  | FollowUpChipsBlock;
+  | FollowUpChipsBlock
+  | ConversationalOpenerBlock
+  | ConversationalBridgeBlock
+  | ConversationalOutroBlock;
 
 // ---------- SSE event shapes ----------
 
