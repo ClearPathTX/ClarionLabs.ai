@@ -11,7 +11,7 @@ import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline } from
 import { crmApi, contactApi } from '../services/crmApi'
 import { useChartColors } from '../lib/chartColors'
 import { usePicklists } from '../hooks/usePicklists'
-import { useCRM } from '../contexts/CRMContext'
+import { CRMProvider, useCRM } from '../contexts/CRMContext'
 import type {
   CRMAnalytics, CRMTask, ContactStats, TaskStats, PitchNoteSummary,
   LeadListItem, OppStageStats, Signal, QuotaResponse, QuotaWeek,
@@ -129,7 +129,7 @@ function initials(name: string | null): string {
 /* ================================================================
  * Main Component
  * ================================================================ */
-export const CRMHome = () => {
+const CRMHomeInner = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
   const firstName = (localStorage.getItem('user_name') || 'team').split(' ')[0]
@@ -999,3 +999,12 @@ export const CRMHome = () => {
     </CRMLayout>
   )
 }
+
+// useCRM in the inner component body needs CRMProvider above it.
+// CRMLayout wraps its children in CRMProvider, but the body runs before
+// children render — same pattern ProspectDetail uses.
+export const CRMHome = () => (
+  <CRMProvider>
+    <CRMHomeInner />
+  </CRMProvider>
+)
