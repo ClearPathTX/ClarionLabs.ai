@@ -10,23 +10,26 @@ Endpoints:
   PATCH  /settings/email-templates/{template_id}   — update a template (admin)
   DELETE /settings/email-templates/{template_id}   — delete a template (admin)
   POST   /settings/email-templates/seed            — seed default templates (admin)
+  POST   /settings/email-templates/admin-seed      — seed defaults for any org (X-Admin-API-Key)
   POST   /settings/email-templates/{template_id}/preview — render a template with lead data
 """
 
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Path
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Path
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, require_role
+from app.core.config import settings as app_settings
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     CRMEmailTemplate,
     CRMEnhancement,
     Organization,
+    OrganizationMember,
     User,
 )
 from app.models.crm_models import CRMNotificationPref
@@ -414,6 +417,83 @@ async def seed_email_templates(
     inserted = seed_default_templates(db, org_id)
 
     return {"ok": True, "inserted": inserted}
+
+
+class AdminSeedRequest(BaseModel):
+    org_id: Optional[str] = None
+    admin_email: Optional[str] = None
+
+
+@router.post("/settings/email-templates/admin-seed")
+async def admin_seed_email_templates(
+    body: AdminSeedRequest,
+    x_admin_api_key: Optional[str] = Header(None, alias="X-Admin-API-Key"),
+    db: Session = Depends(get_db),
+):
+    """
+    Internal admin endpoint to seed default email templates for any org.
+
+    Authenticates via X-Admin-API-Key header (matches settings.API_KEY).
+    Used for ops/seeding workflows that can't use a normal admin JWT
+    (e.g. seeding a client's templates from a deploy task or back-office tool).
+
+    Idempotent — falls through to seed_default_templates which skips
+    templates that already exist for the org.
+
+    Resolution order for target org:
+      1. org_id (if provided directly)
+      2. admin_email → OrganizationMember → Organization
+    """
+    if not x_admin_api_key or x_admin_api_key != app_settings.API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid admin API key")
+
+    target_org_id = body.org_id
+    if not target_org_id and body.admin_email:
+        user = db.query(User).filter(User.email == body.admin_email).first()
+        if not user:
+            raise HTTPException(status_code=404, detail=f"No user found with email {body.admin_email}")
+        member = (
+            db.query(OrganizationMember)
+            .filter(
+                OrganizationMember.user_id == user.id,
+                OrganizationMember.status == "active",
+            )
+            .order_by(OrganizationMember.created_at.asc())
+            .first()
+        )
+        if not member:
+            raise HTTPException(
+                status_code=404,
+                detail=f"User {body.admin_email} has no active organization membership",
+            )
+        target_org_id = member.organization_id
+
+    if not target_org_id:
+        raise HTTPException(status_code=400, detail="Must provide org_id or admin_email")
+
+    org = db.query(Organization).filter(Organization.id == target_org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail=f"Organization {target_org_id} not found")
+
+    from app.services.crm_email_template_service import seed_default_templates
+    inserted = seed_default_templates(db, target_org_id)
+
+    facility_email_set = bool(
+        (org.settings or {}).get("crm", {}).get("facility_contact_email")
+    )
+
+    logger.info(
+        f"Admin-seeded {inserted} template(s) for org {org.name} ({target_org_id}); "
+        f"facility_contact_email_set={facility_email_set}"
+    )
+
+    return {
+        "ok": True,
+        "org_id": target_org_id,
+        "org_name": org.name,
+        "inserted": inserted,
+        "facility_contact_email_configured": facility_email_set,
+    }
 
 
 @router.post("/settings/email-templates/{template_id}/preview", response_model=EmailTemplatePreviewResponse)
