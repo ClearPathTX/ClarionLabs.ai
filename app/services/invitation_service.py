@@ -59,7 +59,7 @@ def create_invitation(
     if existing_invite:
         raise ValueError(f"A pending invitation already exists for {email}")
 
-    if role not in ('admin', 'member', 'viewer', 'rep'):
+    if role not in ('admin', 'member', 'viewer', 'rep', 'biller'):
         raise ValueError(f"Invalid role: {role}")
 
     invitation = OrganizationInvitation(

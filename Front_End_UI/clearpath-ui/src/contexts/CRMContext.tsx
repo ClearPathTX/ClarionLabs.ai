@@ -14,7 +14,7 @@ import React, { createContext, useContext, useState, useCallback, useRef, useEff
 import { crmApi, contactApi } from '../services/crmApi'
 import type {
   LeadListItem, LeadDetail, CRMAnalytics, TaskStats,
-  ContactStats, TeamMember,
+  ContactStats, TeamMember, CrmOrgConfig,
 } from '../services/crmApi'
 
 // ---------------------------------------------------------------------------
@@ -65,6 +65,9 @@ interface CRMContextValue {
   // --- Team members (shared across pages) ---
   teamMembers: TeamMember[]
   fetchTeamMembers: () => Promise<void>
+
+  // --- Org CRM config (fetched once on mount) ---
+  orgCrmConfig: CrmOrgConfig
 
   // --- Global invalidate (after mutations) ---
   invalidateAll: () => void
@@ -186,6 +189,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [teamMembers.length])
 
+  // --- Org CRM config (fetched once) ---
+  const defaultConfig: CrmOrgConfig = { skip_prospect_stage: true, disable_lead_delete: false, user_role: 'member', quarterly_admit_target: 18 }
+  const [orgCrmConfig, setOrgCrmConfig] = useState<CrmOrgConfig>(defaultConfig)
+  const configFetched = useRef(false)
+
   // --- Global invalidate ---
   const invalidateAll = useCallback(() => {
     leadsCache.current = null
@@ -196,9 +204,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     teamFetched.current = false
   }, [])
 
-  // Fetch team members once on mount
+  // Fetch team members + org config once on mount
   useEffect(() => {
     fetchTeamMembers()
+    if (!configFetched.current) {
+      configFetched.current = true
+      crmApi.getCrmConfig().then(setOrgCrmConfig).catch(() => {})
+    }
   }, [])
 
   const value: CRMContextValue = {
@@ -208,6 +220,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     taskStats, fetchTaskStats,
     analytics, fetchAnalytics,
     teamMembers, fetchTeamMembers,
+    orgCrmConfig,
     invalidateAll,
   }
 

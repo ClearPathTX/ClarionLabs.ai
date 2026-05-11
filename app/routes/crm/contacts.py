@@ -1215,6 +1215,106 @@ async def export_accounts_csv(
 
 
 # =============================================================================
+# REFERRAL ACTIVITY (for ContactDetail dashboard)
+# =============================================================================
+
+class ReferralLeadItem(BaseModel):
+    lead_id: int
+    lead_name: Optional[str] = None
+    direction: str  # 'out' = we referred to this org, 'in' = they referred to us
+    referral_org: Optional[str] = None
+    date: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ReferralActivityResponse(BaseModel):
+    referred_out_count: int
+    referred_in_count: int
+    leads: List[ReferralLeadItem]
+
+
+@router.get("/contacts/{contact_id}/referral-activity", response_model=ReferralActivityResponse)
+async def get_contact_referral_activity(
+    request: Request,
+    contact_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user=Depends(get_user_or_api_key),
+):
+    """
+    Get referral activity for a contact — how many leads were referred
+    OUT to this contact's org, and how many were referred IN from them.
+    Matches on the contact's account name against lead.outbound_referral_org.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    contact = get_contact_or_403(contact_id, org_id, db)
+
+    # Resolve the account name for this contact
+    account_name = None
+    if contact.account_id:
+        account = db.query(CRMAccount.name).filter(CRMAccount.id == contact.account_id).first()
+        if account:
+            account_name = account.name
+
+    # Also try the contact's own name as a fallback for matching
+    contact_name = f"{contact.first_name or ''} {contact.last_name or ''}".strip()
+
+    leads_out: list = []
+    leads_in: list = []
+
+    if account_name:
+        # Leads referred OUT to this account's org
+        out_query = db.query(CRMLead).filter(
+            CRMLead.organization_id == org_id,
+            CRMLead.is_refer_out == True,
+            func.lower(CRMLead.outbound_referral_org) == account_name.lower(),
+        ).order_by(desc(CRMLead.last_activity_at)).limit(25).all()
+
+        leads_out = [
+            ReferralLeadItem(
+                lead_id=l.id,
+                lead_name=l.contact_name or l.patient_name or f"Prospect #{l.id}",
+                direction="out",
+                referral_org=l.outbound_referral_org,
+                date=l.last_activity_at.isoformat() if l.last_activity_at else None,
+            )
+            for l in out_query
+        ]
+
+    # Leads referred IN from this contact (contact is the referral source)
+    # Match via lead.referred_by or lead.referral_source containing contact name/account
+    match_terms = [t for t in [account_name, contact_name] if t]
+    if match_terms:
+        in_conditions = [
+            func.lower(func.coalesce(CRMLead.referred_by, '')).contains(t.lower())
+            for t in match_terms
+        ]
+        in_query = db.query(CRMLead).filter(
+            CRMLead.organization_id == org_id,
+            or_(*in_conditions),
+        ).order_by(desc(CRMLead.last_activity_at)).limit(25).all()
+
+        leads_in = [
+            ReferralLeadItem(
+                lead_id=l.id,
+                lead_name=l.contact_name or l.patient_name or f"Prospect #{l.id}",
+                direction="in",
+                referral_org=account_name,
+                date=l.last_activity_at.isoformat() if l.last_activity_at else None,
+            )
+            for l in in_query
+        ]
+
+    return ReferralActivityResponse(
+        referred_out_count=len(leads_out),
+        referred_in_count=len(leads_in),
+        leads=leads_out + leads_in,
+    )
+
+
+# =============================================================================
 # Internal helpers
 # =============================================================================
 

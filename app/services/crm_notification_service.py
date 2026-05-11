@@ -22,10 +22,15 @@ CRM_EVENT_TYPES = [
     "no_activity",
     "lead_created",
     "note_added",
-    # VOB Dashboard
+    # VOB Dashboard — legacy (kept for existing pref rows)
     "vob_complete",
     "vob_denied",
     "vob_assigned",
+    # VOB Dashboard — 6-stage workflow
+    "vob_sent",
+    "vob_in_progress",
+    "vob_pending_approval",
+    "vob_approved",
     # Messaging / Chatter
     "mention",
     # Admin Alerts / Admit Process
@@ -39,6 +44,10 @@ CRM_EVENT_TYPES = [
     "lead_followed_update",
     # Internal Messenger — new message in a lead chat room
     "messenger_message",
+    # Pitch notes — closer submitted a pitch note
+    "pitch_note_complete",
+    # Refer out — lead referred to an external facility
+    "refer_out",
 ]
 
 # Default preferences when no explicit pref row exists
@@ -60,6 +69,14 @@ DEFAULT_PREFS = {
     "workflow_action": {"in_app": True, "email": False},
     "lead_followed_update": {"in_app": True, "email": False},
     "messenger_message": {"in_app": True, "email": True},
+    # 6-stage VOB
+    "vob_sent": {"in_app": True, "email": True},
+    "vob_in_progress": {"in_app": True, "email": False},
+    "vob_pending_approval": {"in_app": True, "email": True},
+    "vob_approved": {"in_app": True, "email": True},
+    # Pitch / Refer
+    "pitch_note_complete": {"in_app": True, "email": True},
+    "refer_out": {"in_app": True, "email": True},
 }
 
 
@@ -123,3 +140,41 @@ def notify_crm_event(
                 logger.debug(f"CRM email sent to {user.email} for {event_type}")
         except Exception as e:
             logger.error(f"Failed to send CRM email notification: {e}")
+
+
+def notify_managers(
+    db: Session,
+    org_id: str,
+    event_type: str,
+    title: str,
+    message: str,
+    extra_data: Optional[dict] = None,
+):
+    """
+    Send a CRM notification to all admin/owner users in the organization.
+
+    Used for events that require manager attention (VOB in-progress,
+    pitch notes, refer-outs, etc.).
+    """
+    from app.models.sqlalchemy_models import OrganizationMember
+
+    try:
+        members = (
+            db.query(OrganizationMember)
+            .filter(
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.status == "active",
+                OrganizationMember.role.in_(["admin", "owner"]),
+            )
+            .all()
+        )
+
+        for member in members:
+            notify_crm_event(
+                db, org_id, event_type, member.user_id,
+                title=title, message=message, extra_data=extra_data,
+            )
+
+        logger.debug(f"notify_managers: {event_type} sent to {len(members)} managers in org {org_id}")
+    except Exception as e:
+        logger.warning(f"notify_managers failed for {event_type}: {e}")

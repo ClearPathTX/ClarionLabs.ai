@@ -6,21 +6,23 @@ tied to a lead, tracking pull date, status, approval chain, and financial findin
 Also provides the VOB Queue Dashboard endpoints (cross-lead VOB queue + metrics).
 """
 
+import io
 import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import case, desc, func
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, is_biller_role
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMVOBRecord
-from app.models.sqlalchemy_models import User, BenEligibilityCheck
+from app.models.sqlalchemy_models import User, BenEligibilityCheck, Organization
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
 
@@ -36,7 +38,7 @@ class VOBCreate(BaseModel):
     insurance_provider: Optional[str] = None
     member_id: Optional[str] = None
     plan_type: Optional[str] = None
-    status: str = Field(default='working', pattern='^(working|complete|denied|pending_approval|expired)$')
+    status: str = Field(default='sent', pattern='^(sent|in_progress|pending_approval|approved|approved_with_funds|denied|expired)$')
     priority: Optional[str] = None
     deductible: Optional[float] = None
     deductible_met: Optional[float] = None
@@ -58,7 +60,7 @@ class VOBUpdate(BaseModel):
     insurance_provider: Optional[str] = None
     member_id: Optional[str] = None
     plan_type: Optional[str] = None
-    status: Optional[str] = Field(None, pattern='^(working|complete|denied|pending_approval|expired)$')
+    status: Optional[str] = Field(None, pattern='^(sent|in_progress|pending_approval|approved|approved_with_funds|denied|expired)$')
     priority: Optional[str] = None
     deductible: Optional[float] = None
     deductible_met: Optional[float] = None
@@ -395,6 +397,18 @@ async def update_vob(
 
     payload = data.model_dump(exclude_unset=True)
 
+    # ── Biller role restrictions ────────────────────────────────────────
+    # Billers can: edit biller-review fields, move sent→in_progress→pending_approval.
+    # Billers CANNOT: approve, deny, or reopen finalized VOBs (manager-only).
+    _MANAGER_ONLY_STATUSES = {'approved', 'approved_with_funds', 'denied'}
+    _BILLER_REOPEN_BLOCKED = {'approved', 'approved_with_funds', 'denied'}
+    new_status_requested = payload.get('status')
+    if is_biller_role(user, org_id, app_db):
+        if new_status_requested in _MANAGER_ONLY_STATUSES:
+            raise HTTPException(status_code=403, detail="Biller role cannot approve or deny VOBs")
+        if vob.status in _BILLER_REOPEN_BLOCKED and new_status_requested:
+            raise HTTPException(status_code=403, detail="Biller role cannot reopen finalized VOBs")
+
     # Convenience: `approved=true` → set approved_by_user_id + approved_at.
     approved_flag = payload.pop('approved', None)
     if approved_flag is True:
@@ -417,32 +431,90 @@ async def update_vob(
         resource_id=vob.id, ip_address=get_client_ip(request),
     )
 
-    if new_status != old_status and new_status in ("complete", "denied"):
-        # Sync biller decision to the lead's VOB status
-        if lead:
-            lead.vob_verified = (new_status == "complete")
-            lead.vob_status = new_status
+    # ── Status-transition side-effects ────────────────────────────────
+    if new_status != old_status:
+        lead_name = (lead.contact_name or f"Prospect #{lead_id}") if lead else f"Prospect #{lead_id}"
+        facility_suffix = f" — {vob.facility_name}" if vob.facility_name else ""
 
+        # Sync VOB status to the lead record for all transitions
+        if lead:
+            lead.vob_status = new_status
+            if new_status in ("approved", "approved_with_funds"):
+                lead.vob_verified = True
+            elif new_status == "denied":
+                lead.vob_verified = False
+
+        # Fire notifications per stage
         try:
             from app.services.crm_notification_service import notify_crm_event
-            target_user = lead.assigned_to_user_id if lead else None
-            if target_user:
-                event_type = "vob_complete" if new_status == "complete" else "vob_denied"
-                notify_crm_event(
-                    db, org_id, event_type, target_user,
-                    title=f"VOB {new_status.title()}: {lead.contact_name or f'Prospect #{lead_id}'}",
-                    message=(
-                        f"VOB verification is now {new_status} for "
-                        f"{lead.contact_name or f'Prospect #{lead_id}'}"
-                        f"{f' — {vob.facility_name}' if vob.facility_name else ''}"
-                    ),
-                    extra_data={
-                        "lead_id": lead_id,
-                        "vob_id": vob.id,
-                        "vob_status": new_status,
-                        "facility": vob.facility_name,
-                    },
+
+            if new_status == "sent":
+                # Notify the biller (pulled_by user)
+                if vob.pulled_by_user_id:
+                    notify_crm_event(
+                        db, org_id, "vob_sent", vob.pulled_by_user_id,
+                        title=f"VOB Request Assigned: {lead_name}",
+                        message=f"New VOB request for {lead_name}{facility_suffix}",
+                        extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
+                    )
+
+            elif new_status == "in_progress":
+                # Notify managers that biller started working
+                from app.services.crm_notification_service import notify_managers
+                notify_managers(
+                    db, org_id, "vob_in_progress",
+                    title=f"VOB In Progress: {lead_name}",
+                    message=f"Biller has started working on VOB for {lead_name}{facility_suffix}",
+                    extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
                 )
+
+            elif new_status == "pending_approval":
+                # Notify managers — VOB ready for manager review
+                from app.services.crm_notification_service import notify_managers
+                from app.models.sqlalchemy_models import OrganizationMember
+                notify_managers(
+                    db, org_id, "vob_pending_approval",
+                    title=f"VOB Ready for Approval: {lead_name}",
+                    message=f"VOB for {lead_name}{facility_suffix} is ready for manager review",
+                    extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
+                )
+                # Also notify assigned rep if they're not already a manager (avoid duplicate)
+                if lead and lead.assigned_to_user_id:
+                    manager_ids = {
+                        m.user_id for m in db.query(OrganizationMember.user_id).filter(
+                            OrganizationMember.organization_id == org_id,
+                            OrganizationMember.status == "active",
+                            OrganizationMember.role.in_(["admin", "owner"]),
+                        ).all()
+                    }
+                    if lead.assigned_to_user_id not in manager_ids:
+                        notify_crm_event(
+                            db, org_id, "vob_pending_approval", lead.assigned_to_user_id,
+                            title=f"VOB Ready for Approval: {lead_name}",
+                            message=f"VOB for {lead_name}{facility_suffix} is ready for manager review",
+                            extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
+                        )
+
+            elif new_status in ("approved", "approved_with_funds"):
+                target_user = lead.assigned_to_user_id if lead else None
+                if target_user:
+                    label = "Approved with Funds" if new_status == "approved_with_funds" else "Approved"
+                    notify_crm_event(
+                        db, org_id, "vob_approved", target_user,
+                        title=f"VOB {label}: {lead_name}",
+                        message=f"VOB for {lead_name}{facility_suffix} has been {label.lower()}",
+                        extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
+                    )
+
+            elif new_status == "denied":
+                target_user = lead.assigned_to_user_id if lead else None
+                if target_user:
+                    notify_crm_event(
+                        db, org_id, "vob_denied", target_user,
+                        title=f"VOB Denied: {lead_name}",
+                        message=f"VOB for {lead_name}{facility_suffix} has been denied",
+                        extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
+                    )
         except Exception as e:
             logger.warning(f"VOB notification failed: {e}")
 
@@ -463,6 +535,8 @@ async def delete_vob(
 ):
     """Delete a VOB record."""
     org_id = get_org_id_for_user(user, app_db)
+    if is_biller_role(user, org_id, app_db):
+        raise HTTPException(status_code=403, detail="Biller role cannot delete VOB records")
     get_lead_or_403(lead_id, org_id, db)
 
     vob = db.query(CRMVOBRecord).filter(
@@ -488,7 +562,7 @@ async def delete_vob(
 
 @router.get("/vob-queue", response_model=VOBQueueResponse)
 async def get_vob_queue(
-    status: Optional[str] = Query(None, description="Comma-separated statuses: working,complete,denied,pending_approval,expired"),
+    status: Optional[str] = Query(None, description="Comma-separated statuses: sent,in_progress,pending_approval,approved,approved_with_funds,denied,expired"),
     facility_name: Optional[str] = Query(None),
     pulled_by_user_id: Optional[int] = Query(None),
     file_priority: Optional[str] = Query(None),
@@ -741,6 +815,100 @@ async def get_vob_detail(
     return detail
 
 
+@router.get("/vob-queue/{vob_id}/pdf")
+async def download_vob_pdf(
+    vob_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """
+    Generate and download a VOB summary PDF.
+    Combines VOB record fields, lead patient/insurance context, and linked B.E.N. data.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
+
+    vob = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.id == vob_id,
+        CRMVOBRecord.organization_id == org_id,
+    ).first()
+    if not vob:
+        raise HTTPException(status_code=404, detail="VOB record not found")
+
+    lead = db.query(CRMLead).filter(CRMLead.id == vob.lead_id).first()
+
+    # Resolve user display names for pulled_by and approved_by
+    pulled_by_name = None
+    approved_by_name = None
+    user_ids = [uid for uid in [vob.pulled_by_user_id, vob.approved_by_user_id] if uid]
+    if user_ids:
+        users = app_db.query(User).filter(User.id.in_(user_ids)).all()
+        user_map = {u.id: u.full_name or u.email for u in users}
+        pulled_by_name = user_map.get(vob.pulled_by_user_id)
+        approved_by_name = user_map.get(vob.approved_by_user_id)
+
+    # Fetch linked B.E.N. eligibility data as a dict (same query as get_vob_detail)
+    ben_row = None
+    if vob.ben_eligibility_check_id:
+        from sqlalchemy import text as sa_text
+        row = db.execute(sa_text("""
+            SELECT id, response_received_at, is_active, coverage_status,
+                   payer_name_from_response, plan_name, plan_type,
+                   ind_deductible_total, ind_deductible_met, ind_deductible_remaining,
+                   ind_oop_max, ind_oop_met, ind_oop_remaining,
+                   copay_amount, coinsurance_percent,
+                   ind_deductible_oon_remaining, ind_oop_oon_remaining,
+                   fam_deductible_oon_remaining, fam_oop_oon_remaining,
+                   copay_oon_amount, coinsurance_oon_percent,
+                   mh_copay, mh_coinsurance_percent, mh_inpatient_days_remaining,
+                   sa_copay, sa_coinsurance_percent, sa_detox_days_remaining,
+                   residential_days_remaining,
+                   prior_auth_required, prior_auth_phone, payer_notes,
+                   subscriber_name
+            FROM ben_eligibility_checks
+            WHERE id = :check_id
+            LIMIT 1
+        """), {"check_id": vob.ben_eligibility_check_id}).mappings().first()
+        if row:
+            ben_row = dict(row)
+
+    # Look up org logo for PDF branding
+    logo_url = None
+    try:
+        org = app_db.query(Organization).filter(Organization.id == org_id).first()
+        if org:
+            logo_url = (org.settings or {}).get("branding", {}).get("logo_url")
+    except Exception:
+        pass
+
+    from app.services.vob_pdf_service import vob_pdf_service
+    pdf_bytes = vob_pdf_service.generate_crm_vob_pdf(
+        vob=vob,
+        lead=lead,
+        ben_row=ben_row,
+        pulled_by_name=pulled_by_name,
+        approved_by_name=approved_by_name,
+        logo_url=logo_url,
+    )
+
+    # Build filename
+    patient_name = ""
+    if lead:
+        patient_name = (lead.patient_name or lead.contact_name or "")
+        if patient_name:
+            patient_name = str(patient_name).replace(" ", "_").replace("/", "_")[:40]
+    date_str = datetime.now().strftime("%Y%m%d")
+    filename = f"VOB_{patient_name}_{date_str}.pdf" if patient_name else f"VOB_{date_str}.pdf"
+
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 def _compute_vob_metrics(db: Session, org_id: str) -> VOBQueueMetrics:
     """Compute VOB queue metrics in a single aggregation query."""
     base = db.query(CRMVOBRecord).filter(CRMVOBRecord.organization_id == org_id)
@@ -764,12 +932,12 @@ def _compute_vob_metrics(db: Session, org_id: str) -> VOBQueueMetrics:
     )
     by_facility = {row[0]: row[1] for row in facility_rows if row[0]}
 
-    # Avg completion time (pulled_at → approved_at for completed VOBs)
+    # Avg completion time (pulled_at → approved_at for approved VOBs)
     avg_hours = None
     try:
         completed = (
             base.filter(
-                CRMVOBRecord.status == "complete",
+                CRMVOBRecord.status.in_(["approved", "approved_with_funds"]),
                 CRMVOBRecord.pulled_at.isnot(None),
                 CRMVOBRecord.approved_at.isnot(None),
             ).all()

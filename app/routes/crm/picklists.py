@@ -56,9 +56,13 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
     "disposition": [
         {"value": "no_answer", "label": "No Answer", "is_system": False, "color": None, "metadata_json": None},
         {"value": "left_voicemail", "label": "Left Voicemail", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "contacted", "label": "Contacted", "is_system": False, "color": None, "metadata_json": None},
         {"value": "callback_scheduled", "label": "Callback Scheduled", "is_system": False, "color": None, "metadata_json": None},
         {"value": "not_interested", "label": "Not Interested", "is_system": False, "color": None, "metadata_json": None},
         {"value": "wrong_number", "label": "Wrong Number", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "not_qualified", "label": "Not Qualified", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "spam", "label": "Spam / Robocall", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "duplicate", "label": "Duplicate Record", "is_system": False, "color": None, "metadata_json": None},
         {"value": "insurance_issue", "label": "Insurance Issue", "is_system": False, "color": None, "metadata_json": None},
         {"value": "referred_out", "label": "Referred Out", "is_system": False, "color": None, "metadata_json": None},
         {"value": "qualified", "label": "Qualified", "is_system": False, "color": None, "metadata_json": None},
@@ -111,21 +115,15 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
         {"value": "rebook", "label": "Rebook", "is_system": False,
          "color": "bg-purple-500/15 text-purple-300 border-purple-500/30",
          "metadata_json": {"maps_to_status": "follow_up", "probability": 30, "border_color": "border-purple-500/30"}},
-        {"value": "pending_transport", "label": "Pending Transport", "is_system": False,
+        {"value": "pending_admit", "label": "Pending Admit", "is_system": True,
          "color": "bg-blue-500/15 text-blue-300 border-blue-500/30",
          "metadata_json": {"maps_to_status": "qualified", "probability": 70, "border_color": "border-blue-500/30"}},
-        {"value": "waiting_on", "label": "Waiting On", "is_system": False,
-         "color": "bg-slate-500/15 text-slate-300 border-slate-500/30",
-         "metadata_json": {"maps_to_status": "contacted", "probability": 40, "border_color": "border-slate-500/30"}},
-        {"value": "already_in_tx", "label": "Already in Tx", "is_system": False,
+        {"value": "admitted", "label": "Admitted", "is_system": True,
+         "color": "bg-emerald-600/20 text-emerald-200 border-emerald-600/30",
+         "metadata_json": {"maps_to_status": "admitted", "probability": 100, "is_closed": True, "is_won": True, "border_color": "border-emerald-600/30"}},
+        {"value": "long_term_follow_up", "label": "Long Term Follow Up", "is_system": True,
          "color": "bg-teal-500/15 text-teal-300 border-teal-500/30",
-         "metadata_json": {"maps_to_status": "admitted", "probability": 90, "border_color": "border-teal-500/30"}},
-        {"value": "spanish_only", "label": "Spanish Only", "is_system": False,
-         "color": "bg-rose-500/15 text-rose-300 border-rose-500/30",
-         "metadata_json": {"maps_to_status": "contacted", "probability": 20, "border_color": "border-rose-500/30"}},
-        {"value": "closed", "label": "Closed", "is_system": True,
-         "color": "bg-gray-500/15 text-gray-300 border-gray-500/30",
-         "metadata_json": {"maps_to_status": "closed_lost", "probability": 0, "is_closed": True, "border_color": "border-gray-500/30"}},
+         "metadata_json": {"maps_to_status": "long_term_follow_up", "probability": 100, "is_closed": True, "border_color": "border-teal-500/30"}},
     ],
     "referral_source": [
         {"value": "family", "label": "Family Member", "is_system": False, "color": None, "metadata_json": None},
@@ -201,19 +199,75 @@ class PicklistBulkResponse(BaseModel):
 def seed_org_picklists(db: Session, org_id: str) -> int:
     """Seed default picklist values for an org. Idempotent — skips existing values.
 
+    Also upgrades pipeline_stage picklists for existing orgs:
+    - Deactivates stages no longer in DEFAULT_PICKLISTS
+    - Renames stages whose value key changed (pending_transport → pending_admit)
+    - Inserts new stages that don't exist yet
+
     Returns the number of new values inserted.
     """
     existing = (
-        db.query(CRMPicklistValue.picklist_name, CRMPicklistValue.value)
+        db.query(CRMPicklistValue)
         .filter(CRMPicklistValue.organization_id == org_id)
         .all()
     )
     existing_keys = {(r.picklist_name, r.value) for r in existing}
+    existing_by_key = {(r.picklist_name, r.value): r for r in existing}
 
+    # --- Upgrade pipeline_stage for existing orgs ---
+    # Rename old value keys to new ones (preserves the row, updates value + label)
+    _PIPELINE_RENAMES = {
+        "pending_transport": "pending_admit",  # value key rename
+    }
+    # Old pipeline_stage values to deactivate (removed from the stage list)
+    _PIPELINE_DEACTIVATE = {"waiting_on", "already_in_tx", "spanish_only", "closed"}
+
+    for old_val, new_val in _PIPELINE_RENAMES.items():
+        old_key = ("pipeline_stage", old_val)
+        new_key = ("pipeline_stage", new_val)
+        if old_key in existing_by_key and new_key not in existing_by_key:
+            row = existing_by_key[old_key]
+            # Find the new definition to pull label/color/metadata
+            new_def = next(
+                (d for d in DEFAULT_PICKLISTS.get("pipeline_stage", []) if d["value"] == new_val),
+                None,
+            )
+            if new_def:
+                row.value = new_val
+                row.label = new_def["label"]
+                row.color = new_def.get("color")
+                row.metadata_json = new_def.get("metadata_json")
+                row.is_system = new_def.get("is_system", False)
+                row.is_active = True
+                # Update lookup maps so the insert loop doesn't re-insert
+                existing_keys.discard(old_key)
+                existing_keys.add(new_key)
+                existing_by_key[new_key] = row
+                logger.info(f"Renamed pipeline_stage '{old_val}' → '{new_val}' for org {org_id}")
+
+    for deactivate_val in _PIPELINE_DEACTIVATE:
+        key = ("pipeline_stage", deactivate_val)
+        if key in existing_by_key:
+            row = existing_by_key[key]
+            if row.is_active:
+                row.is_active = False
+                logger.info(f"Deactivated pipeline_stage '{deactivate_val}' for org {org_id}")
+
+    # --- Insert missing values for all picklists ---
     inserted = 0
     for picklist_name, values in DEFAULT_PICKLISTS.items():
         for i, item in enumerate(values):
-            if (picklist_name, item["value"]) in existing_keys:
+            key = (picklist_name, item["value"])
+            if key in existing_keys:
+                # Update display_order, color, metadata for existing pipeline stages
+                # so re-seeding also fixes ordering and styling
+                if picklist_name == "pipeline_stage":
+                    row = existing_by_key.get(key)
+                    if row:
+                        row.display_order = i * 10
+                        row.color = item.get("color")
+                        row.metadata_json = item.get("metadata_json")
+                        row.is_active = True
                 continue
             db.add(CRMPicklistValue(
                 id=str(uuid.uuid4()),
@@ -230,9 +284,9 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
             ))
             inserted += 1
 
-    if inserted:
+    if inserted or db.dirty:
         db.commit()
-        logger.info(f"Seeded {inserted} picklist values for org {org_id}")
+        logger.info(f"Seeded {inserted} new picklist values for org {org_id} (+ pipeline upgrades)")
 
     return inserted
 

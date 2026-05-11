@@ -258,11 +258,11 @@ class TestObjectTypeDetection:
         obj_type, warning = detect_object_type("ACCOUNT.CSV")
         assert obj_type == "account"
 
-    def test_opportunity_skipped(self):
+    def test_opportunity_detected(self):
+        """CRM3: opportunities are now imported (merged workspace)."""
         from app.services.crm_import_mapper import detect_object_type
         obj_type, warning = detect_object_type("Opportunity.csv")
-        assert obj_type is None
-        assert "skipped" in warning.lower()
+        assert obj_type == "opportunity"
 
     def test_unknown_file(self):
         from app.services.crm_import_mapper import detect_object_type

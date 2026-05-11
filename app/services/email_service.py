@@ -8,7 +8,8 @@ client compatibility (Outlook 365/desktop, Gmail mobile, Apple Mail).
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from typing import List, Optional
+from email.mime.application import MIMEApplication
+from typing import List, Optional, Tuple
 from loguru import logger
 
 from app.core.config import settings
@@ -109,6 +110,57 @@ class EmailService:
             return True
         except Exception as e:
             logger.error(f"Failed to send email to {to_email}: {str(e)}")
+            return False
+
+    def send_email_with_attachment(
+        self,
+        to_email: str,
+        subject: str,
+        body_html: str,
+        body_text: Optional[str] = None,
+        attachments: Optional[List[Tuple[str, bytes, str]]] = None,
+    ) -> bool:
+        """Send an email with optional file attachments.
+
+        Args:
+            attachments: List of (filename, file_bytes, content_type) tuples.
+                         e.g. [("report.pdf", pdf_bytes, "application/pdf")]
+        """
+        if is_suppressed(to_email):
+            logger.warning(f"Skipping send to {to_email}: address is on the suppression list")
+            return False
+
+        try:
+            msg = MIMEMultipart('mixed')
+            msg['Subject'] = subject
+            msg['From'] = f"{self.from_name} <{self.from_email}>"
+            msg['To'] = to_email
+            if self.ses_configuration_set:
+                msg['X-SES-CONFIGURATION-SET'] = self.ses_configuration_set
+
+            # Body (HTML + text alternative)
+            body_part = MIMEMultipart('alternative')
+            if body_text:
+                body_part.attach(MIMEText(body_text, 'plain'))
+            body_part.attach(MIMEText(body_html, 'html'))
+            msg.attach(body_part)
+
+            # Attachments
+            for filename, file_bytes, content_type in (attachments or []):
+                maintype, subtype = content_type.split('/', 1) if '/' in content_type else ('application', 'octet-stream')
+                attachment = MIMEApplication(file_bytes, _subtype=subtype)
+                attachment.add_header('Content-Disposition', 'attachment', filename=filename)
+                msg.attach(attachment)
+
+            with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
+                server.starttls()
+                server.login(self.smtp_user, self.smtp_password)
+                server.send_message(msg)
+
+            logger.info(f"Email with {len(attachments or [])} attachment(s) sent to {to_email}: {subject}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to send email with attachment to {to_email}: {str(e)}")
             return False
 
     def send_bulk_email(

@@ -35,6 +35,11 @@ vi.mock('../../components/crm', () => ({
   BulkEditModal: ({ isOpen }: any) => isOpen ? <div data-testid="bulk-edit-modal">Bulk Edit Modal</div> : null,
 }))
 
+// Mock CRM context
+vi.mock('../../contexts/CRMContext', () => ({
+  useCRM: () => ({ orgCrmConfig: { skip_prospect_stage: true, disable_lead_delete: false, user_role: 'member', quarterly_admit_target: 18 } }),
+}))
+
 const mockAnalytics = {
   total_leads: 250,
   vob_verified_count: 80,
@@ -124,7 +129,7 @@ describe('CRM page', () => {
 
     renderCRM()
 
-    expect(screen.getByText('CRM - Lead Management')).toBeInTheDocument()
+    expect(screen.getByText('Leads')).toBeInTheDocument()
     expect(screen.getByText('Track and manage your leads')).toBeInTheDocument()
   })
 
@@ -218,14 +223,14 @@ describe('CRM page', () => {
     expect(screen.getByPlaceholderText('Search leads by name, phone, or ID...')).toBeInTheDocument()
   })
 
-  it('has Create Lead and Dashboard & Analytics buttons', () => {
+  it('has New and Intelligence View buttons', () => {
     vi.mocked(crmApi.getAnalytics).mockReturnValue(new Promise(() => {}))
     vi.mocked(crmApi.getLeads).mockReturnValue(new Promise(() => {}))
     vi.mocked(crmApi.getCampaignROI).mockResolvedValue([])
 
     renderCRM()
 
-    expect(screen.getByText('Create Lead')).toBeInTheDocument()
-    expect(screen.getByText('Dashboard & Analytics')).toBeInTheDocument()
+    expect(screen.getByText('New')).toBeInTheDocument()
+    expect(screen.getByText('Intelligence View')).toBeInTheDocument()
   })
 })

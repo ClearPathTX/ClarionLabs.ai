@@ -33,6 +33,10 @@ DEFAULT_ORG_SETTINGS: Dict[str, Any] = {
         "emails_sent": {},
     },
     "facilities": [],
+    "crm": {
+        "skip_prospect_stage": True,
+        "disable_lead_delete": False,
+    },
 }
 
 
