@@ -104,7 +104,6 @@ const CRMLayoutInner = ({
   const { orgCrmConfig } = useCRM()
 
   const isBiller = orgCrmConfig.user_role === 'biller'
-  const skipProspectStage = orgCrmConfig.skip_prospect_stage === true
 
   // SPA guard: billers should only ever land on the VOB dashboard inside CRM.
   // Backend already 403s other CRM routes, but the page renders briefly first.
@@ -117,12 +116,11 @@ const CRMLayoutInner = ({
     }
   }, [isBiller, crmBase, location.pathname, navigate])
 
-  // Billers only see tabs marked billerVisible (VOB Queue).
-  // When the org's skip_prospect_stage flag is on, hide the Prospects tab too
-  // (My Prospects is kept — it's the rep's personal queue).
-  const visibleNavItems = (isBiller ? NAV_ITEMS.filter((i) => i.billerVisible) : NAV_ITEMS).filter(
-    (i) => !skipProspectStage || i.label !== 'Prospects',
-  )
+  // Billers only see tabs marked billerVisible (VOB Queue). All other roles
+  // get the full nav. Prospects is the inbox for Meta lead-form + CTM inbound
+  // leads and is always visible — orgs that skip the prospect stage in their
+  // pipeline still need a place to triage new records.
+  const visibleNavItems = isBiller ? NAV_ITEMS.filter((i) => i.billerVisible) : NAV_ITEMS
 
   const isActive = (navPath: string) => {
     const fullPath = crmBase + navPath
