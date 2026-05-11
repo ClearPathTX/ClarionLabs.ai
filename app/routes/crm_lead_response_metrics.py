@@ -445,8 +445,8 @@ async def get_ctm_first_call_metrics(
     try:
         from datetime import timezone as dt_timezone
 
-        # Fetch calls from CTM API
-        fetcher = CTMCallFetcher()
+        # Fetch calls from CTM API (short-circuits for demo orgs)
+        fetcher = CTMCallFetcher(organization_id=ctx.org_id)
         first_calls = fetcher.get_first_calls_by_phone(days=days)
 
         if not first_calls:

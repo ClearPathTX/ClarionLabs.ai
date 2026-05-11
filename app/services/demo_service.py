@@ -83,6 +83,24 @@ def is_demo_org(org_id: str) -> bool:
     return org_id == DEMO_ORG_ID
 
 
+def is_demo_customer_id(customer_id) -> bool:
+    """Check if a Google Ads customer ID belongs to the demo org.
+
+    Accepts str or int; comparison is stringified so callers don't need to
+    normalize. None returns False.
+    """
+    if customer_id is None:
+        return False
+    return str(customer_id) == str(DEMO_GOOGLE_CUSTOMER_ID)
+
+
+def is_demo_meta_account_id(account_id) -> bool:
+    """Check if a Meta Ads account ID belongs to the demo org."""
+    if account_id is None:
+        return False
+    return str(account_id) == str(DEMO_META_ACCOUNT_ID)
+
+
 def _bulk_insert_batched(db: Session, objects: list, batch_size: int = _BULK_BATCH_SIZE) -> int:
     """Insert objects in batches to avoid parameter count / memory issues."""
     total = 0

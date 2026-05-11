@@ -866,7 +866,8 @@ Please analyze the data and provide a clear, actionable answer."""
                                 campaign_id=target_campaign_id,
                                 recommendation_type=rec_type,
                                 recommendation_text=rec_text,
-                                recommendation_data=None
+                                recommendation_data=None,
+                                organization_id=ctx.org_id,
                             )
 
                             # Filter out recommendations with high-severity Google Ads conflicts
