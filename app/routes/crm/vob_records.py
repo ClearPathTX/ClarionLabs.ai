@@ -10,9 +10,9 @@ import io
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -907,6 +907,187 @@ async def download_vob_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# =============================================================================
+# VOB PDF AUTO-PARSE — Upload + extract fields from billing company VOB PDFs
+# =============================================================================
+
+
+class ParsedPDFField(BaseModel):
+    key: str
+    label: str
+    value: str
+    section: str
+    maps_to: Optional[str] = None  # "vob.column" or "lead.column" if auto-mapped
+
+
+class VOBParsePDFResponse(BaseModel):
+    """Response from parsing a VOB PDF — shows extracted fields for user confirmation."""
+    parse_quality: str  # full, partial, low, error
+    fields_extracted: int = 0
+    fields_total: int = 0
+    sections: Dict[str, Dict[str, str]] = {}
+    field_map: Dict[str, str] = {}
+    coverage_services: Dict[str, Dict[str, str]] = {}
+    accreditations: Dict[str, str] = {}
+    vob_updates: Dict[str, Any] = {}   # Pre-mapped VOB record column updates
+    lead_updates: Dict[str, Any] = {}  # Pre-mapped lead column updates
+    error: Optional[str] = None
+
+
+class ApplyParsedPDFRequest(BaseModel):
+    """User-confirmed fields to apply from a parsed VOB PDF."""
+    vob_updates: Dict[str, Any] = {}
+    lead_updates: Dict[str, Any] = {}
+    save_full_parsed: bool = True  # Store full parsed_pdf_data on VOB record
+
+
+@router.post("/leads/{lead_id}/vobs/{vob_id}/parse-pdf", response_model=VOBParsePDFResponse)
+async def parse_vob_pdf_endpoint(
+    lead_id: int = Path(...),
+    vob_id: str = Path(...),
+    file: UploadFile = File(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """
+    Upload and parse a billing company VOB PDF (e.g., Salesforce print-to-PDF).
+
+    Returns extracted fields organized by section for user review/confirmation.
+    Does NOT save anything — user must call apply-parsed to commit.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    get_lead_or_403(lead_id, org_id, db)
+
+    vob = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.id == vob_id, CRMVOBRecord.lead_id == lead_id
+    ).first()
+    if not vob:
+        raise HTTPException(status_code=404, detail="VOB record not found")
+    if org_id and vob.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    # Validate file type
+    if file.content_type and file.content_type != "application/pdf":
+        raise HTTPException(status_code=400, detail="Only PDF files are accepted")
+
+    file_bytes = await file.read()
+    if len(file_bytes) > 10 * 1024 * 1024:  # 10 MB limit
+        raise HTTPException(status_code=400, detail="PDF file too large (max 10 MB)")
+    if len(file_bytes) < 100:
+        raise HTTPException(status_code=400, detail="PDF file appears empty or corrupt")
+
+    from app.services.vob_pdf_parser import parse_vob_pdf, map_parsed_to_columns, FIELD_DEFS
+
+    parsed = parse_vob_pdf(file_bytes)
+
+    if parsed.get("error"):
+        return VOBParsePDFResponse(
+            parse_quality=parsed.get("parse_quality", "error"),
+            error=parsed["error"],
+        )
+
+    # Map parsed fields to DB columns
+    column_mapping = map_parsed_to_columns(parsed)
+
+    # Build label lookup for display
+    label_lookup = {key: label for label, key, _ in FIELD_DEFS}
+
+    logger.info(
+        f"VOB PDF parsed for lead {lead_id} / vob {vob_id}: "
+        f"{parsed['fields_extracted']}/{parsed['fields_total']} fields, "
+        f"quality={parsed['parse_quality']}"
+    )
+
+    return VOBParsePDFResponse(
+        parse_quality=parsed["parse_quality"],
+        fields_extracted=parsed["fields_extracted"],
+        fields_total=parsed["fields_total"],
+        sections=parsed.get("sections", {}),
+        field_map=parsed.get("field_map", {}),
+        coverage_services=parsed.get("coverage_services", {}),
+        accreditations=parsed.get("accreditations", {}),
+        vob_updates=column_mapping["vob_updates"],
+        lead_updates=column_mapping["lead_updates"],
+    )
+
+
+@router.post("/leads/{lead_id}/vobs/{vob_id}/apply-parsed", response_model=VOBResponse)
+async def apply_parsed_pdf(
+    request: Request,
+    lead_id: int = Path(...),
+    vob_id: str = Path(...),
+    data: ApplyParsedPDFRequest = ...,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """
+    Apply user-confirmed parsed PDF fields to the VOB record and lead.
+
+    Called after the user reviews the parse-pdf response and confirms
+    (or edits) the extracted values.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    lead = get_lead_or_403(lead_id, org_id, db)
+
+    vob = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.id == vob_id, CRMVOBRecord.lead_id == lead_id
+    ).first()
+    if not vob:
+        raise HTTPException(status_code=404, detail="VOB record not found")
+    if org_id and vob.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    # ── Apply VOB record updates ───────────────────────────────────────
+    ALLOWED_VOB_COLS = {
+        'insurance_provider', 'member_id', 'plan_type', 'priority',
+        'deductible', 'deductible_met', 'out_of_pocket_max', 'oop_met',
+        'coinsurance_percent', 'copay', 'notes',
+    }
+    for col, value in data.vob_updates.items():
+        if col in ALLOWED_VOB_COLS and value is not None:
+            setattr(vob, col, value)
+
+    # ── Apply lead updates ─────────────────────────────────────────────
+    ALLOWED_LEAD_COLS = {
+        'patient_name', 'patient_dob', 'primary_subscriber', 'subscriber_dob',
+        'subscriber_employer', 'group_id', 'insurance_name',
+    }
+    if lead and data.lead_updates:
+        for col, value in data.lead_updates.items():
+            if col in ALLOWED_LEAD_COLS and value is not None:
+                setattr(lead, col, value)
+
+    # ── Store full parsed output as JSONB ──────────────────────────────
+    if data.save_full_parsed:
+        # Merge with existing parsed data (in case of re-parse)
+        existing = vob.parsed_pdf_data or {}
+        existing.update({
+            "vob_updates_applied": data.vob_updates,
+            "lead_updates_applied": data.lead_updates,
+            "applied_by_user_id": user.id if user else None,
+            "applied_at": datetime.utcnow().isoformat(),
+        })
+        vob.parsed_pdf_data = existing
+
+    log_audit(
+        db, org_id, user.id if user else None, ACTION_UPDATE, "crm_vob_record",
+        resource_id=vob.id, ip_address=get_client_ip(request),
+        details="Applied parsed VOB PDF fields",
+    )
+
+    db.commit()
+    db.refresh(vob)
+
+    logger.info(
+        f"Applied parsed VOB PDF to vob {vob_id} / lead {lead_id}: "
+        f"{len(data.vob_updates)} VOB cols, {len(data.lead_updates)} lead cols"
+    )
+
+    return _to_response(vob)
 
 
 def _compute_vob_metrics(db: Session, org_id: str) -> VOBQueueMetrics:

@@ -46,7 +46,7 @@ import { usePicklists } from '../hooks/usePicklists'
 // Stage pipeline helpers
 // ---------------------------------------------------------------------------
 
-const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Transport', 'Closed Won', 'Closed']
+const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Admit', 'Admitted', 'Long Term Follow Up']
 
 function buildStageMaps(pipelineValues: PicklistValue[]) {
   if (!pipelineValues.length) return { STAGES: FALLBACK_STAGES }

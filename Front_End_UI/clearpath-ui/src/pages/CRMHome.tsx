@@ -10,6 +10,7 @@ import {
 import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline } from '../components/crm'
 import { crmApi, contactApi } from '../services/crmApi'
 import { useChartColors } from '../lib/chartColors'
+import { usePicklists } from '../hooks/usePicklists'
 import type {
   CRMAnalytics, CRMTask, ContactStats, TaskStats, PitchNoteSummary,
   LeadListItem, OppStageStats, Signal, QuotaResponse, QuotaWeek,
@@ -71,10 +72,12 @@ const greeting = () => {
 /* ================================================================
  * Worklist helpers
  * ================================================================ */
-const STAGE_ORDER = ['new', 'contacted', 'vob', 'qualified', 'admitted']
-const STAGE_LABEL: Record<string, string> = {
-  new: 'Inquiry', contacted: 'Contacted', vob: 'VOB',
-  qualified: 'Qualified', admitted: 'Admitted',
+const FALLBACK_STAGE_ORDER = ['pending_vob', 'needs_assessment', 'approved_to_admit', 'rebook', 'pending_admit', 'admitted', 'long_term_follow_up']
+const FALLBACK_STAGE_LABEL: Record<string, string> = {
+  pending_vob: 'Pending VOB', needs_assessment: 'Needs Assessment',
+  approved_to_admit: 'Approved to Admit', rebook: 'Rebook',
+  pending_admit: 'Pending Admit', admitted: 'Admitted',
+  long_term_follow_up: 'Long Term Follow Up',
 }
 
 type WorklistFilter = 'all' | 'hot' | 'cooling' | 'vob' | 'today' | 'mine'
@@ -95,7 +98,8 @@ function lastTouchHrs(lead: LeadListItem): number {
 function deriveFlag(lead: LeadListItem): string | null {
   const touch = lastTouchHrs(lead)
   if (lead.admitted) return 'admit-today'
-  if (!lead.vob_verified && lead.status === 'vob') return 'vob-pending'
+  const st = (lead.status || '').toLowerCase()
+  if (!lead.vob_verified && (st === 'vob' || st === 'pending_vob')) return 'vob-pending'
   if (touch > 72) return 'silent'
   if (touch > 48) return 'cooling'
   return null
@@ -128,6 +132,38 @@ export const CRMHome = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
   const firstName = (localStorage.getItem('user_name') || 'team').split(' ')[0]
+  const currentUserId = Number(localStorage.getItem('user_id') || 0) || null
+  const { getOptions } = usePicklists()
+
+  // Dynamic pipeline stages from org picklist (falls back to hardcoded)
+  const { STAGE_ORDER, STAGE_LABEL, statusToStage } = useMemo(() => {
+    const pipelineValues = getOptions('pipeline_stage')
+    if (pipelineValues.length > 0) {
+      const order = pipelineValues.map(p => p.value)
+      const labels: Record<string, string> = {}
+      const s2s: Record<string, string> = {}
+      pipelineValues.forEach(p => {
+        labels[p.value] = p.label
+        // A picklist row can declare maps_to_status in metadata — map that status back to this stage value
+        const mapped = p.metadata_json?.maps_to_status as string | undefined
+        if (mapped) s2s[mapped] = p.value
+        s2s[p.value] = p.value // identity
+      })
+      return { STAGE_ORDER: order, STAGE_LABEL: labels, statusToStage: s2s }
+    }
+    // Map old/common lead statuses to the fallback pipeline stages
+    const fallbackS2S: Record<string, string> = {
+      new: 'pending_vob', open: 'pending_vob', pending_vob: 'pending_vob',
+      contacted: 'needs_assessment', needs_assessment: 'needs_assessment',
+      vob: 'pending_vob', vob_verified: 'approved_to_admit',
+      follow_up: 'rebook', rebook: 'rebook',
+      qualified: 'pending_admit', pending_admit: 'pending_admit',
+      admitted: 'admitted',
+      long_term_follow_up: 'long_term_follow_up',
+      approved_to_admit: 'approved_to_admit',
+    }
+    return { STAGE_ORDER: FALLBACK_STAGE_ORDER, STAGE_LABEL: FALLBACK_STAGE_LABEL, statusToStage: fallbackS2S }
+  }, [getOptions])
   const palette = useChartColors()
 
   const COLOR_CYAN = palette.accent
@@ -151,6 +187,7 @@ export const CRMHome = () => {
   const [signals, setSignals] = useState<Signal[]>([])
   const [quota, setQuota] = useState<QuotaResponse | null>(null)
   const [narration, setNarration] = useState<string>('')
+  const [narrationLoaded, setNarrationLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
 
   // Worklist local state
@@ -176,7 +213,7 @@ export const CRMHome = () => {
           crmApi.getMyTasks({ pageSize: 200 }).catch(() => ({ tasks: [] as CRMTask[] })),
           crmApi.getTaskStats().catch(() => null),
           contactApi.getStats().catch(() => null),
-          crmApi.getMyLeads({ page_size: 50 }).catch(() => null),
+          crmApi.getMyLeads({ page_size: 50, owner: 'all', created: 'all' }).catch(() => null),
           crmApi.getConversionTimeseries(spark7From, today, 'day').catch(() => null),
           crmApi.getRecentPitchNotes(5).catch(() => null),
           crmApi.getOpportunitiesByStage().catch(() => []),
@@ -215,6 +252,7 @@ export const CRMHome = () => {
           if (sig.status === 'fulfilled' && sig.value.signals) setSignals(sig.value.signals)
           if (q.status === 'fulfilled') setQuota(q.value)
           if (nar.status === 'fulfilled' && nar.value.narration) setNarration(nar.value.narration)
+          setNarrationLoaded(true)
         })
       }
     })()
@@ -246,13 +284,14 @@ export const CRMHome = () => {
     else if (wlFilter === 'cooling') list = list.filter(l => l._heat === 'cooling' || l._heat === 'cold')
     else if (wlFilter === 'vob') list = list.filter(l => !l.vob_verified)
     else if (wlFilter === 'today') list = list.filter(l => l.activity_bucket === 'due_today' || l.activity_bucket === 'overdue')
-    // 'mine' and 'all' show everything (my-leads already filtered server-side)
+    else if (wlFilter === 'mine' && currentUserId) list = list.filter(l => l.assigned_to_user_id === currentUserId || l.lead_owner_user_id === currentUserId)
+    // 'all' shows everything
 
     if (wlSort === 'score') list = [...list].sort((a, b) => b._score - a._score)
     else if (wlSort === 'aged') list = [...list].sort((a, b) => b._touchHrs - a._touchHrs)
     else if (wlSort === 'last') list = [...list].sort((a, b) => a._touchHrs - b._touchHrs)
     return list
-  }, [enrichedLeads, wlFilter, wlSort])
+  }, [enrichedLeads, wlFilter, wlSort, currentUserId])
 
   const filterCounts = useMemo(() => ({
     all: enrichedLeads.length,
@@ -260,8 +299,8 @@ export const CRMHome = () => {
     cooling: enrichedLeads.filter(l => l._heat === 'cooling' || l._heat === 'cold').length,
     vob: enrichedLeads.filter(l => !l.vob_verified).length,
     today: enrichedLeads.filter(l => l.activity_bucket === 'due_today' || l.activity_bucket === 'overdue').length,
-    mine: enrichedLeads.length,
-  }), [enrichedLeads])
+    mine: currentUserId ? enrichedLeads.filter(l => l.assigned_to_user_id === currentUserId || l.lead_owner_user_id === currentUserId).length : enrichedLeads.length,
+  }), [enrichedLeads, currentUserId])
 
   // Pipeline stage data for sidebar
   const pipelineData = useMemo(() => {
@@ -279,14 +318,21 @@ export const CRMHome = () => {
 
   // Quota from backend (falls back to client-side computation)
   const quotaTarget = quota?.target ?? 18
-  const quotaCurrent = quota?.current ?? quarterAnalytics?.admitted_count ?? analytics?.admitted_count ?? 0
+  const quotaCurrent = quota?.current ?? quarterAnalytics?.admitted_count ?? 0
   const now = new Date()
   const quotaDaysLeft = quota?.days_left ?? (() => {
     const qMonth = Math.floor(now.getMonth() / 3) * 3
-    const quarterEnd = new Date(now.getFullYear(), qMonth + 3, 0)
-    return Math.max(0, Math.ceil((quarterEnd.getTime() - now.getTime()) / 86400000))
+    const quarterEnd = new Date(now.getFullYear(), qMonth + 3, 1) // first day of next quarter (matches backend)
+    return Math.max(0, Math.floor((quarterEnd.getTime() - now.getTime()) / 86400000))
+  })()
+  const quotaQuarterLength = quota?.quarter_length ?? (() => {
+    const qMonth = Math.floor(now.getMonth() / 3) * 3
+    const qStart = new Date(now.getFullYear(), qMonth, 1)
+    const qEnd = new Date(now.getFullYear(), qMonth + 3, 1)
+    return Math.round((qEnd.getTime() - qStart.getTime()) / 86400000)
   })()
   const quotaPaceDelta = quota?.pace_delta ?? 0
+  const quotaProgressPct = quota?.progress_pct ?? Math.round((quotaCurrent / Math.max(quotaTarget, 1)) * 100)
   const quotaWeekly: QuotaWeek[] = quota?.weekly ?? []
 
   // ── Quick actions ──────────────────────────────────────────────────
@@ -336,6 +382,8 @@ export const CRMHome = () => {
             <div className="text-base font-medium text-(--ink) leading-snug" style={{ letterSpacing: '-0.018em' }}>
               {narration ? (
                 <span>{narration}</span>
+              ) : !narrationLoaded ? (
+                <span className="inline-block h-4 w-72 rounded bg-(--surface-3) animate-pulse" />
               ) : overdueTasks.length > 0 || overdueLeads > 0 ? (
                 <>
                   <span className="text-(--accent-2)">{overdueTasks.length + overdueLeads} items need attention.</span>{' '}
@@ -365,7 +413,7 @@ export const CRMHome = () => {
           <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-(--hairline) bg-(--surface-2) rounded-b-xl overflow-hidden">
             {[
               { label: 'Pipeline', value: totalLeads, secondary: `${analytics?.vob_verified_count ?? 0} VOB verified`, spark: sparkPipeline, delta: sparkPipeline.length >= 2 ? sparkPipeline[sparkPipeline.length - 1] - sparkPipeline[0] : null, warn: false, onClick: () => navigate(`${crmBase}/prospects`) },
-              { label: 'Admitted', value: analytics?.admitted_count ?? 0, secondary: `${admitRate}% admit rate`, spark: sparkAdmitted, delta: sparkAdmitted.length >= 2 ? sparkAdmitted[sparkAdmitted.length - 1] - sparkAdmitted[0] : null, warn: false, onClick: () => navigate(`${crmBase}/dashboard`) },
+              { label: 'Admitted', value: quotaCurrent || (analytics?.admitted_count ?? 0), secondary: `${admitRate}% admit rate`, spark: sparkAdmitted, delta: sparkAdmitted.length >= 2 ? sparkAdmitted[sparkAdmitted.length - 1] - sparkAdmitted[0] : null, warn: false, onClick: () => navigate(`${crmBase}/dashboard`) },
               { label: 'Due Today', value: (taskStats?.due_today ?? 0) + (myLeadsBuckets.due_today || 0), secondary: `${taskStats?.overdue ?? 0} overdue`, spark: [], delta: null, warn: (taskStats?.overdue ?? 0) > 0, onClick: () => navigate(`${crmBase}/my-prospects`) },
               { label: 'Contacts', value: contactStats?.total ?? 0, secondary: `${contactStats?.overdue ?? 0} overdue follow-ups`, spark: [], delta: null, warn: false, onClick: () => navigate(`${crmBase}/contacts`) },
             ].map((kpi, i) => (
@@ -472,7 +520,8 @@ export const CRMHome = () => {
           {/* Rows */}
           <div className="max-h-[520px] overflow-y-auto">
             {filteredLeads.length > 0 ? filteredLeads.map(lead => {
-              const stageKey = (lead.status || 'new').toLowerCase()
+              const rawStatus = (lead.status || 'new').toLowerCase()
+              const stageKey = statusToStage[rawStatus] || rawStatus
               const stageIdx = STAGE_ORDER.indexOf(stageKey)
               const heat = lead._heat
               const score = lead._score
@@ -683,13 +732,13 @@ export const CRMHome = () => {
                   <div className="absolute inset-y-0 left-0 bg-(--accent) rounded-sm transition-all" style={{ width: `${Math.min(100, (quotaCurrent / Math.max(quotaTarget, 1)) * 100)}%` }} />
                   {quota && (
                     <div className="absolute top-[-3px] bottom-[-3px] w-0.5 bg-(--ink) opacity-50 rounded-sm"
-                      style={{ left: `${Math.min(100, ((90 - quotaDaysLeft) / 90) * 100)}%` }}
-                      title="Pace marker" />
+                      style={{ left: `${Math.min(100, ((quotaQuarterLength - quotaDaysLeft) / Math.max(quotaQuarterLength, 1)) * 100)}%` }}
+                      title={`Pace marker — ${quotaQuarterLength - quotaDaysLeft} of ${quotaQuarterLength} days elapsed`} />
                   )}
                 </div>
                 <div className="flex justify-between mt-1 text-[10px] font-semibold text-(--ink-mute) tracking-[0.1em]" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
                   <span>0</span>
-                  <span className="text-(--ink-soft)">Pace · {quota?.pace_pct ?? Math.round((quotaCurrent / Math.max(quotaTarget, 1)) * 100)}%</span>
+                  <span className="text-(--ink-soft)">Progress · {quotaProgressPct}%</span>
                   <span>{quotaTarget}</span>
                 </div>
               </div>
@@ -704,7 +753,7 @@ export const CRMHome = () => {
                         <div key={i} className={`flex-1 rounded-sm min-h-[4px] transition-all ${
                           isLast ? 'bg-(--accent) border-[--accent]' : 'bg-(--accent-soft) border border-(--accent-line)'
                         }`}
-                          style={{ height: `${Math.max(15, (w.count / max) * 100)}%` }}
+                          style={{ height: w.count > 0 ? `${Math.max(8, (w.count / max) * 100)}%` : '2px' }}
                           title={`${w.week}: ${w.count} admits`}
                         />
                       )

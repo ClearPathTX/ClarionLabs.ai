@@ -1315,6 +1315,80 @@ async def get_contact_referral_activity(
 
 
 # =============================================================================
+# Contact Roles — linked prospects for a given contact
+# =============================================================================
+
+
+class LinkedProspectItem(BaseModel):
+    role_id: str
+    lead_id: int
+    lead_name: Optional[str] = None
+    relationship_type: str
+    is_primary: bool = False
+    notes: Optional[str] = None
+    lead_status: Optional[str] = None
+    lead_facility: Optional[str] = None
+
+
+class LinkedProspectsResponse(BaseModel):
+    linked_prospects: List[LinkedProspectItem]
+    total: int
+
+
+@router.get("/contacts/{contact_id}/linked-prospects", response_model=LinkedProspectsResponse)
+async def get_contact_linked_prospects(
+    contact_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user=Depends(get_user_or_api_key),
+):
+    """
+    Get all prospects (leads) linked to a contact via OpportunityContactRole.
+
+    The roles table links contacts to opportunities — for lead-backed opportunities
+    the opportunity_id is the string form of the lead's integer id.
+    """
+    from app.models.sqlalchemy_models import OpportunityContactRole
+
+    org_id = get_org_id_for_user(user, app_db)
+    get_contact_or_403(contact_id, org_id, db)
+
+    roles = (
+        db.query(OpportunityContactRole)
+        .filter(
+            OpportunityContactRole.contact_id == contact_id,
+            OpportunityContactRole.organization_id == org_id,
+        )
+        .order_by(OpportunityContactRole.is_primary.desc(), OpportunityContactRole.created_at)
+        .all()
+    )
+
+    items: list[LinkedProspectItem] = []
+    for role in roles:
+        # Resolve lead from opportunity_id (lead-backed opps use the lead's int id as string)
+        lead = None
+        lead_id_int = 0
+        try:
+            lead_id_int = int(role.opportunity_id)
+            lead = db.query(CRMLead).filter(CRMLead.id == lead_id_int).first()
+        except (ValueError, TypeError):
+            pass
+
+        items.append(LinkedProspectItem(
+            role_id=str(role.id),
+            lead_id=lead_id_int,
+            lead_name=(lead.contact_name or lead.patient_name or f"Prospect #{lead.id}") if lead else f"Opportunity {role.opportunity_id}",
+            relationship_type=role.relationship_type or "other",
+            is_primary=role.is_primary or False,
+            notes=role.notes,
+            lead_status=lead.status if lead else None,
+            lead_facility=lead.facility_name if lead else None,
+        ))
+
+    return LinkedProspectsResponse(linked_prospects=items, total=len(items))
+
+
+# =============================================================================
 # Internal helpers
 # =============================================================================
 

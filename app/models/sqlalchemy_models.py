@@ -192,6 +192,7 @@ class CRMEnhancement(Base):
     lead_created_at = Column(DateTime)
     vob_verified = Column(Boolean)
     admitted = Column(Boolean)
+    admitted_at = Column(DateTime, nullable=True)  # When admitted was set to True (separate from updated_at)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
     rate = Column(Float)
@@ -5864,6 +5865,9 @@ class CRMVOBRecord(Base):
     file_priority = Column(String(20), nullable=True)  # low, medium, high, urgent
     loss_qa = Column(Boolean, nullable=True)
     loss_review_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    # Full parsed output from uploaded billing company VOB PDFs (Salesforce print-to-PDF)
+    parsed_pdf_data = Column(JSON, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -218,9 +218,11 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
     # Rename old value keys to new ones (preserves the row, updates value + label)
     _PIPELINE_RENAMES = {
         "pending_transport": "pending_admit",  # value key rename
+        "closed_won": "admitted",              # old "Closed Won" → "Admitted"
+        "closed": "long_term_follow_up",       # old "Closed" → "Long Term Follow Up"
     }
     # Old pipeline_stage values to deactivate (removed from the stage list)
-    _PIPELINE_DEACTIVATE = {"waiting_on", "already_in_tx", "spanish_only", "closed"}
+    _PIPELINE_DEACTIVATE = {"waiting_on", "already_in_tx", "spanish_only"}
 
     for old_val, new_val in _PIPELINE_RENAMES.items():
         old_key = ("pipeline_stage", old_val)
@@ -312,6 +314,11 @@ async def list_picklist_values(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         return PicklistBulkResponse(picklists={})
+
+    # Lazy seed/upgrade: ensures new orgs get defaults and existing orgs
+    # pick up pipeline_stage renames (e.g. closed_won → admitted) without
+    # requiring a manual POST /picklists/seed call.
+    seed_org_picklists(db, org_id)
 
     query = db.query(CRMPicklistValue).filter(
         CRMPicklistValue.organization_id == org_id,

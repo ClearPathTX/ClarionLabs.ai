@@ -39,8 +39,8 @@ import {
 import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
 import { useCRM, CRMProvider } from '../contexts/CRMContext'
-import { crmApi } from '../services/crmApi'
-import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PreScreenRecord, FollowStatusResponse } from '../services/crmApi'
+import { crmApi, contactApi } from '../services/crmApi'
+import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PreScreenRecord, FollowStatusResponse, ContactRoleItem } from '../services/crmApi'
 
 // ---------------------------------------------------------------------------
 // Generic helpers
@@ -1155,6 +1155,14 @@ const ProspectDetailInner = () => {
   const [followLoading, setFollowLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
 
+  // Linked contacts (contact roles)
+  const [contactRoles, setContactRoles] = useState<ContactRoleItem[]>([])
+  const [showAddContactRole, setShowAddContactRole] = useState(false)
+  const [contactRoleForm, setContactRoleForm] = useState({ contact_id: '', relationship_type: 'mother', is_primary: false, notes: '' })
+  const [contactRoleSaving, setContactRoleSaving] = useState(false)
+  const [contactSearchQuery, setContactSearchQuery] = useState('')
+  const [contactSearchResults, setContactSearchResults] = useState<any[]>([])
+
   const oppId = id || ''
 
   useEffect(() => {
@@ -1163,13 +1171,15 @@ const ProspectDetailInner = () => {
     ;(async () => {
       setLoading(true)
       try {
-        const [o, team] = await Promise.all([
+        const [o, team, roles] = await Promise.all([
           crmApi.getProspect(oppId),
           crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
+          crmApi.getContactRoles(oppId).catch(() => [] as ContactRoleItem[]),
         ])
         if (cancelled) return
         setOpp(o)
         setTeamMembers(team)
+        setContactRoles(roles)
         // Load notes + tasks + pre-screens + follow status if linked to a lead
         if (o.lead_id) {
           const [n, t, ps, fs] = await Promise.all([
@@ -1215,6 +1225,47 @@ const ProspectDetailInner = () => {
       console.error('Follow toggle failed', e)
     } finally {
       setFollowLoading(false)
+    }
+  }
+
+  // Contact search for linking
+  useEffect(() => {
+    if (contactSearchQuery.length < 2) { setContactSearchResults([]); return }
+    const t = setTimeout(async () => {
+      try {
+        const res = await contactApi.list({ search: contactSearchQuery, page_size: 8 })
+        setContactSearchResults((res as any).contacts || [])
+      } catch { setContactSearchResults([]) }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [contactSearchQuery])
+
+  const handleAddContactRole = async () => {
+    if (!contactRoleForm.contact_id || contactRoleSaving) return
+    setContactRoleSaving(true)
+    try {
+      const role = await crmApi.addContactRole(oppId, {
+        contact_id: contactRoleForm.contact_id,
+        relationship_type: contactRoleForm.relationship_type,
+        is_primary: contactRoleForm.is_primary,
+        notes: contactRoleForm.notes || undefined,
+      })
+      setContactRoles([...contactRoles, role])
+      setShowAddContactRole(false)
+    } catch (e: any) {
+      alert(e.message || 'Failed to add contact role')
+    } finally {
+      setContactRoleSaving(false)
+    }
+  }
+
+  const handleRemoveContactRole = async (roleId: string) => {
+    if (!confirm('Remove this linked contact?')) return
+    try {
+      await crmApi.removeContactRole(oppId, roleId)
+      setContactRoles(contactRoles.filter(r => r.id !== roleId))
+    } catch (e: any) {
+      alert(e.message || 'Failed to remove')
     }
   }
 
@@ -2228,6 +2279,123 @@ const ProspectDetailInner = () => {
                 </div>
               </div>
             )}
+
+            {/* ── Linked Contacts ──────────────────────────────── */}
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-pink-500">
+              <div className="px-4 py-2.5 border-b border-(--hairline) bg-pink-500/5 flex items-center gap-2">
+                <Users className="w-3.5 h-3.5 text-pink-400" />
+                <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Linked Contacts</span>
+                {contactRoles.length > 0 && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/10 text-pink-300 font-medium">{contactRoles.length}</span>
+                )}
+                <div className="flex-1" />
+                <button
+                  onClick={() => { setShowAddContactRole(true); setContactSearchQuery(''); setContactSearchResults([]); setContactRoleForm({ contact_id: '', relationship_type: 'mother', is_primary: false, notes: '' }) }}
+                  className="text-xs text-pink-400 hover:text-pink-300 flex items-center gap-1 transition-colors"
+                >
+                  <UserPlus className="w-3 h-3" /> Link
+                </button>
+              </div>
+              <div className="p-3 space-y-2">
+                {contactRoles.length === 0 && !showAddContactRole && (
+                  <p className="text-xs text-(--ink-mute) py-2 text-center">No linked contacts — link a family member, spouse, or referral source</p>
+                )}
+                {contactRoles.map((role) => (
+                  <div key={role.id} className="flex items-center gap-3 px-3 py-2.5 rounded-lg bg-(--surface-2) border border-(--hairline) group">
+                    <div className="w-8 h-8 rounded-full bg-pink-500/10 flex items-center justify-center text-[11px] font-bold text-pink-400 shrink-0">
+                      {(role.contact_name || '??').slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <button
+                        onClick={() => navigate(`${crmBase}/contacts/${role.contact_id}`)}
+                        className="text-sm font-medium text-(--ink) hover:text-(--accent) truncate block transition-colors"
+                      >
+                        {role.contact_name || 'Unknown'}
+                      </button>
+                      <div className="flex items-center gap-2 text-[10px] text-(--ink-mute)">
+                        <span className="capitalize">{(role.relationship_type || 'other').replace(/_/g, ' ')}</span>
+                        {role.is_primary && <span className="px-1.5 py-0.5 rounded bg-(--accent-soft) text-(--accent) font-semibold">Primary</span>}
+                        {role.contact_phone && <><span className="w-[3px] h-[3px] rounded-full bg-(--ink-mute)" /><span>{role.contact_phone}</span></>}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleRemoveContactRole(role.id)}
+                      className="opacity-0 group-hover:opacity-100 text-(--ink-mute) hover:text-(--crit) transition-all p-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+
+                {/* Add Contact Role form */}
+                {showAddContactRole && (
+                  <div className="rounded-lg border border-pink-500/30 bg-pink-500/5 p-3 space-y-2.5">
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Search Contacts</label>
+                      <input
+                        value={contactSearchQuery}
+                        onChange={(e) => setContactSearchQuery(e.target.value)}
+                        placeholder="Type a name..."
+                        className="w-full mt-1 px-3 py-2 text-sm rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) placeholder:text-(--ink-mute) outline-none focus:border-(--accent)"
+                      />
+                      {contactSearchResults.length > 0 && !contactRoleForm.contact_id && (
+                        <div className="mt-1 rounded-lg border border-(--hairline) bg-(--surface) max-h-32 overflow-y-auto">
+                          {contactSearchResults.map((c: any) => (
+                            <button key={c.id} onClick={() => {
+                              setContactRoleForm({ ...contactRoleForm, contact_id: c.id })
+                              setContactSearchQuery(`${c.first_name || ''} ${c.last_name || ''}`.trim())
+                            }} className="w-full text-left px-3 py-2 text-xs hover:bg-(--surface-2) flex items-center gap-2">
+                              <span className="text-(--ink) font-medium">{c.first_name} {c.last_name}</span>
+                              {c.phone && <span className="text-(--ink-mute)">{c.phone}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {contactRoleForm.contact_id && (
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="text-xs text-(--ok) font-medium">Selected</span>
+                          <button onClick={() => { setContactRoleForm({ ...contactRoleForm, contact_id: '' }); setContactSearchQuery('') }} className="text-xs text-(--ink-mute) hover:text-(--crit)">Clear</button>
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Relationship</label>
+                      <select
+                        value={contactRoleForm.relationship_type}
+                        onChange={(e) => setContactRoleForm({ ...contactRoleForm, relationship_type: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 text-sm rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) outline-none"
+                      >
+                        {['self', 'mother', 'father', 'spouse', 'sibling', 'child', 'friend', 'guardian', 'counselor', 'other'].map(rt => (
+                          <option key={rt} value={rt}>{rt.charAt(0).toUpperCase() + rt.slice(1)}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs text-(--ink-soft)">
+                      <input
+                        type="checkbox"
+                        checked={contactRoleForm.is_primary}
+                        onChange={(e) => setContactRoleForm({ ...contactRoleForm, is_primary: e.target.checked })}
+                        className="rounded"
+                      />
+                      Primary contact
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setShowAddContactRole(false)}
+                        className="px-3 py-1.5 text-xs rounded-lg border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-2)"
+                      >Cancel</button>
+                      <button
+                        disabled={!contactRoleForm.contact_id || contactRoleSaving}
+                        onClick={handleAddContactRole}
+                        className="px-3 py-1.5 text-xs rounded-lg bg-pink-500 text-white hover:bg-pink-600 disabled:opacity-50 transition-colors"
+                      >
+                        {contactRoleSaving ? 'Adding...' : 'Add'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
 
             {/* Notes feed (only if linked to a lead) */}
             {opp.lead_id && (

@@ -37,6 +37,7 @@ pillow-heif==0.21.0
 openai==1.58.1
 boto3==1.35.0
 reportlab==4.2.5
+PyMuPDF>=1.24.0
 # AI Outbound Calling System
 twilio==9.4.0
 websockets==13.1

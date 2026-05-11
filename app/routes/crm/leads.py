@@ -39,7 +39,7 @@ from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, 
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
-from app.models.sqlalchemy_models import User, CallLevelData, PowerDialerLead, Organization
+from app.models.sqlalchemy_models import User, CallLevelData, PowerDialerLead, Organization, CRMLeadFollower
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW, ACTION_EXPORT
 
@@ -494,6 +494,10 @@ async def get_my_leads(
             filters.append(or_(
                 CRMLead.lead_owner_user_id == user.id,
                 CRMLead.assigned_to_user_id == user.id,
+                CRMLead.id.in_(
+                    sa.select(CRMLeadFollower.lead_id)
+                    .where(CRMLeadFollower.user_id == user.id)
+                ),
             ))
         days = _CREATED_RANGES.get(created, 90)
         if days is not None:
@@ -1108,6 +1112,10 @@ async def bulk_update_leads(
                     lead.vob_verified = updates["vob_verified"]
                 if "admitted" in updates and updates["admitted"] is not None:
                     lead.admitted = updates["admitted"]
+                    if updates["admitted"] and not lead.admitted_at:
+                        lead.admitted_at = datetime.utcnow()
+                    elif not updates["admitted"]:
+                        lead.admitted_at = None
                 if "rate" in updates and updates["rate"] is not None:
                     lead.rate = updates["rate"]
                 if "assigned_to_user_id" in updates and updates["assigned_to_user_id"] is not None:
@@ -1442,6 +1450,11 @@ async def update_lead_status(
             lead.vob_verified = update_data.vob_verified
         if update_data.admitted is not None:
             lead.admitted = update_data.admitted
+            if update_data.admitted and not lead.admitted_at:
+                from datetime import datetime as _dt
+                lead.admitted_at = _dt.utcnow()
+            elif not update_data.admitted:
+                lead.admitted_at = None
         if update_data.vob_status is not None:
             lead.vob_status = update_data.vob_status
         if update_data.rate is not None:

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import Organization, User
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_member_role, is_biller_role
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_member_role, is_biller_role, apply_facility_filter
 
 from .leads import router as leads_router
 from .calls import router as calls_router
@@ -132,7 +132,7 @@ async def get_crm_quota(
 ):
     """Return quarterly admit quota progress for the current user's organization."""
     from datetime import datetime, timedelta
-    from sqlalchemy import func as sa_func
+    from sqlalchemy import func as sa_func, or_
     from app.models.crm_models import CRMLead
 
     org_id = get_org_id_for_user(user, db)
@@ -140,7 +140,9 @@ async def get_crm_quota(
     q_month = (now.month - 1) // 3 * 3 + 1
     quarter_start = datetime(now.year, q_month, 1)
     quarter_end = datetime(now.year, q_month + 3, 1) if q_month + 3 <= 12 else datetime(now.year + 1, (q_month + 3) - 12, 1)
+    quarter_length = (quarter_end - quarter_start).days
     days_left = max(0, (quarter_end - now).days)
+    elapsed_days = quarter_length - days_left
 
     # Get target from org settings
     target = 18
@@ -149,43 +151,55 @@ async def get_crm_quota(
         if org:
             target = (org.settings or {}).get("crm", {}).get("quarterly_admit_target", 18)
 
-    # Count admitted this quarter
+    # Use admitted_at (backfilled from date_of_commitment/updated_at for legacy data)
+    # COALESCE handles pre-migration rows where admitted_at is still NULL
+    admit_ts = sa_func.coalesce(CRMLead.admitted_at, CRMLead.date_of_commitment, CRMLead.updated_at)
+    not_deleted = or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
+
+    # Count admitted this quarter (excluding soft-deleted)
     q = db.query(sa_func.count()).select_from(CRMLead).filter(
         CRMLead.admitted == True,
-        CRMLead.updated_at >= quarter_start,
-        CRMLead.updated_at < quarter_end,
+        not_deleted,
+        admit_ts >= quarter_start,
+        admit_ts < quarter_end,
     )
     if org_id:
         q = q.filter(CRMLead.organization_id == org_id)
+    q = apply_facility_filter(q, user, db, CRMLead)
     current = q.scalar() or 0
 
     # Weekly admits for histogram (last 8 weeks + current partial week)
     eight_weeks_ago = now - timedelta(weeks=8)
     weekly_q = (
         db.query(
-            sa_func.date_trunc('week', CRMLead.updated_at).label("week"),
+            sa_func.date_trunc('week', admit_ts).label("week"),
             sa_func.count().label("cnt"),
         )
         .filter(
             CRMLead.admitted == True,
-            CRMLead.updated_at >= eight_weeks_ago,
+            not_deleted,
+            admit_ts >= eight_weeks_ago,
         )
     )
     if org_id:
         weekly_q = weekly_q.filter(CRMLead.organization_id == org_id)
+    weekly_q = apply_facility_filter(weekly_q, user, db, CRMLead)
     weekly_rows = weekly_q.group_by("week").order_by("week").all()
     weekly = [{"week": str(r.week)[:10], "count": r.cnt} for r in weekly_rows]
 
-    pace_pct = round((current / max(target, 1)) * 100)
-    elapsed_pct = round(((quarter_end - quarter_start).days - days_left) / max((quarter_end - quarter_start).days, 1) * 100)
-    pace_delta = current - round(target * elapsed_pct / 100)
+    # Pace: how far along vs. where you should be at this point in the quarter
+    elapsed_pct = round(elapsed_days / max(quarter_length, 1) * 100)
+    expected_at_this_point = round(target * elapsed_pct / 100)
+    progress_pct = round((current / max(target, 1)) * 100)
+    pace_delta = current - expected_at_this_point
 
     return {
         "target": target,
         "current": current,
         "days_left": days_left,
+        "quarter_length": quarter_length,
         "quarter": f"Q{(now.month - 1) // 3 + 1}",
-        "pace_pct": pace_pct,
+        "progress_pct": progress_pct,
         "pace_delta": pace_delta,
         "weekly": weekly,
     }
@@ -199,13 +213,14 @@ async def get_crm_signals(
 ):
     """Return prioritized AI-generated action items for the Seller Hub."""
     from datetime import datetime, timedelta
-    from sqlalchemy import func as sa_func, or_, and_
-    from app.models.crm_models import CRMLead, CRMNote
+    from sqlalchemy import func as sa_func, or_
+    from app.models.crm_models import CRMLead
     from app.models.sqlalchemy_models import CRMVOBRecord
 
     org_id = get_org_id_for_user(user, db)
     now = datetime.utcnow()
     signals = []
+    not_deleted = or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
 
     if not org_id:
         return {"signals": signals}
@@ -233,18 +248,19 @@ async def get_crm_signals(
 
     # 2. Untouched inquiries (new leads with no activity, created > 6h ago)
     sla_cutoff = now - timedelta(hours=6)
-    untouched = (
+    untouched_q = (
         db.query(sa_func.count())
         .select_from(CRMLead)
         .filter(
             CRMLead.organization_id == org_id,
-            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+            not_deleted,
             CRMLead.last_activity_at.is_(None),
             CRMLead.created_at < sla_cutoff,
             CRMLead.created_at >= now - timedelta(days=7),
         )
-        .scalar() or 0
     )
+    untouched_q = apply_facility_filter(untouched_q, user, db, CRMLead)
+    untouched = untouched_q.scalar() or 0
     if untouched > 0:
         signals.append({
             "kind": "alert",
@@ -254,20 +270,24 @@ async def get_crm_signals(
             "priority": 2,
         })
 
-    # 3. Cooling prospects (last touch 48-168h ago)
+    # 3. Cooling prospects (last touch 48-168h ago, exclude leads in active
+    #    VOB workflow — those are waiting on insurance, not truly cooling)
     cool_start = now - timedelta(hours=168)
     cool_end = now - timedelta(hours=48)
-    cooling = (
+    active_vob_statuses = ['vob_pending', 'pending_vob', 'vob_sent', 'pending_approval']
+    cooling_q = (
         db.query(sa_func.count())
         .select_from(CRMLead)
         .filter(
             CRMLead.organization_id == org_id,
-            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+            not_deleted,
             CRMLead.last_activity_at.between(cool_start, cool_end),
             CRMLead.admitted == False,
+            ~CRMLead.status.in_(active_vob_statuses),
         )
-        .scalar() or 0
     )
+    cooling_q = apply_facility_filter(cooling_q, user, db, CRMLead)
+    cooling = cooling_q.scalar() or 0
     if cooling > 0:
         signals.append({
             "kind": "heads-up",
@@ -297,23 +317,33 @@ async def get_crm_signals(
             "priority": 4,
         })
 
-    # 5. Wins — admit rate above threshold
-    total_leads = (
+    # 5. Wins — quarterly admit rate (not all-time, which barely moves)
+    #    Both numerator and denominator use created_at >= quarter_start so
+    #    the rate stays bounded (carry-over admits from prior quarters don't
+    #    inflate the numerator beyond the denominator).
+    q_month = (now.month - 1) // 3 * 3 + 1
+    quarter_start = datetime(now.year, q_month, 1)
+
+    q_total_q = (
         db.query(sa_func.count()).select_from(CRMLead)
-        .filter(CRMLead.organization_id == org_id, or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)))
-        .scalar() or 0
+        .filter(CRMLead.organization_id == org_id, not_deleted, CRMLead.created_at >= quarter_start)
     )
-    admitted = (
+    q_total_q = apply_facility_filter(q_total_q, user, db, CRMLead)
+    q_total = q_total_q.scalar() or 0
+
+    q_admitted_q = (
         db.query(sa_func.count()).select_from(CRMLead)
-        .filter(CRMLead.organization_id == org_id, CRMLead.admitted == True, or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)))
-        .scalar() or 0
+        .filter(CRMLead.organization_id == org_id, CRMLead.admitted == True, not_deleted, CRMLead.created_at >= quarter_start)
     )
-    if total_leads > 0 and admitted > 0:
-        rate = round(admitted / total_leads * 100)
+    q_admitted_q = apply_facility_filter(q_admitted_q, user, db, CRMLead)
+    q_admitted = q_admitted_q.scalar() or 0
+
+    if q_total > 0 and q_admitted > 0:
+        rate = round(q_admitted / q_total * 100)
         if rate >= 15:
             signals.append({
                 "kind": "win",
-                "text": f"Admit rate at {rate}% ({admitted}/{total_leads}) — keep the momentum.",
+                "text": f"Q{(now.month - 1) // 3 + 1} admit rate at {rate}% ({q_admitted}/{q_total}) — keep the momentum.",
                 "action": None,
                 "action_path": None,
                 "priority": 10,
@@ -332,12 +362,13 @@ async def get_crm_narration(
     """Generate a one-sentence AI narration for the Seller Hub hero banner.
 
     Uses Claude Haiku for speed (~300ms). Falls back to a template if the
-    LLM call fails.
+    LLM call fails. Cached per org for 5 minutes to avoid redundant LLM calls.
     """
     from datetime import datetime, timedelta
     from sqlalchemy import func as sa_func, or_
     from app.models.crm_models import CRMLead
     from app.models.sqlalchemy_models import CRMVOBRecord
+    from app.services.cache_service import cache_get, cache_set
 
     org_id = get_org_id_for_user(user, db)
     now = datetime.utcnow()
@@ -345,25 +376,35 @@ async def get_crm_narration(
     if not org_id:
         return {"narration": "Add your first prospect to get started.", "source": "template"}
 
+    # Check Redis cache first (5-min TTL per org)
+    cache_key = f"crm:narration:{org_id}"
+    cached = cache_get(cache_key)
+    if cached:
+        return cached
+
+    not_deleted = or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
+
     # Gather lightweight context
     total = db.query(sa_func.count()).select_from(CRMLead).filter(
         CRMLead.organization_id == org_id,
-        or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+        not_deleted,
     ).scalar() or 0
 
     admitted = db.query(sa_func.count()).select_from(CRMLead).filter(
         CRMLead.organization_id == org_id, CRMLead.admitted == True,
+        not_deleted,
     ).scalar() or 0
 
+    # Use 24h cutoff — consistent with signals endpoint
     stalled_vobs = db.query(sa_func.count()).select_from(CRMVOBRecord).filter(
         CRMVOBRecord.organization_id == org_id,
         CRMVOBRecord.status.in_(["sent", "in_progress"]),
-        CRMVOBRecord.updated_at < now - timedelta(hours=12),
+        CRMVOBRecord.updated_at < now - timedelta(hours=24),
     ).scalar() or 0
 
     cooling = db.query(sa_func.count()).select_from(CRMLead).filter(
         CRMLead.organization_id == org_id,
-        or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+        not_deleted,
         CRMLead.last_activity_at.between(now - timedelta(hours=168), now - timedelta(hours=48)),
         CRMLead.admitted == False,
     ).scalar() or 0
@@ -379,14 +420,14 @@ async def get_crm_narration(
     except Exception:
         pass
 
-    # Top prospect needing attention (highest score with cooling status)
+    # Top prospect needing attention — anonymized for LLM context (HIPAA)
     top_prospect = None
     try:
         top = (
-            db.query(CRMLead.contact_name, CRMLead.insurance_name, CRMLead.last_activity_at)
+            db.query(CRMLead.contact_name, CRMLead.last_activity_at, CRMLead.lead_score)
             .filter(
                 CRMLead.organization_id == org_id,
-                or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+                not_deleted,
                 CRMLead.last_activity_at.between(now - timedelta(hours=168), now - timedelta(hours=12)),
                 CRMLead.admitted == False,
             )
@@ -395,37 +436,48 @@ async def get_crm_narration(
         )
         if top and top.contact_name:
             hrs = int((now - top.last_activity_at).total_seconds() / 3600) if top.last_activity_at else 0
-            top_prospect = {"name": top.contact_name, "payer": top.insurance_name, "hours": hrs}
+            # Anonymize: use "top prospect" label + score for Claude, keep real name for template fallback only
+            top_prospect = {
+                "score": top.lead_score or 0,
+                "hours_since_touch": hrs,
+                "_name": top.contact_name,  # Internal only — NOT sent to LLM
+            }
     except Exception:
         pass
 
+    # Context sent to Claude — no PII (no patient names, no insurance names)
     context = {
         "total_pipeline": total,
         "admitted": admitted,
         "stalled_vobs": stalled_vobs,
         "cooling_prospects": cooling,
         "overdue_tasks": overdue_tasks_count,
-        "top_prospect": top_prospect,
+        "top_prospect_score": top_prospect["score"] if top_prospect else None,
+        "top_prospect_idle_hours": top_prospect["hours_since_touch"] if top_prospect else None,
     }
 
     # Try Claude Haiku for a natural narration
     try:
         from app.llm.llm_service import ClaudeService
-        import anthropic
 
         claude = ClaudeService()
         response = await claude.client.messages.create(
             model="claude-haiku-4-5-20251001",
             max_tokens=120,
-            system="You are Clarion, an AI admissions coach for behavioral health facilities. Generate ONE concise sentence (max 30 words) summarizing what the seller should focus on right now. Be direct and actionable. Use specific numbers. No greetings or filler.",
+            system=(
+                "You are Clarion, an AI admissions coach for behavioral health facilities. "
+                "Generate ONE concise sentence (max 30 words) summarizing what the seller "
+                "should focus on right now. Be direct and actionable. Use specific numbers. "
+                "No greetings or filler. Never include patient names."
+            ),
             messages=[{"role": "user", "content": f"Pipeline context: {context}"}],
         )
         narration = response.content[0].text.strip()
-        return {"narration": narration, "source": "claude"}
+        result = {"narration": narration, "source": "claude"}
     except Exception as e:
         from loguru import logger
         logger.debug(f"Narration LLM fallback: {e}")
-        # Template fallback
+        # Template fallback — can use real name since it stays server-side → client (not sent to LLM)
         parts = []
         if stalled_vobs > 0:
             parts.append(f"{stalled_vobs} VOB{'s' if stalled_vobs != 1 else ''} need eyes")
@@ -434,6 +486,10 @@ async def get_crm_narration(
         if overdue_tasks_count > 0:
             parts.append(f"{overdue_tasks_count} overdue task{'s' if overdue_tasks_count != 1 else ''}")
         if top_prospect:
-            parts.append(f"Start with {top_prospect['name']}")
+            parts.append(f"Start with {top_prospect['_name']}")
         narration = ". ".join(parts) + "." if parts else f"{total} prospects in pipeline, {admitted} admitted."
-        return {"narration": narration, "source": "template"}
+        result = {"narration": narration, "source": "template"}
+
+    # Cache for 5 minutes (all users in same org see the same narration)
+    cache_set(cache_key, result, ttl_seconds=300)
+    return result

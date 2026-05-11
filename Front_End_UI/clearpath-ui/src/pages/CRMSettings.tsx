@@ -47,7 +47,7 @@ const PicklistManager = () => {
 
   useEffect(() => {
     crmApi.getPicklists()
-      .then((data) => setPicklists(data as any))
+      .then((data) => setPicklists(data.picklists))
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [])

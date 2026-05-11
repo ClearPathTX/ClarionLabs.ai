@@ -2018,12 +2018,18 @@ class CRMApiService {
   }
 
   async getQuota(): Promise<QuotaResponse> {
+    const qMonth = Math.floor(new Date().getMonth() / 3) * 3
+    const qStart = new Date(new Date().getFullYear(), qMonth, 1)
+    const qEnd = new Date(new Date().getFullYear(), qMonth + 3, 1)
+    const defaultQLen = Math.round((qEnd.getTime() - qStart.getTime()) / 86400000)
+    const defaultQ = `Q${Math.floor(new Date().getMonth() / 3) + 1}`
+    const fallback: QuotaResponse = { target: 18, current: 0, days_left: 0, quarter_length: defaultQLen, quarter: defaultQ, progress_pct: 0, pace_delta: 0, weekly: [] }
     try {
       const response = await apiFetch(`${this.baseUrl}/quota`, { headers: this.getHeaders() })
-      if (!response.ok) return { target: 18, current: 0, days_left: 0, quarter: 'Q1', pace_pct: 0, pace_delta: 0, weekly: [] }
+      if (!response.ok) return fallback
       return response.json()
     } catch {
-      return { target: 18, current: 0, days_left: 0, quarter: 'Q1', pace_pct: 0, pace_delta: 0, weekly: [] }
+      return fallback
     }
   }
 
@@ -2355,6 +2361,35 @@ class CRMApiService {
     })
     if (!response.ok) throw new Error('Failed to generate VOB PDF')
     return response.blob()
+  }
+
+  async parseVobPdf(leadId: number, vobId: string, file: File): Promise<VOBParsePDFResponse> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const token = localStorage.getItem('token') || localStorage.getItem('saas_token')
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}/parse-pdf`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: formData,
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to parse VOB PDF')
+    }
+    return response.json()
+  }
+
+  async applyParsedVobPdf(leadId: number, vobId: string, data: ApplyParsedPDFRequest): Promise<VOBRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}/apply-parsed`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to apply parsed VOB data')
+    }
+    return response.json()
   }
 
   async referOutLead(leadId: number, data: {
@@ -2837,8 +2872,9 @@ export interface QuotaResponse {
   target: number
   current: number
   days_left: number
+  quarter_length: number
   quarter: string
-  pace_pct: number
+  progress_pct: number
   pace_delta: number
   weekly: QuotaWeek[]
 }
@@ -3175,6 +3211,26 @@ export interface VOBDetailResponse extends VOBRecord {
   lead_status: string | null
   lead_context: LeadInsuranceContext | null
   ben_eligibility: BenEligibilitySummary | null
+}
+
+// VOB PDF Auto-Parse types
+export interface VOBParsePDFResponse {
+  parse_quality: 'full' | 'partial' | 'low' | 'error'
+  fields_extracted: number
+  fields_total: number
+  sections: Record<string, Record<string, string>>
+  field_map: Record<string, string>
+  coverage_services: Record<string, { covered: string; hcpcs_code: string }>
+  accreditations: Record<string, string>
+  vob_updates: Record<string, any>
+  lead_updates: Record<string, any>
+  error?: string
+}
+
+export interface ApplyParsedPDFRequest {
+  vob_updates: Record<string, any>
+  lead_updates: Record<string, any>
+  save_full_parsed?: boolean
 }
 
 // Pre-Screen types
@@ -3735,6 +3791,22 @@ export interface ReferralActivityResponse {
   leads: ReferralLeadItem[]
 }
 
+export interface LinkedProspectItem {
+  role_id: string
+  lead_id: number
+  lead_name: string | null
+  relationship_type: string
+  is_primary: boolean
+  notes: string | null
+  lead_status: string | null
+  lead_facility: string | null
+}
+
+export interface LinkedProspectsResponse {
+  linked_prospects: LinkedProspectItem[]
+  total: number
+}
+
 export interface ConvertToLeadResponse {
   lead_id: number
   contact_id: string
@@ -3884,6 +3956,12 @@ export const contactApi = {
   async getReferralActivity(contactId: string): Promise<ReferralActivityResponse> {
     const r = await apiFetch(`${_contactBase}/contacts/${contactId}/referral-activity`, { headers: _authHeaders() })
     if (!r.ok) return { referred_out_count: 0, referred_in_count: 0, leads: [] }
+    return r.json()
+  },
+
+  async getLinkedProspects(contactId: string): Promise<LinkedProspectsResponse> {
+    const r = await apiFetch(`${_contactBase}/contacts/${contactId}/linked-prospects`, { headers: _authHeaders() })
+    if (!r.ok) return { linked_prospects: [], total: 0 }
     return r.json()
   },
 

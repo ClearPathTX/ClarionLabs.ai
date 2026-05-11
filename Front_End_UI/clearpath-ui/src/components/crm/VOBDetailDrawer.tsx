@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   X, Shield, CheckCircle2, XCircle, AlertTriangle,
-  Upload, Trash2, FileText, Loader2, User, Download,
+  Upload, Trash2, FileText, Loader2, User, Download, ScanSearch, Check,
 } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
-import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary } from '../../services/crmApi'
+import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, VOBParsePDFResponse } from '../../services/crmApi'
 import { CollapsibleSection } from './CollapsibleSection'
 import { useCRM } from '../../contexts/CRMContext'
 
@@ -262,6 +262,13 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
   const [uploading, setUploading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  // PDF Auto-Parse
+  const [parsing, setParsing] = useState(false)
+  const [parsedResult, setParsedResult] = useState<VOBParsePDFResponse | null>(null)
+  const [showParseReview, setShowParseReview] = useState(false)
+  const [applyingParsed, setApplyingParsed] = useState(false)
+  const parseFileInputRef = useRef<HTMLInputElement>(null)
+
   /* ── Fetch ──────────────────────────────────────────────────────── */
 
   const fetchDetail = useCallback(async () => {
@@ -399,6 +406,49 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
       console.error('PDF download failed:', err)
     } finally {
       setDownloading(false)
+    }
+  }
+
+  /* ── PDF Auto-Parse ────────────────────────────────────────────── */
+
+  const handleParsePdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file || !detail) return
+    setParsing(true)
+    setParsedResult(null)
+    try {
+      const result = await crmApi.parseVobPdf(detail.lead_id, detail.id, file)
+      setParsedResult(result)
+      if (result.error) {
+        console.error('Parse error:', result.error)
+      } else {
+        setShowParseReview(true)
+      }
+    } catch (err: any) {
+      console.error('Parse failed:', err)
+    } finally {
+      setParsing(false)
+      if (parseFileInputRef.current) parseFileInputRef.current.value = ''
+    }
+  }
+
+  const handleApplyParsed = async () => {
+    if (!detail || !parsedResult) return
+    setApplyingParsed(true)
+    try {
+      await crmApi.applyParsedVobPdf(detail.lead_id, detail.id, {
+        vob_updates: parsedResult.vob_updates,
+        lead_updates: parsedResult.lead_updates,
+        save_full_parsed: true,
+      })
+      setShowParseReview(false)
+      setParsedResult(null)
+      fetchDetail()
+      onUpdate()
+    } catch (err: any) {
+      console.error('Apply parsed failed:', err)
+    } finally {
+      setApplyingParsed(false)
     }
   }
 
@@ -575,16 +625,29 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                     </div>
                   ))}
                   {!isFinalized && (
-                    <div>
-                      <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileUpload} />
-                      <button
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={uploading}
-                        className="flex items-center gap-2 text-xs text-(--accent) hover:text-(--accent)/80 py-1.5 px-2 transition-colors"
-                      >
-                        {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                        {uploading ? 'Uploading...' : 'Upload Document'}
-                      </button>
+                    <div className="flex items-center gap-3">
+                      <div>
+                        <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileUpload} />
+                        <button
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={uploading}
+                          className="flex items-center gap-2 text-xs text-(--accent) hover:text-(--accent)/80 py-1.5 px-2 transition-colors"
+                        >
+                          {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                          {uploading ? 'Uploading...' : 'Upload Document'}
+                        </button>
+                      </div>
+                      <div>
+                        <input ref={parseFileInputRef} type="file" accept=".pdf" className="hidden" onChange={handleParsePdf} />
+                        <button
+                          onClick={() => parseFileInputRef.current?.click()}
+                          disabled={parsing}
+                          className="flex items-center gap-2 text-xs text-violet-400 hover:text-violet-300 py-1.5 px-2 transition-colors"
+                        >
+                          {parsing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanSearch className="w-3.5 h-3.5" />}
+                          {parsing ? 'Parsing...' : 'Parse VOB PDF'}
+                        </button>
+                      </div>
                     </div>
                   )}
                   {files.length === 0 && isFinalized && (
@@ -592,6 +655,115 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                   )}
                 </div>
               </CollapsibleSection>
+
+              {/* ── Parse Review Modal ────────────────────────── */}
+              {showParseReview && parsedResult && (
+                <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <ScanSearch className="w-4 h-4 text-violet-400" />
+                      <span className="text-sm font-semibold text-(--ink)">Parsed VOB Fields</span>
+                    </div>
+                    <button onClick={() => { setShowParseReview(false); setParsedResult(null) }} className="p-1 text-(--ink-mute) hover:text-(--ink)">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Quality badge */}
+                  <div className="flex items-center gap-2">
+                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                      parsedResult.parse_quality === 'full' ? 'bg-emerald-500/10 text-emerald-400' :
+                      parsedResult.parse_quality === 'partial' ? 'bg-amber-500/10 text-amber-400' :
+                      'bg-red-500/10 text-red-400'
+                    }`}>
+                      {parsedResult.parse_quality.toUpperCase()}
+                    </span>
+                    <span className="text-[10px] text-(--ink-mute)">
+                      {parsedResult.fields_extracted} fields with values
+                    </span>
+                  </div>
+
+                  {parsedResult.error && (
+                    <p className="text-xs text-(--crit)">{parsedResult.error}</p>
+                  )}
+
+                  {/* Fields to apply to VOB record */}
+                  {Object.keys(parsedResult.vob_updates).length > 0 && (
+                    <div>
+                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute) mb-1.5">VOB Record Updates</p>
+                      <div className="space-y-1">
+                        {Object.entries(parsedResult.vob_updates).map(([col, val]) => (
+                          <div key={col} className="flex items-center justify-between py-1 px-2 bg-(--surface-2) rounded-lg text-xs">
+                            <span className="text-(--ink-mute) w-32 shrink-0">{col.replace(/_/g, ' ')}</span>
+                            <span className="text-(--ink) text-right truncate">{String(val)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Fields to apply to lead */}
+                  {Object.keys(parsedResult.lead_updates).length > 0 && (
+                    <div>
+                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute) mb-1.5">Lead Updates</p>
+                      <div className="space-y-1">
+                        {Object.entries(parsedResult.lead_updates).map(([col, val]) => (
+                          <div key={col} className="flex items-center justify-between py-1 px-2 bg-(--surface-2) rounded-lg text-xs">
+                            <span className="text-(--ink-mute) w-32 shrink-0">{col.replace(/_/g, ' ')}</span>
+                            <span className="text-(--ink) text-right truncate">{String(val)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Extracted sections (read-only summary) */}
+                  {Object.entries(parsedResult.sections).filter(([, fields]) => Object.values(fields).some(v => v)).length > 0 && (
+                    <details className="text-xs">
+                      <summary className="text-(--ink-mute) cursor-pointer hover:text-(--ink) py-1">
+                        View all extracted fields ({parsedResult.fields_extracted} with values)
+                      </summary>
+                      <div className="mt-2 space-y-2 max-h-60 overflow-y-auto">
+                        {Object.entries(parsedResult.sections).map(([section, fields]) => {
+                          const filledFields = Object.entries(fields).filter(([, v]) => v)
+                          if (filledFields.length === 0) return null
+                          return (
+                            <div key={section}>
+                              <p className="text-[10px] uppercase tracking-wider text-violet-400 mb-1">
+                                {section.replace(/_/g, ' ')}
+                              </p>
+                              {filledFields.map(([key, val]) => (
+                                <div key={key} className="flex items-center justify-between py-0.5 px-2">
+                                  <span className="text-(--ink-mute)">{key.replace(/_/g, ' ')}</span>
+                                  <span className="text-(--ink) text-right truncate max-w-[180px]">{val}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </details>
+                  )}
+
+                  {/* Action buttons */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      onClick={handleApplyParsed}
+                      disabled={applyingParsed || (Object.keys(parsedResult.vob_updates).length === 0 && Object.keys(parsedResult.lead_updates).length === 0)}
+                      className="flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-xl bg-violet-500 text-white hover:bg-violet-600 transition-colors disabled:opacity-50"
+                    >
+                      {applyingParsed ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                      {applyingParsed ? 'Applying...' : 'Apply Fields'}
+                    </button>
+                    <button
+                      onClick={() => { setShowParseReview(false); setParsedResult(null) }}
+                      className="px-4 py-2 text-sm font-medium rounded-xl border border-(--hairline-2) text-(--ink-soft) hover:bg-(--surface-3)/30 transition-colors"
+                    >
+                      Discard
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* ── Finalized info ─────────────────────────────── */}
               {(detail.status === 'approved' || detail.status === 'approved_with_funds') && detail.approved_at && (

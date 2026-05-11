@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { CRMLayout, getCrmBase } from '../components/crm'
 import { contactApi, crmApi } from '../services/crmApi'
-import type { ContactDetail as TContactDetail, NurtureStage, CRMAccount, TeamMember, ReferralActivityResponse } from '../services/crmApi'
+import type { ContactDetail as TContactDetail, NurtureStage, CRMAccount, TeamMember, ReferralActivityResponse, LinkedProspectItem } from '../services/crmApi'
 
 const STAGE_LABEL: Record<NurtureStage, string> = {
   cold: 'Cold',
@@ -51,23 +51,26 @@ export const ContactDetail = () => {
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
   const [allContacts, setAllContacts] = useState<Array<{ id: string; full_name: string }>>([])
   const [referralActivity, setReferralActivity] = useState<ReferralActivityResponse | null>(null)
+  const [linkedProspects, setLinkedProspects] = useState<LinkedProspectItem[]>([])
 
   const load = async () => {
     if (!contactId) return
     setLoading(true)
     try {
-      const [c, accts, team, contacts, refActivity] = await Promise.all([
+      const [c, accts, team, contacts, refActivity, linked] = await Promise.all([
         contactApi.get(contactId),
         contactApi.listAccounts().catch(() => [] as CRMAccount[]),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
         contactApi.list({ page_size: 200 }).then((r) => (r as any).contacts?.map((ct: any) => ({ id: ct.id, full_name: ct.full_name })) || []).catch(() => []),
         contactApi.getReferralActivity(contactId).catch(() => null),
+        contactApi.getLinkedProspects(contactId).catch(() => ({ linked_prospects: [], total: 0 })),
       ])
       setContact(c)
       setAccounts(accts)
       setTeamMembers(team)
       setAllContacts(contacts)
       setReferralActivity(refActivity)
+      setLinkedProspects(linked.linked_prospects || [])
       setDirty({})
     } catch (e: any) {
       setError(e?.message || 'Failed to load contact')
@@ -397,6 +400,34 @@ export const ContactDetail = () => {
                   </ul>
                 )}
               </div>
+            </Section>
+          )}
+
+          {/* Linked Prospects */}
+          {linkedProspects.filter(lp => lp.lead_id > 0).length > 0 && (
+            <Section icon={<ArrowRightCircle className="w-4 h-4" />} title={`Linked Prospects (${linkedProspects.filter(lp => lp.lead_id > 0).length})`}>
+              <ul className="space-y-1.5">
+                {linkedProspects.filter(lp => lp.lead_id > 0).map(lp => (
+                  <li
+                    key={lp.role_id}
+                    onClick={() => navigate(`${crmBase}/prospects/${lp.lead_id}`)}
+                    className="px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs flex items-center gap-2 cursor-pointer hover:bg-(--surface-3)"
+                  >
+                    <div className="w-7 h-7 rounded-full bg-pink-500/10 flex items-center justify-center text-[10px] font-bold text-pink-400 shrink-0">
+                      {(lp.lead_name || '??').slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <span className="text-(--ink) font-medium truncate block">{lp.lead_name || `Prospect #${lp.lead_id}`}</span>
+                      <div className="flex items-center gap-1.5 text-[10px] text-(--ink-mute)">
+                        <span className="capitalize px-1.5 py-0.5 rounded bg-pink-500/10 text-pink-400 font-medium">{(lp.relationship_type || 'other').replace(/_/g, ' ')}</span>
+                        {lp.is_primary && <span className="px-1.5 py-0.5 rounded bg-(--accent-soft) text-(--accent) font-semibold">Primary</span>}
+                        {lp.lead_status && <><span className="w-[3px] h-[3px] rounded-full bg-(--ink-mute)" /><span className="capitalize">{lp.lead_status.replace(/_/g, ' ')}</span></>}
+                        {lp.lead_facility && <><span className="w-[3px] h-[3px] rounded-full bg-(--ink-mute)" /><span>{lp.lead_facility}</span></>}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </Section>
           )}
         </div>
