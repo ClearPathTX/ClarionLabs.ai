@@ -1332,7 +1332,7 @@ class CRMImportOrchestrator:
                     insurance_provider=mapped.get("insurance_provider"),
                     member_id=mapped.get("member_id"),
                     plan_type=mapped.get("plan_type"),
-                    status=mapped.get("status") or "working",
+                    status=mapped.get("status") or "sent",
                     priority=mapped.get("priority"),
                     program=mapped.get("program"),
                     facility_name=mapped.get("facility_name"),

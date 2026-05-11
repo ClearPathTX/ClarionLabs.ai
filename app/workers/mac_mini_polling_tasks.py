@@ -40,26 +40,28 @@ EASTERN_TZ = ZoneInfo("America/New_York")
 # Time-aware welcome message templates
 # ---------------------------------------------------------------------------
 TEMPLATE_BUSINESS_HOURS = (
-    "Hey, this is {facility_name} — we saw you submitted a form. "
-    "A live representative will reach out to you shortly."
+    "Hey {first_name}, this is Sarah with the Admissions Center — we received your request. "
+    "You're not alone in this, and we can help today. "
+    "A live representative will be calling you shortly. "
+    "If texting is easier right now, just reply here."
 )
 
 TEMPLATE_AFTER_HOURS_WEEKDAY = (
-    "Hi {first_name}, I'm with {facility_name}. I just saw your form come through "
-    "and wanted to reach out.\n\n"
+    "Hey {first_name}, this is Sarah with the Admissions Center — we received your request. "
+    "You're not alone in this, and we can help.\n\n"
     "We're outside of calling hours right now, but I'll be giving you a call "
     "tomorrow to talk through your options and answer any questions.\n\n"
     "What would be the best time to call you? (Morning, Afternoon, Evening)\n\n"
-    "If there's anything you want to share before then, you can text me here anytime \U0001f90d"
+    "If texting is easier right now, just reply here."
 )
 
 TEMPLATE_FRIDAY_WEEKEND = (
-    "Hi {first_name}, I'm with {facility_name}. I just received your form "
-    "and wanted to reach out right away.\n\n"
+    "Hey {first_name}, this is Sarah with the Admissions Center — we received your request. "
+    "You're not alone in this, and we can help.\n\n"
     "We're outside of office hours for the weekend, but I'll be calling you on "
     "Monday to go over your options and help you figure out next steps.\n\n"
     "What time on Monday would be best for a quick call — morning, afternoon, or evening?\n\n"
-    "If there's anything you want to share before then, you can text me here anytime \U0001f90d"
+    "If texting is easier right now, just reply here."
 )
 
 # Map template_type values to hardcoded fallback strings

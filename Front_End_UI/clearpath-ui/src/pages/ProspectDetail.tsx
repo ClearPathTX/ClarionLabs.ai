@@ -38,8 +38,9 @@ import {
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
-import { crmApi } from '../services/crmApi'
-import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PreScreenRecord, FollowStatusResponse } from '../services/crmApi'
+import { useCRM, CRMProvider } from '../contexts/CRMContext'
+import { crmApi, contactApi } from '../services/crmApi'
+import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PreScreenRecord, FollowStatusResponse, ContactRoleItem } from '../services/crmApi'
 
 // ---------------------------------------------------------------------------
 // Generic helpers
@@ -273,9 +274,14 @@ const EC_SUPPORTIVE_OPTIONS = ['Yes', 'No', 'N/A']
 interface PitchNoteFormData {
   pitcher_name: string
   pitched_facility: string
+  pitch_outcome: string
+  patient_interest_level: string
   primary_objection: string
   secondary_objection: string
   objection_explanation: string
+  next_steps: string
+  travel_discussed: boolean
+  admit_date_discussed: string
   ec_involved: boolean
   ec_supportive: string
   ec_not_contacted_reason: string
@@ -285,9 +291,14 @@ interface PitchNoteFormData {
 const EMPTY_PITCH_FORM: PitchNoteFormData = {
   pitcher_name: '',
   pitched_facility: '',
+  pitch_outcome: '',
+  patient_interest_level: '',
   primary_objection: '',
   secondary_objection: '',
   objection_explanation: '',
+  next_steps: '',
+  travel_discussed: false,
+  admit_date_discussed: '',
   ec_involved: false,
   ec_supportive: '',
   ec_not_contacted_reason: '',
@@ -386,7 +397,43 @@ const PitchNoteModal = ({
             </div>
           </div>
 
-          {/* Row 2: 2-col */}
+          {/* Row 2: Pitch Outcome & Interest Level */}
+          <div className="grid grid-cols-2 gap-6">
+            <div>
+              <label className={labelCls}>Pitch Outcome</label>
+              <select
+                value={form.pitch_outcome}
+                onChange={(e) => set('pitch_outcome', e.target.value)}
+                className={selectCls}
+              >
+                <option value="">--None--</option>
+                <option value="successful">Successful</option>
+                <option value="unsuccessful">Unsuccessful</option>
+                <option value="callback">Callback</option>
+                <option value="no_answer">No Answer</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Patient Interest Level</label>
+              <div className="flex items-center gap-4 mt-2">
+                {['High', 'Medium', 'Low'].map((level) => (
+                  <label key={level} className="flex items-center gap-1.5 cursor-pointer text-sm text-(--ink-soft)">
+                    <input
+                      type="radio"
+                      name="patient_interest_level"
+                      value={level.toLowerCase()}
+                      checked={form.patient_interest_level === level.toLowerCase()}
+                      onChange={(e) => set('patient_interest_level', e.target.value)}
+                      className="w-3.5 h-3.5 text-(--accent) border-(--hairline-2) bg-(--surface-2) focus:ring-(--accent-soft)"
+                    />
+                    {level}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Row 3: Pitched Facility & EC Supportive */}
           <div className="grid grid-cols-2 gap-6">
             {/* Pitched Facility */}
             <div>
@@ -489,15 +536,52 @@ const PitchNoteModal = ({
             </div>
           </div>
 
-          {/* Row 5: Full-width */}
+          {/* Row: Objection explanation */}
           <div>
             <label className={labelCls}>Explanation behind objection(s)</label>
             <textarea
               value={form.objection_explanation}
               onChange={(e) => set('objection_explanation', e.target.value)}
-              rows={4}
+              rows={3}
               className={`${inputCls} resize-y`}
             />
+          </div>
+
+          {/* Row: Next Steps */}
+          <div>
+            <label className={labelCls}>Next Steps</label>
+            <textarea
+              value={form.next_steps}
+              onChange={(e) => set('next_steps', e.target.value)}
+              rows={3}
+              placeholder="Describe follow-up actions, callback plans, etc."
+              className={`${inputCls} resize-y`}
+            />
+          </div>
+
+          {/* Row: Travel & Admit Date */}
+          <div className="grid grid-cols-2 gap-6">
+            <div>
+              <label className={labelCls}>Travel Discussed?</label>
+              <label className="flex items-center gap-2 mt-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.travel_discussed}
+                  onChange={(e) => set('travel_discussed', e.target.checked)}
+                  className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface-2) text-(--accent) focus:ring-(--accent-soft) cursor-pointer"
+                />
+                <span className="text-sm text-(--ink-soft)">{form.travel_discussed ? 'Yes' : ''}</span>
+              </label>
+            </div>
+            <div>
+              <label className={labelCls}>Projected Admit Date</label>
+              <input
+                type="date"
+                value={form.admit_date_discussed}
+                onChange={(e) => set('admit_date_discussed', e.target.value)}
+                className={inputCls}
+              />
+            </div>
           </div>
         </div>
 
@@ -1035,10 +1119,11 @@ const NewTaskModal = ({
 // Main Component
 // ---------------------------------------------------------------------------
 
-export const ProspectDetail = () => {
+const ProspectDetailInner = () => {
   const navigate = useNavigate()
   const { id } = useParams<{ id: string }>()
   const crmBase = getCrmBase()
+  const { orgCrmConfig } = useCRM()
 
   const [opp, setOpp] = useState<OpportunityItem | null>(null)
   const [notes, setNotes] = useState<LeadNote[]>([])
@@ -1051,6 +1136,9 @@ export const ProspectDetail = () => {
   const [showNoteModal, setShowNoteModal] = useState(false)
   const [showPitchNoteModal, setShowPitchNoteModal] = useState(false)
   const [pitchNoteSaving, setPitchNoteSaving] = useState(false)
+  const [showReferOutModal, setShowReferOutModal] = useState(false)
+  const [referOutSaving, setReferOutSaving] = useState(false)
+  const [referOutForm, setReferOutForm] = useState({ referral_org: '', representative: '', note: '', reason: '' })
   const [myFacilities, setMyFacilities] = useState<string[]>([])
 
   useEffect(() => {
@@ -1067,6 +1155,14 @@ export const ProspectDetail = () => {
   const [followLoading, setFollowLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
 
+  // Linked contacts (contact roles)
+  const [contactRoles, setContactRoles] = useState<ContactRoleItem[]>([])
+  const [showAddContactRole, setShowAddContactRole] = useState(false)
+  const [contactRoleForm, setContactRoleForm] = useState({ contact_id: '', relationship_type: 'mother', is_primary: false, notes: '' })
+  const [contactRoleSaving, setContactRoleSaving] = useState(false)
+  const [contactSearchQuery, setContactSearchQuery] = useState('')
+  const [contactSearchResults, setContactSearchResults] = useState<any[]>([])
+
   const oppId = id || ''
 
   useEffect(() => {
@@ -1075,13 +1171,15 @@ export const ProspectDetail = () => {
     ;(async () => {
       setLoading(true)
       try {
-        const [o, team] = await Promise.all([
+        const [o, team, roles] = await Promise.all([
           crmApi.getProspect(oppId),
           crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
+          crmApi.getContactRoles(oppId).catch(() => [] as ContactRoleItem[]),
         ])
         if (cancelled) return
         setOpp(o)
         setTeamMembers(team)
+        setContactRoles(roles)
         // Load notes + tasks + pre-screens + follow status if linked to a lead
         if (o.lead_id) {
           const [n, t, ps, fs] = await Promise.all([
@@ -1130,6 +1228,47 @@ export const ProspectDetail = () => {
     }
   }
 
+  // Contact search for linking
+  useEffect(() => {
+    if (contactSearchQuery.length < 2) { setContactSearchResults([]); return }
+    const t = setTimeout(async () => {
+      try {
+        const res = await contactApi.list({ search: contactSearchQuery, page_size: 8 })
+        setContactSearchResults((res as any).contacts || [])
+      } catch { setContactSearchResults([]) }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [contactSearchQuery])
+
+  const handleAddContactRole = async () => {
+    if (!contactRoleForm.contact_id || contactRoleSaving) return
+    setContactRoleSaving(true)
+    try {
+      const role = await crmApi.addContactRole(oppId, {
+        contact_id: contactRoleForm.contact_id,
+        relationship_type: contactRoleForm.relationship_type,
+        is_primary: contactRoleForm.is_primary,
+        notes: contactRoleForm.notes || undefined,
+      })
+      setContactRoles([...contactRoles, role])
+      setShowAddContactRole(false)
+    } catch (e: any) {
+      alert(e.message || 'Failed to add contact role')
+    } finally {
+      setContactRoleSaving(false)
+    }
+  }
+
+  const handleRemoveContactRole = async (roleId: string) => {
+    if (!confirm('Remove this linked contact?')) return
+    try {
+      await crmApi.removeContactRole(oppId, roleId)
+      setContactRoles(contactRoles.filter(r => r.id !== roleId))
+    } catch (e: any) {
+      alert(e.message || 'Failed to remove')
+    }
+  }
+
   const prospectName = useMemo(() => {
     if (!opp) return ''
     return opp.name || opp.contact_name || `Prospect ${opp.id.slice(0, 8)}`
@@ -1146,7 +1285,7 @@ export const ProspectDetail = () => {
 
   // --- Lead-backed prospect helpers ---
   const isLead = opp?.source_crm === 'lead' || opp?.source_crm === 'prospect'
-  const leadData = (opp as any)?.lead_data as Record<string, any> | undefined
+  const leadData = opp?.lead_data as Record<string, any> | undefined
 
   const handleFieldSave = async (key: OppFieldKey, value: any) => {
     if (!oppId || !opp) return
@@ -1182,7 +1321,7 @@ export const ProspectDetail = () => {
     const prevOpp = opp
     // Optimistic update of lead_data
     const updatedLeadData = { ...leadData, [fieldKey]: value }
-    setOpp({ ...opp, lead_data: updatedLeadData } as any)
+    setOpp({ ...opp, lead_data: updatedLeadData })
     try {
       await crmApi.updateLeadStatus(opp.lead_id, { [fieldKey]: value } as any)
     } catch (e) {
@@ -1231,7 +1370,7 @@ export const ProspectDetail = () => {
     if (!confirmed) return
     try {
       await crmApi.convertProspectToOpportunity(oppId)
-      navigate(`${crmBase}/opportunities/${oppId}`)
+      navigate(`${crmBase}/prospects/${oppId}`)
     } catch (e: any) {
       console.error('Convert failed', e)
       alert(e.message || 'Failed to convert prospect to opportunity.')
@@ -1261,10 +1400,15 @@ export const ProspectDetail = () => {
     try {
       // Build readable content summary
       const lines: string[] = [`**Pitch Note** by ${data.pitcher_name}`]
+      if (data.pitch_outcome) lines.push(`Outcome: ${data.pitch_outcome}`)
+      if (data.patient_interest_level) lines.push(`Interest Level: ${data.patient_interest_level}`)
       if (data.pitched_facility) lines.push(`Facility: ${data.pitched_facility}`)
       if (data.primary_objection) lines.push(`Primary Objection: ${data.primary_objection}`)
       if (data.secondary_objection) lines.push(`2nd Objection: ${data.secondary_objection}`)
       if (data.objection_explanation) lines.push(`Explanation: ${data.objection_explanation}`)
+      if (data.next_steps) lines.push(`Next Steps: ${data.next_steps}`)
+      if (data.travel_discussed) lines.push(`Travel Discussed: Yes`)
+      if (data.admit_date_discussed) lines.push(`Projected Admit Date: ${data.admit_date_discussed}`)
       if (data.ec_involved) lines.push(`EC Involved: Yes`)
       if (data.ec_supportive) lines.push(`EC Supportive: ${data.ec_supportive}`)
       if (data.ec_not_contacted_reason) lines.push(`EC Not Contacted: ${data.ec_not_contacted_reason}`)
@@ -1457,13 +1601,15 @@ export const ProspectDetail = () => {
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                <button
-                  onClick={handleConvertToOpportunity}
-                  className="px-3 py-1.5 rounded-md bg-(--ok) text-(--ink) text-[11px] font-semibold hover:bg-(--ok) transition-colors flex items-center gap-1"
-                >
-                  <ArrowRightCircle className="w-3.5 h-3.5" />
-                  Convert to Opportunity
-                </button>
+                {!orgCrmConfig.skip_prospect_stage && (
+                  <button
+                    onClick={handleConvertToOpportunity}
+                    className="px-3 py-1.5 rounded-md bg-(--ok) text-(--ink) text-[11px] font-semibold hover:bg-(--ok) transition-colors flex items-center gap-1"
+                  >
+                    <ArrowRightCircle className="w-3.5 h-3.5" />
+                    Convert to Opportunity
+                  </button>
+                )}
                 <button
                   onClick={handleToggleFollow}
                   disabled={followLoading || !opp.lead_id}
@@ -1497,14 +1643,16 @@ export const ProspectDetail = () => {
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Pitch Note
                 </button>
-                <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
+                <button onClick={() => setShowReferOutModal(true)}
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
-                  Create VOB
+                  Refer Out
                 </button>
-                <button onClick={() => setShowDeleteConfirm(true)}
-                  className="px-3 py-1.5 rounded-md text-(--ink-mute) text-xs font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) transition-all">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                {!orgCrmConfig.disable_lead_delete && (
+                  <button onClick={() => setShowDeleteConfirm(true)}
+                    className="px-3 py-1.5 rounded-md text-(--ink-mute) text-xs font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) transition-all">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1709,13 +1857,15 @@ export const ProspectDetail = () => {
               </div>
               {/* Action buttons */}
               <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
-                <button
-                  onClick={handleConvertToOpportunity}
-                  className="px-3 py-1.5 rounded-md bg-(--ok) text-(--ink) text-[11px] font-semibold hover:bg-(--ok) transition-colors flex items-center gap-1"
-                >
-                  <ArrowRightCircle className="w-3.5 h-3.5" />
-                  Convert to Opportunity
-                </button>
+                {!orgCrmConfig.skip_prospect_stage && (
+                  <button
+                    onClick={handleConvertToOpportunity}
+                    className="px-3 py-1.5 rounded-md bg-(--ok) text-(--ink) text-[11px] font-semibold hover:bg-(--ok) transition-colors flex items-center gap-1"
+                  >
+                    <ArrowRightCircle className="w-3.5 h-3.5" />
+                    Convert to Opportunity
+                  </button>
+                )}
                 <button className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors flex items-center gap-1">
                   <Plus className="w-3 h-3" /> Follow
                 </button>
@@ -1740,12 +1890,14 @@ export const ProspectDetail = () => {
                 >
                   New Note
                 </button>
-                <button
-                  onClick={() => setShowDeleteConfirm(true)}
-                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) hover:border-(--accent-2-line) transition-colors disabled:opacity-40"
-                >
-                  Delete
-                </button>
+                {!orgCrmConfig.disable_lead_delete && (
+                  <button
+                    onClick={() => setShowDeleteConfirm(true)}
+                    className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) hover:border-(--accent-2-line) transition-colors disabled:opacity-40"
+                  >
+                    Delete
+                  </button>
+                )}
                 <button
                   onClick={() => setShowPitchNoteModal(true)}
                   className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
@@ -2128,6 +2280,123 @@ export const ProspectDetail = () => {
               </div>
             )}
 
+            {/* ── Linked Contacts ──────────────────────────────── */}
+            <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-pink-500">
+              <div className="px-4 py-2.5 border-b border-(--hairline) bg-pink-500/5 flex items-center gap-2">
+                <Users className="w-3.5 h-3.5 text-pink-400" />
+                <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Linked Contacts</span>
+                {contactRoles.length > 0 && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-500/10 text-pink-300 font-medium">{contactRoles.length}</span>
+                )}
+                <div className="flex-1" />
+                <button
+                  onClick={() => { setShowAddContactRole(true); setContactSearchQuery(''); setContactSearchResults([]); setContactRoleForm({ contact_id: '', relationship_type: 'mother', is_primary: false, notes: '' }) }}
+                  className="text-xs text-pink-400 hover:text-pink-300 flex items-center gap-1 transition-colors"
+                >
+                  <UserPlus className="w-3 h-3" /> Link
+                </button>
+              </div>
+              <div className="p-3 space-y-2">
+                {contactRoles.length === 0 && !showAddContactRole && (
+                  <p className="text-xs text-(--ink-mute) py-2 text-center">No linked contacts — link a family member, spouse, or referral source</p>
+                )}
+                {contactRoles.map((role) => (
+                  <div key={role.id} className="flex items-center gap-3 px-3 py-2.5 rounded-lg bg-(--surface-2) border border-(--hairline) group">
+                    <div className="w-8 h-8 rounded-full bg-pink-500/10 flex items-center justify-center text-[11px] font-bold text-pink-400 shrink-0">
+                      {(role.contact_name || '??').slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <button
+                        onClick={() => navigate(`${crmBase}/contacts/${role.contact_id}`)}
+                        className="text-sm font-medium text-(--ink) hover:text-(--accent) truncate block transition-colors"
+                      >
+                        {role.contact_name || 'Unknown'}
+                      </button>
+                      <div className="flex items-center gap-2 text-[10px] text-(--ink-mute)">
+                        <span className="capitalize">{(role.relationship_type || 'other').replace(/_/g, ' ')}</span>
+                        {role.is_primary && <span className="px-1.5 py-0.5 rounded bg-(--accent-soft) text-(--accent) font-semibold">Primary</span>}
+                        {role.contact_phone && <><span className="w-[3px] h-[3px] rounded-full bg-(--ink-mute)" /><span>{role.contact_phone}</span></>}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleRemoveContactRole(role.id)}
+                      className="opacity-0 group-hover:opacity-100 text-(--ink-mute) hover:text-(--crit) transition-all p-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+
+                {/* Add Contact Role form */}
+                {showAddContactRole && (
+                  <div className="rounded-lg border border-pink-500/30 bg-pink-500/5 p-3 space-y-2.5">
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Search Contacts</label>
+                      <input
+                        value={contactSearchQuery}
+                        onChange={(e) => setContactSearchQuery(e.target.value)}
+                        placeholder="Type a name..."
+                        className="w-full mt-1 px-3 py-2 text-sm rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) placeholder:text-(--ink-mute) outline-none focus:border-(--accent)"
+                      />
+                      {contactSearchResults.length > 0 && !contactRoleForm.contact_id && (
+                        <div className="mt-1 rounded-lg border border-(--hairline) bg-(--surface) max-h-32 overflow-y-auto">
+                          {contactSearchResults.map((c: any) => (
+                            <button key={c.id} onClick={() => {
+                              setContactRoleForm({ ...contactRoleForm, contact_id: c.id })
+                              setContactSearchQuery(`${c.first_name || ''} ${c.last_name || ''}`.trim())
+                            }} className="w-full text-left px-3 py-2 text-xs hover:bg-(--surface-2) flex items-center gap-2">
+                              <span className="text-(--ink) font-medium">{c.first_name} {c.last_name}</span>
+                              {c.phone && <span className="text-(--ink-mute)">{c.phone}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {contactRoleForm.contact_id && (
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="text-xs text-(--ok) font-medium">Selected</span>
+                          <button onClick={() => { setContactRoleForm({ ...contactRoleForm, contact_id: '' }); setContactSearchQuery('') }} className="text-xs text-(--ink-mute) hover:text-(--crit)">Clear</button>
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Relationship</label>
+                      <select
+                        value={contactRoleForm.relationship_type}
+                        onChange={(e) => setContactRoleForm({ ...contactRoleForm, relationship_type: e.target.value })}
+                        className="w-full mt-1 px-3 py-2 text-sm rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) outline-none"
+                      >
+                        {['self', 'mother', 'father', 'spouse', 'sibling', 'child', 'friend', 'guardian', 'counselor', 'other'].map(rt => (
+                          <option key={rt} value={rt}>{rt.charAt(0).toUpperCase() + rt.slice(1)}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs text-(--ink-soft)">
+                      <input
+                        type="checkbox"
+                        checked={contactRoleForm.is_primary}
+                        onChange={(e) => setContactRoleForm({ ...contactRoleForm, is_primary: e.target.checked })}
+                        className="rounded"
+                      />
+                      Primary contact
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setShowAddContactRole(false)}
+                        className="px-3 py-1.5 text-xs rounded-lg border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-2)"
+                      >Cancel</button>
+                      <button
+                        disabled={!contactRoleForm.contact_id || contactRoleSaving}
+                        onClick={handleAddContactRole}
+                        className="px-3 py-1.5 text-xs rounded-lg bg-pink-500 text-white hover:bg-pink-600 disabled:opacity-50 transition-colors"
+                      >
+                        {contactRoleSaving ? 'Adding...' : 'Add'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* Notes feed (only if linked to a lead) */}
             {opp.lead_id && (
               <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-amber-500">
@@ -2345,6 +2614,98 @@ export const ProspectDetail = () => {
         saving={pitchNoteSaving}
         facilityOptions={myFacilities}
       />
+
+      {/* ── Refer Out Modal ───────────────────────────────── */}
+      {showReferOutModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" onClick={() => setShowReferOutModal(false)}>
+          <div className="w-full max-w-md rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-(--hairline-2)">
+              <h3 className="text-base font-bold text-(--ink)">Refer Out</h3>
+              <p className="text-xs text-(--ink-soft) mt-0.5">Send this prospect to an external facility</p>
+            </div>
+            <div className="px-6 py-5 space-y-3">
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Referral Organization *</label>
+                <input
+                  value={referOutForm.referral_org}
+                  onChange={e => setReferOutForm(f => ({ ...f, referral_org: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
+                  placeholder="Facility name"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Representative</label>
+                <input
+                  value={referOutForm.representative}
+                  onChange={e => setReferOutForm(f => ({ ...f, representative: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
+                  placeholder="Contact person"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Reason</label>
+                <input
+                  value={referOutForm.reason}
+                  onChange={e => setReferOutForm(f => ({ ...f, reason: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
+                  placeholder="e.g., Insurance not accepted, wrong LOC"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Notes</label>
+                <textarea
+                  value={referOutForm.note}
+                  onChange={e => setReferOutForm(f => ({ ...f, note: e.target.value }))}
+                  rows={3}
+                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent) resize-none"
+                  placeholder="Additional details..."
+                />
+              </div>
+            </div>
+            <div className="px-6 py-3 border-t border-(--hairline-2) flex items-center justify-end gap-2">
+              <button
+                onClick={() => setShowReferOutModal(false)}
+                className="px-4 py-2 text-sm text-(--ink-soft) hover:text-(--ink)"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={!referOutForm.referral_org.trim() || referOutSaving}
+                onClick={async () => {
+                  if (!opp || !opp.lead_id) return
+                  setReferOutSaving(true)
+                  try {
+                    await crmApi.referOutLead(opp.lead_id, {
+                      referral_org: referOutForm.referral_org.trim(),
+                      representative: referOutForm.representative.trim() || undefined,
+                      note: referOutForm.note.trim() || undefined,
+                      reason: referOutForm.reason.trim() || undefined,
+                    })
+                    setShowReferOutModal(false)
+                    setReferOutForm({ referral_org: '', representative: '', note: '', reason: '' })
+                    // Refresh the prospect data
+                    const refreshed = await crmApi.getProspect(opp.id)
+                    setOpp(refreshed)
+                  } catch (err: any) {
+                    alert(err.message || 'Failed to refer out')
+                  } finally {
+                    setReferOutSaving(false)
+                  }
+                }}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-(--accent) text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {referOutSaving ? 'Saving...' : 'Refer Out'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </CRMLayout>
   )
 }
+
+export const ProspectDetail = () => (
+  <CRMProvider>
+    <ProspectDetailInner />
+  </CRMProvider>
+)

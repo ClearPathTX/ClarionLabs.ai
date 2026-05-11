@@ -27,6 +27,7 @@ from sqlalchemy import desc, asc, or_
 from sqlalchemy.orm import Session, load_only
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
+from app.models.sqlalchemy_models import Organization
 from .opportunities import (
     _LIST_COLUMNS,
     _lead_to_opp_dict,
@@ -416,6 +417,12 @@ async def delete_prospect(
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
+
+    # Check org-level delete guard (same as leads.py)
+    if org_id:
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        if org and (org.settings or {}).get("crm", {}).get("disable_lead_delete", False):
+            raise HTTPException(status_code=403, detail="Deletion disabled for this organization. Use disposition instead.")
 
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")

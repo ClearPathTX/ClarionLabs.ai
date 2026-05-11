@@ -36,6 +36,7 @@ import {
   Lock,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
+import { useCRM } from '../contexts/CRMContext'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
 import { crmApi, contactApi } from '../services/crmApi'
 import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PicklistValue, PreScreenRecord, FollowStatusResponse, ContactRoleItem } from '../services/crmApi'
@@ -45,7 +46,7 @@ import { usePicklists } from '../hooks/usePicklists'
 // Stage pipeline helpers
 // ---------------------------------------------------------------------------
 
-const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Transport', 'Closed Won', 'Closed']
+const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Admit', 'Admitted', 'Long Term Follow Up']
 
 function buildStageMaps(pipelineValues: PicklistValue[]) {
   if (!pipelineValues.length) return { STAGES: FALLBACK_STAGES }
@@ -1099,11 +1100,14 @@ const NewTaskModal = ({
 // Main Component
 // ---------------------------------------------------------------------------
 
-export const OpportunityDetail = () => {
+import { CRMProvider } from '../contexts/CRMContext'
+
+const OpportunityDetailInner = () => {
   const navigate = useNavigate()
   const { id } = useParams<{ id: string }>()
   const crmBase = getCrmBase()
   const { getOptions } = usePicklists()
+  const { orgCrmConfig } = useCRM()
 
   const { STAGES } = useMemo(() => buildStageMaps(getOptions('pipeline_stage')), [getOptions])
 
@@ -1118,6 +1122,9 @@ export const OpportunityDetail = () => {
   const [showNoteModal, setShowNoteModal] = useState(false)
   const [showPitchNoteModal, setShowPitchNoteModal] = useState(false)
   const [pitchNoteSaving, setPitchNoteSaving] = useState(false)
+  const [showReferOutModal, setShowReferOutModal] = useState(false)
+  const [referOutSaving, setReferOutSaving] = useState(false)
+  const [referOutForm, setReferOutForm] = useState({ referral_org: '', representative: '', note: '', reason: '' })
   const [showNewTask, setShowNewTask] = useState(false)
   const [preScreens, setPreScreens] = useState<PreScreenRecord[]>([])
   const [showNewPreScreen, setShowNewPreScreen] = useState(false)
@@ -1207,7 +1214,7 @@ export const OpportunityDetail = () => {
 
   const opportunityName = useMemo(() => {
     if (!opp) return ''
-    return opp.name || opp.contact_name || `Opportunity ${opp.id.slice(0, 8)}`
+    return opp.name || opp.contact_name || `Prospect ${opp.id.slice(0, 8)}`
   }, [opp])
 
   const currentStage = opp?.stage_name || STAGES[0] || 'Pending VOB'
@@ -1310,7 +1317,7 @@ export const OpportunityDetail = () => {
     setDeleting(true)
     try {
       await crmApi.deleteOpportunity(oppId)
-      navigate(`${crmBase}/opportunities`)
+      navigate(`${crmBase}/prospects`)
     } catch (e) {
       console.error(e)
       setDeleting(false)
@@ -1472,11 +1479,11 @@ export const OpportunityDetail = () => {
 
   if (loading) {
     return (
-      <CRMLayout loading loadingMessage="Loading opportunity..."
+      <CRMLayout loading loadingMessage="Loading prospect..."
         breadcrumbs={[
           { label: 'Sales Hub', path: crmBase },
-          { label: 'Opportunities', path: `${crmBase}/opportunities` },
-          { label: `Opportunity` },
+          { label: 'Prospects', path: `${crmBase}/prospects` },
+          { label: `Prospect` },
         ]}
       >
         <></>
@@ -1490,23 +1497,23 @@ export const OpportunityDetail = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Opportunities', path: `${crmBase}/opportunities` },
+        { label: 'Prospects', path: `${crmBase}/prospects` },
         { label: is403 ? 'Access Denied' : 'Not Found' },
       ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
           <p className="text-(--ink)">
             {is403
-              ? 'You do not have access to this opportunity.'
+              ? 'You do not have access to this prospect.'
               : is500
-                ? 'Something went wrong loading this opportunity. Please try again.'
-                : 'Opportunity not found.'}
+                ? 'Something went wrong loading this prospect. Please try again.'
+                : 'Prospect not found.'}
           </p>
           {loadError && (
             <p className="text-xs text-(--ink-mute) max-w-md text-center">{loadError}</p>
           )}
-          <button onClick={() => navigate(`${crmBase}/opportunities`)}
+          <button onClick={() => navigate(`${crmBase}/prospects`)}
             className="px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft)">
-            Back to Opportunities
+            Back to Prospects
           </button>
         </div>
       </CRMLayout>
@@ -1523,7 +1530,7 @@ export const OpportunityDetail = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Opportunities', path: `${crmBase}/opportunities` },
+        { label: 'Prospects', path: `${crmBase}/prospects` },
         { label: opportunityName },
       ]}>
         <div className="max-w-[1400px] mx-auto px-6 pt-8">
@@ -1581,14 +1588,20 @@ export const OpportunityDetail = () => {
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Pitch Note
                 </button>
+                <button onClick={() => setShowReferOutModal(true)}
+                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
+                  Refer Out
+                </button>
                 <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Create VOB
                 </button>
+                {!orgCrmConfig.disable_lead_delete && (
                 <button onClick={() => setShowDeleteConfirm(true)}
                   className="px-3 py-1.5 rounded-md text-(--ink-mute) text-xs font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) transition-all">
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
+                )}
               </div>
             </div>
 
@@ -1770,7 +1783,7 @@ export const OpportunityDetail = () => {
           <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
             <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
               <div className="px-6 py-4 border-b border-(--hairline-2)">
-                <h3 className="text-base font-bold text-(--ink)">Delete Opportunity</h3>
+                <h3 className="text-base font-bold text-(--ink)">Delete Prospect</h3>
               </div>
               <div className="px-6 py-5">
                 <p className="text-sm text-(--ink-soft)">
@@ -1811,7 +1824,7 @@ export const OpportunityDetail = () => {
   return (
     <CRMLayout breadcrumbs={[
       { label: 'Sales Hub', path: crmBase },
-      { label: 'Opportunities', path: `${crmBase}/opportunities` },
+      { label: 'Prospects', path: `${crmBase}/prospects` },
       { label: opportunityName },
     ]}>
       <div className="p-6 max-w-[1400px] mx-auto">
@@ -1828,7 +1841,7 @@ export const OpportunityDetail = () => {
                   <Trophy className="w-6 h-6 text-(--warn)" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Opportunity</p>
+                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Prospect</p>
                   <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{opportunityName}</h1>
                 </div>
               </div>
@@ -1858,17 +1871,25 @@ export const OpportunityDetail = () => {
                 >
                   New Note
                 </button>
+                {!orgCrmConfig.disable_lead_delete && (
                 <button
                   onClick={() => setShowDeleteConfirm(true)}
                   className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) hover:border-(--accent-2-line) transition-colors disabled:opacity-40"
                 >
                   Delete
                 </button>
+                )}
                 <button
                   onClick={() => setShowPitchNoteModal(true)}
                   className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
                 >
                   New Pitch Note
+                </button>
+                <button
+                  onClick={() => setShowReferOutModal(true)}
+                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-colors"
+                >
+                  Refer Out
                 </button>
               </div>
             </div>
@@ -1883,7 +1904,7 @@ export const OpportunityDetail = () => {
               </p>
             </div>
             <div>
-              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Opportunity Owner</p>
+              <p className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-0.5">Prospect Owner</p>
               <div className="flex items-center gap-1.5">
                 {ownerName !== '—' && <MiniAvatar name={ownerName} />}
                 <p className="text-sm text-(--ink) font-medium">{ownerName}</p>
@@ -1920,8 +1941,8 @@ export const OpportunityDetail = () => {
           {/* LEFT: Main detail sections */}
           <div className="xl:col-span-2 space-y-0">
 
-            {/* Opportunity Details */}
-            <Section icon={Trophy} title="Opportunity Details" accent="emerald">
+            {/* Prospect Details */}
+            <Section icon={Trophy} title="Prospect Details" accent="emerald">
               <Field label="Name" value={opp.name} fieldKey="name" onSave={handleFieldSave} />
               <Field label="Stage" value={currentStage} fieldKey="stage_name" fieldType="select" options={stageOptions} onSave={handleFieldSave} />
               <Field label="Amount" value={opp.amount != null ? String(opp.amount) : null} fieldKey="amount" fieldType="number" prefix="$" onSave={handleFieldSave} />
@@ -1930,7 +1951,7 @@ export const OpportunityDetail = () => {
               <Field label="Close Date" value={opp.close_date ? new Date(opp.close_date).toLocaleDateString() : null} fieldKey="close_date" fieldType="date" onSave={handleFieldSave} />
               <Field label="Is Won" value={opp.is_won ? 'Yes' : 'No'} fieldKey="is_won" fieldType="boolean" onSave={handleFieldSave} />
               <Field label="Is Closed" value={opp.is_closed ? 'Yes' : 'No'} fieldKey="is_closed" fieldType="boolean" onSave={handleFieldSave} />
-              <Field label="Opportunity Type" value={opp.opportunity_type} fieldKey="opportunity_type" onSave={handleFieldSave} />
+              <Field label="Prospect Type" value={opp.opportunity_type} fieldKey="opportunity_type" onSave={handleFieldSave} />
               <Field label="Prospect Source" value={opp.lead_source} fieldKey="lead_source" fieldType="select" options={leadSourceOptions} onSave={handleFieldSave} />
               <Field label="Next Step" value={opp.next_step} fieldKey="next_step" onSave={handleFieldSave} span2 />
               <Field label="Description" value={opp.description} fieldKey="description" fieldType="textarea" onSave={handleFieldSave} span2 />
@@ -1992,7 +2013,7 @@ export const OpportunityDetail = () => {
                     </div>
                     <button
                       onClick={async () => {
-                        if (!confirm('Remove this contact from this opportunity?')) return
+                        if (!confirm('Remove this contact from this prospect?')) return
                         try {
                           await crmApi.removeContactRole(oppId, role.id)
                           setContactRoles(contactRoles.filter(r => r.id !== role.id))
@@ -2568,7 +2589,7 @@ export const OpportunityDetail = () => {
                   <div className="px-4 py-2">
                     <p className="text-[10px] uppercase tracking-wider text-(--ink-mute)">Linked Prospect</p>
                     <button
-                      onClick={() => navigate(`${crmBase}/opportunities/${opp.lead_id}`)}
+                      onClick={() => navigate(`${crmBase}/prospects/${opp.lead_id}`)}
                       className="text-xs text-(--accent) hover:text-(--accent) mt-0.5 flex items-center gap-1"
                     >
                       Prospect #{opp.lead_id}
@@ -2635,7 +2656,7 @@ export const OpportunityDetail = () => {
           <div onClick={() => setShowDeleteConfirm(false)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
             <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden">
               <div className="px-6 py-4 border-b border-(--hairline-2)">
-                <h3 className="text-base font-bold text-(--ink)">Delete Opportunity</h3>
+                <h3 className="text-base font-bold text-(--ink)">Delete Prospect</h3>
               </div>
               <div className="px-6 py-5">
                 <p className="text-sm text-(--ink-soft)">
@@ -2669,6 +2690,98 @@ export const OpportunityDetail = () => {
         onSave={handleSavePitchNote}
         saving={pitchNoteSaving}
       />
+
+      {/* ── Refer Out Modal ───────────────────────────────── */}
+      {showReferOutModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" onClick={() => setShowReferOutModal(false)}>
+          <div className="w-full max-w-md rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-(--hairline-2)">
+              <h3 className="text-base font-bold text-(--ink)">Refer Out</h3>
+              <p className="text-xs text-(--ink-soft) mt-0.5">Send this prospect to an external facility</p>
+            </div>
+            <div className="px-6 py-5 space-y-3">
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Referral Organization *</label>
+                <input
+                  value={referOutForm.referral_org}
+                  onChange={e => setReferOutForm(f => ({ ...f, referral_org: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
+                  placeholder="Facility name"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Representative</label>
+                <input
+                  value={referOutForm.representative}
+                  onChange={e => setReferOutForm(f => ({ ...f, representative: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
+                  placeholder="Contact person"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Reason</label>
+                <input
+                  value={referOutForm.reason}
+                  onChange={e => setReferOutForm(f => ({ ...f, reason: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
+                  placeholder="e.g., Insurance not accepted, wrong LOC"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Notes</label>
+                <textarea
+                  value={referOutForm.note}
+                  onChange={e => setReferOutForm(f => ({ ...f, note: e.target.value }))}
+                  rows={3}
+                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent) resize-none"
+                  placeholder="Additional details..."
+                />
+              </div>
+            </div>
+            <div className="px-6 py-3 border-t border-(--hairline-2) flex items-center justify-end gap-2">
+              <button
+                onClick={() => setShowReferOutModal(false)}
+                className="px-4 py-2 text-sm text-(--ink-soft) hover:text-(--ink)"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={!referOutForm.referral_org.trim() || referOutSaving}
+                onClick={async () => {
+                  if (!opp || !opp.lead_id) return
+                  setReferOutSaving(true)
+                  try {
+                    await crmApi.referOutLead(opp.lead_id, {
+                      referral_org: referOutForm.referral_org.trim(),
+                      representative: referOutForm.representative.trim() || undefined,
+                      note: referOutForm.note.trim() || undefined,
+                      reason: referOutForm.reason.trim() || undefined,
+                    })
+                    setShowReferOutModal(false)
+                    setReferOutForm({ referral_org: '', representative: '', note: '', reason: '' })
+                    // Refresh the prospect data
+                    const refreshed = await crmApi.getOpportunity(opp.id)
+                    setOpp(refreshed)
+                  } catch (err: any) {
+                    alert(err.message || 'Failed to refer out')
+                  } finally {
+                    setReferOutSaving(false)
+                  }
+                }}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-(--accent) text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {referOutSaving ? 'Saving...' : 'Refer Out'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </CRMLayout>
   )
 }
+
+export const OpportunityDetail = () => (
+  <CRMProvider>
+    <OpportunityDetailInner />
+  </CRMProvider>
+)

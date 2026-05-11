@@ -13,6 +13,8 @@ Flow:
 5. Normalize phone → HMAC hash → dedup against CRMEnhancement.contact_phone_hash
 6. Match found → upsert (update last_activity_at, merge new fields, log note)
 7. No match → create new CRMEnhancement via create_prospect_from_source()
+   Initial status is determined by org setting: skip_prospect_stage=True → 'new'
+   (enters pipeline immediately), False → 'prospect' (requires manual convert).
 8. Apply routing rules → assign to rep
 9. Fire workflow rules via evaluate_rules()
 
@@ -296,7 +298,8 @@ async def ctm_lead_sync_webhook(
             }
 
         else:
-            # ── No matching lead — auto-create prospect ─────────────────
+            # ── No matching lead — auto-create via prospect intake ──────
+            # Initial status determined by org's skip_prospect_stage setting.
             from app.services.crm_prospect_intake import create_prospect_from_source
 
             lead, action = create_prospect_from_source(
@@ -337,7 +340,7 @@ async def ctm_lead_sync_webhook(
             db.commit()
 
             logger.info(
-                f"[CTM-LEAD-SYNC] {action} prospect {lead.id} for "
+                f"[CTM-LEAD-SYNC] {action} lead {lead.id} (status={lead.status}) for "
                 f"{normalized_phone} in org {org_id}"
             )
             return {"status": "ok", "action": action, "lead_id": lead.id}

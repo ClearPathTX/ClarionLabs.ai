@@ -38,7 +38,7 @@ const OBJECT_LABELS: Record<string, string> = {
   lead: 'Prospects',
   contact: 'Contacts',
   account: 'Accounts',
-  opportunity: 'Opportunities',
+  opportunity: 'Prospects',
 }
 
 const ACTION_COLORS: Record<string, string> = {
@@ -1041,10 +1041,10 @@ export default function DataImportWizard() {
             <RotateCcw size={16} /> Import Another
           </button>
           <button
-            onClick={() => navigate(`${base}/opportunities`)}
+            onClick={() => navigate(`${base}/prospects`)}
             className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-white font-medium flex items-center gap-2"
           >
-            View Opportunities <ArrowRight size={16} />
+            View Prospects <ArrowRight size={16} />
           </button>
         </div>
       </div>

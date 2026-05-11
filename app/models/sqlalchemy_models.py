@@ -199,6 +199,7 @@ class CRMEnhancement(Base):
     lead_created_at = Column(DateTime)
     vob_verified = Column(Boolean)
     admitted = Column(Boolean)
+    admitted_at = Column(DateTime, nullable=True)  # When admitted was set to True (separate from updated_at)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
     rate = Column(Float)
@@ -6275,7 +6276,7 @@ class CRMVOBRecord(Base):
     member_id = Column(String(100), nullable=True)
     plan_type = Column(String(100), nullable=True)
 
-    status = Column(String(50), default='working', nullable=False)
+    status = Column(String(50), default='sent', nullable=False)
     priority = Column(String(20), nullable=True)
 
     deductible = Column(Numeric(12, 2), nullable=True)
@@ -6302,6 +6303,9 @@ class CRMVOBRecord(Base):
     file_priority = Column(String(20), nullable=True)  # low, medium, high, urgent
     loss_qa = Column(Boolean, nullable=True)
     loss_review_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    # Full parsed output from uploaded billing company VOB PDFs (Salesforce print-to-PDF)
+    parsed_pdf_data = Column(JSON, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -6631,6 +6635,26 @@ class CRMPicklistValue(Base):
         Index('ix_picklist_org_name', 'organization_id', 'picklist_name'),
         Index('ix_picklist_org_name_active', 'organization_id', 'picklist_name', 'is_active'),
     )
+
+
+class CRMEmailTemplate(Base):
+    """Per-org, per-facility email templates for welcome letters, admin alerts, and referrals.
+
+    template_type: 'welcome_letter', 'admin_alert', 'refer_out'
+    facility_name: NULL = org default, otherwise facility-specific override.
+    body_html: HTML with {{placeholder}} variables replaced at render time.
+    """
+    __tablename__ = "crm_email_templates"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    template_type = Column(String(50), nullable=False)
+    facility_name = Column(String(255), nullable=True)
+    subject = Column(String(500), nullable=False)
+    body_html = Column(Text, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
 
 
 class CRMWorkflowRule(Base):

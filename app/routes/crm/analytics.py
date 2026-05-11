@@ -215,7 +215,7 @@ async def get_conversion_funnel(
 
         query = db.query(CRMLead).filter(
             or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
-            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            func.lower(func.coalesce(CRMLead.status, '')) != 'call_only',
             or_(
                 func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
                 func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
@@ -797,7 +797,7 @@ async def get_conversion_timeseries(
             func.sum(case((CRMLead.admitted == True, 1), else_=0)).label("admitted"),
         ).filter(
             CRMLead.is_deleted == False,
-            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            func.lower(func.coalesce(CRMLead.status, '')) != 'call_only',
             or_(
                 func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
                 func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
@@ -858,7 +858,7 @@ async def get_lead_geographic(
             func.sum(case((CRMLead.admitted == True, 1), else_=0)).label("admitted"),
         ).filter(
             CRMLead.is_deleted == False,
-            func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
+            func.lower(func.coalesce(CRMLead.status, '')) != 'call_only',
             or_(
                 func.coalesce(CRMLead.lead_id, '').like('PROSPECT-%'),
                 func.coalesce(CRMLead.lead_id, '').like('MANUAL-%'),
