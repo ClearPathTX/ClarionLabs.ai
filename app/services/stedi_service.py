@@ -636,7 +636,8 @@ class StediService:
         # fallback is the root cause of "wrong last name on the policy" bugs:
         # payers (Aetna especially) validate the member ID, ignore the name
         # mismatch, and return the primary policyholder's record.
-        if subscriber_relationship and subscriber_relationship != "self":
+        normalized_relationship = (subscriber_relationship or "").strip().lower()
+        if normalized_relationship and normalized_relationship != "self":
             if not subscriber_first_name or not subscriber_last_name:
                 raise ValueError(
                     "subscriber_first_name and subscriber_last_name are required "
@@ -644,7 +645,7 @@ class StediService:
                     "Without them the request would be sent as 'self' and the payer "
                     "would return the primary policyholder's data, not the patient's."
                 )
-        if subscriber_relationship != "self" and subscriber_first_name and subscriber_last_name:
+        if normalized_relationship != "self" and subscriber_first_name and subscriber_last_name:
             # Move patient to dependent
             request["dependent"] = {
                 "firstName": first_name.upper(),

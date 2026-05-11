@@ -442,7 +442,7 @@ export const CRMDashboard = () => {
               <span className="text-xs font-medium text-(--warn) flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5" /> Overdue Tasks
               </span>
-              <button onClick={() => navigate(`${crmBase}/my-opportunities`)} className="text-[10px] text-(--ink-soft) hover:text-(--ink) flex items-center gap-1">
+              <button onClick={() => navigate(`${crmBase}/my-prospects`)} className="text-[10px] text-(--ink-soft) hover:text-(--ink) flex items-center gap-1">
                 View all <ArrowRight className="w-3 h-3" />
               </button>
             </div>
@@ -458,7 +458,7 @@ export const CRMDashboard = () => {
                       <span className="text-[10px] text-(--accent-2)">{new Date(task.due_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
                     )}
                     {task.lead_id && (
-                      <button onClick={() => navigate(`${crmBase}/opportunities/${task.lead_id}`)} className="text-[10px] text-(--accent) hover:text-(--accent)">Open</button>
+                      <button onClick={() => navigate(`${crmBase}/prospects/${task.lead_id}`)} className="text-[10px] text-(--accent) hover:text-(--accent)">Open</button>
                     )}
                   </div>
                 </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { X, UserPlus, Phone, Mail, MapPin, FileText, Building2, Users } from 'lucide-react'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
@@ -6,6 +6,7 @@ import type { LeadCreateRequest, LeadDetail } from '../../services/crmApi'
 import { QUALIFYING_FACTORS } from '../../constants/leadEnums'
 import DualListbox from './DualListbox'
 import { saasApi } from '../../services/saasApi'
+import { usePicklists } from '../../hooks/usePicklists'
 
 interface Campaign {
   id: number
@@ -62,13 +63,17 @@ const LEAD_STATUSES = [
   { value: 'lost', label: 'Lost' },
 ]
 
-const DISPOSITIONS = [
+// Hardcoded fallback — used only while picklist API is loading
+const DISPOSITIONS_FALLBACK = [
   { value: '', label: '--None--' },
   { value: 'no_answer', label: 'No Answer' },
   { value: 'left_voicemail', label: 'Left Voicemail' },
+  { value: 'contacted', label: 'Contacted' },
   { value: 'callback_scheduled', label: 'Callback Scheduled' },
   { value: 'not_interested', label: 'Not Interested' },
   { value: 'wrong_number', label: 'Wrong Number' },
+  { value: 'spam', label: 'Spam / Robocall' },
+  { value: 'duplicate', label: 'Duplicate Record' },
   { value: 'qualified', label: 'Qualified' },
   { value: 'appointment_set', label: 'Appointment Set' },
   { value: 'admitted', label: 'Admitted' },
@@ -104,6 +109,16 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   campaigns = [],
   defaultStatus,
 }) => {
+  // Org-specific disposition options from picklist API
+  const { getOptions } = usePicklists()
+  const dispositionOptions = useMemo(() => {
+    const opts = getOptions('disposition')
+    if (opts.length > 0) {
+      return [{ value: '', label: '--None--' }, ...opts.map(o => ({ value: o.value, label: o.label }))]
+    }
+    return DISPOSITIONS_FALLBACK
+  }, [getOptions])
+
   // Dynamic facility list (scoped to user's assigned facilities)
   const [facilityOptions, setFacilityOptions] = useState<{ value: string; label: string }[]>([{ value: '', label: '--None--' }])
 
@@ -252,7 +267,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
       onClose()
     } catch (err) {
       console.error('Error creating lead:', err)
-      setError(err instanceof Error ? err.message : 'Failed to create opportunity')
+      setError(err instanceof Error ? err.message : 'Failed to create prospect')
     } finally {
       setLoading(false)
     }
@@ -268,7 +283,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               <UserPlus className="h-5 w-5 text-(--accent)" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-(--ink)">New Opportunity: Patient Inquiry</h2>
+              <h2 className="text-xl font-bold text-(--ink)">New Prospect: Patient Inquiry</h2>
               <p className="text-xs text-(--crit)">* = Required Information</p>
             </div>
           </div>
@@ -400,7 +415,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setLeadStatusFlag('yellow')}
-                      className={`w-6 h-6 rounded-full bg-(--warn-soft)0 border-2 ${leadStatusFlag === 'yellow' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
+                      className={`w-6 h-6 rounded-full bg-(--warn-soft) border-2 ${leadStatusFlag === 'yellow' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
                     />
                     <button
                       type="button"
@@ -465,7 +480,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                       <SelectValue placeholder="Select disposition" />
                     </SelectTrigger>
                     <SelectContent>
-                      {DISPOSITIONS.map((d) => (
+                      {dispositionOptions.map((d) => (
                         <SelectItem key={d.value} value={d.value}>
                           {d.label}
                         </SelectItem>
@@ -695,10 +710,33 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               type="button"
               onClick={(e) => {
                 handleSubmit(e as any).then(() => {
-                  // Reset form for new entry
+                  // Reset entire form for new entry
+                  setLeadSource('manual')
+                  setStatus(defaultStatus || 'open')
+                  setLeadStatusFlag('none')
+                  setDisposition('')
+                  setFacility('')
+                  setReferredBy('')
+                  setAlumniStage('')
+                  setCampaignId('')
+                  setCallNote('')
+                  setChatId('')
+                  setHotlistNote('')
+                  setIsHotlist(false)
+                  setIsForm(false)
+                  setFormName('')
+                  setEmailOptIn(false)
                   setContactName('')
                   setContactPhone('')
                   setContactEmail('')
+                  setContactAddress('')
+                  setContactCity('')
+                  setContactState('')
+                  setContactZip('')
+                  setNotes('')
+                  setQualifyingFactors([])
+                  setHowDidYouHear('')
+                  setError(null)
                 })
               }}
               disabled={loading}

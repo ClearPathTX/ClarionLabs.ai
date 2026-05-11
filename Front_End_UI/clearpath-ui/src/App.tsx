@@ -61,8 +61,6 @@ const BlogpostJournalist = lazyNamed(() => import('./pages/BlogpostJournalist'),
 const GoogleAdsGenerator = lazyNamed(() => import('./pages/GoogleAdsGenerator'), 'GoogleAdsGenerator')
 const CRMHome = lazyNamed(() => import('./pages/CRMHome'), 'CRMHome')
 const MyLeads = lazy(() => import('./pages/MyLeads'))
-const Prospects = lazyNamed(() => import('./pages/Prospects'), 'Prospects')
-const ProspectDetail = lazyNamed(() => import('./pages/ProspectDetail'), 'ProspectDetail')
 const Opportunities = lazyNamed(() => import('./pages/Opportunities'), 'Opportunities')
 const OpportunityDetail = lazyNamed(() => import('./pages/OpportunityDetail'), 'OpportunityDetail')
 const Contacts = lazyNamed(() => import('./pages/Contacts'), 'Contacts')
@@ -286,11 +284,13 @@ function App() {
 
         {/* CRM - accessible to reps (but still requires auth) */}
         <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRMHome /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/prospects" element={<ProtectedRoute><MediaGeneratorGuard><Prospects /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/prospects/:id" element={<ProtectedRoute><MediaGeneratorGuard><ProspectDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/opportunities" element={<ProtectedRoute><MediaGeneratorGuard><Opportunities /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/prospects" element={<ProtectedRoute><MediaGeneratorGuard><Opportunities /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/prospects/:id" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/my-prospects" element={<ProtectedRoute><MediaGeneratorGuard><MyLeads /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Redirects: old opportunity routes → prospects */}
+        <Route path="/crm/opportunities" element={<Navigate to="/crm/prospects" replace />} />
         <Route path="/crm/opportunities/:id" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/my-opportunities" element={<ProtectedRoute><MediaGeneratorGuard><MyLeads /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/my-opportunities" element={<Navigate to="/crm/my-prospects" replace />} />
         <Route path="/crm/contacts" element={<ProtectedRoute><MediaGeneratorGuard><Contacts /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/contacts/import" element={<ProtectedRoute><MediaGeneratorGuard><ContactImport /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/contacts/:contactId" element={<ProtectedRoute><MediaGeneratorGuard><ContactDetail /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -303,11 +303,11 @@ function App() {
         <Route path="/crm/activity-insights" element={<ProtectedRoute><MediaGeneratorGuard><ActivityInsights /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/call-notes-analytics" element={<Navigate to="/crm/activity-insights" replace />} />
         <Route path="/crm/meta-leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><MetaLeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        {/* Redirects: old lead routes → opportunities */}
-        <Route path="/crm/leads" element={<Navigate to="/crm/opportunities" replace />} />
+        {/* Redirects: old lead routes → prospects */}
+        <Route path="/crm/leads" element={<Navigate to="/crm/prospects" replace />} />
         <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/leads/:leadId/classic" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/my-leads" element={<Navigate to="/crm/my-opportunities" replace />} />
+        <Route path="/crm/my-leads" element={<Navigate to="/crm/my-prospects" replace />} />
 
         <Route path="/recommendations" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Recommendations /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/outcomes" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><OutcomesDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
@@ -425,11 +425,13 @@ function App() {
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="synth" /></RepGuard></SaaSProtectedRoute>} />
         <Route path="/saas/pulse" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="pulse" /></RepGuard></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/prospects" element={<SaaSProtectedRoute><Prospects /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/prospects/:id" element={<SaaSProtectedRoute><ProspectDetail /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/opportunities" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/prospects" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/prospects/:id" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/my-prospects" element={<SaaSProtectedRoute><MyLeads /></SaaSProtectedRoute>} />
+        {/* Redirects: old opportunity routes → prospects */}
+        <Route path="/saas/crm/opportunities" element={<Navigate to="/saas/crm/prospects" replace />} />
         <Route path="/saas/crm/opportunities/:id" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/my-opportunities" element={<SaaSProtectedRoute><MyLeads /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/my-opportunities" element={<Navigate to="/saas/crm/my-prospects" replace />} />
         <Route path="/saas/crm/contacts" element={<SaaSProtectedRoute><Contacts /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/import" element={<SaaSProtectedRoute><ContactImport /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/:contactId" element={<SaaSProtectedRoute><ContactDetail /></SaaSProtectedRoute>} />
@@ -442,11 +444,11 @@ function App() {
         <Route path="/saas/crm/activity-insights" element={<SaaSProtectedRoute><ActivityInsights /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/call-notes-analytics" element={<Navigate to="/saas/crm/activity-insights" replace />} />
         <Route path="/saas/crm/meta-leads/:leadId" element={<SaaSProtectedRoute><MetaLeadDetail /></SaaSProtectedRoute>} />
-        {/* Redirects: old lead routes → opportunities */}
-        <Route path="/saas/crm/leads" element={<Navigate to="/saas/crm/opportunities" replace />} />
+        {/* Redirects: old lead routes → prospects */}
+        <Route path="/saas/crm/leads" element={<Navigate to="/saas/crm/prospects" replace />} />
         <Route path="/saas/crm/leads/:leadId" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/leads/:leadId/classic" element={<SaaSProtectedRoute><LeadDetail /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/my-leads" element={<Navigate to="/saas/crm/my-opportunities" replace />} />
+        <Route path="/saas/crm/my-leads" element={<Navigate to="/saas/crm/my-prospects" replace />} />
         <Route path="/saas/team" element={<Navigate to="/saas/settings?tab=team" replace />} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<Navigate to="/saas/settings?tab=organization" replace />} />

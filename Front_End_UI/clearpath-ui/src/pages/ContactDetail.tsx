@@ -12,10 +12,12 @@ import {
   Tag as TagIcon,
   Plus,
   X,
+  ArrowUpRight,
+  ArrowDownLeft,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase } from '../components/crm'
 import { contactApi, crmApi } from '../services/crmApi'
-import type { ContactDetail as TContactDetail, NurtureStage, CRMAccount, TeamMember } from '../services/crmApi'
+import type { ContactDetail as TContactDetail, NurtureStage, CRMAccount, TeamMember, ReferralActivityResponse } from '../services/crmApi'
 
 const STAGE_LABEL: Record<NurtureStage, string> = {
   cold: 'Cold',
@@ -48,21 +50,24 @@ export const ContactDetail = () => {
   const [accounts, setAccounts] = useState<CRMAccount[]>([])
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
   const [allContacts, setAllContacts] = useState<Array<{ id: string; full_name: string }>>([])
+  const [referralActivity, setReferralActivity] = useState<ReferralActivityResponse | null>(null)
 
   const load = async () => {
     if (!contactId) return
     setLoading(true)
     try {
-      const [c, accts, team, contacts] = await Promise.all([
+      const [c, accts, team, contacts, refActivity] = await Promise.all([
         contactApi.get(contactId),
         contactApi.listAccounts().catch(() => [] as CRMAccount[]),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
         contactApi.list({ page_size: 200 }).then((r) => (r as any).contacts?.map((ct: any) => ({ id: ct.id, full_name: ct.full_name })) || []).catch(() => []),
+        contactApi.getReferralActivity(contactId).catch(() => null),
       ])
       setContact(c)
       setAccounts(accts)
       setTeamMembers(team)
       setAllContacts(contacts)
+      setReferralActivity(refActivity)
       setDirty({})
     } catch (e: any) {
       setError(e?.message || 'Failed to load contact')
@@ -124,7 +129,7 @@ export const ContactDetail = () => {
     setConverting(true)
     try {
       const res = await contactApi.convertToLead(contactId)
-      navigate(`${crmBase}/leads/${res.lead_id}`)
+      navigate(`${crmBase}/prospects/${res.lead_id}`)
     } catch (e: any) {
       setError(e?.message || 'Failed to convert')
     } finally {
@@ -354,6 +359,46 @@ export const ContactDetail = () => {
               )}
             </div>
           </Section>
+
+          {/* Referral Activity */}
+          {referralActivity && (referralActivity.referred_out_count > 0 || referralActivity.referred_in_count > 0) && (
+            <Section icon={<ArrowUpRight className="w-4 h-4" />} title="Referral Activity">
+              <div className="space-y-3">
+                <div className="flex gap-4 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <ArrowUpRight className="w-3.5 h-3.5 text-(--accent)" />
+                    <span className="text-(--ink-soft)">Referred Out:</span>
+                    <span className="text-(--ink) font-semibold">{referralActivity.referred_out_count}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <ArrowDownLeft className="w-3.5 h-3.5 text-(--ok)" />
+                    <span className="text-(--ink-soft)">Referred In:</span>
+                    <span className="text-(--ink) font-semibold">{referralActivity.referred_in_count}</span>
+                  </div>
+                </div>
+                {referralActivity.leads.length > 0 && (
+                  <ul className="space-y-1.5 max-h-[160px] overflow-y-auto">
+                    {referralActivity.leads.map(lead => (
+                      <li
+                        key={`${lead.direction}-${lead.lead_id}`}
+                        onClick={() => navigate(`${crmBase}/prospects/${lead.lead_id}`)}
+                        className="px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs flex items-center gap-2 cursor-pointer hover:bg-(--surface-3)"
+                      >
+                        {lead.direction === 'out'
+                          ? <ArrowUpRight className="w-3 h-3 text-(--accent) shrink-0" />
+                          : <ArrowDownLeft className="w-3 h-3 text-(--ok) shrink-0" />
+                        }
+                        <span className="text-(--ink) font-medium truncate flex-1">{lead.lead_name || `Prospect #${lead.lead_id}`}</span>
+                        {lead.date && (
+                          <span className="text-[10px] text-(--ink-mute) shrink-0">{new Date(lead.date).toLocaleDateString()}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </Section>
+          )}
         </div>
       </div>
         </>

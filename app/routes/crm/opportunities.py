@@ -47,17 +47,17 @@ router = APIRouter(tags=["CRM - Opportunities"])
 FALLBACK_STATUS_TO_LABEL = {
     "new": "Pending VOB",
     "open": "Pending VOB",
-    "contacted": "Pending VOB",
+    "contacted": "Needs Assessment",
     "pending_vob": "Pending VOB",
     "needs_assessment": "Needs Assessment",
-    "qualified": "Approved to Admit",
-    "rebook": "Rebook",
-    "admitted": "Closed Won",
-    "closed_lost": "Closed",
-    "disqualified": "Closed",
+    "vob_verified": "Approved to Admit",
+    "follow_up": "Rebook",
+    "qualified": "Pending Admit",
+    "admitted": "Admitted",
+    "long_term_follow_up": "Long Term Follow Up",
 }
 
-CLOSED_STATUSES = {"admitted", "closed_lost", "disqualified"}
+CLOSED_STATUSES = {"admitted", "long_term_follow_up", "closed_lost", "disqualified"}
 
 
 def _build_stage_maps(
@@ -380,7 +380,6 @@ async def list_opportunities(
         CRMEnhancement.organization_id == org_id,
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
         CRMEnhancement.status != "call_only",
-        CRMEnhancement.status != "prospect",
         # Exclude Salesforce bulk imports — only CRM-native records in pipeline
         ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
     )
@@ -534,7 +533,6 @@ async def opportunities_by_stage(
             CRMEnhancement.organization_id == org_id,
             or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
             CRMEnhancement.status != "call_only",
-            CRMEnhancement.status != "prospect",
             ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
         )
     )

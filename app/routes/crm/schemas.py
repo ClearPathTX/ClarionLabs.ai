@@ -68,6 +68,11 @@ class LeadListItem(BaseModel):
     activity_bucket: Optional[str] = None  # no_activity|idle|no_upcoming|overdue|due_today|upcoming
     # Data completeness (lightweight — no call data check to avoid N+1)
     completeness_score: Optional[int] = None
+    # Seller Hub worklist fields (computed server-side)
+    last_touch_hrs: Optional[int] = None  # hours since last_activity_at
+    heat: Optional[str] = None  # hot|cooling|cold
+    clarion_score: Optional[int] = None  # 0-100 fit/intent score
+    insurance_name: Optional[str] = None  # payer name for worklist display
 
     @field_validator("qualifying_factors", "labels", mode="before")
     @classmethod

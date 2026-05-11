@@ -15,7 +15,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMLeadFile
 from app.models.crm_models import CRMVOBRecord
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, reject_biller
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_DELETE
 
 router = APIRouter(tags=["CRM Files"])
@@ -81,6 +81,7 @@ async def list_files(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
+    reject_biller(user, org_id, app_db)  # Billers use VOB file endpoints instead
     get_lead_or_403(lead_id, org_id, db)
     files = db.query(CRMLeadFile).filter(
         CRMLeadFile.lead_id == lead_id,
@@ -100,6 +101,7 @@ async def upload_file(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
+    reject_biller(user, org_id, app_db)  # Billers use VOB file endpoints instead
     lead = get_lead_or_403(lead_id, org_id, db)
 
     # Read file content
@@ -153,6 +155,7 @@ async def delete_file(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
+    reject_biller(user, org_id, app_db)  # Billers use VOB file endpoints instead
     get_lead_or_403(lead_id, org_id, db)
 
     record = db.query(CRMLeadFile).filter(

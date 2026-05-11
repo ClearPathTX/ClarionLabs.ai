@@ -174,8 +174,9 @@ def get_contact_or_403(
 # RBAC Permission Checking
 # =========================================================================
 
-# Role hierarchy: owner > admin > member > viewer
-ROLE_HIERARCHY = {'owner': 4, 'admin': 3, 'member': 2, 'viewer': 1}
+# Role hierarchy: owner > admin > member > biller > viewer
+# Biller is an external role (billing company) with access ONLY to VOB endpoints.
+ROLE_HIERARCHY = {'owner': 4, 'admin': 3, 'member': 2, 'biller': 1, 'viewer': 0}
 
 
 def get_member_role(user: Optional[User], org_id: Optional[str], app_db: Session) -> str:
@@ -188,6 +189,17 @@ def get_member_role(user: Optional[User], org_id: Optional[str], app_db: Session
         OrganizationMember.status == 'active',
     ).first()
     return member.role if member else 'viewer'
+
+
+def is_biller_role(user: Optional[User], org_id: Optional[str], app_db: Session) -> bool:
+    """Check if the user has the external biller role."""
+    return get_member_role(user, org_id, app_db) == 'biller'
+
+
+def reject_biller(user: Optional[User], org_id: Optional[str], app_db: Session):
+    """Raise 403 if user is a biller. Use on non-VOB routes to restrict biller access."""
+    if is_biller_role(user, org_id, app_db):
+        raise HTTPException(status_code=403, detail="Biller role can only access VOB endpoints")
 
 
 def require_role(user: Optional[User], org_id: Optional[str], app_db: Session, min_role: str = 'member'):

@@ -466,7 +466,7 @@ async def update_pre_screen(
 ):
     """Update a pre-screen record. Status transitions are validated."""
     org_id = get_org_id_for_user(user, app_db)
-    get_lead_or_403(lead_id, org_id, db)
+    lead = get_lead_or_403(lead_id, org_id, db)
     ps = _get_prescreen_or_404(db, prescreen_id, lead_id, org_id)
 
     if ps.status in ('cleared', 'rejected'):
@@ -478,6 +478,7 @@ async def update_pre_screen(
     if data.suicide_risk_level and data.suicide_risk_level not in VALID_RISK_LEVELS:
         raise HTTPException(status_code=422, detail=f"Invalid suicide_risk_level. Must be one of: {', '.join(VALID_RISK_LEVELS)}")
 
+    old_status = ps.status
     for field in CLINICAL_FIELDS + ['status']:
         value = getattr(data, field, None)
         if value is not None:
@@ -488,6 +489,37 @@ async def update_pre_screen(
     log_audit(db, org_id, user.id if user else None,
               ACTION_UPDATE, "pre_screen", resource_id=ps.id,
               ip_address=get_client_ip(request))
+
+    # Notify managers when pre-screen is submitted (needs review/approval)
+    new_status = ps.status
+    if new_status == 'submitted' and old_status != 'submitted' and org_id:
+        try:
+            from app.services.crm_notification_service import notify_managers
+            lead_name = lead.contact_name or lead.patient_name or f"Prospect #{lead_id}"
+            notify_managers(
+                db, org_id, "clinical_review",
+                title=f"Pre-Screen Submitted: {lead_name}",
+                message=f"Pre-screen for {lead_name} has been submitted and needs review",
+                extra_data={"lead_id": lead_id, "prescreen_id": ps.id},
+            )
+        except Exception as e:
+            logger.warning(f"Pre-screen submitted notification failed: {e}")
+
+    # Notify assigned rep when pre-screen is rejected by clinical
+    if new_status == 'rejected' and old_status != 'rejected' and org_id:
+        try:
+            from app.services.crm_notification_service import notify_crm_event
+            lead_name = lead.contact_name or lead.patient_name or f"Prospect #{lead_id}"
+            target_user = lead.assigned_to_user_id
+            if target_user:
+                notify_crm_event(
+                    db, org_id, "clinical_cleared", target_user,
+                    title=f"Pre-Screen Rejected: {lead_name}",
+                    message=f"Clinical rejected pre-screen for {lead_name}",
+                    extra_data={"lead_id": lead_id, "prescreen_id": ps.id, "status": "rejected"},
+                )
+        except Exception as e:
+            logger.warning(f"Pre-screen rejected notification failed: {e}")
 
     db.commit()
     db.refresh(ps)

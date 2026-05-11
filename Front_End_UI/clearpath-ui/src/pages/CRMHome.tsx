@@ -2,72 +2,54 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import {
-  Target, Heart, TrendingUp, Trophy, CalendarClock,
+  Target, TrendingUp, CalendarClock,
   Plus, Phone, ListChecks, AlertTriangle, CheckCircle2, Clock,
-  Zap, Users,
+  Zap, FileText, ChevronRight, Eye,
+  Mail, ArrowRight,
 } from 'lucide-react'
-import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline, TrendBadge } from '../components/crm'
+import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline } from '../components/crm'
 import { crmApi, contactApi } from '../services/crmApi'
 import { useChartColors } from '../lib/chartColors'
-import type { CRMAnalytics, CRMTask, ContactStats, TaskStats } from '../services/crmApi'
+import type {
+  CRMAnalytics, CRMTask, ContactStats, TaskStats, PitchNoteSummary,
+  LeadListItem, OppStageStats, Signal, QuotaResponse, QuotaWeek,
+} from '../services/crmApi'
 
 type DonutSlice = { label: string; value: number; color: string }
 
-// Empty/placeholder slice color — theme-agnostic neutral grey, since
-// the slice only renders when there's no real data to plot.
 const COLOR_EMPTY = 'rgba(148, 163, 184, 0.18)'
-
 const FooterLink = GlassCardFooterLink
 
-// Donut with center label + legend
+/* ================================================================
+ * Donut (reused in VOB sidebar card)
+ * ================================================================ */
 const DonutWithLegend = ({
-  slices,
-  centerValue,
-  centerLabel,
-  legend,
+  slices, centerValue, centerLabel, legend,
 }: {
-  slices: DonutSlice[]
-  centerValue: string
-  centerLabel: string
+  slices: DonutSlice[]; centerValue: string; centerLabel: string
   legend: { color: string; label: string }[]
 }) => {
   const total = slices.reduce((s, x) => s + x.value, 0)
   const data = total > 0 ? slices : [{ label: 'empty', value: 1, color: COLOR_EMPTY }]
-
   return (
     <div className="flex items-center gap-5 w-full">
-      <div className="relative w-[140px] h-[140px] shrink-0" style={{ minWidth: 140, minHeight: 140 }}>
-        <ResponsiveContainer width={140} height={140}>
+      <div className="relative w-[120px] h-[120px] shrink-0" style={{ minWidth: 120, minHeight: 120 }}>
+        <ResponsiveContainer width={120} height={120}>
           <PieChart>
-            <Pie
-              data={data}
-              innerRadius={52}
-              outerRadius={68}
-              paddingAngle={total > 0 ? 2 : 0}
-              dataKey="value"
-              stroke="none"
-              startAngle={90}
-              endAngle={-270}
-              isAnimationActive={false}
-            >
-              {data.map((slice, i) => (
-                <Cell key={i} fill={slice.color} />
-              ))}
+            <Pie data={data} innerRadius={44} outerRadius={58} paddingAngle={total > 0 ? 2 : 0} dataKey="value" stroke="none" startAngle={90} endAngle={-270} isAnimationActive={false}>
+              {data.map((slice, i) => <Cell key={i} fill={slice.color} />)}
             </Pie>
           </PieChart>
         </ResponsiveContainer>
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          <span className="text-2xl font-bold text-(--ink) leading-none">{centerValue}</span>
-          <span className="text-[11px] text-(--ink-soft) mt-1 tracking-wide">{centerLabel}</span>
+          <span className="text-xl font-bold text-(--ink) leading-none">{centerValue}</span>
+          <span className="text-[10px] text-(--ink-soft) mt-1 tracking-wide">{centerLabel}</span>
         </div>
       </div>
-      <ul className="flex flex-col gap-2 text-xs">
+      <ul className="flex flex-col gap-1.5 text-xs">
         {legend.map((item, i) => (
           <li key={i} className="flex items-center gap-2">
-            <span
-              className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: item.color }}
-            />
+            <span className="inline-block w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
             <span className="text-(--ink-soft) whitespace-nowrap">{item.label}</span>
           </li>
         ))}
@@ -76,50 +58,9 @@ const DonutWithLegend = ({
   )
 }
 
-// KPI tile with sparkline
-const KPITile = ({
-  label,
-  value,
-  icon: Icon,
-  color,
-  sparkData,
-  trend,
-  subtitle,
-  onClick,
-}: {
-  label: string
-  value: string | number
-  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>
-  color: string
-  sparkData?: number[]
-  trend?: number
-  subtitle?: string
-  onClick?: () => void
-}) => (
-  <button
-    onClick={onClick}
-    className="relative rounded-xl border border-(--hairline) bg-(--surface-2) p-4 overflow-hidden text-left hover:bg-(--surface-3) hover:border-(--hairline-2)/50 transition-all group"
-  >
-    <div className="absolute left-0 top-0 bottom-0 w-1 rounded-l-xl" style={{ backgroundColor: color }} />
-    <div className="flex items-center justify-between mb-2">
-      <div className="flex items-center gap-2">
-        <Icon className="w-3.5 h-3.5" style={{ color }} />
-        <span className="text-[10px] font-medium uppercase tracking-wider" style={{ color, opacity: 0.8 }}>{label}</span>
-      </div>
-      {trend != null && <TrendBadge value={trend} />}
-    </div>
-    <div className="flex items-end justify-between">
-      <div>
-        <p className="text-2xl font-bold text-(--ink)">{value}</p>
-        {subtitle && <p className="text-[10px] text-(--ink-mute) mt-0.5">{subtitle}</p>}
-      </div>
-      {sparkData && sparkData.length >= 2 && (
-        <Sparkline data={sparkData} width={80} height={28} color={color} className="opacity-60 group-hover:opacity-100 transition-opacity" />
-      )}
-    </div>
-  </button>
-)
-
+/* ================================================================
+ * Greeting
+ * ================================================================ */
 const greeting = () => {
   const h = new Date().getHours()
   if (h < 12) return 'Good morning'
@@ -127,21 +68,74 @@ const greeting = () => {
   return 'Good evening'
 }
 
+/* ================================================================
+ * Worklist helpers
+ * ================================================================ */
+const STAGE_ORDER = ['new', 'contacted', 'vob', 'qualified', 'admitted']
+const STAGE_LABEL: Record<string, string> = {
+  new: 'Inquiry', contacted: 'Contacted', vob: 'VOB',
+  qualified: 'Qualified', admitted: 'Admitted',
+}
+
+type WorklistFilter = 'all' | 'hot' | 'cooling' | 'vob' | 'today' | 'mine'
+
+function classifyHeat(lead: LeadListItem): 'hot' | 'cooling' | 'cold' {
+  const lastMs = lead.last_activity_at ? Date.now() - new Date(lead.last_activity_at).getTime() : Infinity
+  const hrs = lastMs / 3600000
+  if (hrs < 24) return 'hot'
+  if (hrs < 72) return 'cooling'
+  return 'cold'
+}
+
+function lastTouchHrs(lead: LeadListItem): number {
+  if (!lead.last_activity_at) return 999
+  return Math.round((Date.now() - new Date(lead.last_activity_at).getTime()) / 3600000)
+}
+
+function deriveFlag(lead: LeadListItem): string | null {
+  const touch = lastTouchHrs(lead)
+  if (lead.admitted) return 'admit-today'
+  if (!lead.vob_verified && lead.status === 'vob') return 'vob-pending'
+  if (touch > 72) return 'silent'
+  if (touch > 48) return 'cooling'
+  return null
+}
+
+function deriveScore(lead: LeadListItem): number {
+  // Simple deterministic score until backend ML exists
+  let s = 40
+  if (lead.vob_verified) s += 20
+  if (lead.admitted) s += 15
+  if (lead.lead_score) s = Math.max(s, lead.lead_score)
+  const touch = lastTouchHrs(lead)
+  if (touch < 12) s += 15
+  else if (touch < 24) s += 10
+  else if (touch > 72) s -= 15
+  return Math.max(0, Math.min(100, s))
+}
+
+function initials(name: string | null): string {
+  if (!name) return '??'
+  const parts = name.trim().split(/\s+/)
+  if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+  return name.slice(0, 2).toUpperCase()
+}
+
+/* ================================================================
+ * Main Component
+ * ================================================================ */
 export const CRMHome = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
   const firstName = (localStorage.getItem('user_name') || 'team').split(' ')[0]
   const palette = useChartColors()
 
-  // Theme-aware color tokens used in donut slices, sparklines, and legend
-  // dots. Resolves to concrete hex values per active theme; charts re-run
-  // when the user toggles light/dark.
-  const COLOR_CYAN    = palette.accent
+  const COLOR_CYAN = palette.accent
   const COLOR_EMERALD = palette.ok
-  const COLOR_ROSE    = palette.accent2
-  const COLOR_AMBER   = palette.warn
-  const COLOR_PURPLE  = palette.accent2
+  const COLOR_ROSE = palette.accent2
+  const COLOR_AMBER = palette.warn
 
+  // ── State ──────────────────────────────────────────────────────────
   const [analytics, setAnalytics] = useState<CRMAnalytics | null>(null)
   const [quarterAnalytics, setQuarterAnalytics] = useState<CRMAnalytics | null>(null)
   const [todaysTasks, setTodaysTasks] = useState<CRMTask[]>([])
@@ -151,8 +145,21 @@ export const CRMHome = () => {
   const [myLeadsBuckets, setMyLeadsBuckets] = useState<Record<string, number>>({})
   const [sparkPipeline, setSparkPipeline] = useState<number[]>([])
   const [sparkAdmitted, setSparkAdmitted] = useState<number[]>([])
+  const [recentPitchNotes, setRecentPitchNotes] = useState<PitchNoteSummary[]>([])
+  const [worklistLeads, setWorklistLeads] = useState<LeadListItem[]>([])
+  const [stageStats, setStageStats] = useState<OppStageStats[]>([])
+  const [signals, setSignals] = useState<Signal[]>([])
+  const [quota, setQuota] = useState<QuotaResponse | null>(null)
+  const [narration, setNarration] = useState<string>('')
   const [loading, setLoading] = useState(true)
 
+  // Worklist local state
+  const [wlFilter, setWlFilter] = useState<WorklistFilter>('all')
+  const [wlSort, setWlSort] = useState<'score' | 'aged' | 'last'>('score')
+  const [wlSelected, setWlSelected] = useState<LeadListItem | null>(null)
+  const [wlDensity, setWlDensity] = useState<'comfortable' | 'compact'>('comfortable')
+
+  // ── Data fetching ──────────────────────────────────────────────────
   useEffect(() => {
     let cancelled = false
     const now = new Date()
@@ -163,18 +170,16 @@ export const CRMHome = () => {
 
     ;(async () => {
       try {
-        // Single generous task fetch — backend sorts overdue first, then by
-        // due_date asc, so the most urgent tasks always land in the first page.
-        // We split into overdue vs due-today client-side because there is no
-        // server-side "due_date == today" filter (bucket != due_date).
-        const [a, qa, allTasks, ts, cs, ml, spark7] = await Promise.all([
+        const [a, qa, allTasks, ts, cs, ml, spark7, pitchNotes, stages] = await Promise.all([
           crmApi.getAnalytics().catch(() => null),
           crmApi.getAnalytics(quarterStart, today).catch(() => null),
           crmApi.getMyTasks({ pageSize: 200 }).catch(() => ({ tasks: [] as CRMTask[] })),
           crmApi.getTaskStats().catch(() => null),
           contactApi.getStats().catch(() => null),
-          crmApi.getMyLeads({ page_size: 1 }).catch(() => null),
+          crmApi.getMyLeads({ page_size: 50 }).catch(() => null),
           crmApi.getConversionTimeseries(spark7From, today, 'day').catch(() => null),
+          crmApi.getRecentPitchNotes(5).catch(() => null),
+          crmApi.getOpportunitiesByStage().catch(() => []),
         ])
         if (!cancelled) {
           setAnalytics(a)
@@ -184,481 +189,743 @@ export const CRMHome = () => {
           setTodaysTasks(tasks.filter(t => t.due_date && t.due_date.slice(0, 10) === today && t.status !== 'done'))
           setTaskStats(ts)
           setContactStats(cs)
-          if (ml && (ml as any).buckets) setMyLeadsBuckets((ml as any).buckets)
+          if (ml) {
+            if ((ml as any).buckets) setMyLeadsBuckets((ml as any).buckets)
+            if ((ml as any).leads) setWorklistLeads((ml as any).leads)
+          }
           if (spark7 && spark7.series && spark7.series.length >= 2) {
             setSparkPipeline(spark7.series.map((p: any) => p.total_leads ?? 0))
             setSparkAdmitted(spark7.series.map((p: any) => p.admitted ?? 0))
           }
+          if (pitchNotes?.notes) setRecentPitchNotes(pitchNotes.notes)
+          if (stages) setStageStats(stages)
         }
       } finally {
         if (!cancelled) setLoading(false)
       }
+
+      // Secondary non-blocking fetches (signals, quota, narration)
+      if (!cancelled) {
+        Promise.allSettled([
+          crmApi.getSignals(),
+          crmApi.getQuota(),
+          crmApi.getNarration(),
+        ]).then(([sig, q, nar]) => {
+          if (cancelled) return
+          if (sig.status === 'fulfilled' && sig.value.signals) setSignals(sig.value.signals)
+          if (q.status === 'fulfilled') setQuota(q.value)
+          if (nar.status === 'fulfilled' && nar.value.narration) setNarration(nar.value.narration)
+        })
+      }
     })()
-    return () => {
-      cancelled = true
-    }
+    return () => { cancelled = true }
   }, [])
 
-  // Derived data
-  const closeDeals = useMemo(() => {
-    const src = quarterAnalytics || analytics
-    const total = src?.total_leads || 0
-    const admitted = src?.admitted_count || 0
-    const byStatus = src?.leads_by_status || {}
-    // Sum all terminal/lost statuses — case already normalised by backend
-    const LOST_KEYS = ['disqualified', 'closed_lost', 'closed_won', 'inactive', 'lost', 'deleted']
-    const lost = LOST_KEYS.reduce((sum, k) => sum + (byStatus[k] || 0), 0)
-    // Everything not admitted or lost = in-flight
-    const open = Math.max(0, total - admitted - lost)
-    return { open, admitted, lost }
-  }, [quarterAnalytics, analytics])
-
-  const pipeline = useMemo(() => {
-    const total = myLeadsBuckets.total || analytics?.recent_activity_count || 0
-    const noActivity = myLeadsBuckets.no_activity || 0
-    const upcoming = myLeadsBuckets.upcoming || 0
-    const pastActivity = Math.max(0, total - noActivity - upcoming)
-    return { total, noActivity, upcoming, pastActivity }
-  }, [myLeadsBuckets, analytics])
-
+  // ── Derived data ───────────────────────────────────────────────────
   const vobRate = Math.round((analytics?.vob_rate || 0) * 100)
   const totalLeads = analytics?.total_leads || 0
   const overdueLeads = myLeadsBuckets.overdue || 0
   const admitRate = analytics?.admission_rate != null ? Math.round(analytics.admission_rate * 100) : 0
 
+  // ── Worklist filtering/sorting ─────────────────────────────────────
+  // Use server-side computed fields when available, fall back to client-side
+  const enrichedLeads = useMemo(() =>
+    worklistLeads.map(l => ({
+      ...l,
+      _heat: (l as any).heat || classifyHeat(l),
+      _touchHrs: (l as any).last_touch_hrs ?? lastTouchHrs(l),
+      _flag: deriveFlag(l),
+      _score: (l as any).clarion_score ?? deriveScore(l),
+    })),
+    [worklistLeads],
+  )
+
+  const filteredLeads = useMemo(() => {
+    let list = enrichedLeads
+    if (wlFilter === 'hot') list = list.filter(l => l._heat === 'hot')
+    else if (wlFilter === 'cooling') list = list.filter(l => l._heat === 'cooling' || l._heat === 'cold')
+    else if (wlFilter === 'vob') list = list.filter(l => !l.vob_verified)
+    else if (wlFilter === 'today') list = list.filter(l => l.activity_bucket === 'due_today' || l.activity_bucket === 'overdue')
+    // 'mine' and 'all' show everything (my-leads already filtered server-side)
+
+    if (wlSort === 'score') list = [...list].sort((a, b) => b._score - a._score)
+    else if (wlSort === 'aged') list = [...list].sort((a, b) => b._touchHrs - a._touchHrs)
+    else if (wlSort === 'last') list = [...list].sort((a, b) => a._touchHrs - b._touchHrs)
+    return list
+  }, [enrichedLeads, wlFilter, wlSort])
+
+  const filterCounts = useMemo(() => ({
+    all: enrichedLeads.length,
+    hot: enrichedLeads.filter(l => l._heat === 'hot').length,
+    cooling: enrichedLeads.filter(l => l._heat === 'cooling' || l._heat === 'cold').length,
+    vob: enrichedLeads.filter(l => !l.vob_verified).length,
+    today: enrichedLeads.filter(l => l.activity_bucket === 'due_today' || l.activity_bucket === 'overdue').length,
+    mine: enrichedLeads.length,
+  }), [enrichedLeads])
+
+  // Pipeline stage data for sidebar
+  const pipelineData = useMemo(() => {
+    if (stageStats.length > 0) return stageStats
+    // Fallback: derive from analytics leads_by_status
+    const byStatus = analytics?.leads_by_status || {}
+    return Object.entries(byStatus)
+      .filter(([k]) => !['deleted', 'inactive'].includes(k))
+      .map(([stage_name, count]) => ({ stage_name, count, total_amount: 0 }))
+      .sort((a, b) => b.count - a.count)
+  }, [stageStats, analytics])
+
+  const pipelineMax = Math.max(1, ...pipelineData.map(d => d.count))
+  const pipelineTotal = pipelineData.reduce((s, d) => s + d.count, 0)
+
+  // Quota from backend (falls back to client-side computation)
+  const quotaTarget = quota?.target ?? 18
+  const quotaCurrent = quota?.current ?? quarterAnalytics?.admitted_count ?? analytics?.admitted_count ?? 0
+  const now = new Date()
+  const quotaDaysLeft = quota?.days_left ?? (() => {
+    const qMonth = Math.floor(now.getMonth() / 3) * 3
+    const quarterEnd = new Date(now.getFullYear(), qMonth + 3, 0)
+    return Math.max(0, Math.ceil((quarterEnd.getTime() - now.getTime()) / 86400000))
+  })()
+  const quotaPaceDelta = quota?.pace_delta ?? 0
+  const quotaWeekly: QuotaWeek[] = quota?.weekly ?? []
+
+  // ── Quick actions ──────────────────────────────────────────────────
   const quickActions = (
     <div className="flex items-center gap-2">
-      <button
-        onClick={() => navigate(`${crmBase}/opportunities`)}
-        className="px-3.5 py-1.5 rounded-full bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent)/25 text-xs font-medium flex items-center gap-1.5 transition-colors"
-      >
-        <Plus className="w-3.5 h-3.5" /> New Opportunity
+      <button onClick={() => navigate(`${crmBase}/prospects`)}
+        className="px-3.5 py-1.5 rounded-full bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent)/25 text-xs font-medium flex items-center gap-1.5 transition-colors">
+        <Plus className="w-3.5 h-3.5" /> New Prospect
       </button>
-      <button
-        onClick={() => navigate(`${crmBase}/my-opportunities`)}
-        className="px-3.5 py-1.5 rounded-full bg-(--surface-2) border border-(--hairline) text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) text-xs flex items-center gap-1.5 transition-colors"
-      >
-        <Phone className="w-3.5 h-3.5" /> My Opportunities
+      <button onClick={() => navigate(`${crmBase}/my-prospects`)}
+        className="px-3.5 py-1.5 rounded-full bg-(--surface-2) border border-(--hairline) text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) text-xs flex items-center gap-1.5 transition-colors">
+        <Phone className="w-3.5 h-3.5" /> My Prospects
       </button>
-      <button
-        onClick={() => navigate(`${crmBase}/dashboard`)}
-        className="px-3.5 py-1.5 rounded-full bg-(--surface-2) border border-(--hairline) text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) text-xs flex items-center gap-1.5 transition-colors"
-      >
+      <button onClick={() => navigate(`${crmBase}/dashboard`)}
+        className="px-3.5 py-1.5 rounded-full bg-(--surface-2) border border-(--hairline) text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-3) text-xs flex items-center gap-1.5 transition-colors">
         <ListChecks className="w-3.5 h-3.5" /> Dashboard
       </button>
     </div>
   )
 
+  // ── Flag styles ────────────────────────────────────────────────────
+  const FLAG_STYLES: Record<string, { label: string; cls: string }> = {
+    'admit-today': { label: 'Admit today', cls: 'text-(--accent) bg-(--accent-soft)' },
+    'vob-pending': { label: 'VOB pending', cls: 'text-amber-400 bg-amber-500/12' },
+    'cooling': { label: 'Cooling', cls: 'text-(--ink-mute) bg-(--surface-3)' },
+    'silent': { label: 'Silent', cls: 'text-(--ink-mute) bg-(--surface-3)' },
+  }
+
   return (
     <CRMLayout
       loading={loading}
-      loadingMessage="Loading Seller Home..."
+      loadingMessage="Loading Seller Hub..."
       title="Seller Hub"
-      subtitle={`${greeting()}, ${firstName}. Time to turn opportunities into admissions.`}
+      subtitle={`${greeting()}, ${firstName}. Time to turn prospects into admissions.`}
       headerActions={quickActions}
     >
-      {/* Overdue alerts banner */}
-      {(overdueTasks.length > 0 || overdueLeads > 0) && (
-        <div className="px-6 pb-4">
-          <div className="rounded-lg border border-(--warn-line) bg-(--warn-soft) px-4 py-2.5 flex items-center gap-3">
-            <AlertTriangle className="w-4 h-4 text-(--warn) shrink-0" />
-            <div className="flex items-center gap-4 text-sm flex-wrap">
-              {overdueTasks.length > 0 && (
-                <span className="text-(--accent)">
-                  <strong>{overdueTasks.length}</strong> overdue task{overdueTasks.length !== 1 ? 's' : ''}
-                </span>
+      {/* ── HERO ──────────────────────────────────────────────────── */}
+      <div className="px-6 pb-4">
+        <div className="rounded-2xl border border-(--hairline) bg-(--surface) overflow-hidden">
+
+          {/* Clarion Live narration — uses backend /crm/narration (Claude Haiku) with template fallback */}
+          <div className="px-6 py-5 flex items-center gap-5">
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 bg-(--accent-soft) border border-(--accent-line) rounded-full text-[10px] font-bold tracking-[0.14em] uppercase text-(--accent) whitespace-nowrap shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-(--accent) shadow-[0_0_8px_var(--accent)] animate-pulse" />
+              Clarion · Live
+            </span>
+            <div className="text-base font-medium text-(--ink) leading-snug" style={{ letterSpacing: '-0.018em' }}>
+              {narration ? (
+                <span>{narration}</span>
+              ) : overdueTasks.length > 0 || overdueLeads > 0 ? (
+                <>
+                  <span className="text-(--accent-2)">{overdueTasks.length + overdueLeads} items need attention.</span>{' '}
+                  {overdueLeads > 0 && <span>{overdueLeads} prospect{overdueLeads !== 1 ? 's' : ''} overdue. </span>}
+                  {overdueTasks.length > 0 && <span className="text-(--ink-soft)">{overdueTasks.length} task{overdueTasks.length !== 1 ? 's' : ''} past due.</span>}
+                </>
+              ) : totalLeads > 0 ? (
+                <>
+                  <span className="text-(--accent)">{totalLeads} prospects in pipeline.</span>{' '}
+                  <span className="text-(--ink-soft)">{analytics?.vob_verified_count ?? 0} VOB verified, {admitRate}% admit rate.</span>
+                </>
+              ) : (
+                <span className="text-(--ink-soft)">No active prospects yet. Add your first prospect to get started.</span>
               )}
-              {overdueLeads > 0 && (
-                <span className="text-(--accent)">
-                  <strong>{overdueLeads}</strong> overdue opportunit{overdueLeads !== 1 ? 'ies' : 'y'}
-                </span>
-              )}
-              <button
-                onClick={() => navigate(`${crmBase}/my-opportunities`)}
-                className="text-(--accent) hover:text-(--accent) text-xs underline"
-              >
-                View all
-              </button>
+            </div>
+            <div className="ml-auto shrink-0 text-right" style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace" }}>
+              <div className="text-xs font-bold text-(--ink-soft) tracking-[0.1em]">
+                {new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}
+              </div>
+              <div className="text-[10px] text-(--ink-mute) tracking-[0.08em]">
+                {new Date().toLocaleDateString('en-US', { weekday: 'short' })} · {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+              </div>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* KPI Sparkline Row */}
-      <div className="px-6 pb-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <KPITile
-          label="Pipeline"
-          value={totalLeads}
-          icon={TrendingUp}
-          color={COLOR_CYAN}
-          sparkData={sparkPipeline.length >= 2 ? sparkPipeline : undefined}
-          subtitle={`${analytics?.vob_verified_count ?? 0} VOB verified`}
-          onClick={() => navigate(`${crmBase}/opportunities`)}
-        />
-        <KPITile
-          label="Admitted"
-          value={analytics?.admitted_count ?? 0}
-          icon={CheckCircle2}
-          color={COLOR_EMERALD}
-          sparkData={sparkAdmitted.length >= 2 ? sparkAdmitted : undefined}
-          subtitle={`${admitRate}% admit rate`}
-          onClick={() => navigate(`${crmBase}/dashboard`)}
-        />
-        <KPITile
-          label="Due Today"
-          value={(taskStats?.due_today ?? 0) + (myLeadsBuckets.due_today || 0)}
-          icon={Zap}
-          color={COLOR_AMBER}
-          subtitle={`${taskStats?.overdue ?? 0} overdue`}
-          onClick={() => navigate(`${crmBase}/my-opportunities`)}
-        />
-        <KPITile
-          label="Contacts"
-          value={contactStats?.total ?? 0}
-          icon={Users}
-          color={COLOR_PURPLE}
-          subtitle={`${contactStats?.overdue ?? 0} overdue follow-ups`}
-          onClick={() => navigate(`${crmBase}/contacts`)}
-        />
+          {/* KPI Strip — unified row with hairline dividers */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-(--hairline) bg-(--surface-2) rounded-b-xl overflow-hidden">
+            {[
+              { label: 'Pipeline', value: totalLeads, secondary: `${analytics?.vob_verified_count ?? 0} VOB verified`, spark: sparkPipeline, delta: sparkPipeline.length >= 2 ? sparkPipeline[sparkPipeline.length - 1] - sparkPipeline[0] : null, warn: false, onClick: () => navigate(`${crmBase}/prospects`) },
+              { label: 'Admitted', value: analytics?.admitted_count ?? 0, secondary: `${admitRate}% admit rate`, spark: sparkAdmitted, delta: sparkAdmitted.length >= 2 ? sparkAdmitted[sparkAdmitted.length - 1] - sparkAdmitted[0] : null, warn: false, onClick: () => navigate(`${crmBase}/dashboard`) },
+              { label: 'Due Today', value: (taskStats?.due_today ?? 0) + (myLeadsBuckets.due_today || 0), secondary: `${taskStats?.overdue ?? 0} overdue`, spark: [], delta: null, warn: (taskStats?.overdue ?? 0) > 0, onClick: () => navigate(`${crmBase}/my-prospects`) },
+              { label: 'Contacts', value: contactStats?.total ?? 0, secondary: `${contactStats?.overdue ?? 0} overdue follow-ups`, spark: [], delta: null, warn: false, onClick: () => navigate(`${crmBase}/contacts`) },
+            ].map((kpi, i) => (
+              <button key={i} onClick={kpi.onClick}
+                className="relative px-5 py-4 text-left hover:bg-(--surface-3) transition-colors cursor-pointer border-r border-(--hairline) last:border-r-0"
+              >
+                <div className="flex items-center justify-between gap-3 mb-1">
+                  <span className="text-[10px] font-bold tracking-[0.2em] uppercase text-(--ink-mute)" style={{ fontFamily: "'JetBrains Mono', monospace" }}>{kpi.label}</span>
+                  {kpi.delta != null && kpi.delta !== 0 && (
+                    <span className={`text-[10.5px] font-bold tracking-[0.04em] ${kpi.delta > 0 ? 'text-(--accent)' : 'text-(--accent-2)'}`} style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                      {kpi.delta > 0 ? '↑' : '↓'} {kpi.delta > 0 ? '+' : ''}{kpi.delta}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-baseline justify-between gap-4 mt-1">
+                  <span className={`text-3xl font-semibold leading-none tabular-nums ${kpi.warn ? 'text-(--accent-2)' : 'text-(--ink)'}`} style={{ fontFamily: "'JetBrains Mono', monospace", letterSpacing: '-0.02em' }}>
+                    {kpi.value}
+                  </span>
+                  {kpi.spark.length >= 2 && (
+                    <Sparkline data={kpi.spark} width={90} height={28} color={kpi.warn ? palette.accent2 : palette.accent} />
+                  )}
+                </div>
+                <div className={`text-[12.5px] mt-1 ${kpi.warn ? 'text-(--accent-2) font-medium' : 'text-(--ink-soft)'}`}>
+                  {kpi.secondary}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
-      {/* Cards grid */}
-      <div className="px-6 pb-10 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {/* Close Admissions */}
-        <GlassCard
-          title="Close Admissions"
-          subtitle="Opportunities converting to admissions this quarter"
-          icon={Trophy}
-          accent="emerald"
-          footer={<FooterLink label="View Opportunities" onClick={() => navigate(`${crmBase}/opportunities`)} />}
-        >
-          <DonutWithLegend
-            slices={[
-              { label: 'Open', value: closeDeals.open, color: COLOR_EMERALD },
-              { label: 'Admitted', value: closeDeals.admitted, color: COLOR_CYAN },
-              { label: 'Lost', value: closeDeals.lost, color: COLOR_ROSE },
-            ]}
-            centerValue={String(closeDeals.open + closeDeals.admitted + closeDeals.lost)}
-            centerLabel="In Flight"
-            legend={[
-              { color: COLOR_EMERALD, label: `${closeDeals.open} Open` },
-              { color: COLOR_CYAN, label: `${closeDeals.admitted} Admitted` },
-              { color: COLOR_ROSE, label: `${closeDeals.lost} Lost` },
-            ]}
-          />
-        </GlassCard>
+      {/* ── BODY: Worklist + Sidebar ──────────────────────────────── */}
+      <div className="px-6 pb-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-4 items-start">
 
-        {/* Verify Benefits */}
-        <GlassCard
-          title="Verify Benefits"
-          subtitle="VOB completion rate across active opportunities"
-          icon={Target}
-          accent="cyan"
-          footer={<FooterLink label="View VOB Queue" onClick={() => navigate(`${crmBase}/opportunities`)} />}
-        >
-          {(() => {
-            const vbs = analytics?.vob_by_status || {}
-            const complete = vbs['Complete'] || vbs['complete'] || 0
-            const working = vbs['Working'] || vbs['working'] || 0
-            const pendingApproval = vbs['Pending Approval'] || vbs['pending_approval'] || 0
-            const denied = vbs['Denied'] || vbs['denied'] || 0
-            const hasBreakdown = complete + working + pendingApproval + denied > 0
+        {/* ── WORKLIST (main column) ──────────────────────────────── */}
+        <div className="rounded-2xl border border-(--hairline) bg-(--surface) overflow-hidden">
+          {/* Header */}
+          <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-(--hairline)">
+            <div className="flex items-baseline gap-3 min-w-0">
+              <span className="text-[10px] font-bold tracking-[0.22em] uppercase text-(--ink-mute)" style={{ fontFamily: "'JetBrains Mono', monospace" }}>Worklist</span>
+              <h2 className="text-[17px] font-semibold text-(--ink)" style={{ letterSpacing: '-0.015em' }}>Find a prospect to advance</h2>
+              <span className="text-[11px] font-semibold tracking-[0.08em] text-(--ink-mute) tabular-nums" style={{ fontFamily: "'JetBrains Mono', monospace" }}>{filteredLeads.length} of {enrichedLeads.length}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center bg-(--canvas) border border-(--hairline) rounded-full p-0.5">
+                <button onClick={() => setWlDensity('comfortable')}
+                  className={`px-2 py-1 rounded-full text-[10px] font-medium transition-colors ${wlDensity === 'comfortable' ? 'bg-(--ink) text-(--canvas)' : 'text-(--ink-mute) hover:text-(--ink)'}`}>
+                  Comfortable
+                </button>
+                <button onClick={() => setWlDensity('compact')}
+                  className={`px-2 py-1 rounded-full text-[10px] font-medium transition-colors ${wlDensity === 'compact' ? 'bg-(--ink) text-(--canvas)' : 'text-(--ink-mute) hover:text-(--ink)'}`}>
+                  Compact
+                </button>
+              </div>
+            </div>
+          </div>
 
-            if (hasBreakdown) {
+          {/* Filter chips + sort */}
+          <div className="flex items-center gap-1.5 px-5 py-3 border-b border-(--hairline) flex-wrap">
+            {([
+              { id: 'all' as const, label: 'All' },
+              { id: 'hot' as const, label: 'Hot' },
+              { id: 'cooling' as const, label: 'Cooling' },
+              { id: 'vob' as const, label: 'VOB pending' },
+              { id: 'today' as const, label: 'Due today' },
+              { id: 'mine' as const, label: 'My book' },
+            ]).map(f => (
+              <button key={f.id} onClick={() => setWlFilter(f.id)}
+                className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                  wlFilter === f.id
+                    ? 'bg-(--surface-2) text-(--ink) border border-(--hairline)'
+                    : 'text-(--ink-soft) border border-transparent hover:text-(--ink) hover:bg-(--surface-2)'
+                }`}>
+                {f.label}
+                <span className={`text-[10px] font-bold tabular-nums ${wlFilter === f.id ? 'text-(--accent)' : 'text-(--ink-mute)'}`} style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                  {filterCounts[f.id]}
+                </span>
+              </button>
+            ))}
+            <div className="flex-1" />
+            <span className="flex items-center gap-1.5 text-xs text-(--ink-mute)">
+              Sort
+              <select value={wlSort} onChange={e => setWlSort(e.target.value as any)}
+                className="bg-(--canvas) border border-(--hairline) rounded-md text-(--ink) px-2 py-1 text-xs outline-none cursor-pointer">
+                <option value="score">Clarion score</option>
+                <option value="aged">Days since touch</option>
+                <option value="last">Last touch</option>
+              </select>
+            </span>
+          </div>
+
+          {/* Column header */}
+          <div className="grid gap-4 px-5 py-2.5 text-[10px] font-bold tracking-[0.16em] uppercase text-(--ink-mute) bg-(--surface-2) border-b border-(--hairline)"
+            style={{ fontFamily: "'JetBrains Mono', monospace", gridTemplateColumns: 'minmax(160px, 1.4fr) minmax(100px, 0.8fr) minmax(100px, 0.8fr) minmax(70px, 0.5fr) minmax(50px, 0.4fr) minmax(50px, 0.4fr) 28px' }}>
+            <span>Contact</span>
+            <span>Stage</span>
+            <span>Insurance</span>
+            <span>VOB</span>
+            <span>Aged</span>
+            <span>Score</span>
+            <span />
+          </div>
+
+          {/* Rows */}
+          <div className="max-h-[520px] overflow-y-auto">
+            {filteredLeads.length > 0 ? filteredLeads.map(lead => {
+              const stageKey = (lead.status || 'new').toLowerCase()
+              const stageIdx = STAGE_ORDER.indexOf(stageKey)
+              const heat = lead._heat
+              const score = lead._score
+              const flag = lead._flag
+              const touchHrs = lead._touchHrs
+              const aged = touchHrs < 24 ? 'today' : `${Math.floor(touchHrs / 24)}d`
+              const isSelected = wlSelected?.id === lead.id
+              const scoreCls = score >= 70 ? '' : score >= 50 ? 'text-amber-400' : 'text-(--ink-mute)'
+
               return (
-                <DonutWithLegend
-                  slices={[
-                    { label: 'Complete', value: complete, color: COLOR_EMERALD },
-                    { label: 'Working', value: working, color: COLOR_CYAN },
-                    { label: 'Pending Approval', value: pendingApproval, color: COLOR_AMBER },
-                    { label: 'Denied', value: denied, color: COLOR_ROSE },
-                  ]}
-                  centerValue={`${vobRate}%`}
-                  centerLabel="VOB Rate"
-                  legend={[
-                    { color: COLOR_EMERALD, label: `${complete} Complete` },
-                    { color: COLOR_CYAN, label: `${working} Working` },
-                    { color: COLOR_AMBER, label: `${pendingApproval} Pending` },
-                    { color: COLOR_ROSE, label: `${denied} Denied` },
-                  ]}
-                />
-              )
-            }
-
-            return (
-              <DonutWithLegend
-                slices={[
-                  { label: 'Verified', value: analytics?.vob_verified_count || 0, color: COLOR_CYAN },
-                  { label: 'Pending', value: Math.max(0, totalLeads - (analytics?.vob_verified_count || 0)), color: COLOR_AMBER },
-                ]}
-                centerValue={`${vobRate}%`}
-                centerLabel="VOB Rate"
-                legend={[
-                  { color: COLOR_CYAN, label: `${analytics?.vob_verified_count || 0} Verified` },
-                  { color: COLOR_AMBER, label: `${Math.max(0, totalLeads - (analytics?.vob_verified_count || 0))} Pending` },
-                ]}
-              />
-            )
-          })()}
-        </GlassCard>
-
-        {/* Nurture Prospects */}
-        <GlassCard
-          title="Nurture Prospects"
-          subtitle="Contacts in your book of business"
-          icon={Heart}
-          accent="rose"
-          footer={<FooterLink label="View Contacts" onClick={() => navigate(`${crmBase}/contacts`)} />}
-        >
-          {contactStats && contactStats.total > 0 ? (
-            <div className="w-full space-y-2.5">
-              {[
-                { label: 'Overdue', value: contactStats.overdue, color: 'text-(--accent-2)', bg: 'bg-(--accent-2-soft) border-(--accent-2-line)' },
-                { label: 'Due Today', value: contactStats.due_today, color: 'text-(--accent)', bg: 'bg-(--accent-soft) border-(--accent-line)' },
-                { label: 'Upcoming', value: contactStats.upcoming, color: 'text-(--ok)', bg: 'bg-(--ok-soft) border-(--ok-line)' },
-                { label: 'Idle (30+ days)', value: contactStats.idle, color: 'text-(--ink-soft)', bg: 'bg-gray-500/15 border-(--hairline-2)/30' },
-                { label: 'No Activity', value: contactStats.no_activity, color: 'text-(--accent-2)', bg: 'bg-(--accent-2-soft) border-(--accent-2-line)' },
-              ].filter(r => r.value > 0).map(row => (
-                <div key={row.label} className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${row.color.replace('text-', 'bg-')}`} />
-                    <span className="text-xs text-(--ink-soft)">{row.label}</span>
-                  </div>
-                  <span className={`text-sm font-bold ${row.color}`}>{row.value}</span>
-                </div>
-              ))}
-              <div className="pt-2 border-t border-(--hairline-2) flex items-center justify-between">
-                <span className="text-xs text-(--ink-soft)">Total Prospects</span>
-                <span className="text-sm font-bold text-(--ink)">{contactStats.total}</span>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-2 py-2">
-              <Heart className="w-8 h-8 text-(--accent-2)/30" />
-              <p className="text-xs text-(--ink-mute)">No contacts yet.</p>
-            </div>
-          )}
-        </GlassCard>
-
-        {/* Fill Pipeline */}
-        <GlassCard
-          title="Fill Pipeline"
-          subtitle="Your opportunity book activity breakdown"
-          icon={TrendingUp}
-          accent="cyan"
-          footer={<FooterLink label="View My Opportunities" onClick={() => navigate(`${crmBase}/my-opportunities`)} />}
-        >
-          {pipeline.total > 0 ? (
-            <div className="w-full space-y-2.5">
-              {/* Pipeline health bar */}
-              <div className="w-full h-2 rounded-full bg-(--surface-3) overflow-hidden flex">
-                {[
-                  { value: myLeadsBuckets.overdue || 0, color: COLOR_ROSE },
-                  { value: myLeadsBuckets.due_today || 0, color: COLOR_CYAN },
-                  { value: pipeline.upcoming, color: COLOR_EMERALD },
-                  { value: myLeadsBuckets.idle || 0, color: palette.inkSoft },
-                  { value: pipeline.noActivity, color: palette.inkMute },
-                ].filter(s => s.value > 0).map((s, i) => (
-                  <div
-                    key={i}
-                    className="h-full transition-all"
-                    style={{ width: `${(s.value / pipeline.total) * 100}%`, backgroundColor: s.color }}
-                  />
-                ))}
-              </div>
-              {[
-                { label: 'Overdue', value: myLeadsBuckets.overdue || 0, color: 'text-(--accent-2)' },
-                { label: 'Due Today', value: myLeadsBuckets.due_today || 0, color: 'text-(--accent)' },
-                { label: 'Upcoming', value: pipeline.upcoming, color: 'text-(--ok)' },
-                { label: 'Idle (14+ days)', value: myLeadsBuckets.idle || 0, color: 'text-(--ink-soft)' },
-                { label: 'No Upcoming', value: myLeadsBuckets.no_upcoming || 0, color: 'text-(--accent)' },
-                { label: 'No Activity', value: pipeline.noActivity, color: 'text-(--accent-2)' },
-              ].filter(r => r.value > 0).map(row => (
-                <div key={row.label} className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${row.color.replace('text-', 'bg-')}`} />
-                    <span className="text-xs text-(--ink-soft)">{row.label}</span>
-                  </div>
-                  <span className={`text-sm font-bold ${row.color}`}>{row.value}</span>
-                </div>
-              ))}
-              <div className="pt-2 border-t border-(--hairline-2) flex items-center justify-between">
-                <span className="text-xs text-(--ink-soft)">Total My Opportunities</span>
-                <span className="text-sm font-bold text-(--ink)">{pipeline.total}</span>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-2 py-2">
-              <TrendingUp className="w-8 h-8 text-(--accent)/30" />
-              <p className="text-xs text-(--ink-mute)">No opportunities assigned yet.</p>
-            </div>
-          )}
-        </GlassCard>
-
-        {/* Hit Your Numbers */}
-        <GlassCard
-          title="Hit Your Numbers"
-          subtitle="Task progress this week"
-          icon={ListChecks}
-          accent="indigo"
-          footer={<FooterLink label="View All Tasks" onClick={() => navigate(`${crmBase}/my-opportunities`)} />}
-        >
-          {taskStats ? (
-            <div className="w-full space-y-2.5">
-              {/* Progress ring */}
-              {taskStats.completed_this_week != null && taskStats.total_open != null && (
-                <div className="flex items-center gap-3 pb-2 border-b border-(--hairline-2)">
-                  <div className="relative w-12 h-12 shrink-0">
-                    <svg viewBox="0 0 36 36" className="w-12 h-12 -rotate-90">
-                      <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(100,116,139,0.2)" strokeWidth="3" />
-                      <circle
-                        cx="18" cy="18" r="15" fill="none" stroke={COLOR_CYAN} strokeWidth="3"
-                        strokeDasharray={`${Math.min(100, (taskStats.completed_this_week / Math.max(1, taskStats.completed_this_week + taskStats.total_open)) * 94)} 94`}
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <span className="text-[10px] font-bold text-(--ink)">{taskStats.completed_this_week}</span>
+                <div key={lead.id}
+                  onClick={() => setWlSelected(isSelected ? null : lead)}
+                  onDoubleClick={() => navigate(`${crmBase}/prospects/${lead.id}`)}
+                  className={`grid gap-4 px-5 ${wlDensity === 'compact' ? 'py-2.5' : 'py-3.5'} items-center border-b border-(--hairline) cursor-pointer transition-colors hover:bg-(--surface-2) ${isSelected ? 'bg-(--surface-2)' : ''}`}
+                  style={{ gridTemplateColumns: 'minmax(160px, 1.4fr) minmax(100px, 0.8fr) minmax(100px, 0.8fr) minmax(70px, 0.5fr) minmax(50px, 0.4fr) minmax(50px, 0.4fr) 28px' }}
+                >
+                  {/* Contact */}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-[10px] flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                      heat === 'hot' ? 'bg-(--accent-soft) text-(--accent) border border-(--accent-line)'
+                        : heat === 'cooling' ? 'bg-amber-500/12 text-amber-400 border border-amber-500/30'
+                        : 'bg-(--surface-3) text-(--ink-mute)'
+                    }`} style={{ fontFamily: "'JetBrains Mono', monospace", letterSpacing: '0.04em' }}>
+                      {initials(lead.contact_name)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-(--ink) truncate" style={{ letterSpacing: '-0.01em' }}>{lead.contact_name || 'Unknown'}</span>
+                        {flag && FLAG_STYLES[flag] && (
+                          <span className={`text-[9.5px] font-bold tracking-[0.12em] uppercase px-1.5 py-0.5 rounded ${FLAG_STYLES[flag].cls}`} style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                            {FLAG_STYLES[flag].label}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 mt-0.5 text-[10.5px] text-(--ink-mute)" style={{ fontFamily: "'JetBrains Mono', monospace", letterSpacing: '0.06em' }}>
+                        <span>#{lead.id}</span>
+                        <span className="w-[3px] h-[3px] rounded-full bg-(--ink-mute)" />
+                        <span>{lead.facility_name || '—'}</span>
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <p className="text-xs text-(--ink) font-medium">Done This Week</p>
-                    <p className="text-[10px] text-(--ink-mute)">{taskStats.total_open} still open</p>
+
+                  {/* Stage + pips */}
+                  <div className="flex flex-col gap-1.5 min-w-0">
+                    <span className="text-[13px] font-medium text-(--ink)">{STAGE_LABEL[stageKey] || lead.status || '—'}</span>
+                    <div className="flex gap-[3px]">
+                      {STAGE_ORDER.map((s, i) => (
+                        <span key={s} className={`flex-1 h-[3px] rounded-sm ${i <= stageIdx ? 'bg-(--accent)' : 'bg-(--surface-3)'}`} />
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-              {[
-                { label: 'Overdue', value: taskStats.overdue, icon: AlertTriangle, color: 'rose' },
-                { label: 'Due Today', value: taskStats.due_today, icon: Clock, color: 'cyan' },
-                { label: 'Due This Week', value: taskStats.due_this_week, icon: CalendarClock, color: 'cyan' },
-                { label: 'Open Tasks', value: taskStats.total_open, icon: ListChecks, color: 'indigo' },
-              ].map(row => (
-                <div key={row.label} className="flex items-center justify-between">
+
+                  {/* Insurance */}
+                  <span className="text-[13px] text-(--ink-soft) truncate">{lead.facility_name || '—'}</span>
+
+                  {/* VOB */}
+                  <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold tracking-[0.08em] uppercase ${
+                    lead.vob_verified
+                      ? 'text-(--accent) bg-(--accent-soft)'
+                      : lead.status === 'vob'
+                        ? 'text-amber-400 bg-amber-500/12'
+                        : 'text-(--ink-mute) bg-(--surface-3)'
+                  }`} style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                    <span className={`w-[5px] h-[5px] rounded-full ${lead.vob_verified ? 'bg-(--accent)' : lead.status === 'vob' ? 'bg-amber-400' : 'bg-(--ink-mute)'}`} />
+                    {lead.vob_verified ? 'verified' : lead.status === 'vob' ? 'pending' : '—'}
+                  </span>
+
+                  {/* Aged */}
+                  <span className={`text-xs tabular-nums ${touchHrs > 72 ? 'text-(--accent-2) font-semibold' : 'text-(--ink-soft)'}`} style={{ fontFamily: "'JetBrains Mono', monospace", letterSpacing: '0.02em' }}>
+                    {aged}
+                  </span>
+
+                  {/* Score */}
                   <div className="flex items-center gap-2">
-                    <row.icon className={`w-3.5 h-3.5 text-${row.color}-400`} />
-                    <span className="text-xs text-(--ink-soft)">{row.label}</span>
+                    <span className="w-8 h-1 rounded-sm bg-(--surface-3) overflow-hidden">
+                      <span className={`block h-full rounded-sm ${score >= 70 ? 'bg-(--accent)' : score >= 50 ? 'bg-amber-400' : 'bg-(--ink-mute)'}`} style={{ width: `${score}%` }} />
+                    </span>
+                    <span className={`text-[11px] font-bold tabular-nums ${scoreCls}`} style={{ fontFamily: "'JetBrains Mono', monospace" }}>{score}</span>
                   </div>
-                  <span className={`text-sm font-bold ${row.value > 0 ?`}text-${row.color}-400` : 'text-(--ink-mute)'}`}>{row.value}</span>
+
+                  {/* Chevron */}
+                  <ChevronRight className="w-3.5 h-3.5 text-(--ink-mute)" />
+                </div>
+              )
+            }) : (
+              <div className="flex flex-col items-center gap-3 py-16 text-center">
+                <TrendingUp className="w-10 h-10 text-(--ink-mute)/40" />
+                <p className="text-sm text-(--ink-soft)">No prospects to show</p>
+                <p className="text-xs text-(--ink-mute)">Adjust filters or add new prospects</p>
+              </div>
+            )}
+          </div>
+
+          {/* Detail rail (when a row is selected) */}
+          {wlSelected && (
+            <div className="bg-(--surface-2) border-t border-(--hairline) px-5 py-3.5 flex items-center gap-4 text-[13px] text-(--ink-soft)">
+              <Zap className="w-3.5 h-3.5 text-(--accent) shrink-0" />
+              <span>
+                Next: <b className="text-(--ink)">{wlSelected.disposition || 'Follow up'}</b>
+              </span>
+              <span className="text-(--ink-mute) text-[11px] tracking-[0.06em]" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                · last touch {lastTouchHrs(wlSelected)}h ago
+              </span>
+              <div className="ml-auto flex items-center gap-2">
+                <button className="px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-(--ink-soft) border border-(--hairline) hover:text-(--ink) hover:border-(--divider) transition-colors flex items-center gap-1.5">
+                  <Mail className="w-3 h-3" /> Email
+                </button>
+                <button className="px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-(--ink-soft) border border-(--hairline) hover:text-(--ink) hover:border-(--divider) transition-colors flex items-center gap-1.5">
+                  <Phone className="w-3 h-3" /> Call
+                </button>
+                <button onClick={() => navigate(`${crmBase}/prospects/${wlSelected.id}`)}
+                  className="px-3 py-1.5 rounded-lg text-[12.5px] font-semibold bg-(--accent) text-(--accent-ink) hover:brightness-110 transition-all flex items-center gap-1.5">
+                  <ArrowRight className="w-3 h-3" /> Open
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── SIDEBAR ─────────────────────────────────────────────── */}
+        <div className="flex flex-col gap-4">
+
+          {/* Signal panel — AI alerts from GET /crm/signals */}
+          <div className="rounded-2xl border border-(--hairline) bg-(--surface) overflow-hidden">
+            <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-(--hairline)">
+              <div className="flex items-baseline gap-3">
+                <span className="text-[10px] font-bold tracking-[0.22em] uppercase text-(--ink-mute)" style={{ fontFamily: "'JetBrains Mono', monospace" }}>Signal</span>
+                <h2 className="text-[17px] font-semibold text-(--ink)" style={{ letterSpacing: '-0.015em' }}>What Clarion sees</h2>
+              </div>
+              <button className="text-[12.5px] font-medium text-(--ink-soft) hover:text-(--accent) transition-colors">Tune</button>
+            </div>
+            {signals.length > 0 ? signals.map((sig, i) => (
+              <div key={i} onClick={() => sig.action_path ? navigate(`${crmBase}${sig.action_path}`) : undefined}
+                className="px-5 py-3.5 border-b border-(--hairline) last:border-b-0 flex flex-col gap-2 cursor-pointer hover:bg-(--surface-2) transition-colors">
+                <span className={`inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded-full text-[9.5px] font-bold tracking-[0.16em] uppercase ${
+                  sig.kind === 'alert' ? 'text-(--accent-2) bg-(--accent-2-soft)'
+                    : sig.kind === 'heads-up' ? 'text-amber-400 bg-amber-500/12'
+                    : 'text-(--accent) bg-(--accent-soft)'
+                }`} style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                  <span className={`w-[5px] h-[5px] rounded-full ${sig.kind === 'alert' ? 'bg-(--accent-2)' : sig.kind === 'heads-up' ? 'bg-amber-400' : 'bg-(--accent)'}`} />
+                  {sig.kind === 'heads-up' ? 'Heads-up' : sig.kind}
+                </span>
+                <p className="text-[13px] text-(--ink) leading-relaxed" style={{ letterSpacing: '-0.005em' }}>{sig.text}</p>
+                {sig.action && (
+                  <button className="self-start text-xs font-semibold text-(--ink) hover:text-(--accent) flex items-center gap-1 transition-colors">
+                    {sig.action} <ArrowRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )) : (
+              <div className="px-5 py-6 text-center">
+                <CheckCircle2 className="w-8 h-8 text-(--ok)/40 mx-auto mb-2" />
+                <p className="text-xs text-(--ink-soft)">All clear — no urgent signals.</p>
+              </div>
+            )}
+          </div>
+
+          {/* Pipeline by stage */}
+          <div className="rounded-2xl border border-(--hairline) bg-(--surface) overflow-hidden">
+            <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-(--hairline)">
+              <div className="flex items-baseline gap-3">
+                <span className="text-[10px] font-bold tracking-[0.22em] uppercase text-(--ink-mute)" style={{ fontFamily: "'JetBrains Mono', monospace" }}>Pipeline</span>
+                <h2 className="text-[17px] font-semibold text-(--ink)" style={{ letterSpacing: '-0.015em' }}>By stage</h2>
+              </div>
+              <button onClick={() => navigate(`${crmBase}/dashboard`)} className="text-[12.5px] font-medium text-(--ink-soft) hover:text-(--accent) flex items-center gap-1.5 transition-colors">
+                <Eye className="w-3.5 h-3.5" /> Drill
+              </button>
+            </div>
+            <div className="px-5 py-3 flex flex-col gap-1.5">
+              {pipelineData.slice(0, 8).map(d => (
+                <div key={d.stage_name} className="grid items-center gap-3 py-1.5 cursor-pointer group" style={{ gridTemplateColumns: '90px 1fr 36px' }}>
+                  <span className="text-[12.5px] font-medium text-(--ink-soft) group-hover:text-(--ink) transition-colors truncate">{d.stage_name || '(none)'}</span>
+                  <div className="h-2 rounded-sm bg-(--surface-2) overflow-hidden">
+                    <div className="h-full rounded-sm bg-(--accent) group-hover:brightness-115 transition-all" style={{ width: `${(d.count / pipelineMax) * 100}%`, opacity: 0.4 + 0.6 * (d.count / pipelineMax) }} />
+                  </div>
+                  <span className="text-xs font-bold text-(--ink) text-right tabular-nums" style={{ fontFamily: "'JetBrains Mono', monospace" }}>{d.count}</span>
                 </div>
               ))}
+            </div>
+            <div className="flex items-center justify-between px-5 py-3 border-t border-(--hairline) bg-(--surface-2) text-[10.5px] font-semibold tracking-[0.12em] uppercase text-(--ink-mute)" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+              <span>Total prospects</span>
+              <b className="text-(--ink) tabular-nums">{pipelineTotal}</b>
+            </div>
+          </div>
 
-              {taskStats.by_priority && Object.keys(taskStats.by_priority).length > 0 && (
-                <div className="pt-2 border-t border-(--hairline-2)">
-                  <p className="text-[10px] uppercase tracking-wider text-(--ink-mute) mb-1.5">By Priority</p>
-                  <div className="flex items-center gap-3">
-                    {(['high', 'medium', 'low'] as const).map(p => {
-                      const count = taskStats.by_priority[p] || 0
-                      if (count === 0) return null
-                      const colors = { high: 'bg-(--accent-2-soft) text-(--accent-2)', medium: 'bg-(--accent-soft) text-(--accent)', low: 'bg-gray-500/20 text-(--ink-soft)' }
+          {/* Quota — quarterly admits (from GET /crm/quota) */}
+          <div className="rounded-2xl border border-(--hairline) bg-(--surface) overflow-hidden">
+            <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-(--hairline)">
+              <div className="flex items-baseline gap-3">
+                <span className="text-[10px] font-bold tracking-[0.22em] uppercase text-(--ink-mute)" style={{ fontFamily: "'JetBrains Mono', monospace" }}>Your number</span>
+                <h2 className="text-[17px] font-semibold text-(--ink)" style={{ letterSpacing: '-0.015em' }}>{quota?.quarter ?? `Q${Math.floor(now.getMonth() / 3) + 1}`} admits</h2>
+              </div>
+              <span className="text-[11px] font-semibold tracking-[0.08em] text-(--ink-mute) tabular-nums" style={{ fontFamily: "'JetBrains Mono', monospace" }}>{quotaDaysLeft}d left</span>
+            </div>
+            <div className="px-5 py-5 flex flex-col gap-3.5">
+              <div className="flex items-baseline justify-between">
+                <span>
+                  <span className="text-[40px] font-semibold text-(--ink) leading-none tabular-nums" style={{ fontFamily: "'JetBrains Mono', monospace", letterSpacing: '-0.025em' }}>{quotaCurrent}</span>
+                  <span className="text-base font-medium text-(--ink-mute) tabular-nums" style={{ fontFamily: "'JetBrains Mono', monospace" }}> / <b className="text-(--ink-soft)">{quotaTarget}</b></span>
+                </span>
+                <span className={`text-xs font-semibold uppercase tracking-[0.06em] ${quotaPaceDelta >= 0 ? 'text-(--accent)' : 'text-(--accent-2)'}`} style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                  {quotaPaceDelta >= 0 ? '▲' : '▼'} {quotaPaceDelta >= 0 ? '+' : ''}{quotaPaceDelta} vs. plan
+                </span>
+              </div>
+              {/* Progress bar with pace marker */}
+              <div>
+                <div className="relative h-2.5 rounded-sm bg-(--surface-2) overflow-hidden">
+                  <div className="absolute inset-y-0 left-0 bg-(--accent) rounded-sm transition-all" style={{ width: `${Math.min(100, (quotaCurrent / Math.max(quotaTarget, 1)) * 100)}%` }} />
+                  {quota && (
+                    <div className="absolute top-[-3px] bottom-[-3px] w-0.5 bg-(--ink) opacity-50 rounded-sm"
+                      style={{ left: `${Math.min(100, ((90 - quotaDaysLeft) / 90) * 100)}%` }}
+                      title="Pace marker" />
+                  )}
+                </div>
+                <div className="flex justify-between mt-1 text-[10px] font-semibold text-(--ink-mute) tracking-[0.1em]" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                  <span>0</span>
+                  <span className="text-(--ink-soft)">Pace · {quota?.pace_pct ?? Math.round((quotaCurrent / Math.max(quotaTarget, 1)) * 100)}%</span>
+                  <span>{quotaTarget}</span>
+                </div>
+              </div>
+              {/* Weekly admission histogram */}
+              {quotaWeekly.length > 0 && (
+                <div>
+                  <div className="flex items-end gap-1 h-8 mt-1">
+                    {quotaWeekly.map((w, i) => {
+                      const max = Math.max(1, ...quotaWeekly.map(x => x.count))
+                      const isLast = i === quotaWeekly.length - 1
                       return (
-                        <span key={p} className={`text-[10px] px-2 py-0.5 rounded-full font-medium uppercase ${colors[p]}`}>
-                          {count} {p}
-                        </span>
+                        <div key={i} className={`flex-1 rounded-sm min-h-[4px] transition-all ${
+                          isLast ? 'bg-(--accent) border-[--accent]' : 'bg-(--accent-soft) border border-(--accent-line)'
+                        }`}
+                          style={{ height: `${Math.max(15, (w.count / max) * 100)}%` }}
+                          title={`${w.week}: ${w.count} admits`}
+                        />
                       )
                     })}
                   </div>
+                  <div className="flex gap-1 mt-1">
+                    {quotaWeekly.map((w, i) => (
+                      <span key={i} className="flex-1 text-center text-[9px] font-semibold tracking-[0.08em] text-(--ink-mute)" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                        {new Date(w.week).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).replace(' ', '\u00A0')}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
-          ) : (
-            <p className="text-xs text-(--ink-mute) text-center">No task data available.</p>
-          )}
-        </GlassCard>
+          </div>
 
-        {/* Today's Agenda */}
-        <GlassCard
-          title="Today's Agenda"
-          subtitle="Tasks and callbacks due today"
-          icon={CalendarClock}
-          accent="cyan"
-          footer={<FooterLink label="View Calendar" onClick={() => navigate(`${crmBase}/calendar`)} />}
-        >
-          <div className="w-full space-y-3">
-            {overdueTasks.length > 0 && (
-              <div>
-                <p className="text-[10px] uppercase tracking-wider text-(--accent-2) mb-1.5 flex items-center gap-1">
-                  <AlertTriangle className="w-3 h-3" /> Overdue ({overdueTasks.length})
-                </p>
-                <ul className="space-y-1.5">
-                  {overdueTasks.slice(0, 3).map(t => (
-                    <li
-                      key={t.id}
-                      onClick={() => t.lead_id ? navigate(`${crmBase}/opportunities/${t.lead_id}`) : undefined}
-                      className={`px-2.5 py-2 rounded-md bg-(--accent-2-soft) border border-(--accent-2-line) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--accent-2-soft)' : ''}`}
-                    >
-                      <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent-2)" />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-(--ink) truncate">{t.task_text}</p>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          {t.lead_name && <span className="text-[10px] text-(--accent) truncate">{t.lead_name}</span>}
-                          <span className="text-[10px] text-(--accent-2)">Due {new Date(t.due_date!).toLocaleDateString()}</span>
+          {/* Today's Agenda (preserved from CRM3) */}
+          <GlassCard title="Today's Agenda" subtitle="Tasks and callbacks due today" icon={CalendarClock} accent="cyan"
+            footer={<FooterLink label="View Calendar" onClick={() => navigate(`${crmBase}/calendar`)} />}>
+            <div className="w-full space-y-3">
+              {overdueTasks.length > 0 && (
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-(--accent-2) mb-1.5 flex items-center gap-1">
+                    <AlertTriangle className="w-3 h-3" /> Overdue ({overdueTasks.length})
+                  </p>
+                  <ul className="space-y-1.5">
+                    {overdueTasks.slice(0, 3).map(t => (
+                      <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}`) : undefined}
+                        className={`px-2.5 py-2 rounded-md bg-(--accent-2-soft) border border-(--accent-2-line) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--accent-2-soft)' : ''}`}>
+                        <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent-2)" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-(--ink) truncate">{t.task_text}</p>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            {t.lead_name && <span className="text-[10px] text-(--accent) truncate">{t.lead_name}</span>}
+                            <span className="text-[10px] text-(--accent-2)">Due {new Date(t.due_date!).toLocaleDateString()}</span>
+                          </div>
                         </div>
-                      </div>
-                    </li>
-                  ))}
-                  {overdueTasks.length > 3 && (
-                    <li className="text-center text-[10px] text-(--accent-2)/60 py-0.5">+{overdueTasks.length - 3} more overdue</li>
-                  )}
-                </ul>
-              </div>
-            )}
+                      </li>
+                    ))}
+                    {overdueTasks.length > 3 && (
+                      <li className="text-center text-[10px] text-(--accent-2)/60 py-0.5">+{overdueTasks.length - 3} more overdue</li>
+                    )}
+                  </ul>
+                </div>
+              )}
+              {todaysTasks.length > 0 && (
+                <div>
+                  {overdueTasks.length > 0 && <p className="text-[10px] uppercase tracking-wider text-(--accent) mb-1.5">Due Today ({todaysTasks.length})</p>}
+                  <ul className="space-y-1.5 max-h-[140px] overflow-y-auto">
+                    {todaysTasks.slice(0, 5).map(t => (
+                      <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}`) : undefined}
+                        className={`px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--surface-3)' : ''}`}>
+                        <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent)" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-(--ink) truncate">{t.task_text}</p>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            {t.lead_name && <span className="text-[10px] text-(--accent) truncate">{t.lead_name}</span>}
+                            {t.priority && (
+                              <span className={`text-[9px] px-1.5 py-0.5 rounded-full uppercase font-medium ${
+                                t.priority === 'high' ? 'bg-(--accent-2-soft) text-(--accent-2)' : t.priority === 'medium' ? 'bg-(--accent-soft) text-(--accent)' : 'bg-gray-500/20 text-(--ink-soft)'
+                              }`}>{t.priority}</span>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                    {todaysTasks.length > 5 && <li className="text-center text-[11px] text-(--ink-mute) py-0.5">+{todaysTasks.length - 5} more</li>}
+                  </ul>
+                </div>
+              )}
+              {(myLeadsBuckets.due_today || 0) > 0 && (
+                <div className="pt-2 border-t border-(--hairline-2)">
+                  <button onClick={() => navigate(`${crmBase}/my-prospects`)}
+                    className="flex items-center justify-between w-full text-xs hover:bg-(--surface-2) rounded-lg px-2 py-1.5 transition-colors">
+                    <div className="flex items-center gap-2">
+                      <Phone className="w-3.5 h-3.5 text-(--accent)" />
+                      <span className="text-(--ink-soft)">Prospect follow-ups due today</span>
+                    </div>
+                    <span className="text-sm font-bold text-(--accent)">{myLeadsBuckets.due_today}</span>
+                  </button>
+                </div>
+              )}
+              {todaysTasks.length === 0 && overdueTasks.length === 0 && !(myLeadsBuckets.due_today || 0) && (
+                <div className="flex flex-col items-center text-center gap-2 py-2">
+                  <CheckCircle2 className="w-8 h-8 text-(--ok)/40" />
+                  <p className="text-xs text-(--ink-soft)">You're clear for the rest of the day.</p>
+                </div>
+              )}
+            </div>
+          </GlassCard>
 
-            {todaysTasks.length > 0 && (
-              <div>
-                {overdueTasks.length > 0 && (
-                  <p className="text-[10px] uppercase tracking-wider text-(--accent) mb-1.5">Due Today ({todaysTasks.length})</p>
+          {/* VOB Summary (preserved from CRM3) */}
+          <GlassCard title="Verify Benefits" subtitle="VOB completion rate" icon={Target} accent="cyan"
+            footer={<FooterLink label="View VOB Queue" onClick={() => navigate(`${crmBase}/vob-dashboard`)} />}>
+            {(() => {
+              const vbs = analytics?.vob_by_status || {}
+              const sent = vbs['Sent'] || vbs['sent'] || 0
+              const inProgress = vbs['In Progress'] || vbs['in_progress'] || 0
+              const pendingApproval = vbs['Pending Approval'] || vbs['pending_approval'] || 0
+              const approved = (vbs['Approved'] || vbs['approved'] || 0) + (vbs['Approved w/ Funds'] || vbs['approved_with_funds'] || 0)
+              const denied = vbs['Denied'] || vbs['denied'] || 0
+              const hasBreakdown = sent + inProgress + pendingApproval + approved + denied > 0
+              if (hasBreakdown) {
+                return (
+                  <DonutWithLegend
+                    slices={[
+                      { label: 'Approved', value: approved, color: COLOR_EMERALD },
+                      { label: 'Sent', value: sent, color: COLOR_CYAN },
+                      { label: 'In Progress', value: inProgress, color: COLOR_AMBER },
+                      { label: 'Pending', value: pendingApproval, color: COLOR_AMBER },
+                      { label: 'Denied', value: denied, color: COLOR_ROSE },
+                    ]}
+                    centerValue={`${vobRate}%`} centerLabel="VOB Rate"
+                    legend={[
+                      { color: COLOR_EMERALD, label: `${approved} Approved` },
+                      { color: COLOR_CYAN, label: `${sent} Sent` },
+                      { color: COLOR_AMBER, label: `${inProgress + pendingApproval} In Progress` },
+                      { color: COLOR_ROSE, label: `${denied} Denied` },
+                    ]}
+                  />
+                )
+              }
+              return (
+                <DonutWithLegend
+                  slices={[
+                    { label: 'Verified', value: analytics?.vob_verified_count || 0, color: COLOR_CYAN },
+                    { label: 'Pending', value: Math.max(0, totalLeads - (analytics?.vob_verified_count || 0)), color: COLOR_AMBER },
+                  ]}
+                  centerValue={`${vobRate}%`} centerLabel="VOB Rate"
+                  legend={[
+                    { color: COLOR_CYAN, label: `${analytics?.vob_verified_count || 0} Verified` },
+                    { color: COLOR_AMBER, label: `${Math.max(0, totalLeads - (analytics?.vob_verified_count || 0))} Pending` },
+                  ]}
+                />
+              )
+            })()}
+          </GlassCard>
+
+          {/* Hit Your Numbers (preserved from CRM3) */}
+          <GlassCard title="Hit Your Numbers" subtitle="Task progress this week" icon={ListChecks} accent="indigo"
+            footer={<FooterLink label="View All Tasks" onClick={() => navigate(`${crmBase}/my-prospects`)} />}>
+            {taskStats ? (
+              <div className="w-full space-y-2.5">
+                {taskStats.completed_this_week != null && taskStats.total_open != null && (
+                  <div className="flex items-center gap-3 pb-2 border-b border-(--hairline-2)">
+                    <div className="relative w-12 h-12 shrink-0">
+                      <svg viewBox="0 0 36 36" className="w-12 h-12 -rotate-90">
+                        <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(100,116,139,0.2)" strokeWidth="3" />
+                        <circle cx="18" cy="18" r="15" fill="none" stroke={COLOR_CYAN} strokeWidth="3"
+                          strokeDasharray={`${Math.min(100, (taskStats.completed_this_week / Math.max(1, taskStats.completed_this_week + taskStats.total_open)) * 94)} 94`}
+                          strokeLinecap="round" />
+                      </svg>
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <span className="text-[10px] font-bold text-(--ink)">{taskStats.completed_this_week}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-xs text-(--ink) font-medium">Done This Week</p>
+                      <p className="text-[10px] text-(--ink-mute)">{taskStats.total_open} still open</p>
+                    </div>
+                  </div>
                 )}
-                <ul className="space-y-1.5 max-h-[140px] overflow-y-auto">
-                  {todaysTasks.slice(0, 5).map(t => (
-                    <li
-                      key={t.id}
-                      onClick={() => t.lead_id ? navigate(`${crmBase}/opportunities/${t.lead_id}`) : undefined}
-                      className={`px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--surface-3)' : ''}`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent)" />
+                {[
+                  { label: 'Overdue', value: taskStats.overdue, icon: AlertTriangle, color: 'rose' },
+                  { label: 'Due Today', value: taskStats.due_today, icon: Clock, color: 'cyan' },
+                  { label: 'Due This Week', value: taskStats.due_this_week, icon: CalendarClock, color: 'cyan' },
+                  { label: 'Open Tasks', value: taskStats.total_open, icon: ListChecks, color: 'indigo' },
+                ].map(row => (
+                  <div key={row.label} className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <row.icon className={`w-3.5 h-3.5 text-${row.color}-400`} />
+                      <span className="text-xs text-(--ink-soft)">{row.label}</span>
+                    </div>
+                    <span className={`text-sm font-bold ${row.value > 0 ? `text-${row.color}-400` : 'text-(--ink-mute)'}`}>{row.value}</span>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="text-xs text-(--ink-mute) text-center">No task data available.</p>}
+          </GlassCard>
+
+          {/* Recent Pitch Notes (preserved from CRM3) */}
+          <GlassCard title="Recent Pitch Notes" subtitle="Latest closer pitch activity" icon={FileText} accent="cyan"
+            footer={<FooterLink label="View Prospects" onClick={() => navigate(`${crmBase}/prospects`)} />}>
+            {recentPitchNotes.length > 0 ? (
+              <ul className="w-full space-y-1.5 max-h-[200px] overflow-y-auto">
+                {recentPitchNotes.map(pn => {
+                  const outcomeColors: Record<string, string> = {
+                    successful: 'bg-(--ok-soft) text-(--ok)', unsuccessful: 'bg-(--crit-soft) text-(--crit)',
+                    callback: 'bg-(--warn-soft) text-(--warn)', no_answer: 'bg-(--surface-2) text-(--ink-soft)',
+                  }
+                  const cls = outcomeColors[pn.pitch_outcome || ''] || 'bg-(--surface-2) text-(--ink-soft)'
+                  return (
+                    <li key={pn.id} onClick={() => pn.lead_id ? navigate(`${crmBase}/prospects/${pn.lead_id}`) : undefined}
+                      className={`px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs flex items-start gap-2 ${pn.lead_id ? 'cursor-pointer hover:bg-(--surface-3)' : ''}`}>
+                      <FileText className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent)" />
                       <div className="flex-1 min-w-0">
-                        <p className="text-(--ink) truncate">{t.task_text}</p>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          {t.lead_name && <span className="text-[10px] text-(--accent) truncate">{t.lead_name}</span>}
-                          {t.priority && (
-                            <span className={`text-[9px] px-1.5 py-0.5 rounded-full uppercase font-medium ${
-                              t.priority === 'high' ? 'bg-(--accent-2-soft) text-(--accent-2)' : t.priority === 'medium' ? 'bg-(--accent-soft) text-(--accent)' : 'bg-gray-500/20 text-(--ink-soft)'
-                            }`}>{t.priority}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-(--ink) font-medium truncate">{pn.lead_name || 'Unknown'}</span>
+                          {pn.pitch_outcome && (
+                            <span className={`text-[9px] px-1.5 py-0.5 rounded-full uppercase font-medium ${cls}`}>{pn.pitch_outcome.replace('_', ' ')}</span>
                           )}
                         </div>
+                        <p className="text-(--ink-soft) truncate mt-0.5">{pn.content}</p>
+                        <div className="flex items-center gap-2 mt-0.5">
+                          {pn.pitcher_name && <span className="text-[10px] text-(--accent)">{pn.pitcher_name}</span>}
+                          <span className="text-[10px] text-(--ink-mute)">{new Date(pn.created_at).toLocaleDateString()}</span>
+                        </div>
                       </div>
                     </li>
-                  ))}
-                  {todaysTasks.length > 5 && (
-                    <li className="text-center text-[11px] text-(--ink-mute) py-0.5">+{todaysTasks.length - 5} more</li>
-                  )}
-                </ul>
+                  )
+                })}
+              </ul>
+            ) : (
+              <div className="flex flex-col items-center gap-2 py-2">
+                <FileText className="w-8 h-8 text-(--accent)/30" />
+                <p className="text-xs text-(--ink-mute)">No pitch notes yet.</p>
               </div>
             )}
-
-            {(myLeadsBuckets.due_today || 0) > 0 && (
-              <div className="pt-2 border-t border-(--hairline-2)">
-                <button
-                  onClick={() => navigate(`${crmBase}/my-opportunities`)}
-                  className="flex items-center justify-between w-full text-xs hover:bg-(--surface-2) rounded-lg px-2 py-1.5 transition-colors"
-                >
-                  <div className="flex items-center gap-2">
-                    <Phone className="w-3.5 h-3.5 text-(--accent)" />
-                    <span className="text-(--ink-soft)">Opportunity follow-ups due today</span>
-                  </div>
-                  <span className="text-sm font-bold text-(--accent)">{myLeadsBuckets.due_today}</span>
-                </button>
-              </div>
-            )}
-
-            {todaysTasks.length === 0 && overdueTasks.length === 0 && !(myLeadsBuckets.due_today || 0) && (
-              <div className="flex flex-col items-center text-center gap-2 py-2">
-                <CheckCircle2 className="w-8 h-8 text-(--ok)/40" />
-                <p className="text-xs text-(--ink-soft)">You're clear for the rest of the day.</p>
-              </div>
-            )}
-          </div>
-        </GlassCard>
+          </GlassCard>
+        </div>
       </div>
     </CRMLayout>
   )

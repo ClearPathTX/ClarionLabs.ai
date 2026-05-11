@@ -243,7 +243,7 @@ async def send_lead_message(
 
     sender_name = f"{current_user.first_name or ''} {current_user.last_name or ''}".strip() or current_user.email
 
-    # Notify other room members
+    # Notify other room members + handle @mentions
     try:
         from app.services.crm_notification_service import notify_crm_event
         lead_name = getattr(lead, 'contact_name', None) or f"Lead #{lead.id}"
@@ -252,13 +252,30 @@ async def send_lead_message(
             ChatRoomMember.user_id != current_user.id,
         ).all()
 
-        # Use "mention" event for real @mentions (not email addresses)
-        import re
-        has_mention = bool(re.search(r'(?<!\S)@\w+', data.content))
+        # Parse @mentions — mentioned users get "mention" event (with email),
+        # other room members get "messenger_message" event (in-app only).
+        mentioned_user_ids = set()
+        if "@" in data.content and org_id:
+            try:
+                from app.services.mention_service import parse_and_notify_mentions
+                mentions = parse_and_notify_mentions(
+                    db, org_id, data.content, sender_name,
+                    extra_data={"lead_id": lead.id, "room_id": room.id},
+                )
+                for m in mentions:
+                    if m["type"] == "user":
+                        mentioned_user_ids.add(m["user_id"])
+                    else:
+                        mentioned_user_ids.update(m.get("user_ids", []))
+            except Exception as e:
+                logger.warning(f"Mention parsing in messenger failed: {e}")
+
+        # Notify non-mentioned room members with the standard messenger event
         for member in members:
-            event_type = "mention" if has_mention else "messenger_message"
+            if member.user_id in mentioned_user_ids:
+                continue  # already notified via mention_service
             notify_crm_event(
-                db, room.organization_id, event_type,
+                db, room.organization_id, "messenger_message",
                 target_user_id=member.user_id,
                 title=f"New message on {lead_name}",
                 message=f"{sender_name}: {data.content[:100]}",

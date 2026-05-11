@@ -11,6 +11,7 @@ interface BulkSelectToolbarProps {
   onChangeOwner?: () => void
   onAssignLabel?: () => void
   onSendEmail?: () => void
+  hideDelete?: boolean
 }
 
 const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
@@ -23,6 +24,7 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
   onChangeOwner,
   onAssignLabel,
   onSendEmail,
+  hideDelete,
 }) => {
   if (selectedCount === 0) return null
 
@@ -115,13 +117,15 @@ const BulkSelectToolbar: React.FC<BulkSelectToolbarProps> = ({
           )}
 
           {/* Delete */}
-          <button
-            onClick={onBulkDelete}
-            className="flex items-center gap-2 px-4 py-2 bg-(--crit-soft) hover:bg-(--crit-soft) text-(--crit) rounded-full transition-colors"
-          >
-            <Trash2 className="h-4 w-4" />
-            <span>Delete</span>
-          </button>
+          {!hideDelete && (
+            <button
+              onClick={onBulkDelete}
+              className="flex items-center gap-2 px-4 py-2 bg-(--crit-soft) hover:bg-(--crit-soft) text-(--crit) rounded-full transition-colors"
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>Delete</span>
+            </button>
+          )}
         </div>
 
         {/* Clear selection */}

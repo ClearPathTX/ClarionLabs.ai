@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   X, Shield, CheckCircle2, XCircle, AlertTriangle,
-  Upload, Trash2, FileText, Loader2, User,
+  Upload, Trash2, FileText, Loader2, User, Download,
 } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
 import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary } from '../../services/crmApi'
 import { CollapsibleSection } from './CollapsibleSection'
+import { useCRM } from '../../contexts/CRMContext'
 
 /* ------------------------------------------------------------------ */
 /*  Props                                                              */
@@ -29,11 +30,13 @@ const fmt = (n: number | null | undefined) =>
 const pct = (n: number | null | undefined) => (n != null ? `${n}%` : '—')
 
 const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
-  working:          { label: 'Working',          cls: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)' },
-  pending_approval: { label: 'Pending Approval', cls: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)' },
-  complete:         { label: 'Complete',          cls: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)' },
-  denied:           { label: 'Denied',            cls: 'bg-(--crit-soft) text-(--crit) border-(--crit-line)' },
-  expired:          { label: 'Expired',           cls: 'bg-(--surface-2) text-(--ink-soft) border-(--hairline-2)' },
+  sent:                { label: 'Sent',                cls: 'bg-blue-500/10 text-blue-400 border-blue-500/20' },
+  in_progress:         { label: 'In Progress',         cls: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)' },
+  pending_approval:    { label: 'Pending Approval',    cls: 'bg-orange-500/10 text-orange-400 border-orange-500/20' },
+  approved:            { label: 'Approved',             cls: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)' },
+  approved_with_funds: { label: 'Approved w/ Funds',   cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
+  denied:              { label: 'Denied',               cls: 'bg-(--crit-soft) text-(--crit) border-(--crit-line)' },
+  expired:             { label: 'Expired',              cls: 'bg-(--surface-2) text-(--ink-soft) border-(--hairline-2)' },
 }
 
 const PRIORITY_LABELS: Record<string, { label: string; cls: string }> = {
@@ -240,6 +243,9 @@ function StediSection({ ben }: { ben: BenEligibilitySummary }) {
 /* ------------------------------------------------------------------ */
 
 export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBDetailDrawerProps) {
+  const { orgCrmConfig } = useCRM()
+  const isBiller = orgCrmConfig.user_role === 'biller'
+
   const [detail, setDetail] = useState<VOBDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -335,6 +341,8 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
       setShowDenyModal(false)
       setShowApproveNotes(false)
       onUpdate()
+      // Refetch detail so the drawer shows updated status/buttons
+      await fetchDetail()
     } catch (err: any) {
       console.error('Status change failed:', err)
     } finally {
@@ -370,13 +378,38 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
     }
   }
 
+  /* ── PDF download ───────────────────────────────────────────────── */
+
+  const [downloading, setDownloading] = useState(false)
+
+  const handleDownloadPdf = async () => {
+    if (!detail) return
+    setDownloading(true)
+    try {
+      const blob = await crmApi.downloadVobPdf(detail.id)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `VOB_${(detail.lead_name || detail.lead_id || '').toString().replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    } catch (err: any) {
+      console.error('PDF download failed:', err)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   /* ── Render ─────────────────────────────────────────────────────── */
 
   if (!open) return null
 
-  const statusCfg = detail ? STATUS_LABELS[detail.status] || STATUS_LABELS.working : STATUS_LABELS.working
+  const DEFAULT_STATUS = { label: 'Unknown', cls: 'bg-(--surface-2) text-(--ink-soft) border-(--hairline-2)' }
+  const statusCfg = detail ? STATUS_LABELS[detail.status] || DEFAULT_STATUS : DEFAULT_STATUS
   const priorityCfg = detail?.file_priority ? PRIORITY_LABELS[detail.file_priority] : null
-  const isFinalized = detail?.status === 'complete' || detail?.status === 'denied'
+  const isFinalized = detail?.status === 'approved' || detail?.status === 'approved_with_funds' || detail?.status === 'denied'
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -408,9 +441,21 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
               )}
             </div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors shrink-0">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {detail && (
+              <button
+                onClick={handleDownloadPdf}
+                disabled={downloading}
+                title="Download PDF"
+                className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--accent) transition-colors"
+              >
+                {downloading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
+              </button>
+            )}
+            <button onClick={onClose} className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* ── Body ────────────────────────────────────────────────── */}
@@ -549,10 +594,10 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
               </CollapsibleSection>
 
               {/* ── Finalized info ─────────────────────────────── */}
-              {detail.status === 'complete' && detail.approved_at && (
+              {(detail.status === 'approved' || detail.status === 'approved_with_funds') && detail.approved_at && (
                 <div className="rounded-xl p-3 bg-(--ok-soft) border border-(--ok-line) text-xs text-(--ok)">
                   <CheckCircle2 className="w-4 h-4 inline mr-1.5" />
-                  Completed {new Date(detail.approved_at).toLocaleDateString()}
+                  {detail.status === 'approved_with_funds' ? 'Approved with Funds' : 'Approved'} {new Date(detail.approved_at).toLocaleDateString()}
                 </div>
               )}
               {detail.status === 'denied' && detail.denial_reason && (
@@ -566,7 +611,8 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
         </div>
 
         {/* ── Footer: Status Actions ──────────────────────────────── */}
-        {detail && !loading && !isFinalized && (
+        {/* Billers only have actions on sent/in_progress — hide footer otherwise */}
+        {detail && !loading && !isFinalized && !(isBiller && detail.status === 'pending_approval') && (
           <div className="shrink-0 border-t border-(--hairline) bg-(--surface)/90 px-5 py-3">
             {/* Deny modal inline */}
             {showDenyModal && (
@@ -593,7 +639,7 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
               </div>
             )}
 
-            {/* Approve notes inline */}
+            {/* Approve notes inline — used for both Approve and Approve with Funds */}
             {showApproveNotes && (
               <div className="mb-3 p-3 bg-(--surface-2) rounded-xl border border-(--hairline-2)/30 space-y-2">
                 <p className="text-xs font-semibold text-(--ok)">Approval Notes (optional)</p>
@@ -608,45 +654,61 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 <div className="flex gap-2 justify-end">
                   <button onClick={() => setShowApproveNotes(false)} className="text-xs text-(--ink-soft) px-3 py-1.5">Cancel</button>
                   <button
-                    onClick={() => changeStatus('complete', { approved: true, approval_notes: approveNotes.trim() || undefined })}
+                    onClick={() => changeStatus('approved', { approved: true, approval_notes: approveNotes.trim() || undefined })}
                     disabled={saving}
                     className="text-xs font-medium px-3 py-1.5 bg-(--ok) text-white rounded-lg disabled:opacity-50"
                   >
-                    Confirm Complete
+                    Approve
+                  </button>
+                  <button
+                    onClick={() => changeStatus('approved_with_funds', { approved: true, approval_notes: approveNotes.trim() || undefined })}
+                    disabled={saving}
+                    className="text-xs font-medium px-3 py-1.5 bg-emerald-500 text-white rounded-lg disabled:opacity-50"
+                  >
+                    Approve w/ Funds
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Action buttons */}
+            {/* Action buttons — per-stage */}
             {!showDenyModal && !showApproveNotes && (
               <div className="flex items-center gap-2">
-                {detail.status === 'working' && (
+                {/* SENT → Mark In Progress */}
+                {detail.status === 'sent' && (
+                  <button
+                    onClick={() => changeStatus('in_progress')}
+                    disabled={saving}
+                    className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--warn) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+                  >
+                    Mark In Progress
+                  </button>
+                )}
+
+                {/* IN PROGRESS → Submit for Approval, Deny (deny hidden for billers) */}
+                {detail.status === 'in_progress' && (
                   <>
-                    <button
-                      onClick={() => setShowApproveNotes(true)}
-                      disabled={saving}
-                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--ok) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
-                    >
-                      Mark Complete
-                    </button>
                     <button
                       onClick={() => changeStatus('pending_approval')}
                       disabled={saving}
-                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--warn) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-orange-500 text-white hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
                       Submit for Approval
                     </button>
-                    <button
-                      onClick={() => setShowDenyModal(true)}
-                      disabled={saving}
-                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--crit) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
-                    >
-                      Deny
-                    </button>
+                    {!isBiller && (
+                      <button
+                        onClick={() => setShowDenyModal(true)}
+                        disabled={saving}
+                        className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--crit) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+                      >
+                        Deny
+                      </button>
+                    )}
                   </>
                 )}
-                {detail.status === 'pending_approval' && (
+
+                {/* PENDING APPROVAL → Approve / Approve w/ Funds / Deny (manager only) */}
+                {detail.status === 'pending_approval' && !isBiller && (
                   <>
                     <button
                       onClick={() => setShowApproveNotes(true)}
@@ -669,11 +731,11 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
           </div>
         )}
 
-        {/* Reopen button for finalized */}
-        {detail && isFinalized && (
+        {/* Reopen button for finalized (manager only — billers cannot reopen) */}
+        {detail && isFinalized && !isBiller && (
           <div className="shrink-0 border-t border-(--hairline) bg-(--surface)/90 px-5 py-3">
             <button
-              onClick={() => changeStatus('working')}
+              onClick={() => changeStatus('sent')}
               disabled={saving}
               className="w-full py-2 text-sm font-medium rounded-xl border border-(--hairline-2) text-(--ink-soft) hover:bg-(--surface-3)/30 transition-colors disabled:opacity-50"
             >

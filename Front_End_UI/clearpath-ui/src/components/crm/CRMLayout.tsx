@@ -11,10 +11,9 @@ import {
   Settings,
   FileBarChart,
   ClipboardCheck,
-  UserSearch,
 } from 'lucide-react'
 import { GlobalNav } from '../navigation/GlobalNav'
-import { CRMProvider } from '../../contexts/CRMContext'
+import { CRMProvider, useCRM } from '../../contexts/CRMContext'
 
 /* ── helpers ─────────────────────────────────────────────────────── */
 
@@ -27,15 +26,15 @@ interface NavItem {
   label: string
   path: string // relative to crmBase, e.g. '' for home, '/opportunities'
   icon: React.ComponentType<{ className?: string }>
+  billerVisible?: boolean // if true, shown to biller role users
 }
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Home', path: '', icon: Home },
-  { label: 'Prospects', path: '/prospects', icon: UserSearch },
-  { label: 'Opportunities', path: '/opportunities', icon: Trophy },
-  { label: 'My Opportunities', path: '/my-opportunities', icon: UserCircle2 },
+  { label: 'Prospects', path: '/prospects', icon: Trophy },
+  { label: 'My Prospects', path: '/my-prospects', icon: UserCircle2 },
   { label: 'Contacts', path: '/contacts', icon: Users },
-  { label: 'VOB Queue', path: '/vob-dashboard', icon: ClipboardCheck },
+  { label: 'VOB Queue', path: '/vob-dashboard', icon: ClipboardCheck, billerVisible: true },
   { label: 'Calendar', path: '/calendar', icon: CalendarDays },
   { label: 'Dashboards', path: '/dashboard', icon: BarChart3 },
   { label: 'Reports', path: '/reports', icon: FileBarChart },
@@ -87,24 +86,26 @@ interface CRMLayoutProps {
 
 /* ── component ───────────────────────────────────────────────────── */
 
-export const CRMLayout = ({
+/* ── Inner layout (rendered inside CRMProvider so useCRM() works) ── */
+
+const CRMLayoutInner = ({
   children,
   title,
   subtitle,
   breadcrumbs,
   headerActions,
-  loading = false,
-  loadingMessage,
   maxWidth,
   hideNav = false,
-}: CRMLayoutProps) => {
+}: Omit<CRMLayoutProps, 'loading' | 'loadingMessage'>) => {
   const navigate = useNavigate()
   const location = useLocation()
   const crmBase = getCrmBase()
+  const { orgCrmConfig } = useCRM()
 
-  if (loading) {
-    return <CRMLoadingState message={loadingMessage} />
-  }
+  const isBiller = orgCrmConfig.user_role === 'biller'
+
+  // Billers only see tabs marked billerVisible (VOB Queue)
+  const visibleNavItems = isBiller ? NAV_ITEMS.filter((i) => i.billerVisible) : NAV_ITEMS
 
   const isActive = (navPath: string) => {
     const fullPath = crmBase + navPath
@@ -118,7 +119,6 @@ export const CRMLayout = ({
   const isDetailPage = !!breadcrumbs
 
   return (
-    <CRMProvider>
     <div className="min-h-screen bg-(--canvas) text-(--ink)">
       {/* ── Header ──────────────────────────────────────────────── */}
       {!hideNav && (
@@ -129,11 +129,10 @@ export const CRMLayout = ({
             actions={headerActions}
           />
 
-          {/* Row 2: Nav tabs (list/dashboard pages only) */}
-          {!isDetailPage && (
-            <div className="sticky top-14 z-40 bg-(--surface) border-b border-(--hairline) px-6 overflow-x-auto scrollbar-hide">
+          {/* Row 2: Nav tabs (always visible) */}
+          <div className="sticky top-14 z-40 bg-(--surface) border-b border-(--hairline) px-6 overflow-x-auto scrollbar-hide">
               <nav className="flex items-center gap-0.5 pb-0 -mb-px">
-                {NAV_ITEMS.map((item) => {
+                {visibleNavItems.map((item) => {
                   const active = isActive(item.path)
                   const Icon = item.icon
                   return (
@@ -156,7 +155,6 @@ export const CRMLayout = ({
                 })}
               </nav>
             </div>
-          )}
         </>
       )}
 
@@ -182,6 +180,23 @@ export const CRMLayout = ({
         {children}
       </main>
     </div>
+  )
+}
+
+/* ── Public component (wraps in CRMProvider) ────────────────────── */
+
+export const CRMLayout = ({
+  loading = false,
+  loadingMessage,
+  ...rest
+}: CRMLayoutProps) => {
+  if (loading) {
+    return <CRMLoadingState message={loadingMessage} />
+  }
+
+  return (
+    <CRMProvider>
+      <CRMLayoutInner {...rest} />
     </CRMProvider>
   )
 }

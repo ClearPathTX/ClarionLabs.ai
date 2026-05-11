@@ -1,0 +1,453 @@
+"""
+CRM Settings API — notification preferences, org CRM config, and email templates.
+
+Endpoints:
+  GET    /settings/notification-prefs              — current user's notification prefs
+  PATCH  /settings/notification-prefs              — upsert notification prefs for current user
+  PATCH  /settings/org-config                      — update org-level CRM config (admin)
+  GET    /settings/email-templates                 — list email templates for the org
+  POST   /settings/email-templates                 — create a template (admin)
+  PATCH  /settings/email-templates/{template_id}   — update a template (admin)
+  DELETE /settings/email-templates/{template_id}   — delete a template (admin)
+  POST   /settings/email-templates/seed            — seed default templates (admin)
+  POST   /settings/email-templates/{template_id}/preview — render a template with lead data
+"""
+
+from datetime import datetime
+from typing import Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Path
+from loguru import logger
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from .helpers import get_user_or_api_key, get_org_id_for_user, require_role
+from app.db.session import get_db
+from app.models.sqlalchemy_models import (
+    CRMEmailTemplate,
+    CRMEnhancement,
+    Organization,
+    User,
+)
+from app.models.crm_models import CRMNotificationPref
+from app.services.crm_notification_service import CRM_EVENT_TYPES, DEFAULT_PREFS
+
+
+router = APIRouter(tags=["CRM - Settings"])
+
+
+# =============================================================================
+# SCHEMAS — Notification Preferences
+# =============================================================================
+
+class NotificationPrefItem(BaseModel):
+    event_type: str
+    in_app_enabled: bool
+    email_enabled: bool
+    is_default: bool
+
+
+class NotificationPrefUpdate(BaseModel):
+    event_type: str
+    in_app_enabled: Optional[bool] = None
+    email_enabled: Optional[bool] = None
+
+
+class NotificationPrefsUpdateRequest(BaseModel):
+    prefs: List[NotificationPrefUpdate]
+
+
+# =============================================================================
+# SCHEMAS — Org CRM Config
+# =============================================================================
+
+VALID_ORG_CONFIG_KEYS = {
+    "skip_prospect_stage",
+    "disable_lead_delete",
+    "facility_contact_email",
+    "quarterly_admit_target",
+}
+
+
+class OrgConfigUpdateRequest(BaseModel):
+    """Flat dict of CRM config keys to merge into org.settings['crm']."""
+    skip_prospect_stage: Optional[bool] = None
+    disable_lead_delete: Optional[bool] = None
+    facility_contact_email: Optional[str] = None
+    quarterly_admit_target: Optional[int] = None
+
+
+# =============================================================================
+# SCHEMAS — Email Templates
+# =============================================================================
+
+class EmailTemplateCreate(BaseModel):
+    template_type: str = Field(..., max_length=50)
+    facility_name: Optional[str] = Field(None, max_length=255)
+    subject: str = Field(..., max_length=500)
+    body_html: str
+
+
+class EmailTemplateUpdate(BaseModel):
+    subject: Optional[str] = Field(None, max_length=500)
+    body_html: Optional[str] = None
+    facility_name: Optional[str] = Field(None, max_length=255)
+    is_active: Optional[bool] = None
+
+
+class EmailTemplateResponse(BaseModel):
+    id: int
+    organization_id: str
+    template_type: str
+    facility_name: Optional[str] = None
+    subject: str
+    body_html: str
+    is_active: bool
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class EmailTemplatePreviewRequest(BaseModel):
+    lead_id: int
+
+
+class EmailTemplatePreviewResponse(BaseModel):
+    subject: str
+    body_html: str
+
+
+# =============================================================================
+# NOTIFICATION PREFERENCES
+# =============================================================================
+
+@router.get("/settings/notification-prefs", response_model=List[NotificationPrefItem])
+async def get_notification_prefs(
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Return the current user's notification preferences for every CRM event type."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="User authentication required")
+
+    org_id = get_org_id_for_user(user, db)
+
+    # Fetch all existing pref rows for this user
+    existing = db.query(CRMNotificationPref).filter(
+        CRMNotificationPref.user_id == user.id,
+    ).all()
+    pref_map = {p.event_type: p for p in existing}
+
+    result = []
+    for event_type in CRM_EVENT_TYPES:
+        if event_type in pref_map:
+            p = pref_map[event_type]
+            result.append(NotificationPrefItem(
+                event_type=event_type,
+                in_app_enabled=p.in_app_enabled,
+                email_enabled=p.email_enabled,
+                is_default=False,
+            ))
+        else:
+            defaults = DEFAULT_PREFS.get(event_type, {"in_app": True, "email": False})
+            result.append(NotificationPrefItem(
+                event_type=event_type,
+                in_app_enabled=defaults["in_app"],
+                email_enabled=defaults["email"],
+                is_default=True,
+            ))
+
+    return result
+
+
+@router.patch("/settings/notification-prefs", response_model=List[NotificationPrefItem])
+async def update_notification_prefs(
+    body: NotificationPrefsUpdateRequest,
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Upsert notification preferences for the current user."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="User authentication required")
+
+    org_id = get_org_id_for_user(user, db)
+
+    for item in body.prefs:
+        if item.event_type not in CRM_EVENT_TYPES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown event type: {item.event_type}",
+            )
+
+        existing = db.query(CRMNotificationPref).filter(
+            CRMNotificationPref.user_id == user.id,
+            CRMNotificationPref.event_type == item.event_type,
+        ).first()
+
+        if existing:
+            if item.in_app_enabled is not None:
+                existing.in_app_enabled = item.in_app_enabled
+            if item.email_enabled is not None:
+                existing.email_enabled = item.email_enabled
+        else:
+            defaults = DEFAULT_PREFS.get(item.event_type, {"in_app": True, "email": False})
+            pref = CRMNotificationPref(
+                organization_id=org_id or "",
+                user_id=user.id,
+                event_type=item.event_type,
+                in_app_enabled=item.in_app_enabled if item.in_app_enabled is not None else defaults["in_app"],
+                email_enabled=item.email_enabled if item.email_enabled is not None else defaults["email"],
+            )
+            db.add(pref)
+
+    db.commit()
+    logger.info(f"Updated {len(body.prefs)} notification pref(s) for user {user.id}")
+
+    # Return the full updated list
+    return await get_notification_prefs(user=user, db=db)
+
+
+# =============================================================================
+# ORG CRM CONFIG
+# =============================================================================
+
+@router.patch("/settings/org-config")
+async def update_org_config(
+    body: OrgConfigUpdateRequest,
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Update CRM-specific settings on the organization. Admin only."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="User authentication required")
+
+    org_id = get_org_id_for_user(user, db)
+    if not org_id:
+        raise HTTPException(status_code=404, detail="No organization found")
+
+    require_role(user, org_id, db, min_role="admin")
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    # Merge only provided (non-None) keys into the crm sub-dict
+    settings = dict(org.settings or {})
+    crm_config = dict(settings.get("crm", {}))
+
+    updates = body.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(status_code=422, detail="No config fields provided")
+
+    for key, value in updates.items():
+        crm_config[key] = value
+
+    settings["crm"] = crm_config
+    org.settings = settings
+    # Force SQLAlchemy to detect JSONB mutation
+    from sqlalchemy.orm.attributes import flag_modified
+    flag_modified(org, "settings")
+
+    db.commit()
+    db.refresh(org)
+
+    logger.info(f"Updated org CRM config for org {org_id}: {list(updates.keys())}")
+    return (org.settings or {}).get("crm", {})
+
+
+# =============================================================================
+# EMAIL TEMPLATES
+# =============================================================================
+
+def _template_to_dict(t: CRMEmailTemplate) -> dict:
+    return {
+        "id": t.id,
+        "organization_id": t.organization_id,
+        "template_type": t.template_type,
+        "facility_name": t.facility_name,
+        "subject": t.subject,
+        "body_html": t.body_html,
+        "is_active": t.is_active,
+        "created_at": t.created_at.isoformat() if t.created_at else None,
+        "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+    }
+
+
+@router.get("/settings/email-templates")
+async def list_email_templates(
+    type: Optional[str] = Query(None, description="Filter by template_type"),
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """List all email templates for the current user's organization."""
+    org_id = get_org_id_for_user(user, db)
+    if not org_id:
+        return []
+
+    q = db.query(CRMEmailTemplate).filter(
+        CRMEmailTemplate.organization_id == org_id,
+    )
+    if type:
+        q = q.filter(CRMEmailTemplate.template_type == type)
+
+    q = q.order_by(CRMEmailTemplate.template_type, CRMEmailTemplate.facility_name.nullsfirst())
+    templates = q.all()
+    return [_template_to_dict(t) for t in templates]
+
+
+@router.post("/settings/email-templates")
+async def create_email_template(
+    body: EmailTemplateCreate,
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Create a new email template. Admin only."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="User authentication required")
+
+    org_id = get_org_id_for_user(user, db)
+    if not org_id:
+        raise HTTPException(status_code=404, detail="No organization found")
+
+    require_role(user, org_id, db, min_role="admin")
+
+    template = CRMEmailTemplate(
+        organization_id=org_id,
+        template_type=body.template_type,
+        facility_name=body.facility_name,
+        subject=body.subject,
+        body_html=body.body_html,
+        is_active=True,
+    )
+    db.add(template)
+    db.commit()
+    db.refresh(template)
+
+    logger.info(f"Created email template {template.id} ({body.template_type}) for org {org_id}")
+    return _template_to_dict(template)
+
+
+@router.patch("/settings/email-templates/{template_id}")
+async def update_email_template(
+    template_id: int = Path(...),
+    body: EmailTemplateUpdate = None,
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Update an existing email template. Admin only."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="User authentication required")
+
+    org_id = get_org_id_for_user(user, db)
+    if not org_id:
+        raise HTTPException(status_code=404, detail="No organization found")
+
+    require_role(user, org_id, db, min_role="admin")
+
+    template = db.query(CRMEmailTemplate).filter(
+        CRMEmailTemplate.id == template_id,
+        CRMEmailTemplate.organization_id == org_id,
+    ).first()
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+
+    updates = body.model_dump(exclude_none=True) if body else {}
+    if not updates:
+        raise HTTPException(status_code=422, detail="No fields provided to update")
+
+    for key, value in updates.items():
+        setattr(template, key, value)
+
+    template.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(template)
+
+    logger.info(f"Updated email template {template_id} for org {org_id}")
+    return _template_to_dict(template)
+
+
+@router.delete("/settings/email-templates/{template_id}")
+async def delete_email_template(
+    template_id: int = Path(...),
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Hard-delete an email template. Admin only."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="User authentication required")
+
+    org_id = get_org_id_for_user(user, db)
+    if not org_id:
+        raise HTTPException(status_code=404, detail="No organization found")
+
+    require_role(user, org_id, db, min_role="admin")
+
+    template = db.query(CRMEmailTemplate).filter(
+        CRMEmailTemplate.id == template_id,
+        CRMEmailTemplate.organization_id == org_id,
+    ).first()
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+
+    db.delete(template)
+    db.commit()
+
+    logger.info(f"Deleted email template {template_id} for org {org_id}")
+    return {"ok": True, "deleted_id": template_id}
+
+
+@router.post("/settings/email-templates/seed")
+async def seed_email_templates(
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Seed default welcome_letter and admin_alert templates. Admin only. Idempotent."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="User authentication required")
+
+    org_id = get_org_id_for_user(user, db)
+    if not org_id:
+        raise HTTPException(status_code=404, detail="No organization found")
+
+    require_role(user, org_id, db, min_role="admin")
+
+    from app.services.crm_email_template_service import seed_default_templates
+    inserted = seed_default_templates(db, org_id)
+
+    return {"ok": True, "inserted": inserted}
+
+
+@router.post("/settings/email-templates/{template_id}/preview", response_model=EmailTemplatePreviewResponse)
+async def preview_email_template(
+    body: EmailTemplatePreviewRequest,
+    template_id: int = Path(...),
+    user: User = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+):
+    """Render a template with a specific lead's data and return the preview HTML."""
+    org_id = get_org_id_for_user(user, db)
+    if not org_id:
+        raise HTTPException(status_code=404, detail="No organization found")
+
+    template = db.query(CRMEmailTemplate).filter(
+        CRMEmailTemplate.id == template_id,
+        CRMEmailTemplate.organization_id == org_id,
+    ).first()
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+
+    lead = db.query(CRMEnhancement).filter(
+        CRMEnhancement.id == body.lead_id,
+        CRMEnhancement.organization_id == org_id,
+    ).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    from app.services.crm_email_template_service import render_template, render_subject
+
+    rendered_html = render_template(template.body_html, lead)
+    rendered_subject = render_subject(template.subject, lead)
+
+    return EmailTemplatePreviewResponse(
+        subject=rendered_subject,
+        body_html=rendered_html,
+    )
