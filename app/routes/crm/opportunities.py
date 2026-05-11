@@ -51,11 +51,19 @@ FALLBACK_STATUS_TO_LABEL = {
     "pending_vob": "Pending VOB",
     "needs_assessment": "Needs Assessment",
     "vob_verified": "Approved to Admit",
+    "approved_to_admit": "Approved to Admit",
     "follow_up": "Rebook",
+    "rebook": "Rebook",
     "qualified": "Pending Admit",
+    "pending_admit": "Pending Admit",
     "admitted": "Admitted",
+    "closed_won": "Admitted",
+    "closed": "Long Term Follow Up",
     "long_term_follow_up": "Long Term Follow Up",
 }
+
+# Statuses excluded from pipeline (pre-pipeline or non-pipeline records)
+EXCLUDED_STATUSES = {"prospect", "call_only", "closed_lost", "disqualified"}
 
 CLOSED_STATUSES = {"admitted", "long_term_follow_up", "closed_lost", "disqualified"}
 
@@ -532,7 +540,7 @@ async def opportunities_by_stage(
         .filter(
             CRMEnhancement.organization_id == org_id,
             or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-            CRMEnhancement.status != "call_only",
+            ~CRMEnhancement.status.in_(list(EXCLUDED_STATUSES)),
             ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
         )
     )
@@ -549,13 +557,26 @@ async def opportunities_by_stage(
         if r.total_amount:
             merged[label]["total_amount"] += float(r.total_amount)
 
+    # Sort by pipeline stage order (match picklist display_order)
+    stage_order = list(status_to_label.values())
+    seen = set()
+    ordered_labels = []
+    for lbl in stage_order:
+        if lbl not in seen:
+            ordered_labels.append(lbl)
+            seen.add(lbl)
+    # Any labels not in the order go at the end
+    for lbl in merged:
+        if lbl not in seen:
+            ordered_labels.append(lbl)
+
     return [
         {
             "stage_name": stage,
-            "count": data["count"],
-            "total_amount": data["total_amount"],
+            "count": merged[stage]["count"],
+            "total_amount": merged[stage]["total_amount"],
         }
-        for stage, data in merged.items()
+        for stage in ordered_labels if stage in merged
     ]
 
 
