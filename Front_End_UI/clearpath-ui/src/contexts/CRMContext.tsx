@@ -190,7 +190,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [teamMembers.length])
 
   // --- Org CRM config (fetched once) ---
-  const defaultConfig: CrmOrgConfig = { skip_prospect_stage: true, disable_lead_delete: false, user_role: 'member', quarterly_admit_target: 18 }
+  const defaultConfig: CrmOrgConfig = { skip_prospect_stage: false, disable_lead_delete: false, user_role: 'member', quarterly_admit_target: 18 }
   const [orgCrmConfig, setOrgCrmConfig] = useState<CrmOrgConfig>(defaultConfig)
   const configFetched = useRef(false)
 

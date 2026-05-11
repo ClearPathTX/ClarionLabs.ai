@@ -807,7 +807,7 @@ const NotificationPrefsManager = () => {
 const OrgConfigManager = () => {
   const { orgCrmConfig } = useCRM()
   const [config, setConfig] = useState({
-    skip_prospect_stage: true,
+    skip_prospect_stage: false,
     disable_lead_delete: false,
     facility_contact_email: '',
     quarterly_admit_target: 18,
@@ -819,7 +819,7 @@ const OrgConfigManager = () => {
   useEffect(() => {
     // Populate from context (fetched on mount)
     setConfig({
-      skip_prospect_stage: orgCrmConfig?.skip_prospect_stage ?? true,
+      skip_prospect_stage: orgCrmConfig?.skip_prospect_stage ?? false,
       disable_lead_delete: orgCrmConfig?.disable_lead_delete ?? false,
       facility_contact_email: (orgCrmConfig as any)?.facility_contact_email || '',
       quarterly_admit_target: (orgCrmConfig as any)?.quarterly_admit_target || 18,
