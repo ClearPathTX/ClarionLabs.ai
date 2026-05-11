@@ -38,7 +38,7 @@ import {
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
-import { useCRM } from '../contexts/CRMContext'
+import { useCRM, CRMProvider } from '../contexts/CRMContext'
 import { crmApi } from '../services/crmApi'
 import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PreScreenRecord, FollowStatusResponse } from '../services/crmApi'
 
@@ -1119,7 +1119,7 @@ const NewTaskModal = ({
 // Main Component
 // ---------------------------------------------------------------------------
 
-export const ProspectDetail = () => {
+const ProspectDetailInner = () => {
   const navigate = useNavigate()
   const { id } = useParams<{ id: string }>()
   const crmBase = getCrmBase()
@@ -2535,3 +2535,9 @@ export const ProspectDetail = () => {
     </CRMLayout>
   )
 }
+
+export const ProspectDetail = () => (
+  <CRMProvider>
+    <ProspectDetailInner />
+  </CRMProvider>
+)

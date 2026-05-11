@@ -9,7 +9,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 import { GlobalNav } from '../components/navigation/GlobalNav'
 import { CreateLeadModal, BulkSelectToolbar, BulkEditModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
-import { useCRM } from '../contexts/CRMContext'
+import { useCRM, CRMProvider } from '../contexts/CRMContext'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import { formatNumber, formatPercent } from '../lib/utils'
 import type { LeadListItem, CRMAnalytics, LeadDetail, BulkUpdateResponse, CRMListView } from '../services/crmApi'
@@ -145,7 +145,7 @@ function KanbanCard({ lead, crmBase, navigate }: {
 
 // =============================================================================
 
-export const CRM = () => {
+const CRMInner = () => {
   const navigate = useNavigate()
   const { orgCrmConfig } = useCRM()
   const isSaaS = localStorage.getItem('is_saas_user') === 'true'
@@ -1957,3 +1957,9 @@ export const CRM = () => {
     </div>
   )
 }
+
+export const CRM = () => (
+  <CRMProvider>
+    <CRMInner />
+  </CRMProvider>
+)

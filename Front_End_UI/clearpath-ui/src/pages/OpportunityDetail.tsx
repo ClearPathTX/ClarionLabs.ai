@@ -1100,7 +1100,9 @@ const NewTaskModal = ({
 // Main Component
 // ---------------------------------------------------------------------------
 
-export const OpportunityDetail = () => {
+import { CRMProvider } from '../contexts/CRMContext'
+
+const OpportunityDetailInner = () => {
   const navigate = useNavigate()
   const { id } = useParams<{ id: string }>()
   const crmBase = getCrmBase()
@@ -2777,3 +2779,9 @@ export const OpportunityDetail = () => {
     </CRMLayout>
   )
 }
+
+export const OpportunityDetail = () => (
+  <CRMProvider>
+    <OpportunityDetailInner />
+  </CRMProvider>
+)
