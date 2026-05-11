@@ -1163,6 +1163,8 @@ def seed_all_demo_data(db: Session) -> None:
     from app.routes.crm.picklists import seed_org_picklists
     seed_org_picklists(db, org.id)
 
+    from app.services.demo_ga4_seed import seed_demo_ga4
+
     seed_steps = [
         ("connections", lambda: seed_demo_connections(db, user_id=user.id)),
         ("accounts", lambda: seed_demo_accounts(db)),
@@ -1170,6 +1172,12 @@ def seed_all_demo_data(db: Session) -> None:
         ("google_ads", lambda: seed_demo_google_ads(db)),
         ("campaign_performance", lambda: seed_demo_campaign_performance(db)),
         ("meta_ads", lambda: seed_demo_meta_ads(db)),
+        ("ga4", lambda: seed_demo_ga4(
+            db,
+            demo_org_id=DEMO_ORG_ID,
+            ga4_property_id=DEMO_GA4_PROPERTY_ID,
+            google_customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+        )),
         ("leads", lambda: seed_demo_leads(db)),
         ("calls", lambda: seed_demo_calls(db)),
         ("conversations", lambda: seed_demo_conversations(db, user_id=user.id)),
@@ -1194,6 +1202,12 @@ def seed_all_demo_data(db: Session) -> None:
 def _delete_demo_data(db: Session) -> None:
     """Delete all data belonging to the demo organization."""
     logger.info("Deleting demo data...")
+
+    # GA4 tables have no SQLAlchemy models — delete via raw SQL helper first
+    # so FK references from ga4_* to ga4_property_mapping are cleaned up before
+    # we delete the org-scoped rows below.
+    from app.services.demo_ga4_seed import delete_demo_ga4
+    delete_demo_ga4(db, DEMO_ORG_ID)
 
     # Delete in reverse dependency order to avoid FK violations
     tables_to_clear = [
