@@ -44,6 +44,8 @@ from app.models.sqlalchemy_models import (
     BenEligibilityCheck,
     CTMWebhookConfig,
     CTMTrackingNumberMapping,
+    CTMLeadRoutingRule,
+    CtmFormReactor,
     User,
 )
 from app.services.organization_service import initialize_organization_settings
@@ -497,6 +499,137 @@ def seed_demo_ctm_config(db: Session) -> None:
     logger.info("Created demo CTM webhook config")
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# CTM tracking numbers, routing rules, form reactors
+# ─────────────────────────────────────────────────────────────────────────────
+
+# (ctm_tracking_number_id, phone_e164, source_label, campaign_label, facility_idx, state)
+_CTM_TRACKING_NUMBERS = [
+    # Florida — Serenity Springs
+    ("TN-DEMO-9001", "+18555000901", "Google Ads", "Serenity Springs - Detox",        0, "FL"),
+    ("TN-DEMO-9002", "+18555000902", "Google Ads", "Serenity Springs - Insurance VOB",0, "FL"),
+    ("TN-DEMO-9003", "+18555000903", "Meta Ads",   "Serenity Springs - Brand",        0, "FL"),
+    # Arizona — New Horizons
+    ("TN-DEMO-9004", "+18555000904", "Google Ads", "New Horizons - Residential",      1, "AZ"),
+    ("TN-DEMO-9005", "+18555000905", "Meta Ads",   "New Horizons - Awareness",        1, "AZ"),
+    # Tennessee — Pathway Recovery
+    ("TN-DEMO-9006", "+18555000906", "Google Ads", "Pathway - Outpatient/MAT",        2, "TN"),
+    ("TN-DEMO-9007", "+18555000907", "Direct",     "Pathway - Brand/Direct",          2, "TN"),
+]
+
+
+def seed_demo_ctm_tracking_numbers(db: Session) -> None:
+    """Map CTM tracking numbers to facilities + sources so calls have realistic
+    attribution and the CTM dashboard's "Tracking Numbers" page is populated."""
+    existing = db.query(CTMTrackingNumberMapping).filter(
+        CTMTrackingNumberMapping.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo CTM tracking numbers already exist, skipping")
+        return
+
+    now = datetime.utcnow()
+    rows = []
+    for tn_id, phone, source, campaign, fac_idx, _state in _CTM_TRACKING_NUMBERS:
+        rows.append(CTMTrackingNumberMapping(
+            organization_id=DEMO_ORG_ID,
+            ctm_tracking_number_id=tn_id,
+            phone_number=phone,
+            source_label=source,
+            campaign_label=campaign,
+            facility_id=None,  # We don't seed crm_facilities; label-only attribution is fine for demo
+            is_active=True,
+            created_at=now - timedelta(days=18),
+            updated_at=now - timedelta(days=1),
+        ))
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo CTM tracking number mappings")
+
+
+def seed_demo_ctm_routing_rules(db: Session) -> None:
+    """Per-org rules that route inbound CTM-sourced leads to facility queues."""
+    existing = db.query(CTMLeadRoutingRule).filter(
+        CTMLeadRoutingRule.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo CTM routing rules already exist, skipping")
+        return
+
+    now = datetime.utcnow()
+    rules = [
+        # (priority, name, match_type, match_value, assignment_type, assignment_target)
+        (10,  "Florida tracking numbers → Serenity Springs queue",
+         "tracking_number", "TN-DEMO-9001,TN-DEMO-9002,TN-DEMO-9003",
+         "queue",        "serenity-springs-fl-queue"),
+        (20,  "Arizona tracking numbers → New Horizons queue",
+         "tracking_number", "TN-DEMO-9004,TN-DEMO-9005",
+         "queue",        "new-horizons-az-queue"),
+        (30,  "Tennessee tracking numbers → Pathway queue",
+         "tracking_number", "TN-DEMO-9006,TN-DEMO-9007",
+         "queue",        "pathway-tn-queue"),
+        (100, "Meta-sourced leads → round-robin across all reps",
+         "source",       "Meta Ads",
+         "round_robin", None),
+        (999, "Catch-all default",
+         "any",          None,
+         "round_robin", None),
+    ]
+    rows = []
+    for priority, name, match_type, match_value, assignment_type, target in rules:
+        rows.append(CTMLeadRoutingRule(
+            organization_id=DEMO_ORG_ID,
+            priority=priority,
+            name=name,
+            match_type=match_type,
+            match_value=match_value,
+            assignment_type=assignment_type,
+            assignment_target=target,
+            is_active=True,
+            created_at=now - timedelta(days=18),
+            updated_at=now - timedelta(days=2),
+        ))
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo CTM routing rules")
+
+
+def seed_demo_ctm_form_reactors(db: Session) -> None:
+    """CTM form reactors are the webhook endpoints CTM POSTs form submissions to.
+    One per common form type — Meta lead forms get auto-mapped to these."""
+    existing = db.query(CtmFormReactor).filter(
+        CtmFormReactor.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo CTM form reactors already exist, skipping")
+        return
+
+    now = datetime.utcnow()
+    reactors = [
+        ("FRT-DEMO-001", "Insurance VOB Form Reactor", "Web - Insurance VOB"),
+        ("FRT-DEMO-002", "Admissions Contact Form Reactor", "Web - Contact"),
+        ("FRT-DEMO-003", "Meta Lead Form Reactor (FL)", "Meta - Florida"),
+        ("FRT-DEMO-004", "Meta Lead Form Reactor (AZ/TN)", "Meta - AZ/TN"),
+    ]
+    rows = []
+    for reactor_id, name, tracking_source in reactors:
+        rows.append(CtmFormReactor(
+            organization_id=DEMO_ORG_ID,
+            ctm_reactor_id=reactor_id,
+            name=name,
+            tracking_source=tracking_source,
+            receiver_url=f"https://api.calltrackingmetrics.com/api/v1/form_reactors/{reactor_id}?key=demo-placeholder-key",
+            is_active=True,
+            first_seen_at=now - timedelta(days=20),
+            last_synced_at=now - timedelta(hours=6),
+            created_at=now - timedelta(days=20),
+            updated_at=now - timedelta(hours=6),
+        ))
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo CTM form reactors")
+
+
 def seed_demo_google_ads(db: Session) -> None:
     """Generate 90 days of ad group performance data: 15 campaigns x 90 days = ~1350 rows."""
     existing = db.query(AdGroupPerformance).filter(
@@ -891,7 +1024,12 @@ def seed_demo_leads(db: Session) -> None:
 
 
 def seed_demo_calls(db: Session) -> None:
-    """Generate 200 call records tied to demo campaigns."""
+    """Generate 500 call records tied to demo campaigns + CTM tracking numbers.
+
+    Each call references one of the seeded tracking numbers (see
+    seed_demo_ctm_tracking_numbers) so the CTM dashboard's "Calls by tracking
+    number" and source attribution views show non-empty data. ~12% of records
+    use direction='form' to populate web-form submission flows."""
     existing = db.query(CallLevelData).filter(
         CallLevelData.organization_id == DEMO_ORG_ID
     ).first()
@@ -900,14 +1038,16 @@ def seed_demo_calls(db: Session) -> None:
         return
 
     rng = random.Random(45)
-    today = date.today()
     rows = []
 
     outcomes = ["qualified", "voicemail", "no_answer", "not_interested", "callback"]
     outcome_weights = [0.30, 0.25, 0.20, 0.15, 0.10]
-    states = ["FL", "AZ", "TN", "CA", "TX", "NY"]
-    state_weights = [0.35, 0.25, 0.20, 0.07, 0.07, 0.06]
 
+    # Tracking number weights — Google Ads numbers get more calls than direct
+    tn_weights = [0.22, 0.18, 0.15, 0.18, 0.12, 0.10, 0.05]  # 7 numbers, sums to 1.0
+
+    # Build campaign_id list ordered the same way as _CTM_TRACKING_NUMBERS so we
+    # can correlate calls to campaigns deterministically.
     campaign_idx = 0
     campaign_ids = []
     for _ in FACILITIES:
@@ -915,15 +1055,25 @@ def seed_demo_calls(db: Session) -> None:
             campaign_idx += 1
             campaign_ids.append(DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx)
 
-    for i in range(200):
+    # Map tracking-number index -> a plausible campaign_id (round-robin within facility)
+    def _campaign_for_tn(fac_idx: int, source: str) -> int:
+        # 5 campaign templates per facility; pick a source-appropriate one
+        base = fac_idx * len(CAMPAIGN_TEMPLATES)
+        if source == "Google Ads":
+            return campaign_ids[base + rng.randint(0, 2)]  # detox/residential/insurance
+        if source == "Meta Ads":
+            return campaign_ids[base + rng.randint(3, 4)]  # brand/remarketing
+        return campaign_ids[base]
+
+    for i in range(500):
         days_ago = rng.randint(0, 89)
         call_dt = datetime.utcnow() - timedelta(
             days=days_ago,
             hours=rng.randint(8, 18),
             minutes=rng.randint(0, 59),
         )
+
         outcome = rng.choices(outcomes, weights=outcome_weights, k=1)[0]
-        # Bimodal duration: short hang-ups (15-30s) vs real conversations (120-600s)
         if outcome in ("no_answer", "voicemail"):
             duration = rng.randint(10, 35)
         elif outcome == "not_interested":
@@ -931,7 +1081,25 @@ def seed_demo_calls(db: Session) -> None:
         else:
             duration = rng.randint(120, 600)
 
-        state = rng.choices(states, weights=state_weights, k=1)[0]
+        # Pick a tracking number based on weights
+        tn_idx = rng.choices(range(len(_CTM_TRACKING_NUMBERS)), weights=tn_weights, k=1)[0]
+        tn_id, tn_phone, source, campaign_label, fac_idx, state = _CTM_TRACKING_NUMBERS[tn_idx]
+
+        # ~12% of records are web-form submissions (CTM FormReactor activity).
+        # Form submissions get direction='form', null call_duration, distinct outcome.
+        is_form = rng.random() < 0.12
+        direction = "form" if is_form else ("inbound" if rng.random() < 0.85 else "outbound")
+        if is_form:
+            duration = 0
+            outcome = "form_submitted"
+
+        # UTM correlated to source
+        if source == "Google Ads":
+            utm_source, utm_medium = "google", "cpc"
+        elif source == "Meta Ads":
+            utm_source, utm_medium = "facebook" if rng.random() < 0.6 else "instagram", "paid"
+        else:
+            utm_source, utm_medium = "(direct)", "(none)"
 
         rows.append(CallLevelData(
             call_id=9990000000 + i + 1,
@@ -941,14 +1109,26 @@ def seed_demo_calls(db: Session) -> None:
             call_duration_seconds=duration,
             call_outcome=outcome,
             state=state,
-            campaign_id=rng.choice(campaign_ids),
-            utm_source="google" if rng.random() < 0.65 else "meta",
-            utm_medium="cpc",
+            campaign_id=_campaign_for_tn(fac_idx, source),
+            utm_source=utm_source,
+            utm_medium=utm_medium,
+            utm_campaign=campaign_label,
+            # CTM metadata — these are what the CTM dashboard actually filters on
+            ctm_account_id=DEMO_CTM_ACCOUNT_ID,
+            ctm_call_id=f"CTM-DEMO-{i + 1:06d}",
+            tracking_number=tn_phone,
+            tracking_source=source,
+            source=source,
+            direction=direction,
+            call_status="answered" if duration > 30 else ("missed" if direction != "form" else "form"),
+            ring_time=rng.randint(3, 12) if not is_form else 0,
+            talk_time=max(0, duration - rng.randint(3, 12)) if not is_form else 0,
+            is_first_call=rng.random() < 0.62,
         ))
 
     _bulk_insert_batched(db, rows)
     db.commit()
-    logger.info(f"Created {len(rows)} demo call records")
+    logger.info(f"Created {len(rows)} demo call records with CTM attribution")
 
 
 def seed_demo_conversations(db: Session, user_id: int) -> None:
@@ -1169,6 +1349,9 @@ def seed_all_demo_data(db: Session) -> None:
         ("connections", lambda: seed_demo_connections(db, user_id=user.id)),
         ("accounts", lambda: seed_demo_accounts(db)),
         ("ctm_config", lambda: seed_demo_ctm_config(db)),
+        ("ctm_tracking_numbers", lambda: seed_demo_ctm_tracking_numbers(db)),
+        ("ctm_routing_rules", lambda: seed_demo_ctm_routing_rules(db)),
+        ("ctm_form_reactors", lambda: seed_demo_ctm_form_reactors(db)),
         ("google_ads", lambda: seed_demo_google_ads(db)),
         ("campaign_performance", lambda: seed_demo_campaign_performance(db)),
         ("meta_ads", lambda: seed_demo_meta_ads(db)),
@@ -1225,6 +1408,8 @@ def _delete_demo_data(db: Session) -> None:
         MetaAdsCampaign,
         CampaignPerformance,
         AdGroupPerformance,
+        CtmFormReactor,
+        CTMLeadRoutingRule,
         CTMTrackingNumberMapping,
         CTMWebhookConfig,
         OrganizationGA4Account,
