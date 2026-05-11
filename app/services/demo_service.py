@@ -19,10 +19,12 @@ from loguru import logger
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.encryption import encrypt_token
 from app.core.saas_security import get_password_hash
 from app.models.sqlalchemy_models import (
     Organization,
     OrganizationMember,
+    OrganizationGA4Account,
     OrganizationGoogleAdsAccount,
     OrganizationMetaAdsAccount,
     OrganizationOAuthConnection,
@@ -40,6 +42,8 @@ from app.models.sqlalchemy_models import (
     BenPatient,
     BenInsurancePolicy,
     BenEligibilityCheck,
+    CTMWebhookConfig,
+    CTMTrackingNumberMapping,
     User,
 )
 from app.services.organization_service import initialize_organization_settings
@@ -60,6 +64,13 @@ DEMO_GOOGLE_ACCOUNT_ID = "00000000-0000-4000-a000-000000000097"
 DEMO_META_ACCOUNT_UUID = "00000000-0000-4000-a000-000000000096"
 DEMO_GOOGLE_OAUTH_ID = "00000000-0000-4000-a000-000000000095"
 DEMO_META_OAUTH_ID = "00000000-0000-4000-a000-000000000094"
+DEMO_GA4_OAUTH_ID = "00000000-0000-4000-a000-000000000093"
+DEMO_GA4_ACCOUNT_ID = "00000000-0000-4000-a000-000000000092"
+DEMO_GA4_PROPERTY_ID = "399900099"
+DEMO_GA4_PROPERTY_NAME = "Serenity Springs - Web"
+DEMO_GA4_GA_ACCOUNT_ID = "9990099"
+DEMO_CTM_OAUTH_ID = "00000000-0000-4000-a000-000000000091"
+DEMO_CTM_ACCOUNT_ID = "demo_ctm_99001"
 
 # Batch size for bulk inserts to avoid overwhelming the DB
 _BULK_BATCH_SIZE = 200
@@ -269,106 +280,221 @@ def seed_demo_organization(db: Session) -> tuple:
 
 
 def seed_demo_connections(db: Session, user_id: int) -> None:
-    """Create OrganizationOAuthConnection records so connections page shows connected."""
-    existing = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == DEMO_ORG_ID
-    ).first()
-    if existing:
-        logger.info("Demo OAuth connections already exist, skipping")
-        return
+    """Create OrganizationOAuthConnection rows so the integrations page shows
+    each service as connected. Idempotent per service — re-running adds any
+    rows that are missing without touching existing ones.
+
+    Demo connections intentionally have null token fields. The is_demo_org
+    guards in oauth_token_service / Google Ads / CTM clients short-circuit
+    every code path that would otherwise try to use these tokens.
+    """
+    existing = {
+        row.service: row
+        for row in db.query(OrganizationOAuthConnection)
+        .filter(OrganizationOAuthConnection.organization_id == DEMO_ORG_ID)
+        .all()
+    }
 
     now = datetime.utcnow()
-    google_conn = OrganizationOAuthConnection(
-        id=DEMO_GOOGLE_OAUTH_ID,
-        organization_id=DEMO_ORG_ID,
-        connected_by_user_id=user_id,
-        service="google_ads",
-        account_id=str(DEMO_GOOGLE_CUSTOMER_ID),
-        account_name="Serenity Springs - Google Ads",
-        is_connected=True,
-        is_healthy=True,
-        connected_at=now - timedelta(days=30),
-        last_refresh_at=now - timedelta(hours=1),
-        last_health_check=now - timedelta(hours=1),
-        label="Primary Google Ads",
-    )
-    db.add(google_conn)
+    created = []
 
-    meta_conn = OrganizationOAuthConnection(
-        id=DEMO_META_OAUTH_ID,
-        organization_id=DEMO_ORG_ID,
-        connected_by_user_id=user_id,
-        service="meta_ads",
-        account_id=DEMO_META_ACCOUNT_ID,
-        account_name="Serenity Springs - Meta Ads",
-        is_connected=True,
-        is_healthy=True,
-        connected_at=now - timedelta(days=25),
-        last_refresh_at=now - timedelta(hours=2),
-        last_health_check=now - timedelta(hours=2),
-        label="Primary Meta Ads",
-    )
-    db.add(meta_conn)
-    db.commit()
-    logger.info("Created demo OAuth connections (Google Ads + Meta Ads)")
+    if "google_ads" not in existing:
+        db.add(OrganizationOAuthConnection(
+            id=DEMO_GOOGLE_OAUTH_ID,
+            organization_id=DEMO_ORG_ID,
+            connected_by_user_id=user_id,
+            service="google_ads",
+            account_id=str(DEMO_GOOGLE_CUSTOMER_ID),
+            account_name="Serenity Springs - Google Ads",
+            is_connected=True,
+            is_healthy=True,
+            connected_at=now - timedelta(days=30),
+            last_refresh_at=now - timedelta(hours=1),
+            last_health_check=now - timedelta(hours=1),
+            label="Primary Google Ads",
+        ))
+        created.append("google_ads")
+
+    if "meta_ads" not in existing:
+        db.add(OrganizationOAuthConnection(
+            id=DEMO_META_OAUTH_ID,
+            organization_id=DEMO_ORG_ID,
+            connected_by_user_id=user_id,
+            service="meta_ads",
+            account_id=DEMO_META_ACCOUNT_ID,
+            account_name="Serenity Springs - Meta Ads",
+            is_connected=True,
+            is_healthy=True,
+            connected_at=now - timedelta(days=25),
+            last_refresh_at=now - timedelta(hours=2),
+            last_health_check=now - timedelta(hours=2),
+            label="Primary Meta Ads",
+        ))
+        created.append("meta_ads")
+
+    if "ga4" not in existing:
+        db.add(OrganizationOAuthConnection(
+            id=DEMO_GA4_OAUTH_ID,
+            organization_id=DEMO_ORG_ID,
+            connected_by_user_id=user_id,
+            service="ga4",
+            account_id=DEMO_GA4_PROPERTY_ID,
+            account_name=DEMO_GA4_PROPERTY_NAME,
+            is_connected=True,
+            is_healthy=True,
+            connected_at=now - timedelta(days=28),
+            last_refresh_at=now - timedelta(hours=1),
+            last_health_check=now - timedelta(hours=1),
+            label="Serenity Springs GA4",
+        ))
+        created.append("ga4")
+
+    if "ctm" not in existing:
+        db.add(OrganizationOAuthConnection(
+            id=DEMO_CTM_OAUTH_ID,
+            organization_id=DEMO_ORG_ID,
+            connected_by_user_id=user_id,
+            service="ctm",
+            account_id=DEMO_CTM_ACCOUNT_ID,
+            account_name="Serenity Springs - CallTrackingMetrics",
+            is_connected=True,
+            is_healthy=True,
+            connected_at=now - timedelta(days=20),
+            last_refresh_at=now - timedelta(hours=3),
+            last_health_check=now - timedelta(hours=3),
+            label="Primary CTM Account",
+        ))
+        created.append("ctm")
+
+    if created:
+        db.commit()
+        logger.info(f"Created demo OAuth connections: {', '.join(created)}")
+    else:
+        logger.info("Demo OAuth connections already exist for all services, skipping")
 
 
 def seed_demo_accounts(db: Session) -> None:
-    """Create fake Google Ads and Meta Ads connected accounts."""
-    existing = db.query(OrganizationGoogleAdsAccount).filter(
+    """Create per-service account rows (Google Ads, Meta Ads, GA4).
+
+    Idempotent per service so re-running the seeder backfills any missing
+    rows without disturbing existing ones. Also repairs missing
+    oauth_connection_id links on rows created before the linking column
+    was added.
+    """
+    now = datetime.utcnow()
+    created = []
+
+    # ── Google Ads ──────────────────────────────────────────────────────────
+    google = db.query(OrganizationGoogleAdsAccount).filter(
         OrganizationGoogleAdsAccount.organization_id == DEMO_ORG_ID
     ).first()
-    if existing:
-        # Ensure accounts are linked to OAuth connections (may be missing from earlier seed)
-        if not existing.oauth_connection_id:
-            existing.oauth_connection_id = DEMO_GOOGLE_OAUTH_ID
-            meta = db.query(OrganizationMetaAdsAccount).filter(
-                OrganizationMetaAdsAccount.organization_id == DEMO_ORG_ID
-            ).first()
-            if meta and not meta.oauth_connection_id:
-                meta.oauth_connection_id = DEMO_META_OAUTH_ID
-            db.commit()
-            logger.info("Linked existing demo accounts to OAuth connections")
-        else:
-            logger.info("Demo accounts already exist, skipping")
-        return
+    if google is None:
+        db.add(OrganizationGoogleAdsAccount(
+            id=DEMO_GOOGLE_ACCOUNT_ID,
+            organization_id=DEMO_ORG_ID,
+            customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+            customer_name="Serenity Springs - Google Ads",
+            is_active=True,
+            currency_code="USD",
+            time_zone="America/New_York",
+            sync_enabled=True,
+            last_sync_status="success",
+            last_sync_at=now - timedelta(hours=2),
+            historical_sync_status="completed",
+            historical_sync_completed_at=now - timedelta(days=1),
+            campaigns_count=15,
+            last_30_days_spend=Decimal("45230.50"),
+            oauth_connection_id=DEMO_GOOGLE_OAUTH_ID,
+        ))
+        created.append("google_ads")
+    elif not google.oauth_connection_id:
+        google.oauth_connection_id = DEMO_GOOGLE_OAUTH_ID
 
-    google_account = OrganizationGoogleAdsAccount(
-        id=DEMO_GOOGLE_ACCOUNT_ID,
-        organization_id=DEMO_ORG_ID,
-        customer_id=DEMO_GOOGLE_CUSTOMER_ID,
-        customer_name="Serenity Springs - Google Ads",
-        is_active=True,
-        currency_code="USD",
-        time_zone="America/New_York",
-        sync_enabled=True,
-        last_sync_status="success",
-        last_sync_at=datetime.utcnow() - timedelta(hours=2),
-        historical_sync_status="completed",
-        historical_sync_completed_at=datetime.utcnow() - timedelta(days=1),
-        campaigns_count=15,
-        last_30_days_spend=Decimal("45230.50"),
-        oauth_connection_id=DEMO_GOOGLE_OAUTH_ID,
-    )
-    db.add(google_account)
+    # ── Meta Ads ────────────────────────────────────────────────────────────
+    meta = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.organization_id == DEMO_ORG_ID
+    ).first()
+    if meta is None:
+        db.add(OrganizationMetaAdsAccount(
+            id=DEMO_META_ACCOUNT_UUID,
+            organization_id=DEMO_ORG_ID,
+            account_id=DEMO_META_ACCOUNT_ID,
+            account_name="Serenity Springs - Meta Ads",
+            is_active=True,
+            sync_enabled=True,
+            last_sync_status="success",
+            last_sync_at=now - timedelta(hours=3),
+            historical_sync_status="completed",
+            historical_sync_completed_at=now - timedelta(days=1),
+            oauth_connection_id=DEMO_META_OAUTH_ID,
+        ))
+        created.append("meta_ads")
+    elif not meta.oauth_connection_id:
+        meta.oauth_connection_id = DEMO_META_OAUTH_ID
 
-    meta_account = OrganizationMetaAdsAccount(
-        id=DEMO_META_ACCOUNT_UUID,
-        organization_id=DEMO_ORG_ID,
-        account_id=DEMO_META_ACCOUNT_ID,
-        account_name="Serenity Springs - Meta Ads",
-        is_active=True,
-        sync_enabled=True,
-        last_sync_status="success",
-        last_sync_at=datetime.utcnow() - timedelta(hours=3),
-        historical_sync_status="completed",
-        historical_sync_completed_at=datetime.utcnow() - timedelta(days=1),
-        oauth_connection_id=DEMO_META_OAUTH_ID,
-    )
-    db.add(meta_account)
+    # ── GA4 ─────────────────────────────────────────────────────────────────
+    ga4 = db.query(OrganizationGA4Account).filter(
+        OrganizationGA4Account.organization_id == DEMO_ORG_ID
+    ).first()
+    if ga4 is None:
+        db.add(OrganizationGA4Account(
+            id=DEMO_GA4_ACCOUNT_ID,
+            organization_id=DEMO_ORG_ID,
+            oauth_connection_id=DEMO_GA4_OAUTH_ID,
+            property_id=DEMO_GA4_PROPERTY_ID,
+            property_name=DEMO_GA4_PROPERTY_NAME,
+            account_id=DEMO_GA4_GA_ACCOUNT_ID,
+            account_name="Serenity Springs Recovery",
+            connected_at=now - timedelta(days=28),
+            is_active=True,
+            sync_enabled=True,
+            last_sync_at=now - timedelta(hours=2),
+            last_sync_status="success",
+            historical_sync_status="completed",
+            historical_sync_completed_at=now - timedelta(days=1),
+            initial_sync_status="completed",
+            initial_sync_completed_at=now - timedelta(days=1),
+        ))
+        created.append("ga4")
+    elif not ga4.oauth_connection_id:
+        ga4.oauth_connection_id = DEMO_GA4_OAUTH_ID
 
     db.commit()
-    logger.info("Created demo Google Ads and Meta Ads accounts")
+    if created:
+        logger.info(f"Created demo service accounts: {', '.join(created)}")
+    else:
+        logger.info("Demo service accounts already exist, link-fixup only")
+
+
+def seed_demo_ctm_config(db: Session) -> None:
+    """Seed CTMWebhookConfig so the CTM integration page shows configured.
+
+    Demo signing secret is intentionally a placeholder — the is_demo_org guard
+    in the webhook receiver will reject any inbound webhook for the demo org
+    before signature verification anyway. Tracking-number mappings + call
+    records are seeded separately in Phase 2.4.
+    """
+    existing = db.query(CTMWebhookConfig).filter(
+        CTMWebhookConfig.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo CTM webhook config already exists, skipping")
+        return
+
+    now = datetime.utcnow()
+    db.add(CTMWebhookConfig(
+        organization_id=DEMO_ORG_ID,
+        ctm_account_id=DEMO_CTM_ACCOUNT_ID,
+        signing_secret_encrypted=encrypt_token("demo-ctm-placeholder-secret-do-not-use"),
+        enabled=True,
+        last_webhook_at=now - timedelta(hours=4),
+        last_webhook_status="ok",
+        webhooks_received_today=12,
+        created_at=now - timedelta(days=20),
+        updated_at=now - timedelta(hours=4),
+    ))
+    db.commit()
+    logger.info("Created demo CTM webhook config")
 
 
 def seed_demo_google_ads(db: Session) -> None:
@@ -1040,6 +1166,7 @@ def seed_all_demo_data(db: Session) -> None:
     seed_steps = [
         ("connections", lambda: seed_demo_connections(db, user_id=user.id)),
         ("accounts", lambda: seed_demo_accounts(db)),
+        ("ctm_config", lambda: seed_demo_ctm_config(db)),
         ("google_ads", lambda: seed_demo_google_ads(db)),
         ("campaign_performance", lambda: seed_demo_campaign_performance(db)),
         ("meta_ads", lambda: seed_demo_meta_ads(db)),
@@ -1084,6 +1211,9 @@ def _delete_demo_data(db: Session) -> None:
         MetaAdsCampaign,
         CampaignPerformance,
         AdGroupPerformance,
+        CTMTrackingNumberMapping,
+        CTMWebhookConfig,
+        OrganizationGA4Account,
         OrganizationMetaAdsAccount,
         OrganizationGoogleAdsAccount,
         OrganizationOAuthConnection,
