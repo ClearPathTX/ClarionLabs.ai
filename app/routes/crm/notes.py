@@ -234,13 +234,13 @@ async def create_lead_note(
         except Exception as e:
             logger.warning(f"Mention notification failed: {e}")
 
-    # Pitch note → notify managers
+    # Pitch note → notify managers + log a system note tracking the outcome
     if note_data.note_type == "pitch_note" and org_id:
+        outcome = (note_data.metadata_json or {}).get("pitch_outcome", "submitted")
         try:
             from app.services.crm_notification_service import notify_managers
             lead_name = lead.contact_name or lead.patient_name or f"Prospect #{lead_id}"
             pitcher = (note_data.metadata_json or {}).get("pitcher_name", "Unknown")
-            outcome = (note_data.metadata_json or {}).get("pitch_outcome", "submitted")
             notify_managers(
                 db, org_id, "pitch_note_complete",
                 title=f"Pitch Note: {lead_name}",
@@ -249,6 +249,21 @@ async def create_lead_note(
             )
         except Exception as e:
             logger.warning(f"Pitch note notification failed: {e}")
+
+        # System note on the timeline for clean audit trail (managers + reps both see it)
+        if outcome in ("successful", "unsuccessful"):
+            try:
+                system_note = CRMNote(
+                    id=str(uuid.uuid4()),
+                    organization_id=org_id,
+                    lead_id=lead_id,
+                    user_id=user.id if user else None,
+                    content=f"Pitch outcome: {outcome}",
+                    note_type="system",
+                )
+                db.add(system_note)
+            except Exception as e:
+                logger.warning(f"Pitch outcome system note failed: {e}")
 
     db.commit()
     db.refresh(note)
@@ -531,12 +546,19 @@ async def get_recent_pitch_notes(
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
-    """Get recent pitch notes across all leads for the org (Seller Hub dashboard)."""
+    """Get recent pitch notes across all leads for the org (Seller Hub dashboard).
+
+    Manager-only: pitch notes are a closer-coaching tool; reps shouldn't see
+    each other's pitches in aggregate.
+    """
     from app.models.crm_models import CRMLead
+    from .helpers import require_role
 
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         return RecentPitchNotesResponse(notes=[], total=0)
+
+    require_role(user, org_id, app_db, min_role='admin')
 
     query = db.query(CRMNote).filter(
         CRMNote.organization_id == org_id,

@@ -3,7 +3,137 @@ import { Settings, Plus, Trash2, ChevronDown, ChevronRight, Save, Zap, ToggleLef
 import { CRMLayout, TeamGroupManager } from '../components/crm'
 import { useCRM } from '../contexts/CRMContext'
 import { crmApi } from '../services/crmApi'
+import { saasApi } from '../services/saasApi'
 import type { PicklistValue, CustomFieldDef, WorkflowRule, NotificationPrefItem, EmailTemplateItem } from '../services/crmApi'
+
+// Roles assignable via the role-update endpoint. 'owner' is intentionally
+// omitted — the backend rejects it (transfer-ownership is a separate flow).
+const ASSIGNABLE_ROLES = [
+  { value: 'admin', label: 'Admin' },
+  { value: 'member', label: 'Member' },
+  { value: 'rep', label: 'Rep' },
+  { value: 'biller', label: 'Biller (VOB only)' },
+  { value: 'viewer', label: 'Viewer' },
+]
+
+interface OrgMember {
+  id: string
+  user_id: number
+  email: string
+  name: string | null
+  role: string
+  status: string
+  joined_at: string | null
+}
+
+const TeamMembersManager = () => {
+  const [members, setMembers] = useState<OrgMember[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [savingId, setSavingId] = useState<string | null>(null)
+  const [savedId, setSavedId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    saasApi
+      .getMembers()
+      .then((rows: any[]) => {
+        if (!cancelled) setMembers(rows as OrgMember[])
+      })
+      .catch((e: any) => {
+        if (!cancelled) setError(e?.message || 'Failed to load members')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleRoleChange = async (member: OrgMember, newRole: string) => {
+    if (newRole === member.role) return
+    setSavingId(member.id)
+    try {
+      await saasApi.updateMemberRole(member.id, newRole)
+      setMembers(curr => curr.map(m => (m.id === member.id ? { ...m, role: newRole } : m)))
+      setSavedId(member.id)
+      setTimeout(() => setSavedId(s => (s === member.id ? null : s)), 2000)
+    } catch (e: any) {
+      setError(e?.message || 'Failed to update role')
+    } finally {
+      setSavingId(null)
+    }
+  }
+
+  if (loading) return <div className="p-8 text-center text-(--accent) animate-pulse">Loading members…</div>
+
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <div>
+        <p className="text-xs text-(--ink-mute)">
+          Set each team member's role. <strong>Biller</strong> users only see the VOB Queue —
+          use this for external billing partners. Last owner cannot be downgraded.
+        </p>
+      </div>
+
+      {error && (
+        <div className="text-xs text-(--crit) bg-(--crit-soft) border border-(--crit-line) rounded-lg px-3 py-2">
+          {error}
+        </div>
+      )}
+
+      <div className="rounded-xl border border-(--hairline) bg-(--surface-2) overflow-hidden">
+        <table className="w-full text-sm">
+          <thead className="bg-(--surface-3)">
+            <tr className="text-left text-[10px] uppercase tracking-wider text-(--ink-mute)">
+              <th className="px-4 py-2 font-medium">Name</th>
+              <th className="px-4 py-2 font-medium">Email</th>
+              <th className="px-4 py-2 font-medium">Role</th>
+              <th className="px-4 py-2 font-medium w-16"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {members.map(m => (
+              <tr key={m.id} className="border-t border-(--hairline)">
+                <td className="px-4 py-2 text-(--ink)">{m.name || '—'}</td>
+                <td className="px-4 py-2 text-(--ink-soft) text-xs">{m.email}</td>
+                <td className="px-4 py-2">
+                  {m.role === 'owner' ? (
+                    <span className="text-xs text-(--ink-soft) font-medium">Owner</span>
+                  ) : (
+                    <select
+                      value={m.role}
+                      disabled={savingId === m.id}
+                      onChange={e => handleRoleChange(m, e.target.value)}
+                      className="px-2 py-1 rounded-md bg-(--surface) border border-(--hairline) text-(--ink) text-xs focus:outline-none focus:border-(--accent) disabled:opacity-50"
+                    >
+                      {/* Include current role even if it's not in the assignable list (defensive) */}
+                      {ASSIGNABLE_ROLES.some(r => r.value === m.role)
+                        ? null
+                        : <option value={m.role}>{m.role}</option>}
+                      {ASSIGNABLE_ROLES.map(r => (
+                        <option key={r.value} value={r.value}>{r.label}</option>
+                      ))}
+                    </select>
+                  )}
+                </td>
+                <td className="px-4 py-2 text-right">
+                  {savingId === m.id && <span className="text-[10px] text-(--accent)">Saving…</span>}
+                  {savedId === m.id && <span className="text-[10px] text-(--ok)">Saved</span>}
+                </td>
+              </tr>
+            ))}
+            {members.length === 0 && (
+              <tr><td colSpan={4} className="px-4 py-6 text-center text-xs text-(--ink-mute)">No members.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
 
 /* ============================================================
  * CRMSettings — picklists / custom fields / workflows / groups.
@@ -207,6 +337,22 @@ const PicklistManager = () => {
                     )}
                   </div>
                 ))}
+                {/* Pipeline stage cap warning — Seller Hub renders only the canonical 7 */}
+                {isPipelineStage(name) && items.length >= 7 && (
+                  <div className={`mt-2 px-3 py-2 rounded-md text-[11px] flex items-start gap-2 ${
+                    items.length > 7
+                      ? 'bg-(--warn-soft) border border-(--warn-line) text-(--warn)'
+                      : 'bg-(--accent-soft) border border-(--accent-line) text-(--accent)'
+                  }`}>
+                    <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                    <span>
+                      {items.length > 7
+                        ? `You have ${items.length} pipeline stages. The Seller Hub bar shows only the first 7 (by display order); additional stages appear in Kanban only.`
+                        : 'You’re at the 7-stage limit for the Seller Hub pipeline bar. Adding more will display in Kanban only.'}
+                    </span>
+                  </div>
+                )}
+
                 {/* Add new value */}
                 <div className="flex items-center gap-2 mt-2">
                   <input
@@ -1007,7 +1153,7 @@ const EmailTemplatesManager = () => {
 // Main Settings Page
 // =========================================================================
 
-type SettingsTab = 'picklists' | 'fields' | 'workflows' | 'groups' | 'notifications' | 'org_config' | 'templates'
+type SettingsTab = 'picklists' | 'fields' | 'workflows' | 'groups' | 'notifications' | 'org_config' | 'templates' | 'members'
 
 export const CRMSettings = () => {
   const [tab, setTab] = useState<SettingsTab>('org_config')
@@ -1021,6 +1167,7 @@ export const CRMSettings = () => {
 
   const tabs: { key: SettingsTab; label: string; icon: typeof Settings; tone?: 'accent' | 'warn' | 'accent-2' }[] = [
     { key: 'org_config', label: 'Organization', icon: Building2 },
+    { key: 'members', label: 'Team Members', icon: Users },
     { key: 'notifications', label: 'Notifications', icon: Bell },
     { key: 'templates', label: 'Email Templates', icon: Mail },
     { key: 'picklists', label: 'Picklists', icon: Settings },
@@ -1043,6 +1190,7 @@ export const CRMSettings = () => {
         </div>
 
         {tab === 'org_config' && <OrgConfigManager />}
+        {tab === 'members' && <TeamMembersManager />}
         {tab === 'notifications' && <NotificationPrefsManager />}
         {tab === 'templates' && <EmailTemplatesManager />}
         {tab === 'picklists' && <PicklistManager />}

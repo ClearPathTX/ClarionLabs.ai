@@ -11,6 +11,7 @@ import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline } from
 import { crmApi, contactApi } from '../services/crmApi'
 import { useChartColors } from '../lib/chartColors'
 import { usePicklists } from '../hooks/usePicklists'
+import { useCRM } from '../contexts/CRMContext'
 import type {
   CRMAnalytics, CRMTask, ContactStats, TaskStats, PitchNoteSummary,
   LeadListItem, OppStageStats, Signal, QuotaResponse, QuotaWeek,
@@ -134,6 +135,8 @@ export const CRMHome = () => {
   const firstName = (localStorage.getItem('user_name') || 'team').split(' ')[0]
   const currentUserId = Number(localStorage.getItem('user_id') || 0) || null
   const { getOptions } = usePicklists()
+  const { orgCrmConfig } = useCRM()
+  const isManager = orgCrmConfig.user_role === 'admin' || orgCrmConfig.user_role === 'owner'
 
   // Dynamic pipeline stages from org picklist (falls back to hardcoded)
   const { STAGE_ORDER, STAGE_LABEL, statusToStage } = useMemo(() => {
@@ -207,7 +210,10 @@ export const CRMHome = () => {
 
     ;(async () => {
       try {
-        const [a, qa, allTasks, ts, cs, ml, spark7, pitchNotes, stages] = await Promise.all([
+        // Pitch notes are manager-only — fetched in a separate effect that
+        // depends on isManager, so the main fetch isn't re-run when the role
+        // resolves from the default 'member' after the config API responds.
+        const [a, qa, allTasks, ts, cs, ml, spark7, stages] = await Promise.all([
           crmApi.getAnalytics().catch(() => null),
           crmApi.getAnalytics(quarterStart, today).catch(() => null),
           crmApi.getMyTasks({ pageSize: 200 }).catch(() => ({ tasks: [] as CRMTask[] })),
@@ -215,7 +221,6 @@ export const CRMHome = () => {
           contactApi.getStats().catch(() => null),
           crmApi.getMyLeads({ page_size: 50, owner: 'all', created: 'all' }).catch(() => null),
           crmApi.getConversionTimeseries(spark7From, today, 'day').catch(() => null),
-          crmApi.getRecentPitchNotes(5).catch(() => null),
           crmApi.getOpportunitiesByStage().catch(() => []),
         ])
         if (!cancelled) {
@@ -234,7 +239,6 @@ export const CRMHome = () => {
             setSparkPipeline(spark7.series.map((p: any) => p.total_leads ?? 0))
             setSparkAdmitted(spark7.series.map((p: any) => p.admitted ?? 0))
           }
-          if (pitchNotes?.notes) setRecentPitchNotes(pitchNotes.notes)
           if (stages) setStageStats(stages)
         }
       } finally {
@@ -258,6 +262,20 @@ export const CRMHome = () => {
     })()
     return () => { cancelled = true }
   }, [])
+
+  // Pitch notes — separate effect so it only runs (or re-runs) when the
+  // user_role resolves from the default 'member' to admin/owner.
+  useEffect(() => {
+    if (!isManager) {
+      setRecentPitchNotes([])
+      return
+    }
+    let cancelled = false
+    crmApi.getRecentPitchNotes(5).then(r => {
+      if (!cancelled && r?.notes) setRecentPitchNotes(r.notes)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [isManager])
 
   // ── Derived data ───────────────────────────────────────────────────
   const vobRate = Math.round((analytics?.vob_rate || 0) * 100)
@@ -935,7 +953,8 @@ export const CRMHome = () => {
             ) : <p className="text-xs text-(--ink-mute) text-center">No task data available.</p>}
           </GlassCard>
 
-          {/* Recent Pitch Notes (preserved from CRM3) */}
+          {/* Recent Pitch Notes — manager-only (admin/owner) */}
+          {isManager && (
           <GlassCard title="Recent Pitch Notes" subtitle="Latest closer pitch activity" icon={FileText} accent="cyan"
             footer={<FooterLink label="View Prospects" onClick={() => navigate(`${crmBase}/prospects`)} />}>
             {recentPitchNotes.length > 0 ? (
@@ -974,6 +993,7 @@ export const CRMHome = () => {
               </div>
             )}
           </GlassCard>
+          )}
         </div>
       </div>
     </CRMLayout>

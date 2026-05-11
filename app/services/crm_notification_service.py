@@ -48,6 +48,8 @@ CRM_EVENT_TYPES = [
     "pitch_note_complete",
     # Refer out — lead referred to an external facility
     "refer_out",
+    # Admit alert — in-app bell when a lead is marked admitted
+    "admit_alert",
 ]
 
 # Default preferences when no explicit pref row exists
@@ -71,12 +73,14 @@ DEFAULT_PREFS = {
     "messenger_message": {"in_app": True, "email": True},
     # 6-stage VOB
     "vob_sent": {"in_app": True, "email": True},
-    "vob_in_progress": {"in_app": True, "email": False},
+    "vob_in_progress": {"in_app": True, "email": True},
     "vob_pending_approval": {"in_app": True, "email": True},
     "vob_approved": {"in_app": True, "email": True},
     # Pitch / Refer
     "pitch_note_complete": {"in_app": True, "email": True},
     "refer_out": {"in_app": True, "email": True},
+    # Admit alert — bell only; welcome letter + admin alert emails sent via templates
+    "admit_alert": {"in_app": True, "email": False},
 }
 
 
@@ -131,15 +135,60 @@ def notify_crm_event(
             user = db.query(User).filter(User.id == target_user_id).first()
             if user and user.email:
                 from app.services.email_service import email_service
+                link = _build_event_deep_link(event_type, extra_data or {}, user)
+                link_html = (
+                    f"<p><a href='{link}'>View in ClarionLabs</a></p>" if link else ""
+                )
+                link_text = f"\n\nView: {link}" if link else ""
                 email_service.send_email(
                     to_email=user.email,
                     subject=f"CRM: {title}",
-                    body_html=f"<p>{message}</p>",
-                    body_text=message,
+                    body_html=f"<p>{message}</p>{link_html}",
+                    body_text=f"{message}{link_text}",
                 )
                 logger.debug(f"CRM email sent to {user.email} for {event_type}")
         except Exception as e:
             logger.error(f"Failed to send CRM email notification: {e}")
+
+
+def _build_event_deep_link(
+    event_type: str,
+    extra_data: dict,
+    recipient: Optional[User] = None,
+) -> Optional[str]:
+    """Build a deep-link URL for an emailed CRM notification.
+
+    SaaS users (User.user_type == 'saas') get `/saas/crm/...` paths so
+    ProtectedRoute doesn't bounce them to /saas/dashboard. Internal users
+    get `/crm/...`. Pulls base URL from settings.FRONTEND_URL.
+    """
+    from app.core.config import settings
+    base = (settings.FRONTEND_URL or "https://www.clarionlabs.ai").rstrip("/")
+    crm_root = "/saas/crm" if (recipient and recipient.user_type == "saas") else "/crm"
+    lead_id = extra_data.get("lead_id")
+
+    if event_type == "mention":
+        room_id = extra_data.get("room_id")
+        if room_id and lead_id:
+            return f"{base}{crm_root}/prospects/{lead_id}?room={room_id}"
+        if lead_id:
+            return f"{base}{crm_root}/prospects/{lead_id}"
+        return None
+    if event_type == "messenger_message":
+        room_id = extra_data.get("room_id")
+        if lead_id:
+            qs = f"?room={room_id}" if room_id else ""
+            return f"{base}{crm_root}/prospects/{lead_id}{qs}"
+        return None
+    if event_type in ("vob_sent", "vob_in_progress", "vob_pending_approval",
+                      "vob_approved", "vob_complete", "vob_denied", "vob_assigned"):
+        vob_id = extra_data.get("vob_id")
+        if vob_id:
+            return f"{base}{crm_root}/vob-dashboard?vob={vob_id}"
+        return f"{base}{crm_root}/vob-dashboard"
+    if lead_id:
+        return f"{base}{crm_root}/prospects/{lead_id}"
+    return None
 
 
 def notify_managers(

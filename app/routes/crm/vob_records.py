@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Reques
 from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
-from sqlalchemy import case, desc, func
+from sqlalchemy import case, desc, func, or_
 from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, is_biller_role
@@ -587,6 +587,13 @@ async def get_vob_queue(
     # ── Base query ──────────────────────────────────────────────────────
     query = db.query(CRMVOBRecord).filter(CRMVOBRecord.organization_id == org_id)
 
+    # ── Biller scope: only see VOBs assigned to them OR unassigned ──────
+    if is_biller_role(user, org_id, app_db) and user is not None:
+        query = query.filter(or_(
+            CRMVOBRecord.pulled_by_user_id == user.id,
+            CRMVOBRecord.pulled_by_user_id.is_(None),
+        ))
+
     # ── Filters ─────────────────────────────────────────────────────────
     if status:
         statuses = [s.strip() for s in status.split(",") if s.strip()]
@@ -668,7 +675,8 @@ async def get_vob_queue(
         ))
 
     # ── Inline metrics (avoids second round-trip) ───────────────────────
-    metrics = _compute_vob_metrics(db, org_id)
+    biller_scope_id = user.id if (user and is_biller_role(user, org_id, app_db)) else None
+    metrics = _compute_vob_metrics(db, org_id, biller_user_id=biller_scope_id)
 
     return VOBQueueResponse(
         vobs=items,
@@ -690,7 +698,8 @@ async def get_vob_metrics(
     if not org_id:
         raise HTTPException(status_code=400, detail="Organization context required")
 
-    return _compute_vob_metrics(db, org_id)
+    biller_scope_id = user.id if (user and is_biller_role(user, org_id, app_db)) else None
+    return _compute_vob_metrics(db, org_id, biller_user_id=biller_scope_id)
 
 
 @router.get("/vob-queue/{vob_id}", response_model=VOBDetailResponse)
@@ -1090,9 +1099,23 @@ async def apply_parsed_pdf(
     return _to_response(vob)
 
 
-def _compute_vob_metrics(db: Session, org_id: str) -> VOBQueueMetrics:
-    """Compute VOB queue metrics in a single aggregation query."""
+def _compute_vob_metrics(
+    db: Session,
+    org_id: str,
+    biller_user_id: Optional[int] = None,
+) -> VOBQueueMetrics:
+    """Compute VOB queue metrics in a single aggregation query.
+
+    When biller_user_id is set, restrict the aggregation to VOBs assigned to
+    that biller or unassigned — so a biller's dashboard counts mirror what
+    they can see in the queue list.
+    """
     base = db.query(CRMVOBRecord).filter(CRMVOBRecord.organization_id == org_id)
+    if biller_user_id is not None:
+        base = base.filter(or_(
+            CRMVOBRecord.pulled_by_user_id == biller_user_id,
+            CRMVOBRecord.pulled_by_user_id.is_(None),
+        ))
 
     total = base.count()
 

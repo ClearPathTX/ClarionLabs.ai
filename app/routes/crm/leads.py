@@ -1597,6 +1597,19 @@ async def update_lead_status(
                 except Exception as admit_email_err:
                     logger.warning(f"Admit email trigger failed (non-blocking): {admit_email_err}")
 
+                # In-app admit bell for the rep — separate from the template emails so
+                # the bell fires even if SES/facility_contact_email is misconfigured.
+                if lead.assigned_to_user_id:
+                    try:
+                        notify_crm_event(
+                            db, org_id, "admit_alert", lead.assigned_to_user_id,
+                            title="Lead Admitted",
+                            message=f"{lead_name} was marked admitted",
+                            extra_data={"lead_id": lead.id, "facility": lead.facility_name},
+                        )
+                    except Exception as admit_bell_err:
+                        logger.warning(f"Admit in-app notification failed: {admit_bell_err}")
+
             # Assignment change notification
             if update_data.assigned_to_user_id is not None and update_data.assigned_to_user_id != (user.id if user else None):
                 notify_crm_event(
@@ -1845,10 +1858,43 @@ async def refer_out_lead(
     lead.outbound_representative = data.representative
     lead.refer_out_note = data.note
     lead.reason_for_refer_out = data.reason
+    lead.status = "referred_out"  # Moves the lead into the Referred Out kanban column
     lead.last_activity_at = datetime.utcnow()
     if user:
         lead.last_modified_by_user_id = user.id
         lead.last_modified_at = datetime.utcnow()
+
+    # Link to the receiving referral-source contact when a matching account exists.
+    # Lookup: CRMAccount where name ilike referral_org AND account_type='referral_source';
+    # take the first contact under that account (any rep; user can refine later).
+    try:
+        from app.models.sqlalchemy_models import CRMAccount, CRMContact
+        from sqlalchemy import or_ as _or
+
+        account = (
+            db.query(CRMAccount)
+            .filter(
+                CRMAccount.organization_id == org_id,
+                CRMAccount.account_type == "referral_source",
+                CRMAccount.name.ilike(data.referral_org.strip()),
+            )
+            .first()
+        )
+        if account:
+            contact = (
+                db.query(CRMContact)
+                .filter(
+                    CRMContact.organization_id == org_id,
+                    CRMContact.account_id == account.id,
+                    _or(CRMContact.is_deleted == False, CRMContact.is_deleted.is_(None)),  # noqa: E712
+                )
+                .order_by(CRMContact.created_at.asc())
+                .first()
+            )
+            if contact:
+                lead.referred_to_contact_id = contact.id
+    except Exception as e:
+        logger.warning(f"Refer-out contact link lookup failed for lead {lead_id}: {e}")
 
     # Log system note on timeline
     user_name = user.full_name if user else "System"

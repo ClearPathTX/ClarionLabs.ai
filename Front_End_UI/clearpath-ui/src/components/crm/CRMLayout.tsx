@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Home,
@@ -103,9 +104,25 @@ const CRMLayoutInner = ({
   const { orgCrmConfig } = useCRM()
 
   const isBiller = orgCrmConfig.user_role === 'biller'
+  const skipProspectStage = orgCrmConfig.skip_prospect_stage === true
 
-  // Billers only see tabs marked billerVisible (VOB Queue)
-  const visibleNavItems = isBiller ? NAV_ITEMS.filter((i) => i.billerVisible) : NAV_ITEMS
+  // SPA guard: billers should only ever land on the VOB dashboard inside CRM.
+  // Backend already 403s other CRM routes, but the page renders briefly first.
+  // Redirect once the role is known (no-op until config loads).
+  useEffect(() => {
+    if (!isBiller) return
+    const vobPath = crmBase + '/vob-dashboard'
+    if (!location.pathname.startsWith(vobPath)) {
+      navigate(vobPath, { replace: true })
+    }
+  }, [isBiller, crmBase, location.pathname, navigate])
+
+  // Billers only see tabs marked billerVisible (VOB Queue).
+  // When the org's skip_prospect_stage flag is on, hide the Prospects tab too
+  // (My Prospects is kept — it's the rep's personal queue).
+  const visibleNavItems = (isBiller ? NAV_ITEMS.filter((i) => i.billerVisible) : NAV_ITEMS).filter(
+    (i) => !skipProspectStage || i.label !== 'Prospects',
+  )
 
   const isActive = (navPath: string) => {
     const fullPath = crmBase + navPath

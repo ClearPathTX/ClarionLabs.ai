@@ -4015,9 +4015,10 @@ export const contactApi = {
     return r.json()
   },
 
-  async listAccounts(search?: string): Promise<CRMAccount[]> {
+  async listAccounts(search?: string, accountType?: string): Promise<CRMAccount[]> {
     const params = new URLSearchParams()
     if (search) params.append('search', search)
+    if (accountType) params.append('account_type', accountType)
     const r = await apiFetch(`${_contactBase}/accounts?${params.toString()}`, { headers: _authHeaders() })
     if (!r.ok) throw new Error('Failed to fetch accounts')
     return r.json()

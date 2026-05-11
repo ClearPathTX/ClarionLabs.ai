@@ -429,6 +429,12 @@ class CRMEnhancement(Base):
     outbound_referral_org = Column(String(255))
     outbound_representative = Column(String(255))
     outbound_referral_contact = Column(String(255))
+    referred_to_contact_id = Column(
+        String(36),
+        ForeignKey('crm_contacts.id', ondelete='SET NULL'),
+        nullable=True,
+        index=True,
+    )
     step_down_referral_status = Column(String(50))
     discharge_date = Column(DateTime)
     discharge_location = Column(String(255))
