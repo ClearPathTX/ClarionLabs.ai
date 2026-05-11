@@ -200,6 +200,23 @@ class AuthApiService {
   }
 
   /**
+   * Check if current user is an internal-org user (not SaaS).
+   *
+   * Sourced from the stored user record's `user_type` field (set at login
+   * from the backend response). Falls back to the legacy `is_saas_user`
+   * localStorage marker for sessions that pre-date the user_type field —
+   * the marker is still set on SaaS login for backward compat.
+   */
+  isInternal(): boolean {
+    const user = this.getUser()
+    const userType = (user as { user_type?: string } | null)?.user_type
+    if (userType === 'saas') return false
+    if (userType === 'internal') return true
+    // Legacy session — fall back to the marker.
+    return localStorage.getItem('is_saas_user') !== 'true'
+  }
+
+  /**
    * Check if current user is admin
    * SECURITY: Users must have explicit 'admin' role - no defaults
    */

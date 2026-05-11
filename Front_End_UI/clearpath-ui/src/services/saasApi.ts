@@ -556,7 +556,10 @@ class SaaSApiService {
    * the server-side preference back to "not set" (client falls back to
    * localStorage / its default).
    */
-  async updateProfile(updates: { theme?: 'light' | 'dark' | null }): Promise<SaaSUser> {
+  async updateProfile(updates: {
+    theme?: 'light' | 'dark' | null
+    full_name?: string | null
+  }): Promise<SaaSUser> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/profile`, {
       method: 'PATCH',
       body: JSON.stringify(updates),

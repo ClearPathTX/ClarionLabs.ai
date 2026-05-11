@@ -247,15 +247,16 @@ class SaaSProfileResponse(BaseModel):
 class SaaSProfileUpdateRequest(BaseModel):
     """Partial update for SaaS user profile.
 
-    Currently scoped to fields the SaaS dashboard surfaces (theme). New
-    user-editable profile fields should be added here rather than via a new
-    endpoint.
+    New user-editable profile fields should be added here rather than via a
+    new endpoint. The redesigned Settings page (both internal + SaaS) uses
+    this single PATCH for name + theme.
     """
     model_config = {"extra": "forbid"}
 
     # Sending ``null`` explicitly clears the stored preference. A missing key
     # leaves it untouched (handler checks ``model_fields_set``).
     theme: Optional[Literal["light", "dark"]] = None
+    full_name: Optional[str] = Field(default=None, max_length=255)
 
 
 class SaaSRefreshRequest(BaseModel):
@@ -936,6 +937,11 @@ async def update_profile(
     if "theme" in body.model_fields_set and body.theme != current_user.theme:
         current_user.theme = body.theme
         changes["theme"] = body.theme
+    if "full_name" in body.model_fields_set:
+        new_name = (body.full_name or "").strip() or None
+        if new_name != current_user.full_name:
+            current_user.full_name = new_name
+            changes["full_name"] = new_name
 
     if changes:
         current_user.updated_at = datetime.utcnow()
