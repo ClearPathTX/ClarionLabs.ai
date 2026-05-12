@@ -564,7 +564,7 @@ async def run_vob_check_from_lead(
                     insurance_provider=db_check.payer_name_from_response or request.payer_name,
                     member_id=request.member_id,
                     plan_type=db_check.plan_type,
-                    status="working",
+                    status="sent",
                     deductible=float(db_check.ind_deductible_total) if db_check.ind_deductible_total else None,
                     deductible_met=float(db_check.ind_deductible_met) if db_check.ind_deductible_met else None,
                     out_of_pocket_max=float(db_check.ind_oop_max) if db_check.ind_oop_max else None,
