@@ -902,6 +902,11 @@ class RunVobCheckResponse(BaseModel):
     success: bool
     patient_id: str
     check_id: str
+
+    @field_validator("patient_id", "check_id", "vob_record_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
     payer_name: Optional[str] = None
