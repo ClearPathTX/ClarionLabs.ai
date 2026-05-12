@@ -72,6 +72,7 @@ const MetaLeadDetail = lazyNamed(() => import('./pages/MetaLeadDetail'), 'MetaLe
 const ActivityInsights = lazyNamed(() => import('./pages/ActivityInsights'), 'ActivityInsights')
 const CRMCalendar = lazyNamed(() => import('./pages/CRMCalendar'), 'CRMCalendar')
 const CRMSettings = lazyNamed(() => import('./pages/CRMSettings'), 'CRMSettings')
+const RecycleBin = lazyNamed(() => import('./pages/RecycleBin'), 'RecycleBin')
 const CRMReportBuilder = lazyNamed(() => import('./pages/CRMReportBuilder'), 'CRMReportBuilder')
 const VOBDashboard = lazyNamed(() => import('./pages/VOBDashboard'), 'VOBDashboard')
 const DataImportWizard = lazy(() => import('./pages/DataImportWizard'))
@@ -303,6 +304,7 @@ function App() {
         <Route path="/crm/vob-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><VOBDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/calendar" element={<ProtectedRoute><MediaGeneratorGuard><CRMCalendar /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/settings" element={<ProtectedRoute><MediaGeneratorGuard><CRMSettings /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/recycle-bin" element={<ProtectedRoute><MediaGeneratorGuard><RecycleBin /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/reports" element={<ProtectedRoute><MediaGeneratorGuard><CRMReportBuilder /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/import" element={<ProtectedRoute><MediaGeneratorGuard><DataImportWizard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -454,6 +456,7 @@ function App() {
         <Route path="/saas/crm/vob-dashboard" element={<SaaSProtectedRoute><VOBDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/calendar" element={<SaaSProtectedRoute><CRMCalendar /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/settings" element={<SaaSProtectedRoute><CRMSettings /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/recycle-bin" element={<SaaSProtectedRoute><RecycleBin /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/reports" element={<SaaSProtectedRoute><CRMReportBuilder /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/import" element={<SaaSProtectedRoute><DataImportWizard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/dashboard" element={<SaaSProtectedRoute><CRMDashboard /></SaaSProtectedRoute>} />

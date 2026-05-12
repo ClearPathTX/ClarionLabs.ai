@@ -318,6 +318,7 @@ async def get_deleted_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_role(user, org_id, app_db, 'admin')  # RBAC: viewing deleted leads requires admin
 
         query = db.query(CRMLead).filter(CRMLead.is_deleted == True)
 

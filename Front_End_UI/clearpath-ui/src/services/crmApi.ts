@@ -40,6 +40,10 @@ export interface LeadListItem {
   labels?: string[] | null
   activity_bucket?: string | null  // My Leads dashboard derived field
   lead_owner_user_id?: number | null
+  // Soft-delete metadata (populated by /leads/deleted endpoint only)
+  is_deleted?: boolean
+  deleted_at?: string | null
+  deleted_by_user_id?: number | null
 }
 
 export interface CRMListView {
@@ -1344,6 +1348,25 @@ class CRMApiService {
 
     if (!response.ok) {
       throw new Error('Failed to bulk delete prospects')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get soft-deleted leads (admin-only). Backs the Recycle Bin page.
+   */
+  async getDeletedLeads(params: { page?: number; page_size?: number } = {}): Promise<LeadsListResponse> {
+    const qs = new URLSearchParams()
+    if (params.page) qs.append('page', params.page.toString())
+    if (params.page_size) qs.append('page_size', params.page_size.toString())
+
+    const response = await apiFetch(`${this.baseUrl}/leads/deleted?${qs.toString()}`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch deleted prospects')
     }
 
     return response.json()
