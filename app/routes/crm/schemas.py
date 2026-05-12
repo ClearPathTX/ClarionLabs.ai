@@ -73,6 +73,10 @@ class LeadListItem(BaseModel):
     heat: Optional[str] = None  # hot|cooling|cold
     clarion_score: Optional[int] = None  # 0-100 fit/intent score
     insurance_name: Optional[str] = None  # payer name for worklist display
+    # Soft-delete metadata (populated by /leads/deleted; ignored elsewhere)
+    is_deleted: Optional[bool] = False
+    deleted_at: Optional[datetime] = None
+    deleted_by_user_id: Optional[int] = None
 
     @field_validator("qualifying_factors", "labels", mode="before")
     @classmethod

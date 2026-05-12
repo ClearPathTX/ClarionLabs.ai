@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Settings, Plus, Trash2, ChevronDown, ChevronRight, Save, Zap, ToggleLeft, ToggleRight, Users, Bell, Mail, Building2, Eye, AlertTriangle, Pencil } from 'lucide-react'
-import { CRMLayout, TeamGroupManager } from '../components/crm'
+import { useNavigate } from 'react-router-dom'
+import { Settings, Plus, Trash2, ChevronDown, ChevronRight, Save, Zap, ToggleLeft, ToggleRight, Users, Bell, Mail, Building2, Eye, AlertTriangle, Pencil, ArchiveRestore } from 'lucide-react'
+import { CRMLayout, TeamGroupManager, getCrmBase } from '../components/crm'
 import { useCRM } from '../contexts/CRMContext'
 import { crmApi } from '../services/crmApi'
 import { saasApi } from '../services/saasApi'
@@ -805,7 +806,10 @@ const NotificationPrefsManager = () => {
 // =========================================================================
 
 const OrgConfigManager = () => {
+  const navigate = useNavigate()
+  const crmBase = getCrmBase()
   const { orgCrmConfig } = useCRM()
+  const isAdmin = orgCrmConfig?.user_role === 'admin'
   const [config, setConfig] = useState({
     skip_prospect_stage: false,
     disable_lead_delete: false,
@@ -874,6 +878,23 @@ const OrgConfigManager = () => {
             : <ToggleLeft className="w-6 h-6 text-(--ink-mute)" />}
         </button>
       </div>
+
+      {/* Recycle Bin — admin-only entry point for restoring deleted leads */}
+      {isAdmin && (
+        <button
+          onClick={() => navigate(`${crmBase}/recycle-bin`)}
+          className="w-full flex items-center justify-between py-3 border-b border-(--hairline) text-left hover:bg-(--surface-3)/40 transition-colors px-2 -mx-2 rounded-md"
+        >
+          <div>
+            <p className="text-sm font-medium text-(--ink) flex items-center gap-2">
+              <ArchiveRestore className="w-3.5 h-3.5 text-(--accent)" />
+              Recycle Bin
+            </p>
+            <p className="text-xs text-(--ink-mute) mt-0.5">View and restore soft-deleted prospects.</p>
+          </div>
+          <ChevronRight className="w-4 h-4 text-(--ink-mute)" />
+        </button>
+      )}
 
       {/* Facility Contact Email */}
       <div className="py-3 border-b border-(--hairline)">
