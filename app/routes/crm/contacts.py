@@ -1005,6 +1005,7 @@ async def import_contacts(
 @router.get("/accounts", response_model=List[AccountResponse])
 async def list_accounts(
     search: Optional[str] = Query(None),
+    account_type: Optional[str] = Query(None, description="Filter by account_type (e.g. referral_source)"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
@@ -1014,6 +1015,8 @@ async def list_accounts(
     query = db.query(CRMAccount)
     if org_id:
         query = query.filter(CRMAccount.organization_id == org_id)
+    if account_type:
+        query = query.filter(CRMAccount.account_type == account_type)
     if search:
         query = query.filter(CRMAccount.name.ilike(f"%{search}%"))
 

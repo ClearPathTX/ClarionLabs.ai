@@ -256,6 +256,7 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
   const [denyReason, setDenyReason] = useState('')
   const [showApproveNotes, setShowApproveNotes] = useState(false)
   const [approveNotes, setApproveNotes] = useState('')
+  const [approveIntent, setApproveIntent] = useState<'approved' | 'approved_with_funds'>('approved')
 
   // Files
   const [files, setFiles] = useState<any[]>([])
@@ -811,10 +812,12 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
               </div>
             )}
 
-            {/* Approve notes inline — used for both Approve and Approve with Funds */}
+            {/* Approve notes inline — intent set by which footer button opened it */}
             {showApproveNotes && (
               <div className="mb-3 p-3 bg-(--surface-2) rounded-xl border border-(--hairline-2)/30 space-y-2">
-                <p className="text-xs font-semibold text-(--ok)">Approval Notes (optional)</p>
+                <p className="text-xs font-semibold text-(--ok)">
+                  {approveIntent === 'approved_with_funds' ? 'Approve with Funds — notes (optional)' : 'Approval Notes (optional)'}
+                </p>
                 <textarea
                   value={approveNotes}
                   onChange={e => setApproveNotes(e.target.value)}
@@ -826,18 +829,13 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 <div className="flex gap-2 justify-end">
                   <button onClick={() => setShowApproveNotes(false)} className="text-xs text-(--ink-soft) px-3 py-1.5">Cancel</button>
                   <button
-                    onClick={() => changeStatus('approved', { approved: true, approval_notes: approveNotes.trim() || undefined })}
+                    onClick={() => changeStatus(approveIntent, { approved: true, approval_notes: approveNotes.trim() || undefined })}
                     disabled={saving}
-                    className="text-xs font-medium px-3 py-1.5 bg-(--ok) text-white rounded-lg disabled:opacity-50"
+                    className={`text-xs font-medium px-3 py-1.5 text-white rounded-lg disabled:opacity-50 ${
+                      approveIntent === 'approved_with_funds' ? 'bg-emerald-500' : 'bg-(--ok)'
+                    }`}
                   >
-                    Approve
-                  </button>
-                  <button
-                    onClick={() => changeStatus('approved_with_funds', { approved: true, approval_notes: approveNotes.trim() || undefined })}
-                    disabled={saving}
-                    className="text-xs font-medium px-3 py-1.5 bg-emerald-500 text-white rounded-lg disabled:opacity-50"
-                  >
-                    Approve w/ Funds
+                    {approveIntent === 'approved_with_funds' ? 'Confirm Approve w/ Funds' : 'Confirm Approve'}
                   </button>
                 </div>
               </div>
@@ -883,11 +881,18 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 {detail.status === 'pending_approval' && !isBiller && (
                   <>
                     <button
-                      onClick={() => setShowApproveNotes(true)}
+                      onClick={() => { setApproveIntent('approved'); setShowApproveNotes(true) }}
                       disabled={saving}
                       className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--ok) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
                       Approve
+                    </button>
+                    <button
+                      onClick={() => { setApproveIntent('approved_with_funds'); setShowApproveNotes(true) }}
+                      disabled={saving}
+                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-emerald-500 text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+                    >
+                      Approve w/ Funds
                     </button>
                     <button
                       onClick={() => setShowDenyModal(true)}

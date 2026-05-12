@@ -34,6 +34,7 @@ import {
   Maximize2,
   Minimize2,
   Lock,
+  ArchiveRestore,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
 import { useCRM } from '../contexts/CRMContext'
@@ -1311,6 +1312,7 @@ const OpportunityDetailInner = () => {
   }
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [restoring, setRestoring] = useState(false)
 
   const handleDelete = async () => {
     if (!oppId || !opp) return
@@ -1322,6 +1324,21 @@ const OpportunityDetailInner = () => {
       console.error(e)
       setDeleting(false)
       setShowDeleteConfirm(false)
+    }
+  }
+
+  const handleRestore = async () => {
+    if (!oppId || !opp) return
+    if (!confirm('Restore this prospect? It will reappear in the pipeline.')) return
+    setRestoring(true)
+    try {
+      const restored = await crmApi.restoreOpportunity(oppId)
+      setOpp(restored)
+    } catch (e: any) {
+      console.error(e)
+      alert(e?.message || 'Failed to restore prospect')
+    } finally {
+      setRestoring(false)
     }
   }
 
@@ -1596,14 +1613,35 @@ const OpportunityDetailInner = () => {
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Create VOB
                 </button>
-                {!orgCrmConfig.disable_lead_delete && (
-                <button onClick={() => setShowDeleteConfirm(true)}
-                  className="px-3 py-1.5 rounded-md text-(--ink-mute) text-xs font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) transition-all">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                {opp.is_deleted ? (
+                  <button onClick={handleRestore} disabled={restoring}
+                    className="px-3 py-1.5 rounded-md border border-(--ok-line) bg-(--ok-soft) text-(--ok) text-xs font-semibold hover:bg-(--ok-soft) transition-all disabled:opacity-40 flex items-center gap-1.5">
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                    {restoring ? 'Restoring…' : 'Restore'}
+                  </button>
+                ) : (
+                  !orgCrmConfig.disable_lead_delete && (
+                    <button onClick={() => setShowDeleteConfirm(true)}
+                      className="px-3 py-1.5 rounded-md text-(--ink-mute) text-xs font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) transition-all">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )
                 )}
               </div>
             </div>
+
+            {opp.is_deleted && (
+              <div className="mb-4 flex items-center gap-2 rounded-lg border border-(--accent-2-line) bg-(--accent-2-soft) px-4 py-2.5 text-(--accent-2) text-sm">
+                <Trash2 className="w-4 h-4" />
+                <span>
+                  This prospect is in the Recycle Bin
+                  {opp.deleted_at && (
+                    <> &middot; deleted {new Date(opp.deleted_at).toLocaleString()}</>
+                  )}
+                  . It is excluded from pipeline and reports.
+                </span>
+              </div>
+            )}
 
             {/* Stage stepper — dot + line style */}
             <div className="relative pt-1 pb-6">
@@ -1871,13 +1909,24 @@ const OpportunityDetailInner = () => {
                 >
                   New Note
                 </button>
-                {!orgCrmConfig.disable_lead_delete && (
-                <button
-                  onClick={() => setShowDeleteConfirm(true)}
-                  className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) hover:border-(--accent-2-line) transition-colors disabled:opacity-40"
-                >
-                  Delete
-                </button>
+                {opp.is_deleted ? (
+                  <button
+                    onClick={handleRestore}
+                    disabled={restoring}
+                    className="px-3 py-1.5 rounded-md border border-(--ok-line) bg-(--ok-soft) text-(--ok) text-[11px] font-semibold hover:bg-(--ok-soft) transition-colors disabled:opacity-40 flex items-center gap-1.5"
+                  >
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                    {restoring ? 'Restoring…' : 'Restore'}
+                  </button>
+                ) : (
+                  !orgCrmConfig.disable_lead_delete && (
+                    <button
+                      onClick={() => setShowDeleteConfirm(true)}
+                      className="px-3 py-1.5 rounded-md border border-(--hairline-2)/60 text-(--ink-soft) text-[11px] font-medium hover:bg-(--accent-2-soft) hover:text-(--accent-2) hover:border-(--accent-2-line) transition-colors disabled:opacity-40"
+                    >
+                      Delete
+                    </button>
+                  )
                 )}
                 <button
                   onClick={() => setShowPitchNoteModal(true)}

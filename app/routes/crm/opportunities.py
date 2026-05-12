@@ -327,8 +327,8 @@ def _lead_to_opp_dict(
         "custom_fields": getattr(lead, "custom_fields", None) or {},
         "owner_user_id": owner,
         "created_by_user_id": getattr(lead, "created_by_user_id", None),
-        "is_deleted": False,
-        "deleted_at": None,
+        "is_deleted": bool(getattr(lead, "is_deleted", False)),
+        "deleted_at": lead.deleted_at.isoformat() if getattr(lead, "deleted_at", None) else None,
         "created_at": lead.created_at.isoformat() if lead.created_at else None,
         "updated_at": lead.updated_at.isoformat() if lead.updated_at else None,
         # --- full lead fields (only present when source_crm == "lead") ---

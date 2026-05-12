@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Home,
@@ -104,7 +105,21 @@ const CRMLayoutInner = ({
 
   const isBiller = orgCrmConfig.user_role === 'biller'
 
-  // Billers only see tabs marked billerVisible (VOB Queue)
+  // SPA guard: billers should only ever land on the VOB dashboard inside CRM.
+  // Backend already 403s other CRM routes, but the page renders briefly first.
+  // Redirect once the role is known (no-op until config loads).
+  useEffect(() => {
+    if (!isBiller) return
+    const vobPath = crmBase + '/vob-dashboard'
+    if (!location.pathname.startsWith(vobPath)) {
+      navigate(vobPath, { replace: true })
+    }
+  }, [isBiller, crmBase, location.pathname, navigate])
+
+  // Billers only see tabs marked billerVisible (VOB Queue). All other roles
+  // get the full nav. Prospects is the inbox for Meta lead-form + CTM inbound
+  // leads and is always visible — orgs that skip the prospect stage in their
+  // pipeline still need a place to triage new records.
   const visibleNavItems = isBiller ? NAV_ITEMS.filter((i) => i.billerVisible) : NAV_ITEMS
 
   const isActive = (navPath: string) => {
