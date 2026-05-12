@@ -1,7 +1,11 @@
-# Session Notes — 2026-05-11 — Analyst V3 Polish & UX Overhaul
+# Session Notes — 2026-05-11 → 2026-05-12 — Analyst V3 Polish & UX Overhaul
 
-> Picking this up tomorrow without access to the chat? Start here.
-> Branch: `feature/analyst-polish-integration` (HEAD: `ffe512f8 Merge branch 'main' into feature/analyst-polish-integration`)
+> Picking this up without access to the chat? Start here.
+> Branch: `feature/analyst-polish-integration` (HEAD: `7b0bedc9 feat(analyst): merged Clarion's Read slab, pinned-artifact modal, and Phase 3/4 bug fixes`)
+> Last commits on branch:
+> - `7b0bedc9` (2026-05-12) — Day 2 work: merged slab + pin modal + Phase 3/4 fixes
+> - `7642c549` (2026-05-12) — Epic 07 settings wrap-up (parallel work, not analyst)
+> - `37c82b88` (2026-05-11) — Day 1 merge of main into the branch
 
 ## TL;DR
 
@@ -19,7 +23,37 @@ We started the session intending to **test the AI Analyst V3 features that lande
 - **Repaired the alembic migration chain** — phase chain and main chain had collided at the merge (duplicate revision file numbers 157–164); renamed phase files to 175–181 and re-pointed the chain to graft cleanly. Ran the 7 phase migrations against the local DB.
 - Fixed a **silent stream-rendering failure**: an existing `useEffect` was reloading the conversation from the DB the moment we created it mid-stream, which replaced the in-memory streaming assistant message with a DB-restored copy that had a different id. The reveal animator couldn't find the message it was supposed to animate.
 
-The phase-testing checklist is still mostly **un-tested** — we only walked through Phase 1, and tomorrow-you should resume from Phase 2.
+### Day 2 (2026-05-12) — Phase 2/3/4 testing pass + structural cleanup
+
+Today's session walked through phase testing and triaged a dozen real bugs surfaced by the walkthrough. Highlights:
+
+- **Killed the floating Clarion's Read pill entirely.** Tried two iterations (sticky pill, compact-on-scroll bar) — both felt out of place. Final design: merge the hero (`headline` / `comparison_summary` / `trend_summary`) **into** the takeaways slab so each response has ONE Clarion's Read container. Hero renders as the visual lede above the verdict + bullets, all inside `.cla-takeaways`. The previous floating-pill abstraction is fully gone (no `findHeroBlock`, no `IntersectionObserver`, no compact bar).
+- **Suppressed the redundant `HeadlineBlock`** for `comparison` and `trend` intents on the backend — `KeyTakeawaysBlock` already carries the verbal verdict for those queries, and a separate "$92,458 — Meta spent $92,458 on 1,003 leads" line above it was pure noise.
+- **Removed `MEDIUM CONFIDENCE` chips** from both `HeadlineBlockView` and `KpiBlockView`. Chip read "medium" on nearly every response and didn't drive any user action. ConfidenceChip component file kept in case we want to bring it back gated on `low` only.
+- **Pinned artifacts now open in a full-width modal** (`PinnedArtifactModal.tsx`, new file) — earlier inline-expand inside the rail was too cramped for KPI grids / tables / trend timelines. Modal renders the block via BlockDispatcher with proper breathing room, includes a refresh button in the header, and an "Open in source thread" deep-link in the footer.
+- **`?conversation=N&message=N` deep-link works on every click**, not just initial mount. Added a dedicated `useEffect([searchParams])` watcher in AnalystV3 so the link re-fires from within an already-open analyst page; the original one-shot `?q=` seed effect is unchanged.
+- **Pin success now refreshes the canvas without a page reload.** `PinButton` dispatches `window.dispatchEvent(new CustomEvent('clarion:artifact-pinned'))` on success; AnalystV3 listens and bumps `sidebarToken`, which re-fetches the canvas.
+
+#### Real bugs found and fixed during the walkthrough
+1. **`/projects/{id}/knowledge-panel` 500 → all-disconnected sidebar** — `apply_org_filter()` was called on a query that already had `.limit()` applied. SQLAlchemy rejects `.filter()` after pagination. Fix: filter before order_by + limit.
+2. **`POST /projects/{id}/artifacts` 400 when pinning a takeaways block** — `VALID_ARTIFACT_TYPES` only allowed the original 6 types. Added `takeaways`, `comparison_summary`, `trend_summary`, `methodology_callout`.
+3. **`POST /projects/{id}/artifacts/{id}/refresh` 500** — `meta_creative_fetcher` had the same filter-after-limit bug AND the live `meta_ads_videos` table uses different column names than the ORM expected (`duration_seconds` not `length_seconds`, `thumbnail_s3_path` not `s3_thumbnail_path`, `s3_path` not `s3_video_path`). Schema is owned by the Meta Pipeline codebase per CLAUDE.md, so we remapped via `Column("real_name", Type)` to keep Python attribute names stable without migrating from this repo.
+4. **`GET /conversations/?limit=200` 422** — backend cap was 100, raised to 500.
+5. **Refresh endpoint 409 on takeaways pins** — verdicts can't be regenerated without replaying the conversation turn. Backend returns a clear error; frontend hides the refresh button for `takeaways` and conversational-frame artifact types.
+6. **Duplicate folder on project create** — race between optimistic `setProjects([...prev, created])` and the `useEffect [activeProjectId]` refetch + StrictMode dev-mode double-mount. Fix: `creatingRef` re-entrancy guard + dedupe by id in the optimistic add.
+7. **BEN 403 console spam** — analyst page mounts a global BEN widget that fires `/ben/eligibility/checks` on every navigation. For users without BEN access this 403s. Fix: `BENWidgetGlobal` self-probes once per session, caches the result in `sessionStorage`, stays unmounted on `denied`.
+8. **Pin doesn't show until full page reload** — `PinButton.onPinned?.()` was never wired upstream. Fix via custom DOM event (see above).
+
+#### Phase test results
+
+- **Phase 2 (intent-aware hero)** — ✅ Verified for both comparison and trend intents. Merged-slab UX is what shipped.
+- **Phase 4 (thread memory recall, knowledge panel, pin, project context)** — ✅ All four sub-features verified working.
+  - Asked "remind me what we said about CPL" — analyst surfaced prior verdicts without re-fetching.
+  - Saved a 5-rule project context (Meta CPL bands, fatigue threshold, video vs image weighting, admits-first framework, 7-day pause discipline) — subsequent prompt cited 5/5 rules by name in its response.
+- **Phase 5 (click-to-drill, compare-to, recurring-topic deep-link)** — ⬜ Did not get to before commit. Tomorrow-you starts here.
+- **Phase 3 (full-text search)** — ⬜ Skipped this session.
+
+Day 2 ended with a green typecheck, green strict build, and one clean commit (`7b0bedc9`) on the branch.
 
 ---
 
@@ -68,15 +102,16 @@ Phase-by-phase smoke-test checklist. **Only Phase 1 was exercised**; the rest ar
 |---|---|---|---|
 | **1** | Live thinking strip / tool chips | ✅ Verified | Now humanized: "Pulling your Google Ads data" etc. |
 | **1** | Time-window chip under user message | ✅ Verified | Shows "Showing 2026-05-01 → 2026-05-11" pill. |
-| **1** | Confidence chip on Headline / KPI items | ✅ Verified | Was hardcoded "medium"; now derived from signals. |
+| **1** | Confidence chip on Headline / KPI items | ❌ Removed (2026-05-12) | Read "medium" on nearly every response and didn't drive decisions. Ripped out of both `HeadlineBlockView` and `KpiBlockView`. |
 | **1** | Methodology callouts | ✅ Verified | Now rendered inside a `<CollapsibleBlock>` ("Methodology note ▸"). |
-| **2** | Inverted-pyramid block ordering | 🟡 Partial | Sort priorities updated for new conversational slots; not fully retested. |
-| **2** | Intent-aware hero (comparison_summary / trend_summary) | ⬜ Untested | |
+| **2** | Inverted-pyramid block ordering | ✅ Verified (2026-05-12) | `blockOrdering.ts` reworked — hero blocks moved into slot 0 then merged into the takeaways slab. |
+| **2** | Intent-aware hero (comparison_summary / trend_summary) | ✅ Verified (2026-05-12) | Both renderered as nested visual lede inside the takeaways slab; comparison + trend test prompts both produced correct hero. |
 | **3** | Thread management & findability (full-text search) | ⬜ Untested | Migration applied; nothing exercised. |
-| **4** | Thread memory recall | ⬜ Untested | `messages.embedding` + `summary` columns now exist. |
-| **4** | Project memory + knowledge panel | ⬜ Untested | `project_memory` table now exists. |
-| **4** | Pin toast → Knowledge canvas | ⬜ Untested | |
-| **5** | Click-to-drill (DrillableValue) | ⬜ Untested | |
+| **4** | Thread memory recall | ✅ Verified (2026-05-12) | Asked "remind me what we said about CPL" — the analyst surfaced the prior turn's verdicts + numbers without re-fetching. |
+| **4** | Project memory + knowledge panel | ✅ Verified (2026-05-12) | Knowledge canvas right rail loads after backend 500 fix; pinned artifacts surface, data source health pulls real connection state. |
+| **4** | Pin toast → Knowledge canvas | ✅ Verified (2026-05-12) | Pin success now broadcasts `clarion:artifact-pinned` event → AnalystV3 bumps `sidebarToken` → canvas re-fetches and the new pin shows immediately (no manual reload required). |
+| **4** | Project context (Knowledge canvas → Edit context) | ✅ Verified (2026-05-12) | Saved a Meta Ads-specific context (CPL bands, fatigue threshold, video vs image weighting, admits-first framework). Subsequent prompt cited 5/5 rules by name. |
+| **5** | Click-to-drill (DrillableValue) | ⬜ Untested | Will pick up next session. |
 | **5** | Compare-to popover on KPI items | ⬜ Untested | |
 | **5** | Follow-up chips (backend-emitted) | ✅ Verified | They render after the outro line. |
 | **5** | Recurring-topic deep-link UI | ⬜ Untested | |
@@ -92,6 +127,8 @@ Phase-by-phase smoke-test checklist. **Only Phase 1 was exercised**; the rest ar
 | **10** | Share modal + share link | ⬜ Untested | `analysis_share_links` table now exists. |
 | **10** | Right-rail collapse | ⬜ Untested | |
 | **10** | Chart colors / theme palette | 🟡 Visible | Inherited from main's recharts theme work. |
+| **—** | Pinned artifact modal viewer | ✅ New (2026-05-12) | Click a pin's title → opens a full-width modal showing the block via BlockDispatcher. Refresh + close in the header, "Open in source thread" in the footer. |
+| **—** | "Open in source thread" deep-link | ✅ New (2026-05-12) | `?conversation=N&message=N` URL params now handled by a dedicated effect in AnalystV3 so the deep-link works on every click (not just initial mount). |
 
 ### Suggested testing approach for tomorrow
 
@@ -444,19 +481,60 @@ These showed up in `git status` but are from your parallel work. Leaving them ou
 - `alembic/versions/182_backfill_internal_org_members.py` (new).
 - `design_handoff_settings_redesign/` directory (new).
 
+### Day 2 inventory of changes (committed as `7b0bedc9`)
+
+**Files added:**
+- `Front_End_UI/clearpath-ui/src/pages/analyst/KnowledgePanel/PinnedArtifactModal.tsx` — Full-width modal viewer for pinned artifacts. Renders the actual block via BlockDispatcher; refresh + close in header; "Open in source thread" link in footer.
+
+**Files modified — frontend (analyst):**
+- `pages/analyst/AnalystV3.tsx` — Added `useEffect([searchParams])` handler for `?conversation=N&message=N` deep-links from pinned artifacts (idempotent, separate from the one-shot `?q=` seed). Added `window.addEventListener('clarion:artifact-pinned')` listener that bumps `sidebarToken`.
+- `pages/analyst/ChatStream.tsx` — Ripped out the floating hero pill entirely: removed `findHeroBlock`, `findHeroHeadline`, `extractPartsExcludingHero`, `deriveHeroVerdict`, the `IntersectionObserver`, hero refs/state, and all related JSX + imports. 112 lines removed, ~10 added.
+- `pages/analyst/MessageBubble.tsx` — Merged hero + takeaways into a single render path. When both exist, renders `KeyTakeawaysBlockView` with the hero nested via the new `hero` prop. Filters hero block types out of the standard part iteration. ~155 lines updated.
+- `pages/analyst/PinButton.tsx` — On pin success, dispatches `window.dispatchEvent(new CustomEvent('clarion:artifact-pinned'))` so any listener (currently AnalystV3) can refresh.
+- `pages/analyst/KnowledgeCanvas.tsx` — Added `recentlyRefreshedId` state + 2s flash, `[refresh]` console diagnostics, passes `projectId`/`projectName` to `PinnedArtifactsSection` so the modal can dispatch the block correctly.
+- `pages/analyst/KnowledgePanel/PinnedArtifactsSection.tsx` — Click title → opens `PinnedArtifactModal`. Refresh-success flash on the row (accent border + check badge for 2s). Refresh button hidden for verdict-style types (`takeaways`, conversational frame).
+- `pages/analyst/ProjectSidebar/index.tsx` — `creatingRef` re-entrancy guard + id-based dedupe in `setProjects` to fix duplicate-project-on-create.
+- `pages/analyst/blockOrdering.ts` — Slot priorities updated: hero blocks (headline / comparison / trend) now slot 0; previously they were intentionally pushed to slot 13 to keep them out of the bubble (since they lived in the floating pill). With the floating pill gone, they need to be FIRST inside each message.
+- `pages/analyst/blocks/HeadlineBlockView.tsx` — Removed `ConfidenceChip` import and render.
+- `pages/analyst/blocks/KeyTakeawaysBlockView.tsx` — Added optional `hero` prop. When provided, renders the hero via a `NestedHero` switch above the verdict, inside the same slab. Imports `HeadlineBlockView`, `ComparisonSummaryBlockView`, `TrendSummaryBlockView`.
+- `pages/analyst/blocks/KpiBlockView.tsx` — Removed `ConfidenceChip` import and render.
+
+**Files modified — frontend (shared):**
+- `components/BENWidgetGlobal.tsx` — Self-probes `/ben/eligibility/checks` once per session; caches result in `sessionStorage.ben_access_v1`; stays unmounted on 403. Stops console spam for orgs without BEN access.
+- `styles/analyst-v3.css` — Added: `.cla-takeaways-hero` (nested-hero reset inside the slab — strips outer card chrome, hides duplicate eyebrow + pin), `.cla-takeaways` extra top/bottom margin, `.cla-know-asset-bodybtn` (click target on pin titles), full `.cla-pin-modal-*` modal styles, `.cla-know-asset-flash` 2s success animation. Removed dead `.cla-hero-sticky`, `.cla-hero-compact*`, `.cla-verdict-line`, `.cla-takeaways-reasons` rules from the experiments that didn't ship.
+
+**Files modified — backend:**
+- `app/routes/projects_api.py` — (1) Knowledge-panel 500 fix: filter before `order_by + limit`. (2) Allow new artifact types in `VALID_ARTIFACT_TYPES`. (3) `refresh_artifact` returns 409 with a clear message for verdict-style pins (takeaways + conversational frame).
+- `app/routes/analyst_api.py` — `_emit_headline_if_ready` skips synthesizing the deterministic HeadlineBlock when `classified_intent ∈ {comparison, trend}` (the takeaways block already carries the verdict for those intents).
+- `app/routes/conversation_api.py` — Raised `limit` cap on `/conversations/` from 100 to 500 (was producing 422 from `NotesSearchDrawer`'s `limit=200` request).
+- `app/llm/fetchers/meta_creative_fetcher.py` — Same filter-after-limit fix in `_fetch_creative_performance`. (Also revealed the `meta_ads_videos` ORM column-name drift; the model fix landed in commit `7642c549` via `Column("real_name", Type)` remapping.)
+
+**Schema drift caveat:** `MetaAdsVideo` ORM model now uses `Column("real_name", Type)` to map Python attributes (`length_seconds`, `s3_thumbnail_path`, `s3_video_path`, `thumbnail_url`) to the actual DB column names (`duration_seconds`, `thumbnail_s3_path`, `s3_path`, `thumbnail_original_url`). The `meta_ads_videos` table is owned by the Meta Pipeline codebase per CLAUDE.md; we don't migrate it from this repo. If the Meta Pipeline ever drops these columns or adds new ones we care about, update the remap (don't drop the Python attribute names — too many readers).
+
 ---
 
 ## 10. Known issues and follow-ups
 
-**P0 — must address before merging:**
-1. **Container migration sync is ephemeral.** Phase migration files were `docker cp`'d into the running container. If the container is recreated they disappear. Fix: rebuild the image, or add `./alembic:/app/alembic` to docker-compose bind mounts.
-2. **Settings.tsx conflict.** My Notifications-tab edits might collide with the in-progress Settings redesign. Verify by checking the redesigned shell at `pages/settings/`. If the redesign uses a different routing model, port the anomaly UI as a new page in that folder.
+### Resolved on Day 2 (2026-05-12)
+- ✅ ~~Container migration sync is ephemeral~~ — backend image rebuilt; phase migrations baked in. Local backend connects to prod RDS so no local migration apply needed anyway.
+- ✅ ~~Settings.tsx conflict / Notifications port~~ — Settings redesign landed in commit `7642c549`; Notifications tab is now part of that redesign.
+- ✅ ~~Knowledge-panel 500 (filter-after-limit)~~ — fixed in `projects_api.py:909-916`.
+- ✅ ~~Pin doesn't show until full reload~~ — `clarion:artifact-pinned` custom event now bumps the canvas refresh token.
+- ✅ ~~`extractPartsExcludingHero` only filters HeadlineBlock~~ — the entire floating-hero pattern is gone; replaced with the merged Clarion's Read slab.
+- ✅ ~~Confidence chip always reads "medium"~~ — chip removed entirely.
 
-**P1 — should address soon:**
-3. **`runtime warning: coroutine 'AsyncMessages.count_tokens' was never awaited`** — pre-existing warning from `conversation_budget.py:215`. Not caused by our work but worth a glance.
-4. **`/api/templates` and `/api/template-runs` 500'd before the migration** — these endpoints will now work, but the test infrastructure (sidebar templates list, template scheduler beat job) wasn't exercised. Validate Phase 7 end-to-end.
-5. **`Settings.tsx` (Notifications tab)** — anomaly preferences read/write was not end-to-end tested. The migration adds the three columns; verify a PATCH actually persists.
-6. **Synthesis pill copy** — currently says "Synthesizing your read…". User liked this. If they later want it more specific ("Synthesizing your Google Ads read…"), the tool name is already available in `phases`.
+### P1 — still open
+- **`runtime warning: coroutine 'AsyncMessages.count_tokens' was never awaited`** — pre-existing warning from `conversation_budget.py:215`. Not blocking; worth a glance when someone touches that file.
+- **Phase 7 templates end-to-end** — `/api/templates` and `/api/template-runs` endpoints work now (migration applied), but the sidebar templates list, schedules UI, and "Save as template" flow weren't exercised. Validate when picking up Phase 7 testing.
+- **Phase 6 Notifications PATCH** — anomaly preferences read/write was not end-to-end tested; the migration adds the three columns; verify a PATCH actually persists when picking up Phase 6 testing.
+- **One prod migration pending** — `165_backfill_internal_org_members` (file `182_backfill_internal_org_members.py`). Belongs to the Settings redesign; run it as part of shipping that work, not the analyst polish branch.
+
+### P2 — backlog
+- **Backend mini-classifier round-trip cost** — ~200ms per query for intent line. Heuristic fallback is in place (flip `ANALYST_INTENT_LINE_LLM=false`) if latency becomes a concern.
+- **Phase 3 (conversation search) and Phase 5 (click-to-drill, compare-to, recurring-topic deep-link)** — untested. See resume plan §11 step 4.
+- **Phases 6, 7, 8, 10** — most still untested. See checklist in §2.
+- **Recharts `width(-1) height(-1)` warnings** — chart containers rendering with no size during initial mount. Dev-time noise; add `minHeight` on chart wrappers if it ever surfaces in prod.
+- **Synthesis pill copy** — currently says "Synthesizing your read…". If users want it more specific ("Synthesizing your Google Ads read…"), the tool name is already available in `phases`.
 
 **P2 — backlog:**
 7. **Backend mini-classifier round-trip cost.** ~200ms per query for intent line. If we ever need to shave latency, the heuristic fallback is already in place — just flip `ANALYST_INTENT_LINE_LLM=false`.
@@ -475,43 +553,46 @@ In priority order:
 docker ps
 # Confirm backend can reach the new tables
 curl http://localhost:8000/health
-# Confirm migrations are at head
+# Confirm migrations are at head — backend connects directly to prod RDS
+# in dev. Expected: 164_phase8_10_annotations_share (head). NOTE: filename
+# numbering (175–181) and revision IDs (158–164) intentionally diverge —
+# see §7 for the rename rationale.
 docker exec clearpath-backend python -m alembic current
-# Expected: 164_phase8_10_annotations_share (head)
 ```
 
-If the container was recreated overnight and lost the migrations, copy them back:
-```bash
-for f in 170_organization_grace_period 171_ctm_webhook_integration 172_opportunity_contact_roles 173_ben_payer_error_surfacing 174_vob_record_ben_check_link 175_add_message_search_index 176_phase1_message_trust_metadata 177_phase4_track_a_thread_memory 178_phase4_track_b_project_memory 179_phase6_anomaly_detection 180_phase7_workflow_multipliers 181_phase8_10_annotations_share; do
-  docker cp "alembic/versions/${f}.py" "clearpath-backend:/app/alembic/versions/${f}.py"
-done
-docker exec clearpath-backend bash -c "rm -rf alembic/versions/__pycache__ && python -m alembic upgrade head"
-```
+The Day 1 `docker cp` workaround is no longer needed — Day 2 confirmed the image was rebuilt and the alembic chain is consistent. **One pending migration on prod**: `165_backfill_internal_org_members` (file `182_backfill_internal_org_members.py`). Belongs to the Settings redesign and was deferred from this branch.
 
-OR rebuild the image properly (preferred long-term):
-```bash
-docker-compose build clearpath-backend && docker-compose up -d clearpath-backend
-```
+### Step 2 — Resolve the Settings redesign collision *(Day 1 follow-up — now resolved)*
+The parallel Settings redesign landed in commit `7642c549` ("Epic 07 wrap-up"). The Notifications tab port is no longer pending; check `pages/settings/pages/` if you need to extend it.
 
-### Step 2 — Resolve the Settings redesign collision
-Run `git status` and `git diff Front_End_UI/clearpath-ui/src/pages/Settings.tsx`. If the redesigned shell is the new source of truth, port the Notifications tab into `pages/settings/pages/NotificationsPage.tsx` (or similar) using the same `usePreferences` hook and anomaly UI JSX. The Phase 6 backend migration is already applied, so the data layer is ready.
+### Step 3 — Smoke-test the merged Clarion's Read slab
+Open `http://localhost:5173/analyst` (Vite dev — note: port changed back to 5173 in Day 2; sessionStorage check the BEN widget probe is in `ben_access_v1`). Ask:
+- **Trend query:** "How has Meta CPL trended over the past four weeks?" → expect: opener → ONE Clarion's Read slab (with trend timeline inside + verdict + bullets) → bridge → KPI → collapsed sections → outro → chips.
+- **Comparison query:** "Compare Google vs Meta CPL this month" → expect: ONE Clarion's Read slab with side-by-side cards inside + verdict + bullets.
+- **KPI check:** "How are Google Ads performing this month?" → expect: ONE Clarion's Read slab with just verdict + bullets (no hero block embedded since intent is kpi_check).
 
-### Step 3 — Smoke-test the deliberate reveal once more
-Open `http://localhost:5174/analyst` (Vite dev), ask "How are Google Ads performing this month?", and verify:
-- Intent line appears ~200ms after send
-- Tool pills humanized
-- Synthesis pill appears after both tools done
-- Reveal animates top-down: opener → headline → takeaways → bridge → KPI → collapsed sections → narration → outro → chips
-- No console errors
+If you see TWO `CLARION'S READ` pills in a single response, something regressed — check `MessageBubble.tsx` filter logic (`HERO_TYPES` set).
 
-If anything's off, the most likely culprit is a setting from the parallel Settings redesign work overwriting state. Check the browser console first.
+### Step 4 — Resume the phase test walkthrough at Phase 5
+Phases 1, 2, and 4 are now ✅ verified (see §2). Phase 3 (full-text search) and Phase 5 (click-to-drill, compare-to, recurring-topic deep-link) remain. Suggested order:
 
-### Step 4 — Resume the phase test walkthrough
-Pick up from the checklist in §2. Start with Phase 2 (comparison + trend queries). Move outward.
+1. **Phase 5 click-to-drill** — Ask "Show me Meta Ads performance for the last 30 days with top 5 campaigns broken out." Then click any numeric value (CPL, spend, conversions) in the KPI tiles or tables. Expect a grounded follow-up turn that knows what number you clicked and the date range it came from. The `DrillableValue` wrapper is what enables this.
+2. **Phase 5 compare-to popover** — Look for a compare affordance on KPI items. Click → date-range picker → "last period" → expect a grounded follow-up that compares the same metric across two windows.
+3. **Phase 5 recurring-topic deep-link** — Knowledge canvas → Recurring topics section. If empty, you've validated the empty-state UX. If topics exist, click body (seed composer) vs "Open new thread" (spawn fresh thread grounded in prior thread).
+4. **Phase 3 conversation search** — Sidebar search bar in `messages` mode. Type a keyword from a prior thread. Click a hit → expect navigation to that conversation + scroll-flash on the matched message.
 
-### Step 5 — Optional cleanups
-- Strip `console.log` calls if any leaked through (I removed mine but worth grepping).
-- Decide whether to commit the parallel Settings redesign in the same PR or separate it out.
+### Step 5 — Untested phases still to walk through
+- Phase 6 (anomaly inbox, sensitivity tuning, Pulse/Brief CTAs, chart-level "Ask Clarion")
+- Phase 7 (templates, schedules, "what changed" CTAs, inline notes)
+- Phase 8 (chart annotations)
+- Phase 10 (share modal, right-rail collapse, theme palette)
+
+### Step 6 — Optional cleanups still pending from Day 1
+- Strip residual `console.log` calls if any leaked through.
+- Recharts `width(-1) height(-1)` warnings still firing on initial chart mounts; not blocking but worth a `minHeight` on the chart wrapper if it becomes visually disruptive.
+
+### Step 7 — Push when ready
+Branch is `2` commits ahead of origin (`7642c549` + `7b0bedc9`). Push when the phase walkthrough is far enough along that you're confident nothing else needs fixing in the same commit window.
 
 ---
 
