@@ -26,6 +26,7 @@ import { ProfileButton } from '../components/ProfileButton'
 import { ClarionMark } from '../components/brand/ClarionMark'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
+import { authApi } from '../services/authApi'
 import type { BenEligibilityData, LeadDetail } from '../services/crmApi'
 
 // Status options for Meta leads
@@ -203,7 +204,7 @@ interface ExtendedLeadData {
 export const MetaLeadDetail = () => {
   const { leadId } = useParams<{ leadId: string }>()
   const navigate = useNavigate()
-  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
+  const crmBase = authApi.isSaaS() ? '/saas/crm' : '/crm'
 
   const [lead, setLead] = useState<ExtendedLeadData | null>(null)
   const [isLoading, setIsLoading] = useState(true)

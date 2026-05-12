@@ -457,7 +457,7 @@ export const Analyst = () => {
 
   // Check if user is media_generator (Meta-only access)
   const isMediaGenerator = authApi.isMediaGenerator()
-  const isSaaSUser = localStorage.getItem('is_saas_user') === 'true'
+  const isSaaSUser = authApi.isSaaS()
   const initialWelcomeMessage = isMediaGenerator ? MEDIA_GENERATOR_WELCOME_MESSAGE : WELCOME_MESSAGE
 
   const [messages, setMessages] = useState<Message[]>([initialWelcomeMessage])

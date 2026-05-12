@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
 import { Icon, type IconName } from '../Icon'
@@ -9,6 +10,7 @@ import { OppStageBody } from '../sf/OppStageBody'
 import { LeadSourceBody } from '../sf/LeadSourceBody'
 import { CampaignBody } from '../sf/CampaignBody'
 import { NotAvailableBody } from '../sf/NotAvailableBody'
+import { PipelineBucketsBody } from '../sf/PipelineBucketsBody'
 
 interface SectionDef {
   id: SfSectionId
@@ -65,6 +67,23 @@ function statusToRail(status: SectionStatus): 'ok' | 'warn' | 'na' {
 export function SalesforceMappingPage() {
   const data = useSalesforceMappingData()
   const [activeId, setActiveId] = useState<SfSectionId>('fields')
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  // Post-OAuth welcome banner. Backend redirects land here with
+  // `?salesforce=connected` (also set by `SalesforceMappingLanding`). We show
+  // a one-time banner that survives until the user dismisses it OR navigates
+  // away, then strip the query param so refresh doesn't re-trigger.
+  const [showWelcome, setShowWelcome] = useState<boolean>(
+    () => searchParams.get('salesforce') === 'connected',
+  )
+  useEffect(() => {
+    if (showWelcome && searchParams.get('salesforce') === 'connected') {
+      // Strip the query param so a hard refresh doesn't keep firing the banner.
+      const next = new URLSearchParams(searchParams)
+      next.delete('salesforce')
+      setSearchParams(next, { replace: true })
+    }
+  }, [showWelcome, searchParams, setSearchParams])
 
   // Status map per section
   const statusMap: Record<SfSectionId, SectionStatus> = {
@@ -206,6 +225,38 @@ export function SalesforceMappingPage() {
           </>
         }
       />
+
+      {showWelcome && (
+        <div className="sf-welcome-banner" role="status">
+          <div className="sf-welcome-icon">
+            <Icon name="sparkle" size={18} />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="sf-welcome-title">
+              Salesforce connected. Let's finish setup<span className="dot">.</span>
+            </div>
+            <div className="sf-welcome-sub">
+              Each of the 8 sections below maps one piece of your Salesforce data into Clarion.
+              Start with <b>Section 01 · Field Mapping</b> — that's the one that unlocks every other section.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setActiveId('fields')}
+          >
+            Start with Field Mapping <Icon name="arrow_right" size={13} />
+          </button>
+          <button
+            type="button"
+            className="sf-welcome-dismiss"
+            onClick={() => setShowWelcome(false)}
+            aria-label="Dismiss"
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      )}
 
       {/* STATUS STRIP */}
       <div className="sfx-strip">
@@ -365,19 +416,9 @@ export function SalesforceMappingPage() {
 
             {active.id === 'fields' && <FieldMappingBody data={data} />}
             {active.id === 'lead-stages' && <LeadStageBody data={data} kind="lead" />}
-            {active.id === 'lead-buckets' && (
-              <NotAvailableBody
-                title="Lead pipeline buckets"
-                body="The default Lead funnel (New · Pending VOB · Viable VOB · Pitched · Admitted) ships built-in and matches how Clarion reports on lead progression. Custom-bucket editing is rolling out in a follow-up — track the ClickUp ticket linked from the section description above."
-              />
-            )}
+            {active.id === 'lead-buckets' && <PipelineBucketsBody data={data} scope="Lead" />}
             {active.id === 'opp-stages' && <OppStageBody data={data} />}
-            {active.id === 'opp-buckets' && (
-              <NotAvailableBody
-                title="Opportunity pipeline buckets"
-                body="The default Opportunity funnel (Open · Qualified · Closing · Won) ships built-in. Custom-bucket editing is rolling out in a follow-up — track the ClickUp ticket linked from the section description above."
-              />
-            )}
+            {active.id === 'opp-buckets' && <PipelineBucketsBody data={data} scope="Opportunity" />}
             {active.id === 'lead-sources' && <LeadSourceBody data={data} kind="lead" />}
             {active.id === 'opp-sources' && (
               data.oppLeadSourceValues.length === 0

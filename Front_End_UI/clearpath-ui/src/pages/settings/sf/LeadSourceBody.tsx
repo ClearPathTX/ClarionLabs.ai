@@ -18,6 +18,10 @@ const KNOWN_COLORS: Record<string, string> = {
 
 export function LeadSourceBody({ data, kind }: Props) {
   const [filter, setFilter] = useState('')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [showCreate, setShowCreate] = useState(false)
+  const [newGroupLabel, setNewGroupLabel] = useState('')
+  const [creating, setCreating] = useState(false)
 
   const values = kind === 'lead' ? data.leadSourceValues : data.oppLeadSourceValues
   const mappings = kind === 'lead' ? data.leadSourceMappings : data.oppLeadSourceMappings
@@ -36,6 +40,36 @@ export function LeadSourceBody({ data, kind }: Props) {
     if (g && byGroup[g]) byGroup[g].push(v.value)
   }
 
+  const toggleSelect = (value: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(value)) next.delete(value)
+      else next.add(value)
+      return next
+    })
+  }
+
+  const assignSelectedTo = (groupName: string) => {
+    if (selected.size === 0) return
+    for (const v of selected) setMapping(v, groupName)
+    setSelected(new Set())
+  }
+
+  const clearSelection = () => setSelected(new Set())
+
+  const handleCreateGroup = async () => {
+    const label = newGroupLabel.trim()
+    if (!label) return
+    setCreating(true)
+    try {
+      await data.createGroup(label)
+      setNewGroupLabel('')
+      setShowCreate(false)
+    } finally {
+      setCreating(false)
+    }
+  }
+
   return (
     <>
       <div className="src-toolbar">
@@ -48,7 +82,55 @@ export function LeadSourceBody({ data, kind }: Props) {
             aria-label="Filter sources"
           />
         </div>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => setShowCreate((s) => !s)}
+        >
+          <Icon name="plus" size={13} />
+          New channel group
+        </button>
       </div>
+
+      {showCreate && (
+        <div
+          style={{
+            marginTop: 12,
+            padding: 12,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            background: 'var(--surface-2)',
+            border: '1px solid var(--hairline)',
+            borderRadius: 'var(--r-md)',
+          }}
+        >
+          <input
+            placeholder="Group label (e.g. TikTok Ads)"
+            value={newGroupLabel}
+            onChange={(e) => setNewGroupLabel(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleCreateGroup()}
+            style={{ flex: 1 }}
+            aria-label="New group label"
+            autoFocus
+          />
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleCreateGroup}
+            disabled={creating || !newGroupLabel.trim()}
+          >
+            {creating ? 'Creating…' : 'Create'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => { setShowCreate(false); setNewGroupLabel('') }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
 
       {unassigned.length > 0 && (
         <div
@@ -60,7 +142,7 @@ export function LeadSourceBody({ data, kind }: Props) {
             borderRadius: 'var(--r-lg)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
             <Icon name="alert" size={14} />
             <span
               style={{
@@ -75,23 +157,58 @@ export function LeadSourceBody({ data, kind }: Props) {
               Unassigned · {unassigned.length} {unassigned.length === 1 ? 'source' : 'sources'}
             </span>
           </div>
-          <div className="ls-chips">
-            {unassigned.map((sv) => (
-              <select
-                key={sv.value}
-                className="src-source-chip"
-                defaultValue=""
-                onChange={(e) => e.target.value && setMapping(sv.value, e.target.value)}
-                aria-label={`Assign ${sv.value} to a channel`}
-                style={{ background: 'var(--surface)', color: 'var(--warn)', borderColor: 'var(--warn-line)' }}
-              >
-                <option value="" disabled>{sv.value}</option>
-                {data.leadSourceGroups.map((g) => (
-                  <option key={g.group_name} value={g.group_name}>→ {g.group_label}</option>
-                ))}
-              </select>
-            ))}
+          <div style={{ fontSize: 12, color: 'var(--ink-mute)', marginBottom: 10 }}>
+            Click chips to select multiple, then pick a channel below to bulk-assign.
           </div>
+          <div className="ls-chips">
+            {unassigned.map((sv) => {
+              const on = selected.has(sv.value)
+              return (
+                <button
+                  key={sv.value}
+                  type="button"
+                  className={`ls-chip-select${on ? ' on' : ''}`}
+                  onClick={() => toggleSelect(sv.value)}
+                  aria-pressed={on}
+                >
+                  {on && <Icon name="check" size={11} />}
+                  {sv.value}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {selected.size > 0 && (
+        <div className="ls-bulk-bar">
+          <div className="ls-bulk-meta">
+            <Icon name="bolt" size={13} />
+            <b>{selected.size}</b> selected · assign to →
+          </div>
+          <div className="ls-bulk-targets">
+            {data.leadSourceGroups.map((g) => {
+              const color = KNOWN_COLORS[g.group_name] || 'var(--accent)'
+              return (
+                <button
+                  key={g.group_name}
+                  type="button"
+                  className="ls-bulk-target"
+                  onClick={() => assignSelectedTo(g.group_name)}
+                  style={{
+                    borderColor: `color-mix(in srgb, ${color} 40%, var(--hairline))`,
+                    background: `color-mix(in srgb, ${color} 8%, var(--surface))`,
+                  }}
+                >
+                  <span className="ls-funnel-dot" style={{ background: color }} />
+                  {g.group_label}
+                </button>
+              )
+            })}
+          </div>
+          <button type="button" className="ls-bulk-clear" onClick={clearSelection}>
+            Clear
+          </button>
         </div>
       )}
 

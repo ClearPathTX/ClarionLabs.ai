@@ -257,6 +257,7 @@ class SaaSProfileUpdateRequest(BaseModel):
     # leaves it untouched (handler checks ``model_fields_set``).
     theme: Optional[Literal["light", "dark"]] = None
     full_name: Optional[str] = Field(default=None, max_length=255)
+    timezone: Optional[str] = Field(default=None, max_length=64)
 
 
 class SaaSRefreshRequest(BaseModel):
@@ -942,6 +943,16 @@ async def update_profile(
         if new_name != current_user.full_name:
             current_user.full_name = new_name
             changes["full_name"] = new_name
+    if "timezone" in body.model_fields_set:
+        # Validate against the same IANA list the internal endpoint uses so
+        # the two paths stay in lockstep (the User row is unified).
+        from app.routes.auth_api import ALLOWED_TIMEZONES
+        new_tz = body.timezone
+        if new_tz is not None and new_tz not in ALLOWED_TIMEZONES:
+            raise HTTPException(status_code=422, detail=f"Invalid timezone '{new_tz}'")
+        if new_tz != current_user.timezone:
+            current_user.timezone = new_tz
+            changes["timezone"] = new_tz
 
     if changes:
         current_user.updated_at = datetime.utcnow()
@@ -4677,6 +4688,129 @@ async def update_org_settings(
 
     logger.info(f"Org {org.id} settings updated by user {ctx.user.id}")
     return {"settings": org.settings}
+
+
+# =============================================================================
+# Ownership Transfer (O.4 Danger Zone)
+# =============================================================================
+
+class TransferOwnershipRequest(BaseModel):
+    """Transfer org ownership to another existing member."""
+    new_owner_email: str = Field(..., description="Email of the user to become the new owner")
+    confirm_email: str = Field(..., description="Re-typed new-owner email — guards against typos")
+
+
+class TransferOwnershipResponse(BaseModel):
+    new_owner_id: int
+    new_owner_email: str
+    previous_owner_id: int
+    previous_owner_email: str
+
+
+@router.post("/org/transfer-ownership", response_model=TransferOwnershipResponse)
+async def transfer_organization_ownership(
+    request: TransferOwnershipRequest,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Transfer ownership of the current org to another existing member.
+
+    Only the current owner can call this. The new owner must already be an
+    active member of the org. The caller becomes an admin in their place.
+    Emits an audit log entry. Idempotent only if new_owner == current owner
+    (returns 400 — no-op).
+    """
+    if ctx.membership.role != 'owner':
+        raise HTTPException(status_code=403, detail="Only the current owner can transfer ownership")
+
+    if request.new_owner_email.strip().lower() != request.confirm_email.strip().lower():
+        raise HTTPException(status_code=400, detail="Confirmation email does not match")
+
+    new_owner_email = request.new_owner_email.strip().lower()
+    if new_owner_email == ctx.user.email.lower():
+        raise HTTPException(status_code=400, detail="You are already the owner of this organization")
+
+    # Find target user
+    new_owner_user = db.query(User).filter(User.email == new_owner_email).first()
+    if not new_owner_user:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No user found with email {new_owner_email}",
+        )
+
+    # Confirm they're an active member of this org
+    new_owner_member = db.query(OrganizationMember).filter(
+        OrganizationMember.organization_id == ctx.organization.id,
+        OrganizationMember.user_id == new_owner_user.id,
+        OrganizationMember.status == 'active',
+    ).first()
+    if not new_owner_member:
+        raise HTTPException(
+            status_code=400,
+            detail="The target user must already be an active member of this organization",
+        )
+
+    # Swap roles atomically
+    previous_owner_id = ctx.user.id
+    previous_owner_email = ctx.user.email
+    ctx.membership.role = 'admin'
+    new_owner_member.role = 'owner'
+
+    # Audit
+    from app.services.audit_service import log_audit, ACTION_UPDATE
+    log_audit(
+        db, str(ctx.organization.id), ctx.user.id, ACTION_UPDATE,
+        resource_type='organization_ownership',
+        resource_id=str(ctx.organization.id),
+        changes={
+            'previous_owner_id': previous_owner_id,
+            'previous_owner_email': previous_owner_email,
+            'new_owner_id': new_owner_user.id,
+            'new_owner_email': new_owner_user.email,
+        },
+    )
+
+    db.commit()
+    logger.info(
+        f"Org {ctx.organization.id} ownership transferred from "
+        f"user {previous_owner_id} to user {new_owner_user.id}"
+    )
+
+    # Transactional emails — best-effort, never block the response. We send
+    # AFTER the commit so we never email about a transfer that was rolled back.
+    new_owner_name = (new_owner_user.full_name or "").strip() or new_owner_user.email
+    previous_owner_name = (ctx.user.full_name or "").strip() or previous_owner_email
+    org_name = ctx.organization.name or "Your workspace"
+    workspace_url = f"{settings.FRONTEND_URL}/saas/dashboard"
+    try:
+        email_service.send_ownership_transferred_to_new_owner(
+            to_email=new_owner_user.email,
+            new_owner_name=new_owner_name,
+            previous_owner_name=previous_owner_name,
+            previous_owner_email=previous_owner_email,
+            org_name=org_name,
+            workspace_url=workspace_url,
+        )
+    except Exception as e:
+        logger.warning(f"Failed to send ownership-transfer notice to new owner: {e}")
+    try:
+        email_service.send_ownership_transferred_to_previous_owner(
+            to_email=previous_owner_email,
+            previous_owner_name=previous_owner_name,
+            new_owner_name=new_owner_name,
+            new_owner_email=new_owner_user.email,
+            org_name=org_name,
+        )
+    except Exception as e:
+        logger.warning(f"Failed to send ownership-transfer receipt to previous owner: {e}")
+
+    return TransferOwnershipResponse(
+        new_owner_id=new_owner_user.id,
+        new_owner_email=new_owner_user.email,
+        previous_owner_id=previous_owner_id,
+        previous_owner_email=previous_owner_email,
+    )
 
 
 # =============================================================================

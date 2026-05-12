@@ -59,9 +59,11 @@ function isCacheValid(): boolean {
 }
 
 function getActiveToken(): string | null {
-  if (localStorage.getItem('is_saas_user') === 'true') {
-    return localStorage.getItem('saas_token')
-  }
+  // Prefer the SaaS token when present; falling back to the staff token
+  // mirrors ThemeContext.detectAuthMode and avoids depending on the
+  // legacy `is_saas_user` marker which is being retired.
+  const saasToken = localStorage.getItem('saas_token')
+  if (saasToken) return saasToken
   return localStorage.getItem('auth_token')
 }
 

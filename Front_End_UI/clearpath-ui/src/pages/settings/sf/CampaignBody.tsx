@@ -17,12 +17,10 @@ export function CampaignBody({ data }: Props) {
       google_ads: { sources: [], campaigns: [] },
       meta_ads: { sources: [], campaigns: [] },
     }
-    // Sources eligible per platform = mapped to that group
     for (const sv of data.campaignEligibleSources) {
       const groupName = data.leadSourceMappings[sv.value] || data.oppLeadSourceMappings[sv.value]
       if (groupName && groups[groupName]) groups[groupName].sources.push(sv.value)
     }
-    // Campaigns by platform, sorted by spend desc
     for (const c of data.availableCampaigns) {
       if (groups[c.platform]) groups[c.platform].campaigns.push(c)
     }
@@ -32,7 +30,22 @@ export function CampaignBody({ data }: Props) {
     return groups
   }, [data])
 
+  // Reverse map: `${platform}|${campaign_id}` → array of source values mapped to it.
+  // Computed once per campaignMappings change so per-row lookups are O(1).
+  const reverseMap = useMemo(() => {
+    const out: Record<string, string[]> = {}
+    for (const [sv, infos] of Object.entries(data.campaignMappings)) {
+      for (const m of infos) {
+        const key = `${m.platform}|${m.campaign_id}`
+        if (!out[key]) out[key] = []
+        out[key].push(sv)
+      }
+    }
+    return out
+  }, [data.campaignMappings])
+
   const [selectedSource, setSelectedSource] = useState<{ platform: string; value: string } | null>(null)
+  const [expandedCampaign, setExpandedCampaign] = useState<string | null>(null)
 
   const fmtSpend = (s?: number) =>
     typeof s === 'number' ? `$${s.toLocaleString(undefined, { maximumFractionDigits: 0 })}` : '—'
@@ -42,11 +55,30 @@ export function CampaignBody({ data }: Props) {
       (m) => m.platform === platform && m.campaign_id === campaignId
     )
 
-  const linkCount = (platform: string, campaignId: string) =>
-    Object.values(data.campaignMappings).reduce(
-      (sum, infos) => sum + infos.filter((i) => i.platform === platform && i.campaign_id === campaignId).length,
-      0
-    )
+  const removeLink = (sourceValue: string, platform: string, campaignId: string) => {
+    const existing = data.campaignMappings[sourceValue] || []
+    const next = existing.filter((m) => !(m.platform === platform && m.campaign_id === campaignId))
+    data.setCampaignMappings((prev) => {
+      const out = { ...prev }
+      if (next.length === 0) delete out[sourceValue]
+      else out[sourceValue] = next
+      return out
+    })
+  }
+
+  const toggleLink = (sourceValue: string, platform: string, campaign: { campaign_id: string; campaign_name: string }) => {
+    const existing = data.campaignMappings[sourceValue] || []
+    const has = existing.some((m) => m.platform === platform && m.campaign_id === campaign.campaign_id)
+    const next: CampaignInfoType[] = has
+      ? existing.filter((m) => !(m.platform === platform && m.campaign_id === campaign.campaign_id))
+      : [...existing, { platform, campaign_id: campaign.campaign_id, campaign_name: campaign.campaign_name }]
+    data.setCampaignMappings((prev) => {
+      const out = { ...prev }
+      if (next.length === 0) delete out[sourceValue]
+      else out[sourceValue] = next
+      return out
+    })
+  }
 
   return (
     <>
@@ -74,7 +106,7 @@ export function CampaignBody({ data }: Props) {
             </div>
 
             <div className="cm-grid">
-              {/* Sources column */}
+              {/* Sources column — each source row shows its linked campaign chips inline */}
               <div>
                 <div className="cm-side-head">Lead sources ({totalSources})</div>
                 <div className="cm-side">
@@ -84,20 +116,45 @@ export function CampaignBody({ data }: Props) {
                     </div>
                   ) : (
                     group.sources.map((sv) => {
-                      const linked = (data.campaignMappings[sv] || []).length > 0
+                      const linkedCampaigns = (data.campaignMappings[sv] || []).filter(
+                        (m) => m.platform === p
+                      )
+                      const linked = linkedCampaigns.length > 0
                       const sel = selectedSource?.value === sv && selectedSource.platform === p
                       return (
-                        <button
-                          type="button"
-                          key={sv}
-                          className={`cm-row${!linked ? ' unmapped' : ''}${sel ? ' selected' : ''}`}
-                          onClick={() => setSelectedSource(sel ? null : { platform: p, value: sv })}
-                        >
-                          <span className="cm-row-name">{sv}</span>
-                          <span className={`cm-row-meta ${linked ? 'linked' : 'unm'}`}>
-                            {linked ? '● linked' : 'unmapped'}
-                          </span>
-                        </button>
+                        <div key={sv} className={`cm-source${sel ? ' selected' : ''}${!linked ? ' unmapped' : ''}`}>
+                          <button
+                            type="button"
+                            className="cm-source-head"
+                            onClick={() => setSelectedSource(sel ? null : { platform: p, value: sv })}
+                            aria-expanded={sel}
+                          >
+                            <span className="cm-row-name">{sv}</span>
+                            <span className={`cm-row-meta ${linked ? 'linked' : 'unm'}`}>
+                              {linked ? `● ${linkedCampaigns.length} ${linkedCampaigns.length === 1 ? 'campaign' : 'campaigns'}` : 'unmapped'}
+                            </span>
+                          </button>
+                          {linkedCampaigns.length > 0 && (
+                            <div className="cm-source-links">
+                              {linkedCampaigns.map((m) => (
+                                <span key={m.campaign_id} className="cm-link-chip" title={m.campaign_name}>
+                                  {m.campaign_name}
+                                  <button
+                                    type="button"
+                                    className="x"
+                                    aria-label={`Unlink ${m.campaign_name} from ${sv}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      removeLink(sv, p, m.campaign_id)
+                                    }}
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )
                     })
                   )}
@@ -108,7 +165,7 @@ export function CampaignBody({ data }: Props) {
                 <Icon name="arrow_right" size={20} />
               </div>
 
-              {/* Campaigns column */}
+              {/* Campaigns column — each campaign shows its linked sources when expanded */}
               <div>
                 <div className="cm-side-head">Campaigns · by spend</div>
                 <div className="cm-side">
@@ -118,43 +175,72 @@ export function CampaignBody({ data }: Props) {
                     </div>
                   ) : (
                     group.campaigns.map((c) => {
-                      const links = linkCount(p, c.campaign_id)
-                      const sel = !!selectedSource && selectedSource.platform === p
+                      const key = `${p}|${c.campaign_id}`
+                      const linkedSources = reverseMap[key] || []
                       const isMappedToSelected =
-                        sel && isSourceMappedTo(selectedSource!.value, p, c.campaign_id)
+                        !!selectedSource &&
+                        selectedSource.platform === p &&
+                        isSourceMappedTo(selectedSource.value, p, c.campaign_id)
+                      const expanded = expandedCampaign === c.campaign_id
+                      const canClickToMap = !!selectedSource && selectedSource.platform === p
                       return (
-                        <button
-                          type="button"
+                        <div
                           key={c.campaign_id}
-                          className={`cm-row${isMappedToSelected ? ' selected' : ''}`}
-                          disabled={!sel}
-                          onClick={() => {
-                            if (!selectedSource) return
-                            const sv = selectedSource.value
-                            const existing = data.campaignMappings[sv] || []
-                            const has = existing.some(
-                              (m) => m.platform === p && m.campaign_id === c.campaign_id
-                            )
-                            const next: CampaignInfoType[] = has
-                              ? existing.filter(
-                                  (m) => !(m.platform === p && m.campaign_id === c.campaign_id)
-                                )
-                              : [
-                                  ...existing,
-                                  { platform: p, campaign_id: c.campaign_id, campaign_name: c.campaign_name },
-                                ]
-                            data.setCampaignMappings((prev) => {
-                              const out = { ...prev }
-                              if (next.length === 0) delete out[sv]
-                              else out[sv] = next
-                              return out
-                            })
-                          }}
+                          className={`cm-campaign${isMappedToSelected ? ' selected' : ''}${expanded ? ' expanded' : ''}`}
                         >
-                          <span className="cm-row-name">{c.campaign_name}</span>
-                          <span className="cm-row-spend">{fmtSpend(c.spend_30d)}</span>
-                          {links > 0 && <span className="cm-row-meta linked">● {links} linked</span>}
-                        </button>
+                          <div className="cm-campaign-head">
+                            <button
+                              type="button"
+                              className="cm-campaign-main"
+                              disabled={!canClickToMap}
+                              onClick={() => {
+                                if (!selectedSource) return
+                                toggleLink(selectedSource.value, p, c)
+                              }}
+                              title={canClickToMap
+                                ? (isMappedToSelected ? 'Click to unlink' : 'Click to map selected source')
+                                : 'Select a source on the left first'}
+                            >
+                              <span className="cm-row-name">{c.campaign_name}</span>
+                              <span className="cm-row-spend">{fmtSpend(c.spend_30d)}</span>
+                              {linkedSources.length > 0 && (
+                                <span className="cm-row-meta linked">
+                                  ● {linkedSources.length} {linkedSources.length === 1 ? 'source' : 'sources'}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="cm-campaign-toggle"
+                              onClick={() => setExpandedCampaign(expanded ? null : c.campaign_id)}
+                              aria-label={expanded ? 'Hide linked sources' : 'Show linked sources'}
+                              aria-expanded={expanded}
+                            >
+                              <Icon name={expanded ? 'chevron' : 'chevron_r'} size={14} />
+                            </button>
+                          </div>
+                          {expanded && (
+                            <div className="cm-campaign-sources">
+                              {linkedSources.length === 0 ? (
+                                <div className="cm-empty">No sources mapped to this campaign yet.</div>
+                              ) : (
+                                linkedSources.map((sv) => (
+                                  <span key={sv} className="cm-link-chip">
+                                    {sv}
+                                    <button
+                                      type="button"
+                                      className="x"
+                                      aria-label={`Unlink ${sv} from ${c.campaign_name}`}
+                                      onClick={() => removeLink(sv, p, c.campaign_id)}
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
                       )
                     })
                   )}
@@ -175,7 +261,8 @@ export function CampaignBody({ data }: Props) {
           color: 'var(--ink-mute)',
         }}
       >
-        Tip: click a source to select it, then click campaigns on the right to map. Click again to remove.
+        Tip: click a source on the left to select it, then click campaigns on the right to map / unmap.
+        Click the chevron on any campaign row to see which sources are mapped to it.
       </div>
     </>
   )

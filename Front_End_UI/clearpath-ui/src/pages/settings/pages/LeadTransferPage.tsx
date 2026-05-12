@@ -31,6 +31,18 @@ export function LeadTransferPage() {
   const [availableSources, setAvailableSources] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Structured error breakdown — captured when the trigger or any backend
+  // op returns a richer payload than a plain string. Surfaces status code,
+  // backend error type, and any per-record failure list so the user can
+  // see WHY a transfer failed rather than the generic "Failed to ___".
+  const [errorDetail, setErrorDetail] = useState<{
+    operation: string
+    status?: number
+    errorType?: string
+    message: string
+    failures?: Array<{ record_id?: string; reason: string }>
+    hint?: string
+  } | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [showAdd, setShowAdd] = useState(false)
   const [newOrgId, setNewOrgId] = useState('')
@@ -121,6 +133,8 @@ export function LeadTransferPage() {
   }
 
   const handleTrigger = async (orgId?: string) => {
+    setError(null)
+    setErrorDetail(null)
     try {
       setTriggering(orgId || 'all')
       const r = await fetch(`${API_URL}/admin/sf-lead-transfer/trigger`, {
@@ -131,9 +145,42 @@ export function LeadTransferPage() {
         const data = await r.json()
         setSuccess(`Transfer dispatched (task: ${data.task_id?.slice(0, 8)}…)`)
         setTimeout(fetchAll, 3000)
-      } else setError('Failed to trigger transfer')
-    } catch { setError('Failed to trigger transfer') }
-    finally { setTriggering(null) }
+        return
+      }
+      // Failure — try to parse a structured backend error so the user
+      // can see WHY rather than just a generic message.
+      let body: unknown = null
+      try { body = await r.json() } catch { /* non-JSON */ }
+      const op = orgId ? `Run transfer for org ${orgId.slice(0, 8)}…` : 'Run all transfers'
+      const detail = (body as { detail?: unknown })?.detail
+      const errorType = (body as { error_type?: string })?.error_type
+      const failures = (body as { failures?: Array<{ record_id?: string; reason: string }> })?.failures
+      const hint = (body as { hint?: string })?.hint
+
+      if (typeof detail === 'string') {
+        setError(detail)
+      } else if (detail && typeof detail === 'object') {
+        // FastAPI sometimes returns detail as an object with its own message field
+        const d = detail as { message?: string; reason?: string }
+        setError(d.message || d.reason || 'Transfer failed')
+      } else {
+        setError(r.status >= 500 ? 'Transfer worker error' : 'Transfer failed')
+      }
+      setErrorDetail({
+        operation: op,
+        status: r.status,
+        errorType,
+        message: typeof detail === 'string' ? detail : ((detail as { message?: string })?.message || `HTTP ${r.status}`),
+        failures: Array.isArray(failures) ? failures : undefined,
+        hint,
+      })
+    } catch (e) {
+      setError('Failed to trigger transfer')
+      setErrorDetail({
+        operation: orgId ? 'Run transfer' : 'Run all transfers',
+        message: e instanceof Error ? e.message : 'Network error',
+      })
+    } finally { setTriggering(null) }
   }
 
   const toggleSource = (s: string, arr: string[], setArr: (next: string[]) => void) => {
@@ -169,7 +216,53 @@ export function LeadTransferPage() {
       {error && (
         <div className="msg error">
           <Icon name="alert" size={14} /> {error}
-          <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setError(null)}>Dismiss</button>
+          <button
+            className="btn btn-ghost btn-sm"
+            style={{ marginLeft: 'auto' }}
+            onClick={() => { setError(null); setErrorDetail(null) }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {errorDetail && (
+        <div className="lt-error-detail" role="alert">
+          <div className="lt-error-detail-head">
+            <Icon name="alert" size={14} />
+            <span><b>{errorDetail.operation}</b> failed</span>
+            {errorDetail.status && (
+              <span className="lt-error-detail-tag">HTTP {errorDetail.status}</span>
+            )}
+            {errorDetail.errorType && (
+              <span className="lt-error-detail-tag">{errorDetail.errorType}</span>
+            )}
+          </div>
+          <div className="lt-error-detail-msg">{errorDetail.message}</div>
+          {errorDetail.failures && errorDetail.failures.length > 0 && (
+            <div className="lt-error-detail-failures">
+              <div className="lt-error-detail-failures-eye">
+                {errorDetail.failures.length} record{errorDetail.failures.length === 1 ? '' : 's'} failed
+              </div>
+              <ul>
+                {errorDetail.failures.slice(0, 8).map((f, i) => (
+                  <li key={i}>
+                    {f.record_id && <span className="lt-error-detail-rid">{f.record_id}</span>}
+                    {f.reason}
+                  </li>
+                ))}
+                {errorDetail.failures.length > 8 && (
+                  <li className="lt-error-detail-more">
+                    +{errorDetail.failures.length - 8} more — check the audit log for the full list
+                  </li>
+                )}
+              </ul>
+            </div>
+          )}
+          {errorDetail.hint && (
+            <div className="lt-error-detail-hint">
+              <Icon name="info" size={11} /> {errorDetail.hint}
+            </div>
+          )}
         </div>
       )}
       {success && (
@@ -180,12 +273,33 @@ export function LeadTransferPage() {
       )}
 
       <div className="card">
+        <div className="card-head">
+          <div className="card-icon"><Icon name="shuffle" size={20} /></div>
+          <div className="card-titles">
+            <div className="card-eyebrow">LT.1 · Active routes</div>
+            <h3 className="card-title">Transfer configurations</h3>
+            <p className="card-sub">
+              Each target org receives the listed lead sources on a recurring schedule.
+              {configs.length > 0 && <> {configs.length} {configs.length === 1 ? 'route' : 'routes'} configured.</>}
+            </p>
+          </div>
+        </div>
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: 24, color: 'var(--ink-mute)' }}>
             <Loader2 className="animate-spin" />
           </div>
         ) : configs.length === 0 && !showAdd ? (
-          <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-mute)' }}>
+          <div
+            style={{
+              padding: 32,
+              textAlign: 'center',
+              color: 'var(--ink-mute)',
+              fontSize: 13,
+              background: 'var(--surface-2)',
+              border: '1px dashed var(--hairline)',
+              borderRadius: 'var(--r-md)',
+            }}
+          >
             No transfer configurations yet. Click <b>Add config</b> to set one up.
           </div>
         ) : (
@@ -194,17 +308,9 @@ export function LeadTransferPage() {
               const st = statuses.find((s) => s.org_id === c.org_id)
               const isEditing = editingOrgId === c.org_id
               return (
-                <div
-                  key={c.org_id}
-                  style={{
-                    background: 'var(--surface-2)',
-                    border: '1px solid var(--hairline)',
-                    borderRadius: 'var(--r-md)',
-                    padding: 16,
-                  }}
-                >
+                <div key={c.org_id} className="lt-config-row">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
-                    <div style={{ flex: 1, fontFamily: 'var(--f-display)', fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>
+                    <div className="lt-config-name">
                       {c.org_name}
                     </div>
                     <span className={`badge ${c.enabled ? 'badge-ok' : 'badge-mute'}`}>

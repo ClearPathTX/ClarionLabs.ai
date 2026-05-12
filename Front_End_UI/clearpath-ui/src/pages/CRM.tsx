@@ -9,6 +9,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 import { GlobalNav } from '../components/navigation/GlobalNav'
 import { CreateLeadModal, BulkSelectToolbar, BulkEditModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
+import { authApi } from '../services/authApi'
 import { useCRM, CRMProvider } from '../contexts/CRMContext'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import { formatNumber, formatPercent } from '../lib/utils'
@@ -148,7 +149,7 @@ function KanbanCard({ lead, crmBase, navigate }: {
 const CRMInner = () => {
   const navigate = useNavigate()
   const { orgCrmConfig } = useCRM()
-  const isSaaS = localStorage.getItem('is_saas_user') === 'true'
+  const isSaaS = authApi.isSaaS()
   const crmBase = isSaaS ? '/saas/crm' : '/crm'
 
   // Tab state

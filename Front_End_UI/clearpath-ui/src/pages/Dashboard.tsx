@@ -504,7 +504,7 @@ export const Dashboard = () => {
                         key={campaign.campaign_id}
                         className="group hover:bg-cyan-500/5 cursor-pointer transition-all duration-200"
                         onClick={() => {
-                          const isSaaS = localStorage.getItem('is_saas_user') === 'true'
+                          const isSaaS = authApi.isSaaS()
                           navigate(isSaaS ? `/saas/campaign/${campaign.campaign_id}` : `/dashboard/campaign/${campaign.campaign_id}`)
                         }}
                       >

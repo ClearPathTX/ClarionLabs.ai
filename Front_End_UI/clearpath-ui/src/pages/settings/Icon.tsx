@@ -6,7 +6,7 @@ export type IconName =
   | 'check' | 'x' | 'plus' | 'search' | 'refresh' | 'trash' | 'alert' | 'info'
   | 'sparkle' | 'bolt' | 'save' | 'tag' | 'megaphone' | 'funnel' | 'database'
   | 'bars' | 'download' | 'bucket' | 'target' | 'eye' | 'briefcase' | 'arrow_back'
-  | 'arrow_right' | 'grip' | 'crown' | 'mail' | 'sun' | 'moon'
+  | 'arrow_right' | 'arrow_down' | 'branch' | 'grip' | 'crown' | 'mail' | 'sun' | 'moon'
 
 const PATHS: Record<IconName, ReactNode> = {
   user: <><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/></>,
@@ -46,6 +46,8 @@ const PATHS: Record<IconName, ReactNode> = {
   briefcase: <><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></>,
   arrow_back: <path d="M19 12H5M12 19l-7-7 7-7"/>,
   arrow_right: <path d="M5 12h14M13 5l7 7-7 7"/>,
+  arrow_down: <path d="M12 5v14M5 13l7 7 7-7"/>,
+  branch: <><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 8v8"/><path d="M18 8v2a4 4 0 0 1-4 4H6"/></>,
   grip: <><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></>,
   crown: <path d="M3 8l4 4 5-8 5 8 4-4-2 12H5L3 8z"/>,
   mail: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></>,

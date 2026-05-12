@@ -16,20 +16,19 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 /** Identify the active auth mode by looking at localStorage tokens. The
  *  staff/internal tokens live under ``auth_token`` and SaaS tokens under
- *  ``saas_token`` — when both exist (rare), the ``is_saas_user`` marker set
- *  by login flows wins so the right service is used. Read directly from
- *  storage instead of importing helpers so this works during the very first
- *  render before any of those modules mount. */
+ *  ``saas_token``. Read directly from storage instead of importing helpers
+ *  so this works during the very first render before any auth module mounts.
+ *
+ *  The legacy ``is_saas_user`` marker is no longer consulted — token presence
+ *  alone is authoritative. When both tokens exist (rare; usually a stale
+ *  session), prefer SaaS, matching how the rest of the app dispatches. */
 type AuthMode = 'saas' | 'internal' | null;
 const detectAuthMode = (): AuthMode => {
   if (typeof localStorage === 'undefined') return null;
-  const isSaas = localStorage.getItem('is_saas_user') === 'true';
   const saasToken = localStorage.getItem('saas_token');
   const authToken = localStorage.getItem('auth_token');
-  if (isSaas && saasToken) return 'saas';
-  if (authToken) return 'internal';
-  // Fallback: a SaaS token alone (without the marker) still means SaaS.
   if (saasToken) return 'saas';
+  if (authToken) return 'internal';
   return null;
 };
 

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Icon } from '../Icon'
+import { FieldCombobox } from './FieldCombobox'
+import { Tooltip } from './Tooltip'
 import type { UseSalesforceMappingDataResult } from './useSalesforceMappingData'
 
 interface Props {
@@ -8,17 +10,78 @@ interface Props {
 
 export function FieldMappingBody({ data }: Props) {
   const [showOptional, setShowOptional] = useState(false)
+  const [autoMsg, setAutoMsg] = useState<string | null>(null)
   if (!data.fieldsData) return null
 
   const requiredConcepts = data.requiredConcepts
   const optionalConcepts = data.optionalConcepts
   const optionalMapped = optionalConcepts.filter((c) => data.fieldMappings[c.key]).length
 
+  const allConcepts = [...requiredConcepts, ...optionalConcepts]
+  const autoSuggestable = allConcepts.filter((c) => {
+    const auto = data.getAutoDetectedInfo(c.key)
+    if (!auto) return false
+    const current = data.fieldMappings[c.key]
+    return !current || String(current) !== String(auto.field_id)
+  })
+
+  const applyAutoSuggestAll = () => {
+    let applied = 0
+    for (const c of allConcepts) {
+      const auto = data.getAutoDetectedInfo(c.key)
+      if (!auto) continue
+      const current = data.fieldMappings[c.key]
+      if (current && String(current) === String(auto.field_id)) continue
+      data.setFieldMapping(c.key, String(auto.field_id))
+      applied += 1
+    }
+    setAutoMsg(`Auto-suggested ${applied} ${applied === 1 ? 'field' : 'fields'}. Review and save when ready.`)
+    setTimeout(() => setAutoMsg(null), 4000)
+  }
+
   return (
     <>
+      <div className="fm-toolbar">
+        <div className="fm-toolbar-meta">
+          {autoSuggestable.length > 0 ? (
+            <>
+              <Icon name="sparkle" size={13} />
+              <span>
+                <b>{autoSuggestable.length}</b> {autoSuggestable.length === 1 ? 'field has' : 'fields have'} an auto-suggested match
+              </span>
+            </>
+          ) : (
+            <>
+              <Icon name="check" size={13} />
+              <span>No auto-suggestions pending — every detected match is already applied.</span>
+            </>
+          )}
+        </div>
+        <Tooltip
+          content="Auto-detects best-match Salesforce fields for every unmapped concept based on naming + type heuristics. Review before saving."
+          side="bottom"
+          align="end"
+        >
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={applyAutoSuggestAll}
+            disabled={autoSuggestable.length === 0}
+          >
+            <Icon name="sparkle" size={13} />
+            Auto-suggest all
+          </button>
+        </Tooltip>
+      </div>
+
+      {autoMsg && (
+        <div className="msg success" role="status" style={{ marginBottom: 12 }}>
+          <Icon name="check" size={14} /> {autoMsg}
+        </div>
+      )}
+
       <div className="fm-table">
         <div className="fm-cell-head">Clarion concept</div>
-        <div className="fm-cell-head c">Wire</div>
         <div className="fm-cell-head r">Salesforce field</div>
         {requiredConcepts.map((concept) => (
           <FieldRow key={concept.key} concept={concept} data={data} />
@@ -71,42 +134,36 @@ interface RowProps {
 function FieldRow({ concept, data }: RowProps) {
   const fieldId = data.fieldMappings[concept.key] || ''
   const opts = data.getFieldOptionsForConcept(concept)
-  const selected = opts.find((f) => String(f.id) === fieldId)
-  const isCustom = !!selected?.is_custom
-  const isUnmapped = !selected
   const auto = data.getAutoDetectedInfo(concept.key)
+  const autoSelected = !!(auto && String(auto.field_id) === fieldId)
 
   return (
     <div className="fm-row">
       <div className="fm-row-l">
         <div className="fm-concept">
           {concept.label}
-          {concept.required && <span className="fm-required-tag">Required</span>}
-          {auto && <span className="fm-required-tag" style={{ color: 'var(--accent)' }}>Auto</span>}
+          {concept.required && (
+            <Tooltip content="Required for attribution + funnel reporting. Leaving this unmapped means the corresponding analytics will be silently zero.">
+              <span className="fm-required-tag">Required</span>
+            </Tooltip>
+          )}
+          {auto && (
+            <Tooltip content="Clarion auto-detected this match from your Salesforce schema. Verify and accept it, or pick a different field.">
+              <span className="fm-required-tag" style={{ color: 'var(--accent)' }}>Auto</span>
+            </Tooltip>
+          )}
         </div>
         <div className="fm-concept-desc">{concept.description}</div>
       </div>
-      <div className="fm-row-w">
-        <div className="fm-wire">
-          <span className="fm-wire-dot-l" />
-          <span className="fm-wire-dot-r" />
-        </div>
-      </div>
       <div className="fm-row-r">
-        <select
-          className={`fm-select${isCustom ? ' custom' : ''}${isUnmapped ? ' unmapped' : ''}`}
+        <FieldCombobox
           value={fieldId}
-          onChange={(e) => data.setFieldMapping(concept.key, e.target.value)}
-          aria-label={`Map ${concept.label} to Salesforce field`}
-        >
-          <option value="">— Select a field —</option>
-          {opts.map((f) => (
-            <option key={f.id} value={String(f.id)}>
-              {f.field_label || f.field_api_name}
-              {f.is_custom ? ' · Custom' : ''}
-            </option>
-          ))}
-        </select>
+          options={opts}
+          conceptRequired={concept.required}
+          onChange={(next) => data.setFieldMapping(concept.key, next)}
+          ariaLabel={`Map ${concept.label} to Salesforce field`}
+          autoDetected={autoSelected}
+        />
       </div>
     </div>
   )

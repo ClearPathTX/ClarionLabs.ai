@@ -9,6 +9,11 @@ import {
   type SalesforceMappingStatusResponse,
   type LeadSourceGroup,
   type LeadSourceValue,
+  type PipelineStage,
+  type PipelineStageScope,
+  type CreatePipelineStageInput,
+  type UpdatePipelineStageInput,
+  type ReorderPipelineStagesItem,
 } from '../../../services/saasApi'
 
 // Mirrors the constants/helpers used by the existing wizard so behavior stays in sync.
@@ -119,6 +124,15 @@ export interface UseSalesforceMappingDataResult {
   createGroup: (label: string) => Promise<void>
   deleteGroup: (groupName: string) => Promise<void>
 
+  // Pipeline-stage CRUD (lead + opportunity buckets)
+  leadPipelineStages: PipelineStage[]
+  oppPipelineStages: PipelineStage[]
+  pipelineStagesLoading: boolean
+  createPipelineStage: (input: CreatePipelineStageInput) => Promise<PipelineStage>
+  updatePipelineStage: (stageId: number, input: UpdatePipelineStageInput) => Promise<PipelineStage>
+  deletePipelineStage: (stageId: number) => Promise<void>
+  reorderPipelineStages: (scope: PipelineStageScope, items: ReorderPipelineStagesItem[]) => Promise<void>
+
   // Derived
   requiredConcepts: StandardConcept[]
   optionalConcepts: StandardConcept[]
@@ -189,6 +203,11 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
   const [campaignMappings, setCampaignMappings] = useState<Record<string, CampaignInfoType[]>>({})
   const [initialCampaignMappings, setInitialCampaignMappings] = useState<Record<string, CampaignInfoType[]>>({})
   const [availableCampaigns, setAvailableCampaigns] = useState<UseSalesforceMappingDataResult['availableCampaigns']>([])
+
+  // Pipeline-stage CRUD state (lead + opp buckets)
+  const [leadPipelineStages, setLeadPipelineStages] = useState<PipelineStage[]>([])
+  const [oppPipelineStages, setOppPipelineStages] = useState<PipelineStage[]>([])
+  const [pipelineStagesLoading, setPipelineStagesLoading] = useState(false)
 
   const [savingSection, setSavingSection] = useState<string | null>(null)
   const [sectionSuccess, setSectionSuccess] = useState<string | null>(null)
@@ -265,6 +284,19 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
           setInitialOppLeadSourceMappings(init)
         } catch { /* empty state */ }
       } catch { /* no mapped fields */ }
+
+      // Pipeline stages — load both scopes; failure on one shouldn't block the other
+      setPipelineStagesLoading(true)
+      try {
+        const [leadStages, oppStages] = await Promise.all([
+          saasApi.getPipelineStages('Lead').catch(() => []),
+          saasApi.getPipelineStages('Opportunity').catch(() => []),
+        ])
+        setLeadPipelineStages(leadStages)
+        setOppPipelineStages(oppStages)
+      } finally {
+        setPipelineStagesLoading(false)
+      }
 
       try {
         const [existingCM, campaignsResp] = await Promise.all([
@@ -595,6 +627,45 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
     })
   }
 
+  // --- Pipeline-stage CRUD ---
+  // Splice a stage into the right scope's list (kept in display_order).
+  const upsertStageLocal = (stage: PipelineStage) => {
+    const setter = stage.object_scope === 'Lead' ? setLeadPipelineStages : setOppPipelineStages
+    setter((prev) => {
+      const filtered = prev.filter((s) => s.id !== stage.id)
+      const next = [...filtered, stage]
+      next.sort((a, b) => a.display_order - b.display_order)
+      return next
+    })
+  }
+
+  const createPipelineStage = async (input: CreatePipelineStageInput): Promise<PipelineStage> => {
+    const created = await saasApi.createPipelineStage(input)
+    upsertStageLocal(created)
+    return created
+  }
+
+  const updatePipelineStage = async (stageId: number, input: UpdatePipelineStageInput): Promise<PipelineStage> => {
+    const updated = await saasApi.updatePipelineStage(stageId, input)
+    upsertStageLocal(updated)
+    return updated
+  }
+
+  const deletePipelineStage = async (stageId: number): Promise<void> => {
+    await saasApi.deletePipelineStage(stageId)
+    setLeadPipelineStages((p) => p.filter((s) => s.id !== stageId))
+    setOppPipelineStages((p) => p.filter((s) => s.id !== stageId))
+  }
+
+  const reorderPipelineStages = async (
+    scope: PipelineStageScope,
+    items: ReorderPipelineStagesItem[],
+  ): Promise<void> => {
+    const result = await saasApi.reorderPipelineStages(scope, items)
+    if (scope === 'Lead') setLeadPipelineStages(result)
+    else setOppPipelineStages(result)
+  }
+
   return {
     loading, error, discoveryPending, discoveryAttempts, hasOppObject, refresh: loadData,
     fieldsData, picklistData, oppPicklistData, leadSourceGroups, leadSourceValues, oppLeadSourceValues,
@@ -610,6 +681,8 @@ export function useSalesforceMappingData(): UseSalesforceMappingDataResult {
     saveFields, saveStages, saveOppStages, saveLeadSources, saveOppLeadSources, saveCampaigns,
     resetFields, resetStages, resetOppStages, resetLeadSources, resetOppLeadSources, resetCampaigns,
     createGroup, deleteGroup,
+    leadPipelineStages, oppPipelineStages, pipelineStagesLoading,
+    createPipelineStage, updatePipelineStage, deletePipelineStage, reorderPipelineStages,
     requiredConcepts, optionalConcepts, getFieldOptionsForConcept, getAutoDetectedInfo,
     stageMappedCount, stageTotalCount, oppStageMappedCount, oppStageTotalCount,
     leadSourceMappedCount, leadSourceTotalCount, oppLeadSourceMappedCount, oppLeadSourceTotalCount,

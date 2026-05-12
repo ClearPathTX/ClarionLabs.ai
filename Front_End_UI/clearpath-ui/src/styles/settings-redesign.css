@@ -18,175 +18,80 @@
   color: var(--ink);
 }
 
-/* === TOP BAR === */
-.settings-shell .topbar {
-  display: flex; align-items: center; gap: 18px;
-  padding: 14px 28px;
+/* === TOP BAR — superseded by <GlobalNav /> ===
+ * The custom topbar (logo + back + gear + title + user pill) was
+ * replaced 2026-05-11 with the canonical GlobalNav. All .topbar*
+ * selectors below are dead; left in place behind /* ... *\/ in
+ * case the team wants to diff against the old shell. */
+
+/* === TAB STRIP — horizontal nav between GlobalNav and content.
+ * Sticky to the top so it remains accessible while scrolling
+ * deep pages (e.g. Salesforce Mapping). Full-bleed background;
+ * tabs themselves are constrained to the 1440px frame. */
+.settings-shell .settings-tabs {
+  position: sticky; top: 64px; z-index: 20;
   background: var(--surface);
   border-bottom: 1px solid var(--hairline);
-  position: sticky; top: 0; z-index: 30;
-  min-height: 72px;
 }
-.settings-shell .topbar-brand {
-  display: flex; align-items: center; gap: 12px;
-  padding-right: 16px;
-  border-right: 1px solid var(--hairline);
-}
-.settings-shell .topbar-back {
-  all: unset; cursor: pointer;
-  width: 32px; height: 32px;
-  display: inline-grid; place-items: center;
-  border-radius: var(--r-md);
-  color: var(--ink-mute);
-  transition: var(--dur-fast) var(--ease);
-  border: 1px solid var(--hairline);
-  background: var(--surface);
-}
-.settings-shell .topbar-back:hover {
-  background: var(--surface-2); color: var(--ink); border-color: var(--divider);
-}
-.settings-shell .topbar-title-wrap {
-  display: flex; align-items: center; gap: 14px;
-}
-.settings-shell .topbar-gear {
-  width: 44px; height: 44px;
-  display: grid; place-items: center;
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-radius: 12px;
-  box-shadow: 0 4px 14px -4px color-mix(in oklab, var(--accent) 45%, transparent);
-}
-.settings-shell .topbar-title h1 {
-  font-family: var(--f-display);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.022em;
-  margin: 0;
-  line-height: 1;
-  color: var(--ink);
-}
-.settings-shell .topbar-title h1 .dot { color: var(--accent-2); }
-.settings-shell .topbar-title p {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--ink-soft);
-  line-height: 1;
-}
-.settings-shell .topbar-spacer { flex: 1; }
-
-.settings-shell .topbar-user {
-  all: unset; cursor: pointer;
-  display: flex; align-items: center; gap: 12px;
-  padding: 6px 14px 6px 6px;
-  background: var(--surface-2);
-  border: 1px solid var(--hairline);
-  border-radius: 999px;
-  transition: var(--dur-fast) var(--ease);
-}
-.settings-shell .topbar-user:hover { border-color: var(--accent-line); background: var(--accent-soft); }
-.settings-shell .topbar-user-avatar {
-  width: 32px; height: 32px;
-  border-radius: 50%;
-  display: grid; place-items: center;
-  background: linear-gradient(140deg, var(--accent-2), var(--accent));
-  color: #fff;
-  font-family: var(--f-display);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-.settings-shell .topbar-user-meta { display: flex; flex-direction: column; gap: 0; line-height: 1.15; }
-.settings-shell .topbar-user-name {
-  font-size: 13px; font-weight: 700; color: var(--ink);
-  letter-spacing: -0.005em;
-}
-.settings-shell .topbar-user-mail {
-  font-family: var(--f-mono); font-size: 10.5px; color: var(--ink-mute);
-  letter-spacing: 0;
-}
-.settings-shell .topbar-user-chev { color: var(--ink-mute); display: inline-flex; }
-
-/* === BODY GRID === */
-.settings-shell .body {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  flex: 1;
-}
-.settings-shell .body-side {
-  position: sticky; top: 72px; align-self: start;
-  height: calc(100vh - 72px);
-  background: var(--surface);
-  border-right: 1px solid var(--hairline);
-  display: flex; flex-direction: column;
-  padding: 22px 16px;
-  gap: 8px;
-  overflow-y: auto;
-}
-.settings-shell .body-main {
-  padding: 28px 36px 80px;
-  max-width: 1640px;
+.settings-shell .settings-tabs-inner {
+  display: flex;
+  gap: 2px;
   width: 100%;
-  min-width: 0;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 24px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.settings-shell .settings-tabs-inner::-webkit-scrollbar { display: none; }
 
-/* === SIDEBAR === */
-.settings-shell .side-section-eyebrow {
-  font-family: var(--f-mono);
-  font-size: 10px; font-weight: 700;
-  letter-spacing: 0.24em; text-transform: uppercase;
-  color: var(--ink-mute);
-  padding: 4px 12px 8px;
-}
-.settings-shell .side-nav {
-  display: flex; flex-direction: column; gap: 2px;
-}
-.settings-shell .side-item {
+.settings-shell .settings-tab {
   all: unset; cursor: pointer;
-  display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 12px;
-  font-size: 13.5px;
-  color: var(--ink-soft);
-  border-radius: var(--r-md);
-  position: relative;
-  transition: var(--dur-fast) var(--ease);
-}
-.settings-shell .side-item:hover { background: var(--surface-2); color: var(--ink); }
-.settings-shell .side-item.on {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.settings-shell .side-item.on::before {
-  content: ''; position: absolute; left: -16px; top: 9px; bottom: 9px;
-  width: 3px; background: var(--accent); border-radius: 0 3px 3px 0;
-}
-.settings-shell .side-item-icon {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; color: currentColor;
-}
-.settings-shell .side-item-label {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 14px 14px 12px;
   font-family: var(--f-display);
-  font-weight: 500;
-  min-width: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 13px; font-weight: 500;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  position: relative;
+  transition: color var(--dur-fast) var(--ease);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;          /* overlap the strip's bottom border */
 }
-.settings-shell .side-item.on .side-item-label { font-weight: 600; }
-.settings-shell .side-item-meter {
-  display: inline-flex; align-items: center;
+.settings-shell .settings-tab:hover { color: var(--ink); }
+.settings-shell .settings-tab.on {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
 }
-.settings-shell .side-item-pct {
-  font-family: var(--f-mono);
-  font-size: 10px; font-weight: 700;
-  color: var(--ink-mute);
-  letter-spacing: 0.06em;
+.settings-shell .settings-tab-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: currentColor;
+  opacity: 0.8;
 }
-.settings-shell .side-item.on .side-item-pct { color: var(--accent); }
-.settings-shell .side-item-alert {
+.settings-shell .settings-tab.on .settings-tab-icon { opacity: 1; }
+.settings-shell .settings-tab-alert {
   width: 6px; height: 6px; border-radius: 50%;
   background: var(--accent-2);
   box-shadow: 0 0 0 3px var(--accent-2-soft);
+  margin-left: 2px;
+}
+
+/* === FRAME — centers the main column within the page,
+ * matching the rest of the app's max-width convention (1440px).
+ * GlobalNav and the TabStrip stay full-bleed above this frame. */
+.settings-shell .settings-frame {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+.settings-shell .body-main {
+  padding: 28px 24px 80px;
+  width: 100%;
+  min-width: 0;
 }
 
 /* === PAGE BAR === */
@@ -640,14 +545,17 @@
 .settings-shell .sfx-pane-nav { display: flex; gap: 8px; }
 
 /* ============= FIELD MAPPING ============= */
+/* Two-column layout — concept on the left, field combobox on the right.
+ * The old "Wire" decoration column was removed: it served no functional
+ * purpose and was sucking width that the combobox now uses to breathe. */
 .settings-shell .fm-table {
   display: grid;
-  grid-template-columns: 1.4fr auto 1fr;
+  grid-template-columns: 1.4fr 1fr;
   gap: 0;
   border: 1px solid var(--hairline);
   border-radius: var(--r-lg);
   background: var(--surface);
-  overflow: hidden;
+  overflow: visible;  /* combobox pop needs to escape */
 }
 .settings-shell .fm-cell-head {
   background: var(--surface-2);
@@ -658,7 +566,6 @@
   color: var(--ink-mute);
 }
 .settings-shell .fm-cell-head.r { text-align: right; }
-.settings-shell .fm-cell-head.c { text-align: center; }
 .settings-shell .fm-row { display: contents; }
 .settings-shell .fm-row > div {
   padding: 16px 18px;
@@ -681,41 +588,8 @@
   font-size: 12.5px; line-height: 1.45;
   color: var(--ink-soft);
 }
-.settings-shell .fm-row-w { justify-content: center; padding: 0 !important; }
-.settings-shell .fm-wire {
-  position: relative;
-  width: 100%; height: 36px;
-  display: flex; align-items: center; justify-content: center;
-}
-.settings-shell .fm-wire::before {
-  content: ''; position: absolute; top: 50%; left: 8px; right: 8px;
-  height: 2px;
-  border-top: 2px dashed var(--accent-line);
-}
-.settings-shell .fm-wire-dot-l, .settings-shell .fm-wire-dot-r {
-  position: absolute;
-  width: 8px; height: 8px; border-radius: 50%;
-  background: var(--accent);
-}
-.settings-shell .fm-wire-dot-l { left: 4px; }
-.settings-shell .fm-wire-dot-r { right: 4px; }
-.settings-shell .fm-row-r { justify-content: flex-end; }
-.settings-shell .fm-select {
-  all: unset; cursor: pointer;
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  border: 1px solid var(--divider);
-  background: var(--surface);
-  border-radius: var(--r-md);
-  font-family: var(--f-mono); font-size: 12.5px; font-weight: 500;
-  color: var(--ink);
-  min-width: 240px;
-  transition: var(--dur-fast) var(--ease);
-}
-.settings-shell .fm-select:hover { border-color: var(--accent-line); }
-.settings-shell .fm-select.custom { border-color: var(--accent-2-line); background: var(--accent-2-soft); }
-.settings-shell .fm-select.unmapped { border-color: var(--warn-line); background: var(--warn-soft); color: var(--warn); }
+.settings-shell .fm-row-r { justify-content: stretch; }
+.settings-shell .fm-row-r > .cb-root { width: 100%; }
 
 /* ============= LEAD STAGE / FUNNEL ============= */
 .settings-shell .ls-funnel {
@@ -803,9 +677,83 @@
   background: var(--warn); color: #fff; border-color: var(--warn);
 }
 
+/* Multi-select chip — used by stage/source bulk-assign */
+.settings-shell .ls-chip-select {
+  all: unset; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border: 1px solid var(--warn-line);
+  color: var(--warn);
+  border-radius: 999px;
+  font-size: 12.5px; font-weight: 500;
+  transition: var(--dur-fast) var(--ease);
+  user-select: none;
+}
+.settings-shell .ls-chip-select:hover { background: var(--warn-soft); }
+.settings-shell .ls-chip-select.on {
+  background: var(--warn); color: #fff; border-color: var(--warn);
+  font-weight: 600;
+}
+.settings-shell .ls-chip-select.on:hover {
+  background: color-mix(in srgb, var(--warn) 88%, #000);
+}
+
+/* Sticky bulk-assign action bar */
+.settings-shell .ls-bulk-bar {
+  position: sticky;
+  top: calc(64px + 48px + 12px);    /* under GlobalNav + tab strip + a little breathing */
+  z-index: 10;
+  margin: 14px 0;
+  padding: 10px 14px;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 20px -10px color-mix(in oklab, var(--accent) 35%, transparent);
+}
+.settings-shell .ls-bulk-meta {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--ink-soft);
+  white-space: nowrap;
+}
+.settings-shell .ls-bulk-meta b { color: var(--accent); font-weight: 700; }
+.settings-shell .ls-bulk-targets {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.settings-shell .ls-bulk-target {
+  all: unset; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  font-size: 12px; font-weight: 600;
+  color: var(--ink);
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .ls-bulk-target:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+.settings-shell .ls-bulk-clear {
+  all: unset; cursor: pointer;
+  padding: 4px 10px;
+  font-size: 11px; font-weight: 600;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 6px;
+}
+.settings-shell .ls-bulk-clear:hover { color: var(--ink); background: var(--surface-2); }
+
 .settings-shell .ls-buckets {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  /* `start` keeps each cell at its own intrinsic height — a sparse "New"
+   * bucket no longer stretches to match a packed "Pending VOB" sibling. */
+  align-items: start;
   gap: 12px;
 }
 .settings-shell .ls-bucket {
@@ -816,7 +764,7 @@
 }
 .settings-shell .ls-bucket-head {
   display: flex; align-items: center; gap: 10px;
-  padding: 12px 16px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--hairline);
   background: var(--surface-2);
 }
@@ -824,7 +772,7 @@
   width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0;
 }
 .settings-shell .ls-bucket-name {
-  font-family: var(--f-display); font-size: 14px; font-weight: 700;
+  font-family: var(--f-display); font-size: 13.5px; font-weight: 700;
   color: var(--ink); flex: 1;
 }
 .settings-shell .ls-bucket-count {
@@ -834,8 +782,7 @@
 }
 .settings-shell .ls-bucket-chips {
   display: flex; flex-wrap: wrap; gap: 5px;
-  padding: 12px 14px;
-  min-height: 48px;
+  padding: 10px 12px;
 }
 .settings-shell .ls-bucket-chip {
   display: inline-flex; align-items: center; gap: 6px;
@@ -1002,6 +949,91 @@
   padding-top: 30px;
 }
 
+/* ── Campaign panel — bidirectional view ─────────────────────── */
+.settings-shell .cm-source {
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .cm-source:hover { border-color: var(--accent-line); }
+.settings-shell .cm-source.unmapped { background: var(--warn-soft); border-color: var(--warn-line); }
+.settings-shell .cm-source.selected { background: var(--accent-soft); border-color: var(--accent-line); }
+.settings-shell .cm-source-head {
+  all: unset; cursor: pointer;
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.settings-shell .cm-source-links {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  padding: 0 12px 10px;
+}
+
+.settings-shell .cm-campaign {
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .cm-campaign:hover { border-color: var(--accent-line); }
+.settings-shell .cm-campaign.selected { background: var(--accent-soft); border-color: var(--accent-line); }
+.settings-shell .cm-campaign.expanded { background: var(--surface); }
+.settings-shell .cm-campaign-head {
+  display: flex; align-items: stretch;
+}
+.settings-shell .cm-campaign-main {
+  all: unset; cursor: pointer;
+  flex: 1;
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 4px 9px 12px;
+  min-width: 0;
+}
+.settings-shell .cm-campaign-main:disabled { cursor: not-allowed; opacity: 0.85; }
+.settings-shell .cm-campaign-toggle {
+  all: unset; cursor: pointer;
+  display: grid; place-items: center;
+  padding: 0 12px;
+  color: var(--ink-mute);
+  border-left: 1px solid var(--hairline);
+}
+.settings-shell .cm-campaign-toggle:hover { color: var(--ink); background: var(--surface-2); }
+.settings-shell .cm-campaign-sources {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  padding: 0 12px 10px;
+  border-top: 1px dashed var(--hairline);
+  padding-top: 8px;
+}
+.settings-shell .cm-empty {
+  font-size: 11.5px; color: var(--ink-mute); font-style: italic;
+  padding: 2px 0;
+}
+
+/* Shared chip — used on both the source rows (showing linked campaigns)
+ * and inside the expanded campaign sources list. Reuses the dialer-style
+ * removable chip with an × button. */
+.settings-shell .cm-link-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 4px 3px 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  font-size: 11.5px; font-weight: 500;
+  color: var(--ink);
+  max-width: 200px;
+}
+.settings-shell .cm-link-chip > .x {
+  all: unset; cursor: pointer;
+  width: 14px; height: 14px;
+  display: inline-grid; place-items: center;
+  border-radius: 50%;
+  font-size: 10px; font-weight: 700;
+  color: var(--ink-mute);
+  background: transparent;
+}
+.settings-shell .cm-link-chip > .x:hover { background: var(--accent-2-soft); color: var(--accent-2); }
+
 /* ============= CONNECTIONS ============= */
 .settings-shell .sf-hero-card {
   display: grid;
@@ -1064,6 +1096,72 @@
 }
 .settings-shell .sf-hero-bar > div {
   height: 100%; background: var(--accent); border-radius: 999px;
+}
+
+/* === NON-SF CONNECTION HEROES === */
+.settings-shell .conn-section-eyebrow {
+  margin: 18px 0 8px;
+  font-family: var(--f-mono);
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.settings-shell .conn-hero-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+@media (max-width: 1100px) {
+  .settings-shell .conn-hero-grid { grid-template-columns: 1fr; }
+}
+.settings-shell .conn-hero-card {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 14px; align-items: center;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .conn-hero-card:hover { border-color: var(--accent-line); }
+.settings-shell .conn-hero-logo {
+  width: 56px; height: 56px;
+  display: grid; place-items: center;
+  border-radius: 12px;
+  color: #fff;
+  font-family: var(--f-display);
+  font-size: 18px; font-weight: 800;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+.settings-shell .conn-hero-body { min-width: 0; }
+.settings-shell .conn-hero-name {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-family: var(--f-display);
+  font-size: 16px; font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.settings-shell .conn-hero-sub {
+  margin-top: 2px;
+  font-size: 12.5px; line-height: 1.45;
+  color: var(--ink-soft);
+}
+.settings-shell .conn-hero-meta {
+  margin-top: 8px;
+  display: inline-flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  font-family: var(--f-mono); font-size: 11px;
+  color: var(--ink-mute);
+}
+.settings-shell .conn-hero-meta-eye {
+  display: inline-block;
+  margin-right: 4px;
+  font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  font-size: 9.5px;
+  color: var(--ink-mute);
 }
 
 /* Re-skin the embedded ConnectionsPanel inside the new shell.
@@ -1932,6 +2030,896 @@
   .settings-shell .bill-tiers { grid-template-columns: 1fr; }
   .settings-shell .acct-split, .settings-shell .team-grid, .settings-shell .usage-grid { grid-template-columns: 1fr 1fr; }
 }
+
+/* ============= LEAD TRANSFER (internal-only) ============= */
+.settings-shell .lt-error-detail {
+  margin: 8px 0 16px;
+  padding: 12px 14px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  border-radius: var(--r-md);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.settings-shell .lt-error-detail-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  color: var(--crit);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.settings-shell .lt-error-detail-tag {
+  font-family: var(--f-mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--crit);
+  border: 1px solid var(--crit-line);
+}
+.settings-shell .lt-error-detail-msg {
+  font-family: var(--f-mono);
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+  margin-bottom: 8px;
+}
+.settings-shell .lt-error-detail-failures-eye {
+  font-family: var(--f-mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--crit);
+  margin-bottom: 4px;
+}
+.settings-shell .lt-error-detail-failures ul {
+  margin: 0; padding-left: 18px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  line-height: 1.6;
+}
+.settings-shell .lt-error-detail-rid {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 6px;
+  font-family: var(--f-mono); font-size: 10.5px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+}
+.settings-shell .lt-error-detail-more {
+  list-style: none;
+  margin-left: -14px;
+  margin-top: 4px;
+  color: var(--ink-mute);
+  font-style: italic;
+}
+.settings-shell .lt-error-detail-hint {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--crit-line);
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.settings-shell .lt-config-row {
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  padding: 16px;
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .lt-config-row:hover { border-color: var(--accent-line); }
+.settings-shell .lt-config-name {
+  flex: 1;
+  font-family: var(--f-display);
+  font-size: 15px; font-weight: 700;
+  color: var(--ink);
+}
+
+/* ============= AUDIT LOG FILTERS ============= */
+.settings-shell .audit-filters {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 10px 0 14px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+.settings-shell .audit-filter {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.settings-shell .audit-filter > select,
+.settings-shell .audit-filter > input {
+  font-size: 12px;
+  padding: 5px 9px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  color: var(--ink);
+  min-width: 130px;
+}
+.settings-shell .audit-filter > input { min-width: 200px; }
+.settings-shell .audit-filter > select:hover,
+.settings-shell .audit-filter > input:hover {
+  border-color: var(--accent-line);
+}
+
+/* ============= SF POST-OAUTH WELCOME BANNER ============= */
+.settings-shell .sf-welcome-banner {
+  display: flex; align-items: center; gap: 16px;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  background: linear-gradient(135deg,
+    color-mix(in oklab, var(--accent) 12%, var(--surface)) 0%,
+    color-mix(in oklab, var(--accent-2) 10%, var(--surface)) 100%);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 22px -10px color-mix(in oklab, var(--accent) 35%, transparent);
+}
+.settings-shell .sf-welcome-icon {
+  width: 38px; height: 38px;
+  display: grid; place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+.settings-shell .sf-welcome-title {
+  font-family: var(--f-display);
+  font-size: 15.5px; font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.settings-shell .sf-welcome-title .dot { color: var(--accent-2); }
+.settings-shell .sf-welcome-sub {
+  margin-top: 2px;
+  font-size: 12.5px; line-height: 1.45;
+  color: var(--ink-soft);
+}
+.settings-shell .sf-welcome-sub b { color: var(--ink); font-weight: 600; }
+.settings-shell .sf-welcome-dismiss {
+  all: unset; cursor: pointer;
+  display: inline-grid; place-items: center;
+  width: 26px; height: 26px;
+  border-radius: 6px;
+  color: var(--ink-mute);
+}
+.settings-shell .sf-welcome-dismiss:hover { background: var(--surface-2); color: var(--ink); }
+
+/* ============= RBAC CAPABILITY MATRIX ============= */
+.settings-shell .rbac-matrix {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  margin-top: 8px;
+}
+.settings-shell .rbac-head {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.6fr) repeat(4, 64px);
+  align-items: center;
+  gap: 4px;
+  padding: 8px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.settings-shell .rbac-role-col {
+  text-align: center;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+}
+.settings-shell .rbac-lock {
+  color: var(--accent);
+  display: inline-flex; align-items: center;
+}
+.settings-shell .rbac-cat {
+  border-bottom: 1px solid var(--hairline);
+}
+.settings-shell .rbac-cat:last-child { border-bottom: 0; }
+.settings-shell .rbac-cat-head {
+  padding: 8px 14px;
+  background: var(--surface);
+  border-bottom: 1px dashed var(--hairline);
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--accent);
+}
+.settings-shell .rbac-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.6fr) repeat(4, 64px);
+  align-items: center;
+  gap: 4px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.settings-shell .rbac-row:last-child { border-bottom: 0; }
+.settings-shell .rbac-cap {
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 0;
+}
+.settings-shell .rbac-cap-label {
+  font-size: 13px; font-weight: 600; color: var(--ink);
+}
+.settings-shell .rbac-cap-desc {
+  font-size: 11.5px; color: var(--ink-mute);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.settings-shell .rbac-cell {
+  all: unset; cursor: pointer;
+  display: inline-grid; place-items: center;
+  width: 28px; height: 28px; margin: 0 auto;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink-mute);
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .rbac-cell:hover:not(:disabled) {
+  border-color: var(--accent-line); color: var(--ink);
+}
+.settings-shell .rbac-cell.on {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.settings-shell .rbac-cell.locked {
+  cursor: not-allowed;
+  opacity: 0.85;
+}
+.settings-shell .rbac-cell.locked.on {
+  background: color-mix(in oklab, var(--accent) 18%, var(--surface));
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.settings-shell .rbac-cell.saving {
+  animation: rbac-pulse 0.9s ease-in-out infinite alternate;
+}
+@keyframes rbac-pulse {
+  from { opacity: 0.7; }
+  to   { opacity: 1; }
+}
+
+/* ============= FIELD MAPPING TOOLBAR (auto-suggest) ============= */
+.settings-shell .fm-toolbar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+.settings-shell .fm-toolbar-meta {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+.settings-shell .fm-toolbar-meta b { color: var(--accent); font-weight: 700; }
+
+/* ============= PIPELINE BUCKETS (sections 03 + 05) ============= */
+
+/* ── Explainer banner ─────────────────────────────────────── */
+.settings-shell .pb-explainer {
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  border-radius: var(--r-lg);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.settings-shell .pb-explainer-head {
+  display: flex; align-items: flex-start; gap: 10px;
+  margin-bottom: 12px;
+}
+.settings-shell .pb-explainer-icon {
+  width: 26px; height: 26px;
+  display: grid; place-items: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.settings-shell .pb-explainer-head h4 {
+  margin: 0; padding: 0;
+  font-family: var(--f-display);
+  font-size: 14px; font-weight: 700;
+  color: var(--ink);
+}
+.settings-shell .pb-explainer-head p {
+  margin: 4px 0 0;
+  font-size: 12.5px; line-height: 1.45;
+  color: var(--ink-soft);
+}
+.settings-shell .pb-explainer-hide {
+  all: unset; cursor: pointer;
+  font-size: 11px; color: var(--ink-mute);
+  align-self: flex-start;
+}
+.settings-shell .pb-explainer-hide:hover { color: var(--ink); }
+.settings-shell .pb-explainer-cells {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+@media (max-width: 800px) {
+  .settings-shell .pb-explainer-cells { grid-template-columns: 1fr; }
+}
+.settings-shell .pb-explainer-cell {
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+}
+.settings-shell .pb-explainer-term {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.settings-shell .pb-explainer-term.warm { color: var(--warn); }
+.settings-shell .pb-explainer-term.mute { color: var(--ink-mute); }
+.settings-shell .pb-explainer-cell p {
+  margin: 0; padding: 0;
+  font-size: 11.5px; line-height: 1.5;
+  color: var(--ink-mute);
+}
+
+/* ── Topology preview ─────────────────────────────────────── */
+.settings-shell .pb-topology {
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.settings-shell .pb-topology-head {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 10px;
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--ink);
+}
+.settings-shell .pb-topology-head > span:first-of-type { color: var(--accent); }
+.settings-shell .pb-topology-sub {
+  font-size: 10px; font-weight: 500;
+  letter-spacing: 0.1em; color: var(--ink-mute);
+  text-transform: none;
+}
+.settings-shell .pb-topology-scroll {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.settings-shell .pb-topology-row {
+  display: flex; align-items: center; gap: 6px;
+  min-width: min-content;
+}
+.settings-shell .pb-topo-node {
+  display: flex; align-items: center; gap: 6px;
+  flex-shrink: 0;
+  color: var(--ink-mute);
+}
+.settings-shell .pb-topo-branches {
+  display: flex; flex-direction: column; gap: 4px;
+  border-left: 2px dashed color-mix(in srgb, var(--warn) 50%, transparent);
+  padding-left: 8px;
+}
+.settings-shell .pb-topo-branch {
+  display: flex; align-items: center; gap: 6px;
+}
+.settings-shell .pb-topo-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  font-size: 11.5px; font-weight: 600;
+  color: var(--ink);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.settings-shell .pb-topo-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+}
+.settings-shell .pb-topology-standalone {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--hairline);
+}
+.settings-shell .pb-topology-eye {
+  font-family: var(--f-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--ink-mute);
+  margin-bottom: 6px;
+}
+.settings-shell .pb-topology-chips {
+  display: flex; flex-wrap: wrap; gap: 6px;
+}
+
+/* ── Toolbar ───────────────────────────────────────────────── */
+.settings-shell .pb-toolbar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.settings-shell .pb-toolbar-meta {
+  font-family: var(--f-mono); font-size: 11.5px;
+  color: var(--ink-mute);
+  letter-spacing: 0.08em;
+}
+.settings-shell .pb-hint {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-mute);
+}
+.settings-shell .pb-hint b { color: var(--ink-soft); font-weight: 600; }
+.settings-shell .pb-add-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px;
+  margin-bottom: 14px;
+  background: color-mix(in oklab, var(--accent) 6%, var(--surface));
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+}
+.settings-shell .pb-add-row input[type="text"],
+.settings-shell .pb-add-row > input {
+  min-width: 260px;
+  flex: 1 1 260px;
+}
+.settings-shell .pb-swatches {
+  display: inline-flex; gap: 4px; padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+.settings-shell .pb-swatches.inline { padding: 2px; }
+.settings-shell .pb-swatch {
+  all: unset; cursor: pointer;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .pb-swatch:hover { transform: scale(1.1); }
+.settings-shell .pb-swatch.on {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.settings-shell .pb-funnel-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--ink-soft);
+  user-select: none;
+  cursor: pointer;
+}
+.settings-shell .pb-list {
+  display: flex; flex-direction: column; gap: 6px;
+}
+.settings-shell .pb-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .pb-row:hover { border-color: var(--accent-line); }
+.settings-shell .pb-row.dragging { box-shadow: 0 8px 24px -8px rgba(0,0,0,0.3); }
+.settings-shell .pb-grip {
+  all: unset; cursor: grab;
+  display: inline-flex; align-items: center;
+  color: var(--ink-mute);
+  padding: 4px;
+  border-radius: 4px;
+}
+.settings-shell .pb-grip:hover { background: var(--surface-2); color: var(--ink); }
+.settings-shell .pb-grip:active { cursor: grabbing; }
+.settings-shell .pb-dot {
+  width: 12px; height: 12px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.settings-shell .pb-label {
+  all: unset; cursor: text;
+  flex: 1; min-width: 0;
+  font-size: 13.5px; font-weight: 500;
+  color: var(--ink);
+  display: inline-flex; align-items: center; gap: 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+.settings-shell .pb-label:hover { background: var(--surface-2); }
+.settings-shell .pb-label:focus-visible { outline: 2px solid var(--accent); }
+
+.settings-shell .pb-row-tags {
+  display: inline-flex; align-items: center; gap: 6px;
+  flex-wrap: wrap;
+}
+.settings-shell .pb-row-controls {
+  display: inline-flex; align-items: center; gap: 14px;
+  flex-wrap: wrap;
+}
+.settings-shell .pb-row-check {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  user-select: none;
+  cursor: pointer;
+}
+.settings-shell .pb-row-check input[type="checkbox"] { accent-color: var(--accent); }
+.settings-shell .pb-row-select {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.settings-shell .pb-row-select > select {
+  font-size: 11.5px;
+  padding: 4px 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  color: var(--ink);
+  min-width: 140px;
+}
+.settings-shell .pb-row-select > select:hover { border-color: var(--accent-line); }
+
+.settings-shell .pb-dot-wrap { position: relative; }
+.settings-shell .pb-dot {
+  all: unset; cursor: pointer;
+  width: 14px; height: 14px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  display: inline-block;
+  border: 2px solid color-mix(in srgb, #000 8%, transparent);
+}
+.settings-shell .pb-swatches.floating {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -4px;
+  z-index: 30;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  box-shadow: 0 10px 22px -8px rgba(0,0,0,0.3);
+}
+.settings-shell .pb-tag {
+  font-family: var(--f-mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink-mute);
+}
+.settings-shell .pb-tag.predefined { color: var(--accent); background: var(--accent-soft); }
+.settings-shell .pb-tag.offstage { color: var(--ink-mute); background: var(--surface-2); }
+.settings-shell .pb-tag.sibling {
+  display: inline-flex; align-items: center; gap: 4px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+}
+.settings-shell .pb-tag.inline {
+  display: inline-flex; align-items: center; gap: 4px;
+  color: var(--accent-2);
+  background: var(--accent-2-soft);
+  border: 1px solid var(--accent-2-line);
+}
+.settings-shell .pb-tag.clickable {
+  all: unset; cursor: pointer;
+  font-family: var(--f-mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 4px;
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .pb-tag.clickable:hover { filter: brightness(0.96); }
+.settings-shell .pb-tag.clickable:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Add-form parent select + insert prompt */
+.settings-shell .pb-parent-select {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.settings-shell .pb-parent-select > select {
+  font-size: 12px;
+  padding: 6px 10px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  color: var(--ink);
+  min-width: 160px;
+}
+.settings-shell .pb-insert-prompt {
+  flex-basis: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+}
+.settings-shell .pb-insert-prompt-head {
+  font-size: 12.5px;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+.settings-shell .pb-insert-prompt-actions {
+  display: flex; gap: 8px;
+}
+.settings-shell .pb-choice {
+  all: unset; cursor: pointer;
+  flex: 1;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  border-radius: var(--r-md);
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .pb-choice:hover { border-color: var(--accent-line); }
+.settings-shell .pb-choice.on {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+}
+.settings-shell .pb-choice > b {
+  font-size: 12.5px; color: var(--ink);
+}
+.settings-shell .pb-choice > span {
+  font-size: 11.5px; color: var(--ink-mute);
+}
+
+/* Section divider between funnel + standalone */
+.settings-shell .pb-section-divider {
+  display: flex; align-items: center; gap: 6px;
+  margin: 16px 0 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--hairline);
+}
+.settings-shell .pb-section-eye {
+  font-family: var(--f-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.settings-shell .pb-section-help {
+  color: var(--ink-mute);
+  cursor: help;
+  display: inline-flex;
+}
+.settings-shell .pb-section-help:hover { color: var(--ink); }
+.settings-shell .pb-spacer { flex: 0 1 0; }
+.settings-shell .pb-iconbtn {
+  all: unset; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px;
+  border-radius: 6px;
+  color: var(--ink-mute);
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .pb-iconbtn:hover { color: var(--ink); background: var(--surface-2); }
+.settings-shell .pb-iconbtn:disabled { opacity: 0.4; cursor: not-allowed; }
+.settings-shell .pb-iconbtn.danger:hover { color: var(--crit, var(--accent-2)); background: var(--accent-2-soft); }
+.settings-shell .pb-edit-input {
+  flex: 1; min-width: 200px;
+}
+.settings-shell .pb-empty {
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 13px;
+  background: var(--surface-2);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--r-md);
+}
+.settings-shell .pb-delete-overlay {
+  position: fixed; inset: 0;
+  z-index: 100;
+  background: color-mix(in oklab, var(--canvas) 80%, rgba(0,0,0,0.4));
+  display: grid; place-items: center;
+}
+.settings-shell .pb-delete-modal {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  padding: 22px 24px;
+  max-width: 420px;
+  width: calc(100% - 32px);
+  box-shadow: 0 24px 60px -10px rgba(0,0,0,0.4);
+}
+.settings-shell .pb-delete-modal h3 {
+  font-family: var(--f-display);
+  font-size: 18px; font-weight: 700;
+  margin: 0 0 10px;
+}
+.settings-shell .pb-delete-modal p {
+  font-size: 13px; color: var(--ink-soft);
+  margin: 0 0 18px;
+}
+.settings-shell .pb-delete-actions {
+  display: flex; justify-content: flex-end; gap: 8px;
+}
+
+/* ============= SEARCHABLE COMBOBOX (Salesforce field picker) ============= */
+.settings-shell .cb-root {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.settings-shell .cb-trigger {
+  all: unset; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--divider);
+  background: var(--surface);
+  border-radius: var(--r-md);
+  font-family: var(--f-mono); font-size: 12.5px; font-weight: 500;
+  color: var(--ink);
+  width: 100%;
+  box-sizing: border-box;
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .cb-trigger:hover { border-color: var(--accent-line); }
+.settings-shell .cb-trigger.custom { border-color: var(--accent-2-line); background: var(--accent-2-soft); }
+.settings-shell .cb-trigger.unmapped { border-color: var(--warn-line); background: var(--warn-soft); color: var(--warn); }
+.settings-shell .cb-trigger-label {
+  flex: 1; min-width: 0;
+  display: inline-flex; align-items: center; gap: 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.settings-shell .cb-trigger-pill {
+  font-family: var(--f-mono); font-size: 9px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink-mute);
+}
+.settings-shell .cb-trigger-pill.custom { color: var(--accent-2); background: var(--accent-2-soft); }
+.settings-shell .cb-trigger-pill.auto { color: var(--accent); background: var(--accent-soft); }
+
+.settings-shell .cb-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0; right: 0;
+  z-index: 60;
+  display: flex; flex-direction: column;
+  max-height: 360px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.settings-shell .cb-search {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-2);
+  color: var(--ink-mute);
+}
+.settings-shell .cb-search > input {
+  all: unset;
+  flex: 1; min-width: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.settings-shell .cb-search > input::placeholder { color: var(--ink-mute); }
+.settings-shell .cb-search-clear {
+  all: unset; cursor: pointer;
+  display: inline-grid; place-items: center;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  color: var(--ink-mute);
+}
+.settings-shell .cb-search-clear:hover { background: var(--surface); color: var(--ink); }
+
+.settings-shell .cb-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.settings-shell .cb-group + .cb-group { margin-top: 4px; }
+.settings-shell .cb-group-head {
+  padding: 6px 14px 4px;
+  font-family: var(--f-mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+  background: linear-gradient(to bottom, var(--surface-2), transparent);
+}
+.settings-shell .cb-opt {
+  all: unset; cursor: pointer;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  color: var(--ink);
+  width: 100%;
+  box-sizing: border-box;
+}
+.settings-shell .cb-opt:hover,
+.settings-shell .cb-opt.active {
+  background: var(--accent-soft);
+}
+.settings-shell .cb-opt.selected {
+  background: color-mix(in oklab, var(--accent) 14%, var(--surface));
+  font-weight: 600;
+}
+.settings-shell .cb-opt-label {
+  flex: 1; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.settings-shell .cb-opt-api {
+  font-family: var(--f-mono); font-size: 10.5px;
+  color: var(--ink-mute);
+  max-width: 160px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.settings-shell .cb-opt-tag {
+  font-family: var(--f-mono); font-size: 9px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.settings-shell .cb-opt-tag.custom { color: var(--accent-2); background: var(--accent-2-soft); }
+.settings-shell .cb-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ink-mute);
+}
+.settings-shell .cb-foot {
+  display: flex; justify-content: flex-end;
+  padding: 6px 8px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+.settings-shell .cb-foot-clear {
+  all: unset; cursor: pointer;
+  padding: 4px 10px;
+  font-family: var(--f-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--ink-mute);
+  border-radius: 4px;
+}
+.settings-shell .cb-foot-clear:hover { background: var(--surface); color: var(--accent-2); }
+
+/* ============= TOOLTIP — CSS-only hover bubble ============= */
+.settings-shell .tip-root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.settings-shell .tip-bubble {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity 140ms ease, visibility 140ms ease;
+  background: var(--ink);
+  color: var(--surface);
+  font-family: var(--f-display);
+  font-size: 11.5px; font-weight: 500;
+  line-height: 1.4;
+  padding: 7px 10px;
+  border-radius: 6px;
+  box-shadow: 0 8px 18px -6px rgba(0,0,0,0.4);
+  white-space: normal;
+  width: max-content;
+  max-width: 240px;
+  z-index: 80;
+}
+.settings-shell .tip-root:hover .tip-bubble,
+.settings-shell .tip-root:focus-within .tip-bubble {
+  opacity: 1; visibility: visible;
+}
+.settings-shell .tip-top    .tip-bubble { bottom: calc(100% + 6px); }
+.settings-shell .tip-bottom .tip-bubble { top: calc(100% + 6px); }
+.settings-shell .tip-align-start  .tip-bubble { left: 0; }
+.settings-shell .tip-align-center .tip-bubble { left: 50%; transform: translateX(-50%); }
+.settings-shell .tip-align-end    .tip-bubble { right: 0; }
 
 /* === Banner — message strip === */
 .settings-shell .msg {

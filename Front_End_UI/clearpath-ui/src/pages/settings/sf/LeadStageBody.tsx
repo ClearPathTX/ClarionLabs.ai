@@ -1,5 +1,6 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { Icon } from '../Icon'
+import { Tooltip } from './Tooltip'
 import type { UseSalesforceMappingDataResult } from './useSalesforceMappingData'
 
 // Standard Clarion lead pipeline buckets
@@ -17,6 +18,8 @@ interface Props {
 }
 
 export function LeadStageBody({ data }: Props) {
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+
   if (!data.picklistData) {
     return (
       <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-soft)' }}>
@@ -35,6 +38,23 @@ export function LeadStageBody({ data }: Props) {
     const target = mappings[v]
     if (target && bucketValues[target]) bucketValues[target].push(v)
   }
+
+  const toggleSelect = (value: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(value)) next.delete(value)
+      else next.add(value)
+      return next
+    })
+  }
+
+  const assignSelectedTo = (stageId: string) => {
+    if (selected.size === 0) return
+    for (const v of selected) data.setStageMapping(v, stageId)
+    setSelected(new Set())
+  }
+
+  const clearSelection = () => setSelected(new Set())
 
   return (
     <>
@@ -70,27 +90,74 @@ export function LeadStageBody({ data }: Props) {
         })}
       </div>
 
-      {/* Unassigned pool */}
+      {/* Unassigned pool — multi-select chips */}
       {unassigned.length > 0 && (
         <div className="ls-unassigned">
           <div className="ls-unassigned-head">
             <div className="ls-unassigned-title">
               <Icon name="alert" size={14} />
               Unassigned · {unassigned.length} values
+              <Tooltip
+                content="These Salesforce status values aren't mapped to a Clarion bucket yet. They'll be excluded from funnel + conversion reporting until you assign them."
+                side="bottom"
+                align="start"
+              >
+                <span style={{ marginLeft: 4, cursor: 'help', color: 'var(--ink-mute)', display: 'inline-flex' }}>
+                  <Icon name="info" size={11} />
+                </span>
+              </Tooltip>
             </div>
             <div className="ls-unassigned-hint">
-              Click a value to assign — pick a bucket from its dropdown.
+              Click chips to select multiple, then pick a bucket below to bulk-assign.
             </div>
           </div>
           <div className="ls-chips">
-            {unassigned.map((u) => (
-              <UnassignedChip
-                key={u}
-                value={u}
-                onAssign={(stage) => data.setStageMapping(u, stage)}
-              />
+            {unassigned.map((u) => {
+              const on = selected.has(u)
+              return (
+                <button
+                  key={u}
+                  type="button"
+                  className={`ls-chip-select${on ? ' on' : ''}`}
+                  onClick={() => toggleSelect(u)}
+                  aria-pressed={on}
+                >
+                  {on && <Icon name="check" size={11} />}
+                  {u}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Bulk-assign action bar — appears when 1+ selected */}
+      {selected.size > 0 && (
+        <div className="ls-bulk-bar">
+          <div className="ls-bulk-meta">
+            <Icon name="bolt" size={13} />
+            <b>{selected.size}</b> selected · assign to →
+          </div>
+          <div className="ls-bulk-targets">
+            {STAGE_BUCKETS.filter((b) => !b.auto).map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                className="ls-bulk-target"
+                onClick={() => assignSelectedTo(b.id)}
+                style={{
+                  borderColor: `color-mix(in srgb, ${b.color} 40%, var(--hairline))`,
+                  background: `color-mix(in srgb, ${b.color} 8%, var(--surface))`,
+                }}
+              >
+                <span className="ls-funnel-dot" style={{ background: b.color }} />
+                {b.name}
+              </button>
             ))}
           </div>
+          <button type="button" className="ls-bulk-clear" onClick={clearSelection}>
+            Clear
+          </button>
         </div>
       )}
 
@@ -129,24 +196,5 @@ export function LeadStageBody({ data }: Props) {
         ))}
       </div>
     </>
-  )
-}
-
-function UnassignedChip({ value, onAssign }: { value: string; onAssign: (stage: string) => void }) {
-  return (
-    <select
-      className="ls-chip"
-      defaultValue=""
-      onChange={(e) => {
-        if (e.target.value) onAssign(e.target.value)
-      }}
-      style={{ appearance: 'none' as const }}
-      aria-label={`Assign ${value} to a stage`}
-    >
-      <option value="" disabled>{value}</option>
-      {STAGE_BUCKETS.filter((b) => !b.auto).map((b) => (
-        <option key={b.id} value={b.id}>→ {b.name}</option>
-      ))}
-    </select>
   )
 }

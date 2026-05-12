@@ -3,6 +3,7 @@ import { Clock, Check, Loader2 } from 'lucide-react'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { TIMEZONES, DEFAULT_TIMEZONE, isValidTimezone } from '../../constants/timezones'
 import { authApi } from '../../services/authApi'
+import { saasApi } from '../../services/saasApi'
 
 type AuthMode = 'internal' | 'saas'
 
@@ -11,8 +12,6 @@ interface TimezoneSelectProps {
   initialTimezone?: string | null
   onChange?: (newTimezone: string) => void
 }
-
-const tokenKeyFor = (mode: AuthMode) => (mode === 'saas' ? 'saas_token' : 'auth_token')
 
 export const TimezoneSelect = ({ authMode, initialTimezone, onChange }: TimezoneSelectProps) => {
   const [value, setValue] = useState(
@@ -45,10 +44,7 @@ export const TimezoneSelect = ({ authMode, initialTimezone, onChange }: Timezone
       if (authMode === 'internal') {
         await authApi.updateProfile({ timezone: newTz })
       } else {
-        // SaaS uses its own token but the same /auth/me endpoint (User table is unified)
-        const token = localStorage.getItem(tokenKeyFor('saas'))
-        if (!token) throw new Error('Not authenticated')
-        await authApi.updateProfile({ timezone: newTz }, { token })
+        await saasApi.updateProfile({ timezone: newTz })
       }
       setRecentlySaved(true)
       onChange?.(newTz)

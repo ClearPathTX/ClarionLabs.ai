@@ -100,7 +100,6 @@ export const Settings = () => {
       )}
       {activeTab === 'connections' && (
         <ConnectionsPage
-          salesforceMappingPct={0}
           onGoToMapping={() => setActiveTab('salesforce')}
         />
       )}

@@ -5,7 +5,6 @@ import { Icon } from '../Icon'
 import { authApi } from '../../../services/authApi'
 import { saasApi } from '../../../services/saasApi'
 import { validatePassword } from '../../../lib/passwordValidation'
-import { DataExportButton } from '../../../components/settings/DataExportButton'
 
 interface Props {
   /** Initial user values; the parent passes these in to keep state ownership clear. */
@@ -94,7 +93,7 @@ export function AccountPage({ initialFullName, initialEmail, isEmailVerified }: 
       <PageBar
         eyebrow="01 · Identity"
         title="Account"
-        tag="Your profile, credentials, sessions, and personal data. Workspace-level config lives under Organization."
+        tag="Your profile and credentials. Workspace-level config lives under Organization."
       />
 
       {/* HERO */}
@@ -113,9 +112,6 @@ export function AccountPage({ initialFullName, initialEmail, isEmailVerified }: 
           </div>
         </div>
         <div className="acct-hero-aside">
-          <div className="acct-pill mute">
-            <Icon name="shield" size={11} /> 2FA pending
-          </div>
           <div className={`acct-pill ${isEmailVerified ? 'ok' : 'mute'}`}>
             <Icon name={isEmailVerified ? 'check' : 'alert'} size={11} />
             {isEmailVerified ? 'Email verified' : 'Email unverified'}
@@ -170,180 +166,76 @@ export function AccountPage({ initialFullName, initialEmail, isEmailVerified }: 
         </div>
       </div>
 
-      {/* Security split — 2FA scaffold + Password (wired) */}
-      <div className="acct-split">
-        <div className="card">
-          <div className="card-head">
-            <div className="card-icon rose">
-              <Icon name="shield" size={20} />
-            </div>
-            <div className="card-titles">
-              <div className="card-eyebrow">A.2 · Two-factor <span className="preview-chip">Preview</span></div>
-              <h3 className="card-title">Authentication</h3>
-              <p className="card-sub">Second factor required for sign-in &amp; sensitive actions. Backend rolling out.</p>
-            </div>
-          </div>
-          <div className="acct-2fa">
-            <div className="acct-2fa-row">
-              <div className="acct-2fa-icon"><Icon name="bolt" size={16} /></div>
-              <div style={{ flex: 1 }}>
-                <div className="acct-2fa-name">Authenticator app</div>
-                <div className="acct-2fa-sub">Connect Google Authenticator, 1Password, or Authy</div>
-              </div>
-              <span className="badge badge-mute">Coming soon</span>
-            </div>
-            <div className="acct-2fa-row">
-              <div className="acct-2fa-icon"><Icon name="mail" size={16} /></div>
-              <div style={{ flex: 1 }}>
-                <div className="acct-2fa-name">SMS backup</div>
-                <div className="acct-2fa-sub">Receive codes via text message</div>
-              </div>
-              <span className="badge badge-mute">Coming soon</span>
-            </div>
-            <div className="acct-2fa-row muted">
-              <div className="acct-2fa-icon"><Icon name="settings" size={16} /></div>
-              <div style={{ flex: 1 }}>
-                <div className="acct-2fa-name">Hardware key</div>
-                <div className="acct-2fa-sub">YubiKey / Titan supported</div>
-              </div>
-              <span className="badge badge-mute">Coming soon</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="card">
-          <div className="card-head">
-            <div className="card-icon">
-              <Icon name="settings" size={20} />
-            </div>
-            <div className="card-titles">
-              <div className="card-eyebrow">A.3 · Credentials</div>
-              <h3 className="card-title">Change password</h3>
-              <p className="card-sub">Minimum 12 characters with mixed case, numbers, and symbols.</p>
-            </div>
-          </div>
-          {passwordMsg && (
-            <div className={`msg ${passwordMsg.kind}`}>
-              <Icon name={passwordMsg.kind === 'success' ? 'check' : 'alert'} size={14} />
-              {passwordMsg.text}
-            </div>
-          )}
-          <div className="form-grid full">
-            <div className="field">
-              <label>Current password</label>
-              <input
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="Enter current password"
-              />
-            </div>
-            <div className="field">
-              <label>New password</label>
-              <input
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Create a strong password"
-              />
-              {newPassword.length > 0 && (
-                <div className="acct-pw-strength">
-                  <span className={pwStrengthBuckets >= 1 ? 'on' : ''} />
-                  <span className={pwStrengthBuckets >= 2 ? 'on' : ''} />
-                  <span className={pwStrengthBuckets >= 3 ? 'on' : ''} />
-                  <span className={pwStrengthBuckets >= 4 ? 'on' : ''} />
-                  <span className="acct-pw-strength-label">{pwLabel}</span>
-                </div>
-              )}
-            </div>
-            <div className="field">
-              <label>Confirm new password</label>
-              <input
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter new password"
-              />
-            </div>
-          </div>
-          <div style={{ marginTop: 16 }}>
-            <button className="btn btn-primary" onClick={handleChangePassword} disabled={savingPassword}>
-              {savingPassword ? <Loader2 size={14} className="animate-spin" /> : <Icon name="shield" size={14} />}
-              Change password
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Active sessions — preview */}
+      {/* Credentials — Change password (wired) */}
       <div className="card">
         <div className="card-head">
-          <div className="card-icon"><Icon name="activity" size={20} /></div>
+          <div className="card-icon">
+            <Icon name="settings" size={20} />
+          </div>
           <div className="card-titles">
-            <div className="card-eyebrow">A.4 · Access <span className="preview-chip">Preview</span></div>
-            <h3 className="card-title">Active sessions</h3>
-            <p className="card-sub">Devices currently signed in. Session management is rolling out — see your future home for revocation here.</p>
+            <div className="card-eyebrow">A.3 · Credentials</div>
+            <h3 className="card-title">Change password</h3>
+            <p className="card-sub">Minimum 12 characters with mixed case, numbers, and symbols.</p>
           </div>
         </div>
-        <div className="acct-sessions">
-          <div className="acct-session current">
-            <div className="acct-session-icon"><Icon name="settings" size={16} /></div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="acct-session-name">This device</div>
-              <div className="acct-session-meta">Active right now</div>
-            </div>
-            <span className="badge badge-ok"><span className="dot" />Current</span>
+        {passwordMsg && (
+          <div className={`msg ${passwordMsg.kind}`}>
+            <Icon name={passwordMsg.kind === 'success' ? 'check' : 'alert'} size={14} />
+            {passwordMsg.text}
           </div>
-        </div>
-      </div>
-
-      {/* Notifications + Data Export */}
-      <div className="acct-split">
-        <div className="card">
-          <div className="card-head">
-            <div className="card-icon warm"><Icon name="mail" size={20} /></div>
-            <div className="card-titles">
-              <div className="card-eyebrow">A.5 · Notifications <span className="preview-chip">Preview</span></div>
-              <h3 className="card-title">Delivery preferences</h3>
-              <p className="card-sub">Per-event channel rules are rolling out. Today, your existing notification preferences live under each module.</p>
-            </div>
+        )}
+        <div className="form-grid full">
+          <div className="field">
+            <label>Current password</label>
+            <input
+              type="password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Enter current password"
+            />
           </div>
-          <div className="acct-notify">
-            {[
-              { label: 'Daily briefing', sub: 'Morning summary of pipeline movements' },
-              { label: 'Pulse alerts', sub: 'P1 / P2 anomalies on tracked metrics' },
-              { label: 'Salesforce sync errors', sub: 'Field mapping or push failures' },
-              { label: 'Weekly digest', sub: 'Friday recap, recommended moves' },
-            ].map((row) => (
-              <div key={row.label} className="acct-notify-row">
-                <div className="acct-notify-meta">
-                  <div className="acct-notify-label">{row.label}</div>
-                  <div className="acct-notify-sub">{row.sub}</div>
-                </div>
-                <div className="acct-notify-channels">
-                  <span className="acct-channel"><Icon name="mail" size={11} />Email</span>
-                  <span className="acct-channel"><Icon name="activity" size={11} />In-app</span>
-                  <span className="acct-channel"><Icon name="bolt" size={11} />Push</span>
-                </div>
+          <div className="field">
+            <label>New password</label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Create a strong password"
+            />
+            {newPassword.length > 0 && (
+              <div className="acct-pw-strength">
+                <span className={pwStrengthBuckets >= 1 ? 'on' : ''} />
+                <span className={pwStrengthBuckets >= 2 ? 'on' : ''} />
+                <span className={pwStrengthBuckets >= 3 ? 'on' : ''} />
+                <span className={pwStrengthBuckets >= 4 ? 'on' : ''} />
+                <span className="acct-pw-strength-label">{pwLabel}</span>
               </div>
-            ))}
+            )}
+          </div>
+          <div className="field">
+            <label>Confirm new password</label>
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter new password"
+            />
           </div>
         </div>
-
-        <div className="card">
-          <div className="card-head">
-            <div className="card-icon"><Icon name="download" size={20} /></div>
-            <div className="card-titles">
-              <div className="card-eyebrow">A.6 · Portability</div>
-              <h3 className="card-title">Your data</h3>
-              <p className="card-sub">A copy of your profile, conversations, alerts, tasks, and audit summary. GDPR Article 15 / CCPA right to know.</p>
-            </div>
-          </div>
-          <div style={{ marginTop: 12 }}>
-            <DataExportButton authMode="internal" />
-          </div>
+        <div style={{ marginTop: 16 }}>
+          <button className="btn btn-primary" onClick={handleChangePassword} disabled={savingPassword}>
+            {savingPassword ? <Loader2 size={14} className="animate-spin" /> : <Icon name="shield" size={14} />}
+            Change password
+          </button>
         </div>
       </div>
+
+      {/* DEFERRED (Epic 07 — Design System Rollout, archived ClickUp tickets):
+          - A.2 Two-factor Authentication      (ticket 86e1ajk4n)
+          - A.4 Active sessions                (ticket 86e1ajk4w)
+          - A.5 Notification delivery prefs    (ticket 86e1ajk5d)
+          - A.6 Your data (per-category export) (ticket 86e1ajk5h)
+          Restore from git history when the backend work is scheduled. */}
 
       {/* Danger zone — preview */}
       <div className="card acct-danger">

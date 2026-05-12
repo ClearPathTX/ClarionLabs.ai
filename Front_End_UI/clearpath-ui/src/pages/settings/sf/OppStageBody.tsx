@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { Icon } from '../Icon'
 import type { UseSalesforceMappingDataResult } from './useSalesforceMappingData'
 
@@ -7,6 +7,8 @@ interface Props {
 }
 
 export function OppStageBody({ data }: Props) {
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+
   if (!data.hasOppObject) {
     return (
       <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-soft)' }}>
@@ -36,6 +38,23 @@ export function OppStageBody({ data }: Props) {
     const target = mappings[v]
     if (target && bucketValues[target]) bucketValues[target].push(v)
   }
+
+  const toggleSelect = (value: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(value)) next.delete(value)
+      else next.add(value)
+      return next
+    })
+  }
+
+  const assignSelectedTo = (stageId: string) => {
+    if (selected.size === 0) return
+    for (const v of selected) data.setOppStageMapping(v, stageId)
+    setSelected(new Set())
+  }
+
+  const clearSelection = () => setSelected(new Set())
 
   return (
     <>
@@ -77,24 +96,56 @@ export function OppStageBody({ data }: Props) {
               <Icon name="alert" size={14} />
               Unassigned · {unassigned.length} values
             </div>
-            <div className="ls-unassigned-hint">Pick a stage from each chip's dropdown.</div>
+            <div className="ls-unassigned-hint">
+              Click chips to select multiple, then pick a stage below to bulk-assign.
+            </div>
           </div>
           <div className="ls-chips">
-            {unassigned.map((u) => (
-              <select
-                key={u}
-                className="ls-chip"
-                defaultValue=""
-                onChange={(e) => e.target.value && data.setOppStageMapping(u, e.target.value)}
-                aria-label={`Assign ${u}`}
+            {unassigned.map((u) => {
+              const on = selected.has(u)
+              return (
+                <button
+                  key={u}
+                  type="button"
+                  className={`ls-chip-select${on ? ' on' : ''}`}
+                  onClick={() => toggleSelect(u)}
+                  aria-pressed={on}
+                >
+                  {on && <Icon name="check" size={11} />}
+                  {u}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {selected.size > 0 && (
+        <div className="ls-bulk-bar">
+          <div className="ls-bulk-meta">
+            <Icon name="bolt" size={13} />
+            <b>{selected.size}</b> selected · assign to →
+          </div>
+          <div className="ls-bulk-targets">
+            {stageKeys.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                className="ls-bulk-target"
+                onClick={() => assignSelectedTo(b.id)}
+                style={{
+                  borderColor: `color-mix(in srgb, ${b.color} 40%, var(--hairline))`,
+                  background: `color-mix(in srgb, ${b.color} 8%, var(--surface))`,
+                }}
               >
-                <option value="" disabled>{u}</option>
-                {stageKeys.map((b) => (
-                  <option key={b.id} value={b.id}>→ {b.label}</option>
-                ))}
-              </select>
+                <span className="ls-funnel-dot" style={{ background: b.color }} />
+                {b.label}
+              </button>
             ))}
           </div>
+          <button type="button" className="ls-bulk-clear" onClick={clearSelection}>
+            Clear
+          </button>
         </div>
       )}
 

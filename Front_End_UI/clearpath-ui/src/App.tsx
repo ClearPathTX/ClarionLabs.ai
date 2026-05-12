@@ -1,8 +1,9 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
 import { ProtectedRoute } from './components/ProtectedRoute'
+import { authApi } from './services/authApi'
 
 /* Eagerly imported: auth + landing routes the user hits on first paint.
  * Everything else is lazy-loaded so the initial JS bundle stops dragging
@@ -122,7 +123,6 @@ import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
 import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
-import { authApi } from './services/authApi'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
@@ -247,7 +247,8 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 // to /saas/salesforce-mapping. If a `sf_oauth_return` flag is set in localStorage
 // (e.g. registration step 2), bounce the user back there with `?salesforce=connected`
 // so the mapping setup happens later from settings, not blocking the connect flow.
-// Without the flag, fall through to the settings → mappings tab as before.
+// Without the flag, fall through to the settings → mappings tab with the
+// `?salesforce=connected` query param so the page can surface a welcome banner.
 const SalesforceMappingLanding = () => {
   let ret: string | null = null
   try {
@@ -258,10 +259,19 @@ const SalesforceMappingLanding = () => {
     const sep = ret.includes('?') ? '&' : '?'
     return <Navigate to={`${ret}${sep}salesforce=connected`} replace />
   }
-  return <Navigate to="/saas/settings?tab=mappings" replace />
+  return <Navigate to="/saas/settings?tab=mappings&salesforce=connected" replace />
 }
 
 function App() {
+  // One-shot legacy-session repair on app boot. If the user is signed in
+  // with a pre-`user_type` cached profile (so the rest of the app falls
+  // back to the legacy `is_saas_user` marker), this transparently
+  // refreshes their cached record from /auth/me. No re-login needed —
+  // it's the "graceful, not destructive" path from ticket 86e1ajkay.
+  useEffect(() => {
+    void authApi.repairLegacySession()
+  }, [])
+
   return (
     <ErrorBoundary>
       <ToastProvider>

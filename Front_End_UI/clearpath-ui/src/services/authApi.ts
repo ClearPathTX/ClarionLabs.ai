@@ -60,8 +60,15 @@ class AuthApiService {
   }
 
   /**
-   * Login with email and password
-   * Handles both internal and SaaS users
+   * @deprecated Use `saasApi.login` instead. The `/auth/login` endpoint
+   * still routes both internal + SaaS users (this method dispatches
+   * storage accordingly based on the response's `user_type`), but the
+   * canonical entry point in app code is now `saasApi.login`. This
+   * method is kept for the staff-only `Login.tsx` and `ClientLogin.tsx`
+   * call sites that have not yet been migrated — see the ticket
+   * 86e1ajk9x follow-up to retire those call sites + this method.
+   *
+   * Login with email and password. Handles both internal and SaaS users.
    */
   async login(email: string, password: string): Promise<LoginResponse> {
     const response = await apiFetch(`${this.baseUrl}/login`, {
@@ -149,6 +156,13 @@ class AuthApiService {
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_user')
     localStorage.removeItem('is_saas_user')
+    // Clear per-session feature probes (e.g. BEN access) so the next
+    // user on this browser doesn't inherit them.
+    try {
+      sessionStorage.removeItem('ben_access_v1')
+    } catch {
+      // ignore storage unavailable
+    }
   }
 
   /**
@@ -217,6 +231,17 @@ class AuthApiService {
   }
 
   /**
+   * Inverse of `isInternal()` — kept as a dedicated helper so callers
+   * don't open-code `localStorage.getItem('is_saas_user')` directly.
+   * The marker is still set on SaaS login as a transitional safety net;
+   * read it ONLY through this method so we can drop the marker entirely
+   * in a future pass.
+   */
+  isSaaS(): boolean {
+    return !this.isInternal()
+  }
+
+  /**
    * Check if current user is admin
    * SECURITY: Users must have explicit 'admin' role - no defaults
    */
@@ -255,6 +280,40 @@ class AuthApiService {
   isMediaGenerator(): boolean {
     const user = this.getUser()
     return user?.role === 'media_generator'
+  }
+
+  /**
+   * Repair a legacy session shape on app boot.
+   *
+   * Sessions issued before `user_type` was added to the user record only
+   * carry the `is_saas_user` marker. Now that we route everything through
+   * `authApi.isInternal()` / `isSaaS()` which prefer `user_type`, those
+   * legacy sessions still work via the marker fallback — but they're
+   * fragile (the marker is being retired).
+   *
+   * This method is called once on app mount. If it finds a token but
+   * the cached user record lacks `user_type`, it transparently re-fetches
+   * the profile and replaces the cached record. No re-login required.
+   *
+   * Failures are swallowed: if the token is actually invalid, the next
+   * authenticated request will 401 and the existing logout flow handles it.
+   *
+   * Idempotent — safe to call on every mount; bails out fast if the
+   * session is already in the new shape.
+   */
+  async repairLegacySession(): Promise<void> {
+    try {
+      const token = this.getToken()
+      if (!token) return
+      const cached = this.getUser() as { user_type?: string } | null
+      if (cached?.user_type) return  // already in the new shape
+      // Try the unified /auth/me — it accepts either internal or saas tokens
+      // and returns a user record carrying user_type.
+      const fresh = await this.getCurrentUser()
+      this.setUser(fresh)
+    } catch {
+      // Token may be stale; let the next authenticated request handle it.
+    }
   }
 
   /**

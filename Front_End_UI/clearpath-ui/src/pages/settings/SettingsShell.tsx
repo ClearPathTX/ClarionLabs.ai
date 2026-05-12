@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { Icon, type IconName } from './Icon'
-import { useTheme } from '../../context/ThemeContext'
 import { authApi } from '../../services/authApi'
+import { GlobalNav } from '../../components/navigation/GlobalNav'
 
 import '../../styles/settings-redesign.css'
 
@@ -43,144 +42,39 @@ export const SETTINGS_NAV: SettingsNavItem[] = [
 ]
 
 /* =========================================================
- * TOP HEADER
+ * TAB STRIP — horizontal nav under GlobalNav.
+ * Replaces the legacy vertical Sidebar so page content gets
+ * the full frame width. Scrolls horizontally on narrow screens.
  * ========================================================= */
-function ClarionMarkMini({ size = 32 }: { size?: number }) {
-  return (
-    <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
-      <g transform="translate(32 32)">
-        {[0, 1, 2, 3, 4, 5].map((i) => {
-          const a = ((i * 60 - 90) * Math.PI) / 180
-          const x = Math.cos(a) * 18
-          const y = Math.sin(a) * 18
-          return (
-            <circle
-              key={i}
-              cx={x}
-              cy={y}
-              r="6"
-              fill={i === 0 ? 'var(--accent-2)' : 'var(--ink)'}
-            />
-          )
-        })}
-        <circle r="5.5" fill="var(--surface)" stroke="var(--ink)" strokeWidth="1.5" />
-      </g>
-    </svg>
-  )
-}
-
-function initialsFrom(name?: string | null, email?: string | null): string {
-  if (name && name.trim()) {
-    const parts = name.trim().split(/\s+/).slice(0, 2)
-    return parts.map((p) => p[0]?.toUpperCase() ?? '').join('') || '·'
-  }
-  if (email) return email[0]?.toUpperCase() ?? '·'
-  return '·'
-}
-
-interface TopHeaderProps {
-  userName?: string | null
-  userEmail?: string | null
-}
-
-function TopHeader({ userName, userEmail }: TopHeaderProps) {
-  const navigate = useNavigate()
-  const { theme, toggleTheme } = useTheme()
-  const isLight = theme === 'light'
-  const initials = initialsFrom(userName, userEmail)
-
-  return (
-    <header className="topbar">
-      <div className="topbar-brand">
-        <ClarionMarkMini size={32} />
-        <button
-          type="button"
-          className="topbar-back"
-          title="Back to app"
-          onClick={() => navigate('/')}
-          aria-label="Back to app"
-        >
-          <Icon name="arrow_back" size={18} />
-        </button>
-      </div>
-      <div className="topbar-title-wrap">
-        <div className="topbar-gear" aria-hidden="true">
-          <Icon name="settings" size={22} />
-        </div>
-        <div className="topbar-title">
-          <h1>
-            Settings<span className="dot">.</span>
-          </h1>
-          <p>Manage your account, connections &amp; organization</p>
-        </div>
-      </div>
-      <div className="topbar-spacer" />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <button
-          type="button"
-          className="topbar-back"
-          title={isLight ? 'Switch to dark' : 'Switch to light'}
-          onClick={toggleTheme}
-          aria-label="Toggle theme"
-        >
-          <Icon name={isLight ? 'moon' : 'sun'} size={18} />
-        </button>
-        <button type="button" className="topbar-user" aria-label="Account menu">
-          <span className="topbar-user-avatar">{initials}</span>
-          <span className="topbar-user-meta">
-            <span className="topbar-user-name">{userName || 'You'}</span>
-            <span className="topbar-user-mail">{userEmail || ''}</span>
-          </span>
-          <span className="topbar-user-chev">
-            <Icon name="chevron" size={14} />
-          </span>
-        </button>
-      </div>
-    </header>
-  )
-}
-
-/* =========================================================
- * SIDEBAR
- * ========================================================= */
-interface SidebarProps {
+interface TabStripProps {
   active: SettingsTabId
   onSelect: (id: SettingsTabId) => void
   items: SettingsNavItem[]
 }
 
-function Sidebar({ active, onSelect, items }: SidebarProps) {
+function TabStrip({ active, onSelect, items }: TabStripProps) {
   return (
-    <aside className="body-side">
-      <div className="side-section-eyebrow">Workspace</div>
-      <nav className="side-nav" aria-label="Settings navigation">
+    <nav className="settings-tabs" aria-label="Settings navigation">
+      <div className="settings-tabs-inner">
         {items.map((n) => (
           <button
             key={n.id}
             type="button"
-            className={`side-item${active === n.id ? ' on' : ''}`}
+            className={`settings-tab${active === n.id ? ' on' : ''}`}
             onClick={() => onSelect(n.id)}
+            aria-current={active === n.id ? 'page' : undefined}
           >
-            <span className="side-item-icon">
-              <Icon name={n.icon} size={18} />
+            <span className="settings-tab-icon">
+              <Icon name={n.icon} size={15} />
             </span>
-            <span className="side-item-label">{n.label}</span>
-            {n.pct !== undefined ? (
-              <span className="side-item-meter">
-                <span className="side-item-pct">{n.pct}%</span>
-              </span>
-            ) : (
-              <span />
-            )}
-            {n.alert && active !== n.id ? (
-              <span className="side-item-alert" aria-label="needs attention" />
-            ) : (
-              <span />
+            <span className="settings-tab-label">{n.label}</span>
+            {n.alert && active !== n.id && (
+              <span className="settings-tab-alert" aria-label="needs attention" />
             )}
           </button>
         ))}
-      </nav>
-    </aside>
+      </div>
+    </nav>
   )
 }
 
@@ -224,7 +118,6 @@ interface SettingsShellProps {
 }
 
 export function SettingsShell({ active, onSelect, children }: SettingsShellProps) {
-  const user = authApi.getUser()
   const items = SETTINGS_NAV.filter((n) => {
     if (n.internalOnly) return authApi.isInternal() && authApi.isAdmin()
     return true
@@ -232,9 +125,9 @@ export function SettingsShell({ active, onSelect, children }: SettingsShellProps
 
   return (
     <div className="settings-shell">
-      <TopHeader userName={user?.full_name || null} userEmail={user?.email || null} />
-      <div className="body">
-        <Sidebar active={active} onSelect={onSelect} items={items} />
+      <GlobalNav module={{ title: 'Settings' }} />
+      <TabStrip active={active} onSelect={onSelect} items={items} />
+      <div className="settings-frame">
         <main className="body-main">{children}</main>
       </div>
     </div>

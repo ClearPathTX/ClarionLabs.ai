@@ -2617,8 +2617,12 @@ class MetaAdsImage(Base):
 class MetaAdsVideo(Base):
     """Meta Ads - videos downloaded from Meta and stored in S3.
 
-    Table is owned/populated by the Meta Ads Pipeline codebase.
-    ORM model here for read-only queries from this repo.
+    Table is owned/populated by the Meta Ads Pipeline codebase. ORM model
+    here is read-only. The Meta Pipeline's schema uses different column
+    names than the original ORM expected, so we keep the Python attribute
+    names this codebase relies on (length_seconds, s3_thumbnail_path,
+    s3_video_path) and map them to the real columns via `name=...`.
+
     Thumbnails stored at: thumbnails/{account_id}/{video_id}_thumb.jpg
     """
     __tablename__ = "meta_ads_videos"
@@ -2634,14 +2638,15 @@ class MetaAdsVideo(Base):
     video_id = Column(String(50), primary_key=True, index=True)
     account_id = Column(String(50), nullable=False, index=True)
     title = Column(String(500), nullable=True)
-    description = Column(Text, nullable=True)
-    length_seconds = Column(Float, nullable=True)
-    format = Column(String(50), nullable=True)
-    width = Column(Integer, nullable=True)
-    height = Column(Integer, nullable=True)
-    s3_thumbnail_path = Column(Text, nullable=True)
-    s3_video_path = Column(Text, nullable=True)
-    thumbnail_url = Column(Text, nullable=True)
+    # Pipeline-owned table uses `duration_seconds`; keep `length_seconds`
+    # as the Python attribute so all readers in this repo stay stable.
+    length_seconds = Column("duration_seconds", Float, nullable=True)
+    # Pipeline-owned table uses `thumbnail_s3_path` / `s3_path`. Same name
+    # remap so consumers don't need to know about the schema drift.
+    s3_thumbnail_path = Column("thumbnail_s3_path", Text, nullable=True)
+    s3_video_path = Column("s3_path", Text, nullable=True)
+    thumbnail_url = Column("thumbnail_original_url", Text, nullable=True)
+    original_url = Column(Text, nullable=True)
     download_status = Column(String(20), nullable=True, index=True)  # 'success', 'failed', 'pending'
     meta_created_time = Column(DateTime, nullable=True)
     downloaded_at = Column(DateTime, nullable=True)
@@ -7184,3 +7189,154 @@ class CTMLeadRoutingRule(Base):
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+# =============================================================================
+# RBAC — Capability catalog + role defaults + per-user-group overrides
+# =============================================================================
+
+class Capability(Base):
+    """
+    The capability catalog. Rows here mirror `app/core/capability_catalog.py`
+    and are seeded by migration. The DB copy lets the matrix endpoint return
+    metadata without coupling routes to the Python catalog at request time.
+
+    This table is GLOBAL — same rows for every org. Per-org / per-group
+    overrides live in `RoleCapability` and `UserGroupCapabilityOverride`.
+    """
+    __tablename__ = "capabilities"
+
+    key = Column(String(80), primary_key=True)
+    category = Column(String(40), nullable=False, index=True)
+    label = Column(String(160), nullable=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class RoleCapability(Base):
+    """
+    Per-org default for `role x capability`. Editing a cell here changes
+    what every member with that role can do, organization-wide.
+
+    Only `owner` can mutate rows in this table (privilege-escalation guard
+    enforced at the route layer). Rows for `owner` are not stored — owner
+    is treated as "all true" implicitly.
+    """
+    __tablename__ = "role_capabilities"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    role = Column(String(20), nullable=False)  # admin | editor | viewer
+    capability_key = Column(
+        String(80), ForeignKey("capabilities.key", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    allowed = Column(Boolean, nullable=False, default=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'role', 'capability_key', name='uq_role_capability'),
+    )
+
+
+class BAADocument(Base):
+    """
+    Versioned BAA documents per organization. The is_current flag marks
+    the active document; older versions are kept for the audit trail.
+    PDFs live in S3 (bucket configured via env); only the key is stored.
+    """
+    __tablename__ = "baa_documents"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    version = Column(String(40), nullable=False)
+    s3_key = Column(String(500), nullable=False)
+    issued_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    effective_at = Column(DateTime, nullable=True)
+    next_review_at = Column(DateTime, nullable=True)
+    is_current = Column(Boolean, nullable=False, default=False, index=True)
+    uploaded_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class BAASignatory(Base):
+    """A signer entry on a BAA document. Tracks audit info for the signature."""
+    __tablename__ = "baa_signatories"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    baa_document_id = Column(
+        String(36), ForeignKey("baa_documents.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    signer_name = Column(String(200), nullable=False)
+    signer_email = Column(String(255), nullable=False)
+    signer_role = Column(String(120), nullable=True)  # e.g. "Workspace Owner" / "Clarion Counsel"
+    signed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    ip_address = Column(String(64), nullable=True)
+    kind = Column(String(40), nullable=False, default='sign')  # sign | issue | addendum | review
+
+
+class SubProcessor(Base):
+    """
+    Global sub-processor registry (same list for every org). Tracked as a
+    DB table rather than a config constant so legal/compliance can update
+    without a code deploy.
+    """
+    __tablename__ = "baa_sub_processors"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    name = Column(String(160), nullable=False, unique=True)
+    purpose = Column(String(400), nullable=False)
+    region = Column(String(40), nullable=True)
+    baa_signed = Column(Boolean, nullable=False, default=False)
+    last_reviewed_at = Column(DateTime, nullable=True)
+    display_order = Column(Integer, nullable=False, default=100)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class UserGroupCapabilityOverride(Base):
+    """
+    Per-user-group override on top of the role defaults.
+
+    When a user is in a group with an override for capability X, the
+    override wins regardless of their role's default. If multiple groups
+    apply and they disagree, ALLOW wins (deny-then-allow semantics) so
+    adding groups never removes a capability.
+
+    Absent row = no override (inherit from role default).
+    """
+    __tablename__ = "user_group_capability_overrides"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    user_group_id = Column(
+        String(36), ForeignKey("organization_user_groups.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    capability_key = Column(
+        String(80), ForeignKey("capabilities.key", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    allowed = Column(Boolean, nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            'organization_id', 'user_group_id', 'capability_key',
+            name='uq_user_group_capability_override',
+        ),
+    )
