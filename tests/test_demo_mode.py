@@ -46,26 +46,87 @@ from sqlalchemy import BigInteger
 def _compile_bigint_sqlite(type_, compiler, **kw):
     return "INTEGER"
 
+# ---------------------------------------------------------------------------
+# Local-env shims — install stub modules for deps that CI has but local Win
+# dev env doesn't (paramiko + sentry_sdk). These get pulled in transitively
+# by seed_org_picklists → middleware → workers → sentry_config. Harmless in
+# CI (the real modules import first).
+# ---------------------------------------------------------------------------
+import sys as _sys
+import types as _types
+
+
+def _stub_module(name: str, attrs: dict = None) -> None:
+    try:
+        __import__(name)
+        return
+    except ModuleNotFoundError:
+        pass
+    mod = _types.ModuleType(name)
+    for k, v in (attrs or {}).items():
+        setattr(mod, k, v)
+    _sys.modules[name] = mod
+
+
+_stub_module("paramiko")
+_stub_module("sentry_sdk", {"init": lambda *a, **k: None, "capture_exception": lambda *a, **k: None})
+
+
+class _SentryIntegrationStub:
+    def __init__(self, *a, **kw):
+        pass
+
+
+for _sub, _cls in (
+    ("fastapi", "FastApiIntegration"),
+    ("celery", "CeleryIntegration"),
+    ("sqlalchemy", "SqlalchemyIntegration"),
+    ("loguru", "LoguruIntegration"),
+):
+    _stub_module(f"sentry_sdk.integrations.{_sub}", {_cls: _SentryIntegrationStub})
+
+# Stub seed_org_picklists — its CRMPicklistValue table isn't created in the
+# test engine, and the picklist seeding is orthogonal to demo-data correctness.
+_picklist_stub = _types.ModuleType("app.routes.crm.picklists")
+_picklist_stub.seed_org_picklists = lambda db, org_id: None
+_sys.modules["app.routes.crm.picklists"] = _picklist_stub
+
+
 # App imports after env setup
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
-    AdGroupPerformance, MetaAdsCampaign, MetaAdsAdSet, MetaAdsAd, MetaAdsInsightsDaily,
+    AdGroupPerformance, AdsPerformance, CampaignPerformance,
+    GoogleAdsChangeEvent, SearchTermPerformance,
+    SearchTermKeywordRecommendation, SearchTermNegativeKeywordRecommendation,
+    MetaAdsCampaign, MetaAdsAdSet, MetaAdsAd, MetaAdsInsightsDaily,
+    MetaAdsCreative, MetaAdsImage, MetaAdsVideo, MetaAdsInsightsDemographics,
+    OrganizationMetaPage, MetaLeadForm, OrganizationMetaLead,
+    CTMWebhookConfig, CTMTrackingNumberMapping, CTMLeadRoutingRule, CtmFormReactor,
     CRMEnhancement, PowerDialerLead, CallLevelData,
-    Conversation, Message,
+    Conversation, Message, Project,
     BenPatient, BenInsurancePolicy, BenEligibilityCheck, BenPayer,
-    OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount,
+    OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount, OrganizationGA4Account,
+    OrganizationSalesforceObject, OrganizationSalesforceField,
+    OrganizationSalesforceCampaign, OrganizationSalesforceAccount,
+    OrganizationSalesforceContact, OrganizationSalesforceLead,
+    OrganizationSalesforceOpportunity, OrganizationSalesforceCampaignMember,
+    OrganizationStageMapping, OrganizationLeadSourceMapping,
+    OrganizationLeadSourceCampaignMapping,
 )
 from app.core.saas_security import (
     create_saas_access_token, get_password_hash, ACCESS_TOKEN_EXPIRE_MINUTES,
 )
 from app.services.demo_service import (
     DEMO_ORG_ID, DEMO_USER_EMAIL, DEMO_USER_PASSWORD, DEMO_MEMBER_ID,
-    DEMO_ORG_NAME, DEMO_ORG_SLUG,
-    is_demo_org, seed_demo_organization, seed_all_demo_data, reset_demo_data,
+    DEMO_ORG_NAME, DEMO_ORG_SLUG, DEMO_GOOGLE_CUSTOMER_ID, DEMO_META_ACCOUNT_ID,
+    is_demo_org, is_demo_customer_id, is_demo_meta_account_id,
+    seed_demo_organization, seed_all_demo_data, reset_demo_data,
 )
 
-# Tables needed for demo mode tests
+# Tables needed for demo mode tests. Phase 2 expansion brings in a long list —
+# every Phase 2.1/2.2/2.4/2.5 table that the seeders write to must be created
+# here or the seed step throws OperationalError on SQLite.
 _DEMO_TEST_TABLES = [
     Organization.__table__,
     User.__table__,
@@ -73,16 +134,52 @@ _DEMO_TEST_TABLES = [
     OrganizationOAuthConnection.__table__,
     OrganizationGoogleAdsAccount.__table__,
     OrganizationMetaAdsAccount.__table__,
+    OrganizationGA4Account.__table__,
+    # Google Ads (Phase 2.1)
     AdGroupPerformance.__table__,
+    CampaignPerformance.__table__,
+    AdsPerformance.__table__,
+    SearchTermPerformance.__table__,
+    GoogleAdsChangeEvent.__table__,
+    SearchTermKeywordRecommendation.__table__,
+    SearchTermNegativeKeywordRecommendation.__table__,
+    # Meta Ads (Phase 2.2)
+    MetaAdsImage.__table__,
+    MetaAdsVideo.__table__,
+    MetaAdsCreative.__table__,
     MetaAdsCampaign.__table__,
     MetaAdsAdSet.__table__,
     MetaAdsAd.__table__,
     MetaAdsInsightsDaily.__table__,
+    MetaAdsInsightsDemographics.__table__,
+    OrganizationMetaPage.__table__,
+    MetaLeadForm.__table__,
+    OrganizationMetaLead.__table__,
+    # CTM (Phase 2.4)
+    CTMWebhookConfig.__table__,
+    CtmFormReactor.__table__,
+    CTMTrackingNumberMapping.__table__,
+    CTMLeadRoutingRule.__table__,
+    # Salesforce (Phase 2.5)
+    OrganizationSalesforceObject.__table__,
+    OrganizationSalesforceField.__table__,
+    OrganizationSalesforceCampaign.__table__,
+    OrganizationSalesforceAccount.__table__,
+    OrganizationSalesforceContact.__table__,
+    OrganizationSalesforceLead.__table__,
+    OrganizationSalesforceOpportunity.__table__,
+    OrganizationSalesforceCampaignMember.__table__,
+    OrganizationStageMapping.__table__,
+    OrganizationLeadSourceMapping.__table__,
+    OrganizationLeadSourceCampaignMapping.__table__,
+    # CRM / dialer / calls
     CRMEnhancement.__table__,
     PowerDialerLead.__table__,
     CallLevelData.__table__,
+    Project.__table__,
     Conversation.__table__,
     Message.__table__,
+    # B.E.N.
     BenPayer.__table__,
     BenPatient.__table__,
     BenInsurancePolicy.__table__,
@@ -252,11 +349,11 @@ class TestSeedAllDemoData:
             MetaAdsAd.organization_id == DEMO_ORG_ID
         ).count() == 12
 
-        # Meta Insights: 12 ads x 30 days = 360
+        # Meta Insights: 12 ads x 90 days = 1080 (Phase 2.2 stretched from 30→90)
         insights_count = db_session.query(MetaAdsInsightsDaily).filter(
             MetaAdsInsightsDaily.organization_id == DEMO_ORG_ID
         ).count()
-        assert insights_count == 360
+        assert insights_count == 1080
 
         # CRM Leads: 500
         crm_count = db_session.query(CRMEnhancement).filter(
@@ -264,11 +361,11 @@ class TestSeedAllDemoData:
         ).count()
         assert crm_count == 500
 
-        # Calls: 200
+        # Calls: 500 (Phase 2.4 expanded from 200→500 with CTM attribution)
         call_count = db_session.query(CallLevelData).filter(
             CallLevelData.organization_id == DEMO_ORG_ID
         ).count()
-        assert call_count == 200
+        assert call_count == 500
 
         # Conversations: 5
         conv_count = db_session.query(Conversation).filter(
@@ -425,3 +522,329 @@ class TestDemoDataPatterns:
                 Message.conversation_id == conv.id
             ).count()
             assert msg_count >= 2, f"Conversation '{conv.title}' has only {msg_count} messages"
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — row counts and presence for each expansion seeder
+# ---------------------------------------------------------------------------
+
+class TestPhase2RowCounts:
+    """Row-count and presence assertions for each Phase 2 demo expansion.
+
+    Numbers are deterministic where the seed uses a fixed RNG seed; for the
+    handful that vary day-to-day (e.g. search-term skips on zero-click days),
+    we assert lower bounds instead of exact counts.
+    """
+
+    def test_phase_2_1_google_ads_expansion(self, db_session):
+        """Phase 2.1: ads_performance, search_term_performance, change_events,
+        keyword recommendations, campaign_performance."""
+        seed_all_demo_data(db_session)
+
+        # AdsPerformance: 15 campaigns × 2 ads × 90 days = 2,700
+        assert db_session.query(AdsPerformance).filter(
+            AdsPerformance.organization_id == DEMO_ORG_ID
+        ).count() == 2700
+
+        # SearchTermPerformance — long-tail days skip on zero-click, so range
+        # check rather than exact count.
+        st_count = db_session.query(SearchTermPerformance).filter(
+            SearchTermPerformance.organization_id == DEMO_ORG_ID
+        ).count()
+        assert 3500 < st_count < 9000, f"unexpected search_term_performance count: {st_count}"
+
+        # GoogleAdsChangeEvent: 60
+        assert db_session.query(GoogleAdsChangeEvent).filter(
+            GoogleAdsChangeEvent.organization_id == DEMO_ORG_ID
+        ).count() == 60
+
+        # Keyword recommendations: 10 positive + 10 negative
+        assert db_session.query(SearchTermKeywordRecommendation).filter(
+            SearchTermKeywordRecommendation.organization_id == DEMO_ORG_ID
+        ).count() == 10
+        assert db_session.query(SearchTermNegativeKeywordRecommendation).filter(
+            SearchTermNegativeKeywordRecommendation.organization_id == DEMO_ORG_ID
+        ).count() == 10
+
+        # CampaignPerformance: 15 × 90
+        assert db_session.query(CampaignPerformance).filter(
+            CampaignPerformance.organization_id == DEMO_ORG_ID
+        ).count() == 1350
+
+    def test_phase_2_2_meta_ads_expansion(self, db_session):
+        """Phase 2.2: images, videos, creatives, demographics, pages, lead forms, leads."""
+        seed_all_demo_data(db_session)
+
+        # 6 image-typed ads + 6 video-typed ads → 6 images + 6 videos
+        assert db_session.query(MetaAdsImage).filter(
+            MetaAdsImage.organization_id == DEMO_ORG_ID
+        ).count() == 6
+        assert db_session.query(MetaAdsVideo).filter(
+            MetaAdsVideo.organization_id == DEMO_ORG_ID
+        ).count() == 6
+
+        # One creative per ad (12 ads)
+        assert db_session.query(MetaAdsCreative).filter(
+            MetaAdsCreative.organization_id == DEMO_ORG_ID
+        ).count() == 12
+
+        # Every MetaAdsAd should now have a creative_id + media reference
+        for ad in db_session.query(MetaAdsAd).filter(
+            MetaAdsAd.organization_id == DEMO_ORG_ID
+        ).all():
+            assert ad.creative_id is not None, f"ad {ad.ad_id} missing creative_id"
+            assert (ad.image_hash or ad.video_id), \
+                f"ad {ad.ad_id} has neither image_hash nor video_id"
+
+        # Demographics: 12 ads × 12 weeks × ~14 buckets, some <50 imp skipped → broad bound
+        demo_count = db_session.query(MetaAdsInsightsDemographics).filter(
+            MetaAdsInsightsDemographics.organization_id == DEMO_ORG_ID
+        ).count()
+        assert 1000 < demo_count < 3000, f"unexpected demographics count: {demo_count}"
+
+        # Pages + lead forms
+        assert db_session.query(OrganizationMetaPage).filter(
+            OrganizationMetaPage.organization_id == DEMO_ORG_ID
+        ).count() == 3
+        assert db_session.query(MetaLeadForm).filter(
+            MetaLeadForm.organization_id == DEMO_ORG_ID
+        ).count() == 6
+
+        # 5 of 6 forms have CTM forwarding wired (the 6th is intentionally blank)
+        forwarding_on = db_session.query(MetaLeadForm).filter(
+            MetaLeadForm.organization_id == DEMO_ORG_ID,
+            MetaLeadForm.forwarding_enabled == True,  # noqa: E712
+        ).count()
+        assert forwarding_on == 5
+
+        # 150 organization_meta_leads
+        assert db_session.query(OrganizationMetaLead).filter(
+            OrganizationMetaLead.organization_id == DEMO_ORG_ID
+        ).count() == 150
+
+    def test_phase_2_4_ctm(self, db_session):
+        """Phase 2.4: tracking numbers, routing rules, form reactors, webhook config."""
+        seed_all_demo_data(db_session)
+
+        assert db_session.query(CTMWebhookConfig).filter(
+            CTMWebhookConfig.organization_id == DEMO_ORG_ID
+        ).count() == 1
+        assert db_session.query(CTMTrackingNumberMapping).filter(
+            CTMTrackingNumberMapping.organization_id == DEMO_ORG_ID
+        ).count() == 7
+        assert db_session.query(CTMLeadRoutingRule).filter(
+            CTMLeadRoutingRule.organization_id == DEMO_ORG_ID
+        ).count() == 5
+        assert db_session.query(CtmFormReactor).filter(
+            CtmFormReactor.organization_id == DEMO_ORG_ID
+        ).count() == 4
+
+    def test_phase_2_5_salesforce(self, db_session):
+        """Phase 2.5: objects, fields, campaigns, accounts, contacts, leads,
+        opps, members, mappings."""
+        seed_all_demo_data(db_session)
+
+        assert db_session.query(OrganizationSalesforceObject).filter(
+            OrganizationSalesforceObject.organization_id == DEMO_ORG_ID
+        ).count() == 6
+        # 66 total fields = sum across the 6 objects
+        assert db_session.query(OrganizationSalesforceField).filter(
+            OrganizationSalesforceField.organization_id == DEMO_ORG_ID
+        ).count() == 66
+        assert db_session.query(OrganizationSalesforceCampaign).filter(
+            OrganizationSalesforceCampaign.organization_id == DEMO_ORG_ID
+        ).count() == 10
+        assert db_session.query(OrganizationSalesforceAccount).filter(
+            OrganizationSalesforceAccount.organization_id == DEMO_ORG_ID
+        ).count() == 30
+        assert db_session.query(OrganizationSalesforceContact).filter(
+            OrganizationSalesforceContact.organization_id == DEMO_ORG_ID
+        ).count() == 50
+        assert db_session.query(OrganizationSalesforceLead).filter(
+            OrganizationSalesforceLead.organization_id == DEMO_ORG_ID
+        ).count() == 200
+        assert db_session.query(OrganizationSalesforceOpportunity).filter(
+            OrganizationSalesforceOpportunity.organization_id == DEMO_ORG_ID
+        ).count() == 40
+        # Campaign members — seeder skips collision-duplicates so count can be
+        # slightly under 100. Assert a tight lower bound instead.
+        cm_count = db_session.query(OrganizationSalesforceCampaignMember).filter(
+            OrganizationSalesforceCampaignMember.organization_id == DEMO_ORG_ID
+        ).count()
+        assert 95 <= cm_count <= 100, f"unexpected campaign-member count: {cm_count}"
+
+        # Mappings — Lead.Status (5) + Opportunity.StageName (7) = 12
+        assert db_session.query(OrganizationStageMapping).filter(
+            OrganizationStageMapping.organization_id == DEMO_ORG_ID
+        ).count() == 12
+        # 9 lead sources from _LEAD_SOURCES
+        assert db_session.query(OrganizationLeadSourceMapping).filter(
+            OrganizationLeadSourceMapping.organization_id == DEMO_ORG_ID
+        ).count() == 9
+        # 4 ad-platform linkages (Google Ads, Google - Branded, Meta Ads, Instagram Ads)
+        assert db_session.query(OrganizationLeadSourceCampaignMapping).filter(
+            OrganizationLeadSourceCampaignMapping.organization_id == DEMO_ORG_ID
+        ).count() == 4
+
+    def test_phase_2_idempotent(self, db_session):
+        """Running seed twice doesn't duplicate Phase 2 rows."""
+        seed_all_demo_data(db_session)
+        seed_all_demo_data(db_session)
+
+        # Spot-check one row count from each phase that should be stable
+        assert db_session.query(AdsPerformance).filter(
+            AdsPerformance.organization_id == DEMO_ORG_ID
+        ).count() == 2700
+        assert db_session.query(MetaAdsCreative).filter(
+            MetaAdsCreative.organization_id == DEMO_ORG_ID
+        ).count() == 12
+        assert db_session.query(OrganizationSalesforceLead).filter(
+            OrganizationSalesforceLead.organization_id == DEMO_ORG_ID
+        ).count() == 200
+
+    def test_attribution_linkage(self, db_session):
+        """Phase 2 attribution should be consistent across systems:
+        - SF Google-Ads campaigns reference real Google Ads campaign IDs
+        - SF leads tagged Google Ads have gclid, tagged Meta have fbclid
+        - Meta lead forms point to seeded CTM reactor URLs"""
+        seed_all_demo_data(db_session)
+
+        # SF Google Ads campaigns carry a google_ads_campaign_id that's
+        # numerically derived from DEMO_GOOGLE_CUSTOMER_ID
+        sf_google_campaigns = db_session.query(OrganizationSalesforceCampaign).filter(
+            OrganizationSalesforceCampaign.organization_id == DEMO_ORG_ID,
+            OrganizationSalesforceCampaign.google_ads_campaign_id.isnot(None),
+        ).all()
+        assert len(sf_google_campaigns) >= 5  # 5 Google Ads campaigns in template
+        for c in sf_google_campaigns:
+            cid = int(c.google_ads_campaign_id)
+            # Format: DEMO_GOOGLE_CUSTOMER_ID * 100 + idx (1..15)
+            assert DEMO_GOOGLE_CUSTOMER_ID * 100 < cid <= DEMO_GOOGLE_CUSTOMER_ID * 100 + 15
+
+        # Every SF lead with a Google bucket source has gclid; every Meta has fbclid
+        google_leads = db_session.query(OrganizationSalesforceLead).filter(
+            OrganizationSalesforceLead.organization_id == DEMO_ORG_ID,
+            OrganizationSalesforceLead.utm_source == "google",
+        ).all()
+        for l in google_leads:
+            assert l.gclid is not None and l.gclid.startswith("CjwK"), \
+                f"google-attributed lead {l.salesforce_id} missing gclid"
+
+        meta_leads = db_session.query(OrganizationSalesforceLead).filter(
+            OrganizationSalesforceLead.organization_id == DEMO_ORG_ID,
+            OrganizationSalesforceLead.utm_source.in_(["facebook", "instagram"]),
+        ).all()
+        for l in meta_leads:
+            assert l.fbclid is not None and l.fbclid.startswith("IwAR"), \
+                f"meta-attributed lead {l.salesforce_id} missing fbclid"
+
+        # Meta lead forms that have forwarding enabled point at the seeded CTM
+        # reactor URLs (FRT-DEMO-001..004).
+        enabled_forms = db_session.query(MetaLeadForm).filter(
+            MetaLeadForm.organization_id == DEMO_ORG_ID,
+            MetaLeadForm.forwarding_enabled == True,  # noqa: E712
+        ).all()
+        for f in enabled_forms:
+            assert f.ctm_receiver_url is not None
+            assert "FRT-DEMO-" in f.ctm_receiver_url
+
+
+# ---------------------------------------------------------------------------
+# is_demo guards — verify the three top-level is_demo_* helpers + that the
+# outbound token-refresh and CTM call-fetcher paths short-circuit. These
+# guards are the safety net that lets us seed stub OAuth tokens without
+# every refresher exploding against the real provider.
+# ---------------------------------------------------------------------------
+
+class TestDemoGuards:
+    def test_is_demo_customer_id_matches(self):
+        assert is_demo_customer_id(DEMO_GOOGLE_CUSTOMER_ID) is True
+        # Also accepts the string form (Google Ads customer IDs are commonly strings)
+        assert is_demo_customer_id(str(DEMO_GOOGLE_CUSTOMER_ID)) is True
+
+    def test_is_demo_customer_id_rejects_others(self):
+        assert is_demo_customer_id(1234567890) is False
+        assert is_demo_customer_id("1234567890") is False
+        assert is_demo_customer_id(None) is False
+
+    def test_is_demo_meta_account_id_matches(self):
+        assert is_demo_meta_account_id(DEMO_META_ACCOUNT_ID) is True
+
+    def test_is_demo_meta_account_id_rejects_others(self):
+        assert is_demo_meta_account_id("act_999") is False
+        assert is_demo_meta_account_id("") is False
+        assert is_demo_meta_account_id(None) is False
+
+    def test_oauth_token_refresh_short_circuits_for_demo(self):
+        """All three refresh_* functions return "" and never call httpx
+        for demo connections."""
+        import asyncio
+        from unittest.mock import patch, MagicMock, AsyncMock
+        from app.services import oauth_token_service
+
+        # Fake connection objects for each service
+        fake_meta = MagicMock(organization_id=DEMO_ORG_ID, id=1, service="meta_ads")
+        fake_google = MagicMock(organization_id=DEMO_ORG_ID, id=2, service="google_ads")
+        fake_sf = MagicMock(organization_id=DEMO_ORG_ID, id=3, service="salesforce")
+
+        # Patch httpx.AsyncClient at module level — any outbound call would
+        # raise (we set side_effect to fail the test if invoked).
+        with patch.object(oauth_token_service, "httpx") as mock_httpx:
+            mock_httpx.AsyncClient = MagicMock(
+                side_effect=AssertionError("httpx.AsyncClient must not be called for demo")
+            )
+
+            meta_token = asyncio.run(
+                oauth_token_service.refresh_meta_token(fake_meta, db=MagicMock())
+            )
+            google_token = asyncio.run(
+                oauth_token_service.refresh_google_token(fake_google, db=MagicMock())
+            )
+            sf_token = asyncio.run(
+                oauth_token_service.refresh_salesforce_token(fake_sf, db=MagicMock())
+            )
+
+            assert meta_token == ""
+            assert google_token == ""
+            assert sf_token == ""
+            mock_httpx.AsyncClient.assert_not_called()
+
+    def test_get_valid_token_short_circuits_for_demo(self):
+        """get_valid_token dispatcher returns "" without dispatching to
+        per-service refreshers when the connection is for the demo org."""
+        import asyncio
+        from unittest.mock import patch, MagicMock
+        from app.services import oauth_token_service
+
+        fake = MagicMock(
+            organization_id=DEMO_ORG_ID, id=99, service="google_ads",
+            access_token_encrypted="placeholder",
+        )
+
+        with patch.object(oauth_token_service, "_get_valid_meta_token") as m_meta, \
+             patch.object(oauth_token_service, "_get_valid_google_token") as m_google, \
+             patch.object(oauth_token_service, "_get_valid_salesforce_token") as m_sf:
+            token = asyncio.run(
+                oauth_token_service.get_valid_token(fake, db=MagicMock())
+            )
+            assert token == ""
+            m_meta.assert_not_called()
+            m_google.assert_not_called()
+            m_sf.assert_not_called()
+
+    def test_ctm_call_fetcher_returns_empty_for_demo(self):
+        """CTMCallFetcher.fetch_calls returns [] without making any HTTP call
+        when constructed for the demo org."""
+        from unittest.mock import patch
+        from app.services.ctm_call_fetcher import CTMCallFetcher
+
+        fetcher = CTMCallFetcher(organization_id=DEMO_ORG_ID)
+        assert fetcher.is_demo is True
+
+        # Patch httpx as a trip-wire — the demo guard should return before any
+        # outbound call.
+        with patch("app.services.ctm_call_fetcher.httpx") as mock_httpx:
+            calls = fetcher.fetch_calls(days=7)
+            assert calls == []
+            mock_httpx.Client.assert_not_called()
+            mock_httpx.get.assert_not_called()
