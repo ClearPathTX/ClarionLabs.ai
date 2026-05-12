@@ -1,5 +1,4 @@
 import type { HeadlineBlock, ValueFormat } from '../../../types/analystBlocks'
-import { ConfidenceChip } from '../ConfidenceChip'
 import { PinButton } from '../PinButton'
 import { DrillableValue } from './DrillableValue'
 
@@ -86,9 +85,6 @@ export function HeadlineBlockView({
           ) : (
             block.highlight
           )}
-          {block.confidence_reasoning ? (
-            <ConfidenceChip reasoning={block.confidence_reasoning} size="md" />
-          ) : null}
         </span>
         {block.body ? <span> &mdash; {block.body}</span> : null}
       </h2>

@@ -1,7 +1,18 @@
 import type { ReactNode } from 'react'
-import type { KeyTakeawaysBlock, ValueFormat } from '../../../types/analystBlocks'
+import type {
+  ComparisonSummaryBlock,
+  HeadlineBlock,
+  KeyTakeawaysBlock,
+  TrendSummaryBlock,
+  ValueFormat,
+} from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
 import { DrillableValue } from './DrillableValue'
+import { HeadlineBlockView } from './HeadlineBlockView'
+import { ComparisonSummaryBlockView } from './ComparisonSummaryBlockView'
+import { TrendSummaryBlockView } from './TrendSummaryBlockView'
+
+type HeroBlock = HeadlineBlock | ComparisonSummaryBlock | TrendSummaryBlock
 
 // Match $-prefixed currency, %-suffixed percent, or bare numbers (with
 // optional thousands separators / decimals). Order matters: currency and
@@ -80,13 +91,53 @@ function instrumentTakeaway(
  * is hard-coded to `.cla-eyebrow`, and the takeaways slab needs a
  * stronger eyebrow treatment.
  */
-export function KeyTakeawaysBlockView({
+/** Renders a hero block's inner content with no outer card chrome — the
+ *  hero is being nested inside the takeaways slab and shouldn't compete
+ *  with the slab's own card styling. Picks the right child view by type
+ *  and relies on the `.cla-takeaways .cla-headline { ... }` CSS scope to
+ *  strip the hero's outer border/padding/shadow. */
+function NestedHero({
   block,
   projectId,
   sourceMessageId,
   sourceConversationId,
 }: {
+  block: HeroBlock
+  projectId: number | null
+  sourceMessageId?: number
+  sourceConversationId?: number
+}) {
+  const common = {
+    projectId,
+    sourceMessageId,
+    sourceConversationId,
+  }
+  switch (block.block_type) {
+    case 'headline':
+      return <HeadlineBlockView {...common} block={block} />
+    case 'comparison_summary':
+      return <ComparisonSummaryBlockView {...common} block={block} />
+    case 'trend_summary':
+      return <TrendSummaryBlockView {...common} block={block} />
+    default:
+      return null
+  }
+}
+
+export function KeyTakeawaysBlockView({
+  block,
+  hero,
+  projectId,
+  sourceMessageId,
+  sourceConversationId,
+}: {
   block: KeyTakeawaysBlock
+  /** Optional hero block (headline / comparison_summary / trend_summary)
+   *  from the same response, rendered inside the takeaways slab as the
+   *  visual lede. The hero gets its outer card chrome stripped via CSS
+   *  so the takeaways slab is the single visible container for all three
+   *  layers of Clarion's read: visual hero → verdict → bullets. */
+  hero?: HeroBlock | null
   projectId: number | null
   sourceMessageId?: number
   sourceConversationId?: number
@@ -112,6 +163,16 @@ export function KeyTakeawaysBlockView({
           />
         </div>
       </div>
+      {hero ? (
+        <div className="cla-takeaways-hero">
+          <NestedHero
+            block={hero}
+            projectId={projectId}
+            sourceMessageId={sourceMessageId}
+            sourceConversationId={sourceConversationId}
+          />
+        </div>
+      ) : null}
       {block.verdict ? (
         <p className="cla-takeaways-verdict">{block.verdict}</p>
       ) : null}
@@ -125,3 +186,4 @@ export function KeyTakeawaysBlockView({
     </div>
   )
 }
+

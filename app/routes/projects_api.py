@@ -52,6 +52,10 @@ VALID_ARTIFACT_TYPES = {
     "recommendations",
     "data_summary",
     "headline",
+    "takeaways",
+    "comparison_summary",
+    "trend_summary",
+    "methodology_callout",
 }
 
 
@@ -530,6 +534,28 @@ async def refresh_artifact(
         if not artifact:
             raise HTTPException(status_code=404, detail="Artifact not found")
 
+        # Verdict-style blocks (takeaways, conversational frame) are
+        # synthesized per-turn by Claude, not derived from a single tool
+        # output. Refresh can't regenerate the verbal verdict without
+        # replaying the whole conversation turn, so it's not a meaningful
+        # action for these block types. The frontend hides the refresh
+        # button for them, but we guard here too in case an old client
+        # still sends the request.
+        non_refreshable = {
+            "takeaways",
+            "conversational_opener",
+            "conversational_bridge",
+            "conversational_outro",
+        }
+        if artifact.artifact_type in non_refreshable:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This verdict can't be refreshed — re-ask the analyst "
+                    "in a fresh thread to get an updated read."
+                ),
+            )
+
         prov = artifact.provenance or {}
         tool_name = (prov or {}).get("tool_name")
         tool_input = (prov or {}).get("tool_input") or {}
@@ -905,14 +931,14 @@ async def get_knowledge_panel(
         _load_project_or_404(db, project_id, current_user, ctx)
 
         # Pinned artifacts — same query shape as list_artifacts, capped to a
-        # reasonable rail-sized window.
-        artifact_q = (
-            db.query(PinnedArtifact)
-            .filter(PinnedArtifact.project_id == project_id)
-            .order_by(desc(PinnedArtifact.created_at))
-            .limit(50)
+        # reasonable rail-sized window. Org filter MUST be applied before
+        # order_by/limit; SQLAlchemy rejects filter() on a query that
+        # already has limit/offset applied.
+        artifact_q = db.query(PinnedArtifact).filter(
+            PinnedArtifact.project_id == project_id
         )
         artifact_q = apply_org_filter(artifact_q, PinnedArtifact, ctx.org_id)
+        artifact_q = artifact_q.order_by(desc(PinnedArtifact.created_at)).limit(50)
         pinned = [PinnedArtifactResponse.from_orm(a) for a in artifact_q.all()]
 
         recurring_topics = _load_recurring_topics(db, project_id)

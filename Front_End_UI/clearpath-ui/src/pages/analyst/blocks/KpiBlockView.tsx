@@ -1,6 +1,5 @@
 import { ArrowUp, ArrowDown, Minus } from 'lucide-react'
 import type { KpiBlock } from '../../../types/analystBlocks'
-import { ConfidenceChip } from '../ConfidenceChip'
 import { PinButton } from '../PinButton'
 import { SectionHeader } from './SectionHeader'
 import { DrillableValue } from './DrillableValue'
@@ -71,9 +70,7 @@ export function KpiBlockView({
                 blockId={block.block_id}
                 sourceMessageId={sourceMessageId}
               />
-              {/* Phase 5 Track B1 — value drillable. The DrillableValue
-                  itself renders the cla-kpi-value styling so the inline
-                  ConfidenceChip + click affordance sit together. */}
+              {/* Phase 5 Track B1 — value drillable. */}
               <DrillableValue
                 className="cla-kpi-value"
                 payload={{
@@ -86,9 +83,6 @@ export function KpiBlockView({
                 }}
               >
                 {item.value}
-                {item.confidence_reasoning ? (
-                  <ConfidenceChip reasoning={item.confidence_reasoning} />
-                ) : null}
               </DrillableValue>
               {item.delta ? (
                 <DrillableValue

@@ -2,22 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { Folder, Share2, Pin, MoreHorizontal, BookmarkPlus } from 'lucide-react'
 import type { Project } from '../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../services/conversationApi'
-import type {
-  AnalystBlock,
-  ComparisonSummaryBlock,
-  FollowUpChip,
-  HeadlineBlock,
-  MessagePart,
-  TrendSummaryBlock,
-} from '../../types/analystBlocks'
+import type { FollowUpChip } from '../../types/analystBlocks'
 import { LensMark } from '../../components/auth/LensMark'
 import { MessageBubble, type AnalystMessage } from './MessageBubble'
-import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { Composer } from './Composer'
 import { ShareConversationModal } from '../../components/messaging/ShareConversationModal'
 import { SaveAsTemplateModal } from '../../components/templates/SaveAsTemplateModal'
 import { useToast } from '../../components/ui/Toast'
-import { featureFlags } from '../../lib/featureFlags'
 
 interface ChatStreamProps {
   project: Project | null
@@ -61,83 +52,6 @@ interface ChatStreamProps {
   onViewPinned?: () => void
 }
 
-function findHeroHeadline(messages: AnalystMessage[]): {
-  block: HeadlineBlock
-  messageId: string | number
-} | null {
-  // Walk most-recent → oldest, skipping the message currently being streamed
-  // until it has a headline.
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]
-    if (msg.role !== 'assistant') continue
-    for (const part of msg.parts) {
-      if (part.kind !== 'block') continue
-      const block = part.block as AnalystBlock
-      if (block.block_type === 'headline') {
-        return { block: block as HeadlineBlock, messageId: msg.id }
-      }
-    }
-  }
-  return null
-}
-
-/**
- * Phase 2 — intent-aware hero selection. Walks the latest assistant
- * message's blocks and prefers, in order:
- *   1. comparison_summary
- *   2. trend_summary
- *   3. headline (legacy hero behavior)
- *
- * KeyTakeaways is intentionally NOT hoisted — the slab + bullet eyebrow
- * IS its own visual focal point, and lifting it out of the message body
- * breaks the "Clarion's read first, then receipts" rhythm we want.
- *
- * Walks message-by-message most-recent → oldest, but within a single
- * message returns the FIRST priority match — so a comparison hero
- * always beats a trend hero in the same message.
- */
-function findHeroBlock(messages: AnalystMessage[]): {
-  block: HeadlineBlock | ComparisonSummaryBlock | TrendSummaryBlock
-  messageId: string | number
-} | null {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]
-    if (msg.role !== 'assistant') continue
-
-    let comparison: ComparisonSummaryBlock | null = null
-    let trend: TrendSummaryBlock | null = null
-    let headline: HeadlineBlock | null = null
-
-    for (const part of msg.parts) {
-      if (part.kind !== 'block') continue
-      const block = part.block as AnalystBlock
-      if (block.block_type === 'comparison_summary' && !comparison) {
-        comparison = block as ComparisonSummaryBlock
-      } else if (block.block_type === 'trend_summary' && !trend) {
-        trend = block as TrendSummaryBlock
-      } else if (block.block_type === 'headline' && !headline) {
-        headline = block as HeadlineBlock
-      }
-    }
-
-    if (comparison) return { block: comparison, messageId: msg.id }
-    if (trend) return { block: trend, messageId: msg.id }
-    if (headline) return { block: headline, messageId: msg.id }
-  }
-  return null
-}
-
-function extractPartsExcludingHero(
-  msg: AnalystMessage,
-  heroBlockId?: string
-): MessagePart[] {
-  if (!heroBlockId) return msg.parts
-  // Only the first headline block of the latest assistant message is lifted
-  // to the hero slot; subsequent headline blocks render inline.
-  return msg.parts.filter(
-    (p) => p.kind !== 'block' || (p.block as AnalystBlock).block_id !== heroBlockId
-  )
-}
 
 export function ChatStream({
   project,
@@ -238,10 +152,6 @@ export function ChatStream({
     return () => window.clearTimeout(handle)
   }, [messages, pendingScrollMessageIdRef])
 
-  const hero = featureFlags.analystPhase2
-    ? findHeroBlock(messages)
-    : findHeroHeadline(messages)
-  const heroBlockId = hero?.block.block_id
   const isPinned = currentConversation?.is_pinned ?? false
 
   const handleTogglePin = async () => {
@@ -388,23 +298,7 @@ export function ChatStream({
           </div>
         ) : null}
 
-        {hero ? (
-          <div style={{ marginBottom: 22 }}>
-            <BlockDispatcher
-              block={hero.block}
-              projectId={project?.id ?? null}
-              projectName={project?.name ?? null}
-              sourceMessageId={
-                typeof hero.messageId === 'number' ? hero.messageId : undefined
-              }
-              sourceConversationId={conversationId ?? undefined}
-              onViewPinned={onViewPinned}
-            />
-          </div>
-        ) : null}
-
         {messages.map((msg) => {
-          const partsToRender = extractPartsExcludingHero(msg, heroBlockId)
           // Keep the bubble visible during the wait state even when no
           // parts have rendered yet — the intent line, tool-progress
           // chips, and analyzing/synthesis pill all live above the
@@ -417,11 +311,11 @@ export function ChatStream({
             (msg.toolPhases && msg.toolPhases.length > 0) ||
             msg.analyzing === true ||
             (msg.revealQueue && msg.revealQueue.length > 0)
-          if (partsToRender.length === 0 && !hasWaitContext) return null
+          if (msg.parts.length === 0 && !hasWaitContext) return null
           return (
             <MessageBubble
               key={msg.id}
-              message={{ ...msg, parts: partsToRender }}
+              message={msg}
               messageId={typeof msg.id === 'number' ? msg.id : undefined}
               projectId={project?.id ?? null}
               projectName={project?.name ?? null}

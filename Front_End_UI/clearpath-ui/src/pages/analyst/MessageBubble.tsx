@@ -1,14 +1,19 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
   AnalystBlock,
+  ComparisonSummaryBlock,
   FollowUpChip,
   FollowUpChipsBlock,
+  HeadlineBlock,
+  KeyTakeawaysBlock,
   MessagePart,
+  TrendSummaryBlock,
 } from '../../types/analystBlocks'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { CollapsibleBlock } from './blocks/CollapsibleBlock'
+import { KeyTakeawaysBlockView } from './blocks/KeyTakeawaysBlockView'
 import { MessageActionRow } from './MessageActionRow'
 import { MessageChipRow } from './MessageChipRow'
 import { TimeWindowChip } from './TimeWindowChip'
@@ -261,42 +266,126 @@ export function MessageBubble({
               </div>
             </div>
           ) : null}
-          {(featureFlags.analystPhase2
-            ? sortPartsByPyramid(message.parts)
-            : message.parts
-          ).map((part, idx) => {
-            if (part.kind === 'text') {
-              if (!part.text) return null
-              return (
-                <ReactMarkdown key={idx} remarkPlugins={[remarkGfm]}>
-                  {part.text}
-                </ReactMarkdown>
+          {(() => {
+            // Hero blocks (headline / comparison_summary / trend_summary)
+            // and the takeaways block get merged into a single combined
+            // "Clarion's read" slab when both exist in the same response.
+            // The hero supplies the visual lede (chart/timeline/punchy
+            // number); takeaways supplies the verdict line + bullets.
+            // Both render inside one .cla-takeaways card so the user has
+            // a single, anchored Clarion's read per response.
+            //
+            // When only a hero exists with no takeaways: render the hero
+            // alone (typical mid-stream, before takeaways arrives). When
+            // only takeaways exists with no hero (kpi_check intent
+            // typically): render takeaways alone.
+            const HERO_TYPES = new Set([
+              'headline',
+              'comparison_summary',
+              'trend_summary',
+            ])
+            let heroBlock:
+              | HeadlineBlock
+              | ComparisonSummaryBlock
+              | TrendSummaryBlock
+              | null = null
+            let takeawaysBlock: KeyTakeawaysBlock | null = null
+            for (const p of message.parts) {
+              if (p.kind !== 'block') continue
+              const b = p.block as AnalystBlock
+              if (!heroBlock && HERO_TYPES.has(b.block_type)) {
+                heroBlock = b as
+                  | HeadlineBlock
+                  | ComparisonSummaryBlock
+                  | TrendSummaryBlock
+              } else if (!takeawaysBlock && b.block_type === 'takeaways') {
+                takeawaysBlock = b as KeyTakeawaysBlock
+              }
+            }
+            // Filter out the hero (it's either merged into takeaways
+            // below, or it's the lone "read" block when no takeaways
+            // arrived yet). Also filter takeaways since we render it
+            // explicitly via the merged slab.
+            const filteredParts = message.parts.filter((p) => {
+              if (p.kind !== 'block') return true
+              const t = (p.block as AnalystBlock).block_type
+              if (HERO_TYPES.has(t)) return false
+              if (t === 'takeaways') return false
+              return true
+            })
+            const ordered = featureFlags.analystPhase2
+              ? sortPartsByPyramid(filteredParts)
+              : filteredParts
+            // Build the merged slab. If we have a takeaways block, render
+            // it with the hero nested inside. If we only have a hero,
+            // render it through the dispatcher (its own card). If
+            // neither, nothing.
+            const sourceMessageId =
+              typeof message.id === 'number' ? message.id : undefined
+            let read: ReactNode | null = null
+            if (takeawaysBlock) {
+              read = (
+                <KeyTakeawaysBlockView
+                  key={takeawaysBlock.block_id}
+                  block={takeawaysBlock}
+                  hero={heroBlock}
+                  projectId={projectId}
+                  sourceMessageId={sourceMessageId}
+                  sourceConversationId={conversationId ?? undefined}
+                />
+              )
+            } else if (heroBlock) {
+              read = (
+                <BlockDispatcher
+                  key={heroBlock.block_id}
+                  block={heroBlock}
+                  projectId={projectId}
+                  projectName={projectName}
+                  sourceMessageId={sourceMessageId}
+                  sourceConversationId={conversationId ?? undefined}
+                  onViewPinned={onViewPinned}
+                />
               )
             }
-            const block = part.block as AnalystBlock
-            const dispatcher = (
-              <BlockDispatcher
-                key={block.block_id || idx}
-                block={block}
-                projectId={projectId}
-                projectName={projectName}
-                sourceMessageId={typeof message.id === 'number' ? message.id : undefined}
-                sourceConversationId={conversationId ?? undefined}
-                onViewPinned={onViewPinned}
-              />
-            )
-            const collapse = collapsibleSpec(block)
-            if (!collapse) return dispatcher
             return (
-              <CollapsibleBlock
-                key={block.block_id || idx}
-                label={collapse.label}
-                hint={collapse.hint}
-              >
-                {dispatcher}
-              </CollapsibleBlock>
+              <>
+                {read}
+                {ordered.map((part, idx) => {
+                  if (part.kind === 'text') {
+                    if (!part.text) return null
+                    return (
+                      <ReactMarkdown key={idx} remarkPlugins={[remarkGfm]}>
+                        {part.text}
+                      </ReactMarkdown>
+                    )
+                  }
+                  const block = part.block as AnalystBlock
+                  const dispatcher = (
+                    <BlockDispatcher
+                      key={block.block_id || idx}
+                      block={block}
+                      projectId={projectId}
+                      projectName={projectName}
+                      sourceMessageId={sourceMessageId}
+                      sourceConversationId={conversationId ?? undefined}
+                      onViewPinned={onViewPinned}
+                    />
+                  )
+                  const collapse = collapsibleSpec(block)
+                  if (!collapse) return dispatcher
+                  return (
+                    <CollapsibleBlock
+                      key={block.block_id || idx}
+                      label={collapse.label}
+                      hint={collapse.hint}
+                    >
+                      {dispatcher}
+                    </CollapsibleBlock>
+                  )
+                })}
+              </>
             )
-          })}
+          })()}
         </div>
         {isUser && message.dateRange ? (
           <MessageChipRow align="end">

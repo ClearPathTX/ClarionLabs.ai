@@ -207,7 +207,8 @@
 }
 
 /* --------------------------------------------------------------------------
-   4. Hero card (HeadlineBlockView) — matches `.pulse-hero`
+   4. Hero card (HeadlineBlockView) — renders inline at the top of each
+   assistant message as the lede verdict for that response.
    -------------------------------------------------------------------------- */
 .cla .cla-headline {
   border: 1px solid var(--border-elev);
@@ -1565,6 +1566,164 @@
   margin-bottom: 6px;
   transition: border-color 150ms ease;
 }
+
+/* The title/subtitle body acts as the main click target → opens the
+   pinned artifact modal. Reset the native button look. */
+.cla .cla-know-asset-bodybtn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+/* --------------------------------------------------------------------------
+   Pinned artifact modal — opens when a user clicks a pin's title in the
+   right rail. Wide layout so KPI grids, tables, takeaways slabs, and
+   trend timelines render with proper breathing room instead of being
+   crammed into the rail's narrow column.
+   -------------------------------------------------------------------------- */
+.cla .cla-pin-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(8, 12, 22, 0.55);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 60px 24px 24px;
+  overflow-y: auto;
+  backdrop-filter: saturate(140%) blur(4px);
+  -webkit-backdrop-filter: saturate(140%) blur(4px);
+  animation: cla-pin-modal-fade 160ms ease-out;
+}
+@keyframes cla-pin-modal-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.cla .cla-pin-modal {
+  width: min(880px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border-elev);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 84px);
+  overflow: hidden;
+  animation: cla-pin-modal-rise 200ms cubic-bezier(0.18, 0.89, 0.32, 1.28);
+}
+@keyframes cla-pin-modal-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.cla .cla-pin-modal-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cla .cla-pin-modal-head-l {
+  flex: 1;
+  min-width: 0;
+}
+.cla .cla-pin-modal-eyebrow {
+  display: inline-block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.cla .cla-pin-modal-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+  line-height: 1.3;
+}
+.cla .cla-pin-modal-sub {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-mute);
+  margin: 4px 0 0;
+}
+.cla .cla-pin-modal-head-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.cla .cla-pin-modal-body {
+  padding: 20px 22px;
+  overflow-y: auto;
+  flex: 1;
+}
+.cla .cla-pin-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 22px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+.cla .cla-pin-modal-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--accent);
+  text-decoration: none;
+}
+.cla .cla-pin-modal-jump:hover {
+  text-decoration: underline;
+}
+.cla .cla-pin-modal-stamp {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-mute);
+  text-transform: uppercase;
+}
+.cla .cla-pin-modal-error {
+  margin-top: 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* Brief flash so the user has feedback when a refresh succeeds — accent
+   border + soft glow that fades back to default over 2s. */
+@keyframes cla-asset-flash {
+  0% {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  100% {
+    border-color: var(--border-card);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.cla .cla-know-asset-flash {
+  animation: cla-asset-flash 2s ease-out;
+}
 .cla .cla-know-asset:hover { border-color: var(--accent-line); }
 .cla .cla-know-asset-ic {
   width: 28px; height: 28px;
@@ -2029,8 +2188,14 @@
    so they share the luminous slab with the legacy headline hero.
    -------------------------------------------------------------------------- */
 
-/* Key Takeaways slab — extends `.cla-block` */
+/* Key Takeaways slab — extends `.cla-block`. The single, anchored
+   "Clarion's read" container per response. When a hero block (headline,
+   comparison_summary, trend_summary) exists in the same response it
+   nests inside as the visual lede above the verdict + bullets — see
+   `.cla-takeaways-hero` and the `.cla-takeaways .cla-headline` reset. */
 .cla .cla-takeaways {
+  margin-top: 24px;
+  margin-bottom: 24px;
   border-left: 2px solid var(--accent);
   background: linear-gradient(
     180deg,
@@ -2040,6 +2205,38 @@
   box-shadow:
     inset 0 0 0 1px var(--accent-line),
     0 1px 0 0 rgba(0, 0, 0, 0.04);
+}
+
+/* Hero nested inside the takeaways slab — strip the hero view's own
+   card chrome (border, padding, radius, shadow) so the takeaways slab
+   is the sole visible container. Inner content (eyebrow, title, body,
+   timeline / comparison sides) keeps rendering. */
+.cla .cla-takeaways-hero {
+  margin-bottom: 14px;
+}
+.cla .cla-takeaways-hero .cla-headline {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.cla .cla-takeaways-hero .cla-headline-head {
+  margin-bottom: 10px;
+}
+/* Pin button on the nested hero would duplicate the one already on the
+   takeaways slab head — hide it. */
+.cla .cla-takeaways-hero .cla-pin-btn,
+.cla .cla-takeaways-hero .cla-block-head-r {
+  display: none;
+}
+/* The nested hero's own "CLARION'S READ" eyebrow would duplicate the
+   takeaways slab eyebrow above it — hide so there's one title per slab. */
+.cla .cla-takeaways-hero .cla-headline-eyebrow {
+  display: none;
+}
+.cla .cla-takeaways-hero .cla-headline-head {
+  margin-bottom: 4px;
 }
 .cla .cla-takeaways:hover {
   border-color: var(--accent-line);

@@ -63,6 +63,9 @@ export const KnowledgeCanvas = forwardRef<KnowledgeCanvasHandle, KnowledgeCanvas
     const [saving, setSaving] = useState(false)
     const [refreshingId, setRefreshingId] = useState<number | null>(null)
     const [refreshError, setRefreshError] = useState<string | null>(null)
+    // Brief "just refreshed" visual confirmation so the user has feedback
+    // even when the underlying numbers haven't moved. Cleared after ~2s.
+    const [recentlyRefreshedId, setRecentlyRefreshedId] = useState<number | null>(null)
 
     const pinnedSectionRef = useRef<HTMLDivElement | null>(null)
     const aside1Ref = useRef<HTMLElement | null>(null)
@@ -155,14 +158,26 @@ export const KnowledgeCanvas = forwardRef<KnowledgeCanvasHandle, KnowledgeCanvas
     }
 
     const handleRefresh = async (artifactId: number) => {
-      if (!project || refreshingId != null) return
+      if (!project) {
+        // eslint-disable-next-line no-console
+        console.warn('[refresh] aborted: no active project')
+        return
+      }
+      // Allow a click even if another refresh is in flight — let the user
+      // recover from a stuck state instead of silently ignoring the click.
+      // The button itself is `disabled={isRefreshing}` so the only path
+      // here with refreshingId !== null is a recovered/stuck state.
       setRefreshingId(artifactId)
       setRefreshError(null)
       try {
         const updated = await projectsApi.refreshArtifact(project.id, artifactId)
         setArtifacts((prev) => prev.map((a) => (a.id === artifactId ? updated : a)))
+        setRecentlyRefreshedId(artifactId)
+        setTimeout(() => setRecentlyRefreshedId(null), 2000)
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Refresh failed.'
+        // eslint-disable-next-line no-console
+        console.error('[refresh] artifact', artifactId, 'failed:', err)
         setRefreshError(msg)
         setTimeout(() => setRefreshError(null), 4500)
       } finally {
@@ -320,7 +335,10 @@ export const KnowledgeCanvas = forwardRef<KnowledgeCanvasHandle, KnowledgeCanvas
             onUnpin={handleUnpin}
             refreshingId={refreshingId}
             refreshError={refreshError}
+            recentlyRefreshedId={recentlyRefreshedId}
             scrollAnchor={pinnedSectionRef}
+            projectId={project.id}
+            projectName={project.name}
           />
 
           <RecurringTopicsSection

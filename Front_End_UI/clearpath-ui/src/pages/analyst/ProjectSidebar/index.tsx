@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Plus,
   MoreHorizontal,
@@ -106,18 +106,29 @@ export function ProjectSidebar({
     })
   }
 
+  // Guard against double-fire (Enter key while click is still pending,
+  // StrictMode dev-mode double-mount races between the optimistic add
+  // and the activeProjectId-triggered refetch).
+  const creatingRef = useRef(false)
   const handleCreate = async () => {
     const name = newName.trim()
-    if (!name) return
+    if (!name || creatingRef.current) return
+    creatingRef.current = true
     try {
       const created = await projectsApi.create({ name })
-      setProjects((prev) => [...prev, created])
+      // Dedupe by id — if a refetch already landed the project, append
+      // would otherwise produce a phantom duplicate.
+      setProjects((prev) =>
+        prev.some((p) => p.id === created.id) ? prev : [...prev, created]
+      )
       setNewName('')
       setCreating(false)
       onSelectProject(created.id)
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('Project create failed:', err)
+    } finally {
+      creatingRef.current = false
     }
   }
 

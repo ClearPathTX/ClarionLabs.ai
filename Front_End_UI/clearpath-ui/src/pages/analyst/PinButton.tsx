@@ -55,6 +55,11 @@ export function PinButton({
       })
       setStatus('pinned')
       onPinned?.()
+      // Broadcast pin-success so the KnowledgeCanvas re-fetches its
+      // artifact list even when the user doesn't click the toast's
+      // "View" action. AnalystV3 listens for this and bumps the rail
+      // refresh token. Avoids threading another prop through 4 layers.
+      window.dispatchEvent(new CustomEvent('clarion:artifact-pinned'))
       const projectLabel = projectName?.trim()
         ? `${projectName.trim()}'s Knowledge Panel`
         : "the project's Knowledge Panel"

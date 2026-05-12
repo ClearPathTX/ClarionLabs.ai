@@ -269,6 +269,31 @@ function AnalystV3Surface() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Conversation deep-link from pinned artifact "Open in source thread"
+  // (and similar surfaces). Watches `?conversation=N&message=N` on every
+  // URL change — unlike the one-shot ?q= seed above, this runs each time
+  // the user clicks a deep-link, even when AnalystV3 is already mounted.
+  // Idempotent: just sets the conversation id (and message scroll ref);
+  // no streaming side-effects.
+  useEffect(() => {
+    const conversationIdRaw = searchParams.get('conversation')
+    const messageIdRaw = searchParams.get('message')
+    if (!conversationIdRaw) return
+    const conversationId = Number(conversationIdRaw)
+    if (!Number.isFinite(conversationId)) return
+    const messageId = messageIdRaw ? Number(messageIdRaw) : NaN
+    if (Number.isFinite(messageId)) {
+      pendingScrollMessageIdRef.current = messageId
+    }
+    setActiveConversationId(conversationId)
+    // Clear so a refresh doesn't re-fire the deep-link.
+    const next = new URLSearchParams(searchParams)
+    next.delete('conversation')
+    next.delete('message')
+    setSearchParams(next, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
+
   // Load projects once on mount so the Knowledge canvas can look up the
   // active project (the sidebar fetches its own copy for rendering).
   useEffect(() => {
@@ -285,6 +310,16 @@ function AnalystV3Surface() {
       cancelled = true
     }
   }, [sidebarToken])
+
+  // Listen for pin-success broadcasts from PinButton anywhere in the
+  // tree and bump the sidebar token so the KnowledgeCanvas re-fetches.
+  // Without this the new pin only shows after a full page reload.
+  useEffect(() => {
+    const onPinned = () => setSidebarToken((t) => t + 1)
+    window.addEventListener('clarion:artifact-pinned', onPinned)
+    return () =>
+      window.removeEventListener('clarion:artifact-pinned', onPinned)
+  }, [])
 
   const activeProject: Project | null = useMemo(() => {
     if (activeProjectId == null || activeProjectId === INBOX_PROJECT_ID) return null

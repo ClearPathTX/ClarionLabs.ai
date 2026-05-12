@@ -936,11 +936,22 @@ async def analyst_chat_stream(
                     return []
                 if not executor.fetched_summaries:
                     return []
-                headline = synthesize_headline(
-                    executor.fetched_summaries, request.message
+                # Skip the deterministic single-number HeadlineBlock for
+                # comparison and trend intents — those responses already
+                # carry a ComparisonSummaryBlock or TrendSummaryBlock as
+                # the visual hero, plus a KeyTakeawaysBlock with the
+                # verbal verdict + supporting bullets. A separate headline
+                # in this context is pure noise ("$92,458 — Meta spent
+                # $92,458 on 1,003 leads at $92.18 CPL" sitting above the
+                # actual verdict).
+                suppress_headline = classified_intent in {"comparison", "trend"}
+                headline = (
+                    None
+                    if suppress_headline
+                    else synthesize_headline(
+                        executor.fetched_summaries, request.message
+                    )
                 )
-                if not headline:
-                    return []
                 # Parse Claude's conversational_frame tag from whatever
                 # text has streamed so far. The tag is emitted at the
                 # very start of Claude's response so by the time tool
@@ -958,8 +969,9 @@ async def analyst_chat_stream(
                         for e in block_to_sse_events(opener):
                             lines.append(f"data: {json.dumps(e)}\n\n")
                 headline_emitted = True
-                for e in block_to_sse_events(headline):
-                    lines.append(f"data: {json.dumps(e)}\n\n")
+                if headline is not None:
+                    for e in block_to_sse_events(headline):
+                        lines.append(f"data: {json.dumps(e)}\n\n")
                 if not bridge_emitted:
                     bridge = build_conversational_bridge(
                         executor.fetched_summaries,

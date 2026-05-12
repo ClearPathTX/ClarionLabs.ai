@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   RefreshCw,
   X,
@@ -7,8 +8,22 @@ import {
   Layers,
   Activity,
   ShieldCheck,
+  Quote,
+  Info,
+  Check,
 } from 'lucide-react'
 import type { PinnedArtifact } from '../../../services/projectsApi'
+import { PinnedArtifactModal } from './PinnedArtifactModal'
+
+// Verdict-style artifacts can't be refreshed — they're synthesized
+// per-turn from the conversation context, not derived from a single
+// tool output. Hide the refresh button for these.
+const NON_REFRESHABLE_TYPES = new Set<PinnedArtifact['artifact_type']>([
+  'takeaways',
+  'conversational_opener',
+  'conversational_bridge',
+  'conversational_outro',
+])
 
 interface PinnedArtifactsSectionProps {
   artifacts: PinnedArtifact[]
@@ -16,13 +31,19 @@ interface PinnedArtifactsSectionProps {
   onUnpin: (artifactId: number) => void
   refreshingId: number | null
   refreshError: string | null
+  /** Artifact that was just successfully refreshed — flashes a brief check
+   *  badge so the user has confirmation even when the underlying numbers
+   *  didn't visibly change. */
+  recentlyRefreshedId?: number | null
   /** Optional ref-style hook to surface the section to scrollIntoView when a
    *  freshly pinned artifact lands. The parent KnowledgeCanvas wires this. */
   scrollAnchor?: React.RefObject<HTMLDivElement | null>
+  /** Project id + name, used by BlockDispatcher when rendering the pinned
+   *  block inside the detail modal. */
+  projectId?: number | null
+  projectName?: string | null
 }
 
-/** Map block type → icon. Extracted from KnowledgeCanvas so the orchestrator
- *  doesn't need to re-import lucide-react for every section. */
 function iconForArtifactType(t: PinnedArtifact['artifact_type']) {
   switch (t) {
     case 'table':
@@ -37,20 +58,37 @@ function iconForArtifactType(t: PinnedArtifact['artifact_type']) {
       return <ShieldCheck size={13} />
     case 'headline':
       return <Layers size={13} />
+    case 'takeaways':
+      return <Quote size={13} />
+    case 'comparison_summary':
+    case 'trend_summary':
+      return <TrendingUp size={13} />
+    case 'methodology_callout':
+      return <Info size={13} />
+    default:
+      return <Layers size={13} />
   }
 }
 
-/** Right-rail "Pinned artifacts" section. Visually identical to the original
- *  KnowledgeCanvas inline implementation — extracted into its own component
- *  so the canvas can compose three sections from a single composite fetch. */
 export function PinnedArtifactsSection({
   artifacts,
   onRefresh,
   onUnpin,
   refreshingId,
   refreshError,
+  recentlyRefreshedId,
   scrollAnchor,
+  projectId,
+  projectName,
 }: PinnedArtifactsSectionProps) {
+  // Modal open state — single artifact at a time. Stores the artifact id
+  // so we always read the freshest copy from `artifacts` (so refresh from
+  // inside the modal picks up the new payload without remounting).
+  const [openId, setOpenId] = useState<number | null>(null)
+  const openArtifact = openId != null
+    ? artifacts.find((a) => a.id === openId) ?? null
+    : null
+
   return (
     <div className="cla-know-section" ref={scrollAnchor}>
       <div className="cla-know-section-label">
@@ -72,37 +110,65 @@ export function PinnedArtifactsSection({
       ) : (
         artifacts.map((a) => {
           const isRefreshing = refreshingId === a.id
+          const justRefreshed = recentlyRefreshedId === a.id
           return (
-            <div key={a.id} className="cla-know-asset" data-artifact-id={a.id}>
-              <div className="cla-know-asset-ic">{iconForArtifactType(a.artifact_type)}</div>
-              <div className="cla-know-asset-body">
+            <div
+              key={a.id}
+              className={`cla-know-asset${justRefreshed ? ' cla-know-asset-flash' : ''}`}
+              data-artifact-id={a.id}
+            >
+              <div className="cla-know-asset-ic">
+                {iconForArtifactType(a.artifact_type)}
+              </div>
+              <button
+                type="button"
+                className="cla-know-asset-body cla-know-asset-bodybtn"
+                onClick={() => setOpenId(a.id)}
+                aria-label={`Open ${a.title}`}
+              >
                 <h5>{a.title}</h5>
                 {a.subtitle ? <p>{a.subtitle}</p> : null}
-              </div>
-              {a.provenance ? (
+              </button>
+              {a.provenance && !NON_REFRESHABLE_TYPES.has(a.artifact_type) ? (
                 <button
                   type="button"
                   className="cla-iconbtn cla-know-asset-unpin"
-                  onClick={() => onRefresh(a.id)}
-                  title={isRefreshing ? 'Refreshing…' : 'Refresh'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRefresh(a.id)
+                  }}
+                  title={
+                    isRefreshing
+                      ? 'Refreshing…'
+                      : justRefreshed
+                        ? 'Refreshed'
+                        : 'Refresh data'
+                  }
                   aria-label="Refresh"
                   disabled={isRefreshing}
                   style={isRefreshing ? { opacity: 1 } : undefined}
                 >
-                  <RefreshCw
-                    size={12}
-                    style={
-                      isRefreshing
-                        ? { animation: 'cla-spin .9s linear infinite' }
-                        : undefined
-                    }
-                  />
+                  {justRefreshed ? (
+                    <Check size={12} style={{ color: 'var(--accent)' }} />
+                  ) : (
+                    <RefreshCw
+                      size={12}
+                      style={
+                        isRefreshing
+                          ? { animation: 'cla-spin .9s linear infinite' }
+                          : undefined
+                      }
+                    />
+                  )}
                 </button>
               ) : null}
               <button
                 type="button"
                 className="cla-iconbtn cla-know-asset-unpin"
-                onClick={() => onUnpin(a.id)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onUnpin(a.id)
+                }}
                 title="Unpin"
                 aria-label="Unpin"
               >
@@ -127,6 +193,19 @@ export function PinnedArtifactsSection({
         >
           {refreshError}
         </div>
+      ) : null}
+
+      {openArtifact ? (
+        <PinnedArtifactModal
+          artifact={openArtifact}
+          projectId={projectId ?? null}
+          projectName={projectName ?? null}
+          onClose={() => setOpenId(null)}
+          onRefresh={onRefresh}
+          isRefreshing={refreshingId === openArtifact.id}
+          justRefreshed={recentlyRefreshedId === openArtifact.id}
+          refreshError={refreshError}
+        />
       ) : null}
     </div>
   )

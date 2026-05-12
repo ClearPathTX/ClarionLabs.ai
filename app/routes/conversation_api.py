@@ -107,7 +107,7 @@ async def get_conversations(
     include_archived: bool = False,
     search: Optional[str] = None,
     project_id: Optional[int] = Query(None, description="Filter to one project. Pass 0 for 'uncategorized' (NULL project_id)."),
-    limit: int = Query(50, le=100),
+    limit: int = Query(50, le=500),
     offset: int = 0
 ):
     """
