@@ -85,6 +85,9 @@ DEMO_GA4_PROPERTY_NAME = "Serenity Springs - Web"
 DEMO_GA4_GA_ACCOUNT_ID = "9990099"
 DEMO_CTM_OAUTH_ID = "00000000-0000-4000-a000-000000000091"
 DEMO_CTM_ACCOUNT_ID = "demo_ctm_99001"
+DEMO_SF_OAUTH_ID = "00000000-0000-4000-a000-000000000090"
+DEMO_SF_ACCOUNT_ID = "00DDEMO00000000099"  # Synthetic SF Org ID (18 chars, 00D prefix)
+DEMO_SF_INSTANCE_URL = "https://demo-na999.my.salesforce.com"
 
 # Batch size for bulk inserts to avoid overwhelming the DB
 _BULK_BATCH_SIZE = 200
@@ -379,6 +382,23 @@ def seed_demo_connections(db: Session, user_id: int) -> None:
             label="Primary CTM Account",
         ))
         created.append("ctm")
+
+    if "salesforce" not in existing:
+        db.add(OrganizationOAuthConnection(
+            id=DEMO_SF_OAUTH_ID,
+            organization_id=DEMO_ORG_ID,
+            connected_by_user_id=user_id,
+            service="salesforce",
+            account_id=DEMO_SF_ACCOUNT_ID,
+            account_name="Serenity Springs - Salesforce",
+            is_connected=True,
+            is_healthy=True,
+            connected_at=now - timedelta(days=22),
+            last_refresh_at=now - timedelta(hours=2),
+            last_health_check=now - timedelta(hours=2),
+            label="Primary Salesforce Org",
+        ))
+        created.append("salesforce")
 
     if created:
         db.commit()
@@ -2423,6 +2443,7 @@ def seed_all_demo_data(db: Session) -> None:
     seed_org_picklists(db, org.id)
 
     from app.services.demo_ga4_seed import seed_demo_ga4
+    from app.services.demo_salesforce_seed import seed_demo_salesforce
 
     seed_steps = [
         ("connections", lambda: seed_demo_connections(db, user_id=user.id)),
@@ -2446,6 +2467,12 @@ def seed_all_demo_data(db: Session) -> None:
             demo_org_id=DEMO_ORG_ID,
             ga4_property_id=DEMO_GA4_PROPERTY_ID,
             google_customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+        )),
+        ("salesforce", lambda: seed_demo_salesforce(
+            db,
+            demo_org_id=DEMO_ORG_ID,
+            google_customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+            facility_states=[f["state"] for f in FACILITIES],
         )),
         ("leads", lambda: seed_demo_leads(db)),
         ("calls", lambda: seed_demo_calls(db)),
@@ -2477,6 +2504,11 @@ def _delete_demo_data(db: Session) -> None:
     # we delete the org-scoped rows below.
     from app.services.demo_ga4_seed import delete_demo_ga4
     delete_demo_ga4(db, DEMO_ORG_ID)
+
+    # Salesforce: dedicated helper handles cross-table FK ordering (members →
+    # opps/contacts/leads → accounts → campaigns → mappings → fields → objects).
+    from app.services.demo_salesforce_seed import delete_demo_salesforce
+    delete_demo_salesforce(db, DEMO_ORG_ID)
 
     # Delete in reverse dependency order to avoid FK violations
     tables_to_clear = [
