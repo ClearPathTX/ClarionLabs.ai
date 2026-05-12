@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, desc, func, or_
 from sqlalchemy.orm import Session
 
@@ -90,6 +90,11 @@ class VOBResponse(BaseModel):
     lead_id: int
     ben_eligibility_check_id: Optional[str] = None
     pulled_by_user_id: Optional[int] = None
+
+    @field_validator("id", "ben_eligibility_check_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     pulled_at: Optional[datetime] = None
     insurance_provider: Optional[str] = None
     member_id: Optional[str] = None
@@ -138,6 +143,11 @@ class VOBQueueItem(BaseModel):
     lead_id: int
     ben_eligibility_check_id: Optional[str] = None
     lead_name: Optional[str] = None
+
+    @field_validator("id", "ben_eligibility_check_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     lead_phone: Optional[str] = None
     lead_status: Optional[str] = None
     insurance_provider: Optional[str] = None
@@ -178,6 +188,11 @@ class BenEligibilitySummary(BaseModel):
     """Read-only snapshot of the Stedi eligibility check linked to a VOB record."""
     check_id: str
     check_date: Optional[datetime] = None
+
+    @field_validator("check_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
     payer_name: Optional[str] = None
