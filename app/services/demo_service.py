@@ -38,7 +38,14 @@ from app.models.sqlalchemy_models import (
     MetaAdsCampaign,
     MetaAdsAdSet,
     MetaAdsAd,
+    MetaAdsCreative,
+    MetaAdsImage,
+    MetaAdsVideo,
     MetaAdsInsightsDaily,
+    MetaAdsInsightsDemographics,
+    MetaLeadForm,
+    OrganizationMetaLead,
+    OrganizationMetaPage,
     CRMEnhancement,
     PowerDialerLead,
     CallLevelData,
@@ -1367,7 +1374,11 @@ def seed_demo_keyword_recommendations(db: Session) -> None:
 
 
 def seed_demo_meta_ads(db: Session) -> None:
-    """Generate 30 days of Meta Ads data: campaigns, ad sets, ads, and daily insights."""
+    """Generate 90 days of Meta Ads data: campaigns, ad sets, images, videos,
+    creatives, ads, and daily insights. The creative→ad→adset→campaign chain
+    is fully linked so the Meta Ads tab in the UI can render thumbnails and ad
+    copy alongside spend metrics.
+    """
     existing = db.query(MetaAdsCampaign).filter(
         MetaAdsCampaign.organization_id == DEMO_ORG_ID
     ).first()
@@ -1375,15 +1386,49 @@ def seed_demo_meta_ads(db: Session) -> None:
         logger.info("Demo Meta Ads data already exists, skipping")
         return
 
+    import hashlib
+
     rng = random.Random(43)
     today = date.today()
     campaigns = []
     ad_sets = []
     ads = []
+    images = []
+    videos = []
+    creatives = []
     insights = []
 
     meta_objectives = ["OUTCOME_LEADS", "OUTCOME_AWARENESS", "OUTCOME_TRAFFIC"]
     ad_set_goals = ["LEAD_GENERATION", "REACH", "LINK_CLICKS"]
+
+    # Ad copy library — per facility, per media type
+    # (headline, body, cta_type, link_url_path)
+    _META_AD_COPY = {
+        0: [  # Florida — Serenity Springs
+            ("Insurance-Covered Detox in Florida",
+             "Most PPO plans cover treatment 80–100%. Get verified in minutes — free, confidential.",
+             "LEARN_MORE", "/florida-detox"),
+            ("Treatment Starts Today",
+             "Private rooms, 24/7 medical staff, accredited facility. Speak with admissions now.",
+             "GET_OFFER", "/admissions"),
+        ],
+        1: [  # Arizona — New Horizons
+            ("Scottsdale PHP / IOP Program",
+             "Day-treatment program with evening options. Most insurance accepted.",
+             "LEARN_MORE", "/arizona-php"),
+            ("Recovery Without Pause",
+             "Continue work and family while getting evidence-based care.",
+             "GET_OFFER", "/arizona-iop"),
+        ],
+        2: [  # Tennessee — Pathway
+            ("Outpatient MAT in Nashville",
+             "Medication-assisted treatment with full clinical support. Insurance verified fast.",
+             "LEARN_MORE", "/nashville-mat"),
+            ("Recovery, Reimagined",
+             "Outpatient that fits your life — clinical excellence, real flexibility.",
+             "GET_OFFER", "/outpatient"),
+        ],
+    }
 
     for fac_idx, facility in enumerate(FACILITIES):
         campaign_id = f"DEMO_C_{fac_idx + 1:03d}"
@@ -1435,6 +1480,70 @@ def seed_demo_meta_ads(db: Session) -> None:
                 ad_id = f"DEMO_AD_{fac_idx + 1:03d}_{as_idx + 1:02d}_{ad_idx + 1:02d}"
                 media = "image" if ad_idx == 0 else "video"
                 ad_name = f"{facility['name']} - {'Static' if media == 'image' else 'Video'} | {adset_name}"
+                copy_idx = as_idx % len(_META_AD_COPY[fac_idx])
+                headline, body, cta, link_path = _META_AD_COPY[fac_idx][copy_idx]
+                creative_id = f"DEMO_CR_{fac_idx + 1:03d}_{as_idx + 1:02d}_{ad_idx + 1:02d}"
+
+                image_hash = None
+                video_id = None
+                if media == "image":
+                    image_hash = hashlib.md5(f"img_{ad_id}".encode()).hexdigest()
+                    images.append(MetaAdsImage(
+                        organization_id=DEMO_ORG_ID,
+                        image_hash=image_hash,
+                        account_id=DEMO_META_ACCOUNT_ID,
+                        s3_path=f"meta-images/{DEMO_META_ACCOUNT_ID}/{image_hash}.jpg",
+                        original_url=f"https://scontent.fdemo.fbcdn.net/{image_hash}.jpg",
+                        name=f"{facility['name']} static creative {ad_idx + 1}",
+                        width=1080,
+                        height=1080,
+                        meta_created_time=datetime.utcnow() - timedelta(days=52),
+                        downloaded_at=datetime.utcnow() - timedelta(days=51),
+                        download_status="success",
+                    ))
+                else:
+                    video_id = f"DEMO_V_{fac_idx + 1:03d}_{as_idx + 1:02d}_{ad_idx + 1:02d}"
+                    videos.append(MetaAdsVideo(
+                        organization_id=DEMO_ORG_ID,
+                        video_id=video_id,
+                        account_id=DEMO_META_ACCOUNT_ID,
+                        title=f"{facility['name']} - {headline}",
+                        description=body,
+                        length_seconds=round(rng.uniform(15.0, 45.0), 1),
+                        format="MP4",
+                        width=1080,
+                        height=1080,
+                        s3_thumbnail_path=f"thumbnails/{DEMO_META_ACCOUNT_ID}/{video_id}_thumb.jpg",
+                        s3_video_path=f"videos/{DEMO_META_ACCOUNT_ID}/{video_id}.mp4",
+                        thumbnail_url=f"https://scontent.fdemo.fbcdn.net/{video_id}_thumb.jpg",
+                        download_status="success",
+                        meta_created_time=datetime.utcnow() - timedelta(days=52),
+                        downloaded_at=datetime.utcnow() - timedelta(days=51),
+                    ))
+
+                creatives.append(MetaAdsCreative(
+                    creative_id=creative_id,
+                    organization_id=DEMO_ORG_ID,
+                    account_id=DEMO_META_ACCOUNT_ID,
+                    name=f"{facility['name']} {media} creative {as_idx + 1}.{ad_idx + 1}",
+                    headline=headline,
+                    body=body,
+                    cta_type=cta,
+                    link_url=f"https://serenityspringsrecovery.com{link_path}",
+                    link_destination_display_url="serenityspringsrecovery.com",
+                    image_hash=image_hash,
+                    video_id=video_id,
+                    thumbnail_url=(
+                        f"https://scontent.fdemo.fbcdn.net/{image_hash}.jpg"
+                        if image_hash else f"https://scontent.fdemo.fbcdn.net/{video_id}_thumb.jpg"
+                    ),
+                    thumbnail_s3_path=(
+                        f"meta-images/{DEMO_META_ACCOUNT_ID}/{image_hash}.jpg"
+                        if image_hash else f"thumbnails/{DEMO_META_ACCOUNT_ID}/{video_id}_thumb.jpg"
+                    ),
+                    thumbnail_download_status="success",
+                    creative_type="LINK" if image_hash else "VIDEO",
+                ))
 
                 ads.append(MetaAdsAd(
                     ad_id=ad_id,
@@ -1442,22 +1551,29 @@ def seed_demo_meta_ads(db: Session) -> None:
                     account_id=DEMO_META_ACCOUNT_ID,
                     campaign_id=campaign_id,
                     adset_id=adset_id,
+                    creative_id=creative_id,
                     name=ad_name,
                     status="ACTIVE",
                     effective_status="ACTIVE",
+                    image_hash=image_hash,
+                    video_id=video_id,
                     media_type=media,
                     meta_created_time=datetime.utcnow() - timedelta(days=50),
                 ))
 
-                # 30 days of daily insights per ad
-                for day_offset in range(30):
-                    d = today - timedelta(days=30 - day_offset)
+                # 90 days of daily insights per ad
+                for day_offset in range(90):
+                    d = today - timedelta(days=90 - day_offset)
                     day_factor = 0.7 if d.weekday() >= 5 else 1.0
+                    month_factor = max(0.7, min(1.3, 1.0 + 0.1 * rng.gauss(0, 1)))
 
-                    spend = rng.uniform(20, 80) * day_factor
+                    spend = rng.uniform(20, 80) * day_factor * month_factor
                     impressions = int(spend / rng.uniform(0.015, 0.025) * 1000)
                     reach = int(impressions * rng.uniform(0.75, 0.95))
+                    frequency = round(impressions / reach, 2) if reach > 0 else 0.0
                     clicks = int(impressions * rng.uniform(0.015, 0.03))
+                    unique_clicks = int(clicks * rng.uniform(0.82, 0.95))
+                    inline_link_clicks = int(clicks * rng.uniform(0.65, 0.85))
                     ctr = (clicks / impressions * 100) if impressions > 0 else 0
                     cpc = spend / clicks if clicks > 0 else 0
                     cpm = (spend / impressions * 1000) if impressions > 0 else 0
@@ -1469,6 +1585,19 @@ def seed_demo_meta_ads(db: Session) -> None:
                         {"action_type": "page_engagement", "value": str(int(clicks * 1.3))},
                     ] if lead_count > 0 else None
 
+                    # Video-specific metrics for video ads
+                    video_metrics = {}
+                    if media == "video":
+                        plays = int(impressions * rng.uniform(0.55, 0.75))
+                        video_metrics = {
+                            "video_play_actions": [{"action_type": "video_view", "value": str(plays)}],
+                            "video_p25_watched": [{"action_type": "video_view", "value": str(int(plays * 0.72))}],
+                            "video_p50_watched": [{"action_type": "video_view", "value": str(int(plays * 0.48))}],
+                            "video_p75_watched": [{"action_type": "video_view", "value": str(int(plays * 0.30))}],
+                            "video_p100_watched": [{"action_type": "video_view", "value": str(int(plays * 0.18))}],
+                            "video_thruplay": [{"action_type": "video_view", "value": str(int(plays * 0.22))}],
+                        }
+
                     insights.append(MetaAdsInsightsDaily(
                         organization_id=DEMO_ORG_ID,
                         ad_id=ad_id,
@@ -1478,25 +1607,372 @@ def seed_demo_meta_ads(db: Session) -> None:
                         date=datetime(d.year, d.month, d.day),
                         impressions=impressions,
                         reach=reach,
+                        frequency=frequency,
                         spend=round(spend, 2),
                         clicks=clicks,
+                        unique_clicks=unique_clicks,
+                        inline_link_clicks=inline_link_clicks,
                         ctr=round(ctr, 4),
                         cpc=round(cpc, 2),
                         cpm=round(cpm, 2),
                         actions=actions_data,
                         quality_ranking=rng.choice(["ABOVE_AVERAGE_35", "AVERAGE", "BELOW_AVERAGE_10"]),
                         engagement_rate_ranking=rng.choice(["ABOVE_AVERAGE_35", "AVERAGE"]),
+                        **video_metrics,
                     ))
 
     _bulk_insert_batched(db, campaigns)
     _bulk_insert_batched(db, ad_sets)
+    _bulk_insert_batched(db, images)
+    _bulk_insert_batched(db, videos)
+    _bulk_insert_batched(db, creatives)
     _bulk_insert_batched(db, ads)
     _bulk_insert_batched(db, insights)
     db.commit()
     logger.info(
         f"Created demo Meta Ads: {len(campaigns)} campaigns, {len(ad_sets)} ad sets, "
+        f"{len(images)} images, {len(videos)} videos, {len(creatives)} creatives, "
         f"{len(ads)} ads, {len(insights)} daily insight rows"
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 2.2 — Meta Ads depth: demographics, pages, lead forms, organization_meta_leads
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Age × gender distribution weights for behavioral health Meta audiences.
+# (age_bucket, gender, weight) — weights sum doesn't need to be 1; they're
+# used proportionally to split each ad-day's impressions/spend.
+_META_DEMO_BUCKETS = [
+    ("18-24", "male",    0.04),
+    ("18-24", "female",  0.06),
+    ("25-34", "male",    0.14),
+    ("25-34", "female",  0.18),
+    ("35-44", "male",    0.13),
+    ("35-44", "female",  0.16),
+    ("45-54", "male",    0.08),
+    ("45-54", "female",  0.10),
+    ("55-64", "male",    0.03),
+    ("55-64", "female",  0.04),
+    ("65+",   "male",    0.01),
+    ("65+",   "female",  0.02),
+    # Unknown gender bucket — small but real
+    ("25-34", "unknown", 0.005),
+    ("35-44", "unknown", 0.005),
+]
+
+
+def seed_demo_meta_demographics(db: Session) -> None:
+    """Generate weekly demographic snapshots for each ad over 12 weeks.
+
+    12 ads × 12 weeks × 14 (age × gender) buckets = ~2,016 rows. Distribution is
+    skewed toward 25-54 — the realistic audience for behavioral health treatment.
+    """
+    existing = db.query(MetaAdsInsightsDemographics).filter(
+        MetaAdsInsightsDemographics.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo Meta demographics already exist, skipping")
+        return
+
+    rng = random.Random(61)
+    today = date.today()
+    rows = []
+
+    # Discover ads we already seeded
+    ad_recs = db.query(MetaAdsAd).filter(MetaAdsAd.organization_id == DEMO_ORG_ID).all()
+    if not ad_recs:
+        logger.warning("No demo Meta ads found — run seed_demo_meta_ads first; skipping demographics")
+        return
+
+    for week_idx in range(12):
+        snap_date = today - timedelta(days=(11 - week_idx) * 7)
+        for ad in ad_recs:
+            # Base weekly impressions per ad ≈ 35k–80k
+            week_impressions = rng.uniform(35_000, 80_000)
+            week_spend = week_impressions / 1000 * rng.uniform(15, 22)  # CPM-driven
+            week_clicks = int(week_impressions * rng.uniform(0.015, 0.03))
+
+            for age, gender, weight in _META_DEMO_BUCKETS:
+                # Per-bucket jitter so the distribution isn't perfectly clean
+                jitter = rng.uniform(0.85, 1.15)
+                bucket_impressions = int(week_impressions * weight * jitter)
+                if bucket_impressions < 50:
+                    continue  # Skip near-empty buckets
+                bucket_reach = int(bucket_impressions * rng.uniform(0.78, 0.92))
+                bucket_spend = round(week_spend * weight * jitter, 2)
+                bucket_clicks = int(week_clicks * weight * jitter)
+                bucket_inline = int(bucket_clicks * rng.uniform(0.65, 0.85))
+                bucket_leads = max(0, int(bucket_clicks * rng.uniform(0.06, 0.18)))
+
+                rows.append(MetaAdsInsightsDemographics(
+                    organization_id=DEMO_ORG_ID,
+                    ad_id=ad.ad_id,
+                    account_id=DEMO_META_ACCOUNT_ID,
+                    campaign_id=ad.campaign_id,
+                    adset_id=ad.adset_id,
+                    date=datetime(snap_date.year, snap_date.month, snap_date.day),
+                    age=age,
+                    gender=gender,
+                    impressions=bucket_impressions,
+                    reach=bucket_reach,
+                    spend=bucket_spend,
+                    clicks=bucket_clicks,
+                    inline_link_clicks=bucket_inline,
+                    actions=[{"action_type": "lead", "value": str(bucket_leads)}] if bucket_leads else None,
+                ))
+
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo Meta demographic rows")
+
+
+# (page_id, page_name, facility_idx)
+_DEMO_META_PAGES = [
+    ("PAGE_DEMO_FL_001", "Serenity Springs Recovery", 0),
+    ("PAGE_DEMO_AZ_002", "New Horizons PHP Center",   1),
+    ("PAGE_DEMO_TN_003", "Pathway Outpatient Services", 2),
+]
+
+# (form_id_suffix, form_name, page_idx, ctm_reactor_idx_or_None)
+# ctm_reactor_idx maps to _CTM_FORM_REACTORS list index from Phase 2.4
+_DEMO_META_LEAD_FORMS = [
+    ("F_DEMO_VOB_FL", "Florida — Insurance VOB Form",        0, 2),  # Meta FL reactor
+    ("F_DEMO_INTAKE_FL", "Florida — Admissions Intake Form", 0, 1),  # Web contact reactor
+    ("F_DEMO_VOB_AZ", "Arizona — Insurance VOB Form",        1, 3),  # Meta AZ/TN reactor
+    ("F_DEMO_LEAD_AZ", "Arizona — Lead Gen Form",            1, 3),
+    ("F_DEMO_OUTPATIENT_TN", "Tennessee — Outpatient Inquiry", 2, 3),
+    ("F_DEMO_GENERAL_TN", "Tennessee — General Inquiry",     2, None),  # No CTM forwarding yet
+]
+
+
+def seed_demo_meta_pages_and_forms(db: Session) -> None:
+    """Seed OrganizationMetaPage (3) and MetaLeadForm (6) for the demo org.
+
+    Pages are wired to the demo Meta OAuth connection. Lead forms link back to
+    existing CtmFormReactor rows from Phase 2.4 where applicable so the CTM
+    forwarding UI displays a populated state.
+    """
+    existing_pages = db.query(OrganizationMetaPage).filter(
+        OrganizationMetaPage.organization_id == DEMO_ORG_ID
+    ).first()
+    existing_forms = db.query(MetaLeadForm).filter(
+        MetaLeadForm.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing_pages and existing_forms:
+        logger.info("Demo Meta pages + lead forms already exist, skipping")
+        return
+
+    now = datetime.utcnow()
+
+    # Look up CTM form reactors (seeded in Phase 2.4) so we can wire forwarding
+    reactors_by_id = {
+        r.ctm_reactor_id: r
+        for r in db.query(CtmFormReactor)
+        .filter(CtmFormReactor.organization_id == DEMO_ORG_ID)
+        .all()
+    }
+    # ctm_reactor_idx → reactor_id mapping
+    reactor_id_by_idx = {
+        0: "FRT-DEMO-001",  # Insurance VOB
+        1: "FRT-DEMO-002",  # Admissions Contact
+        2: "FRT-DEMO-003",  # Meta FL
+        3: "FRT-DEMO-004",  # Meta AZ/TN
+    }
+
+    page_rows = []
+    page_uuid_by_id = {}
+
+    if not existing_pages:
+        for fac_idx, (page_id, page_name, _) in enumerate(_DEMO_META_PAGES):
+            page_uuid = _demo_uuid(f"metapage{fac_idx + 1}")
+            page_uuid_by_id[page_id] = page_uuid
+            page_rows.append(OrganizationMetaPage(
+                id=page_uuid,
+                organization_id=DEMO_ORG_ID,
+                oauth_connection_id=DEMO_META_OAUTH_ID,
+                page_id=page_id,
+                page_name=page_name,
+                page_access_token_encrypted=None,  # demo stub — is_demo guards prevent use
+                is_active=True,
+                is_subscribed=True,
+                subscription_error=None,
+                connected_at=now - timedelta(days=28),
+                last_lead_received_at=now - timedelta(hours=rng_choice_hours()),
+                leads_count=0,  # backfilled by the seed_demo_organization_meta_leads step
+            ))
+        db.add_all(page_rows)
+        db.flush()
+    else:
+        # Re-use existing page UUIDs in case only forms are missing
+        for p in db.query(OrganizationMetaPage).filter(
+            OrganizationMetaPage.organization_id == DEMO_ORG_ID
+        ).all():
+            page_uuid_by_id[p.page_id] = p.id
+
+    form_rows = []
+    if not existing_forms:
+        for form_suffix, form_name, page_idx, reactor_idx in _DEMO_META_LEAD_FORMS:
+            page_id, _, _ = _DEMO_META_PAGES[page_idx]
+            page_uuid = page_uuid_by_id.get(page_id)
+            reactor = reactors_by_id.get(reactor_id_by_idx.get(reactor_idx)) if reactor_idx is not None else None
+            form_rows.append(MetaLeadForm(
+                id=_demo_uuid(f"metaform{form_suffix}"),
+                organization_id=DEMO_ORG_ID,
+                page_id_ref=page_uuid,
+                page_id=page_id,
+                form_id=form_suffix,
+                form_name=form_name,
+                first_seen_at=now - timedelta(days=25),
+                last_seen_at=now - timedelta(hours=2),
+                meta_created_time=now - timedelta(days=27),
+                ctm_receiver_url=reactor.receiver_url if reactor else None,
+                ctm_form_reactor_id=reactor.id if reactor else None,
+                forwarding_enabled=reactor is not None,
+                last_forwarded_at=(now - timedelta(hours=3)) if reactor else None,
+                last_forward_status_code=200 if reactor else None,
+                forward_error_count=0,
+                linked_ads=None,
+            ))
+        _bulk_insert_batched(db, form_rows)
+
+    db.commit()
+    logger.info(
+        f"Created demo Meta scaffolding: {len(page_rows)} pages, {len(form_rows)} lead forms"
+    )
+
+
+def rng_choice_hours() -> int:
+    """Small helper for `last_lead_received_at` jitter (1-12h)."""
+    return random.Random().randint(1, 12)
+
+
+def seed_demo_organization_meta_leads(db: Session) -> None:
+    """Seed ~150 OrganizationMetaLead rows over the last 90 days.
+
+    Attribution wires each lead to one of the 12 demo Meta ads. Status
+    distribution mirrors the CRM lead distribution: most new/contacted, fewer
+    qualified/promoted. PII columns use EncryptedString (auto-encrypted) +
+    SHA256 hashes for dedup (computed best-effort when PII_HASH_KEY is set).
+    """
+    existing = db.query(OrganizationMetaLead).filter(
+        OrganizationMetaLead.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo organization Meta leads already exist, skipping")
+        return
+
+    from app.core.pii_encryption import compute_pii_hash
+
+    pages = db.query(OrganizationMetaPage).filter(
+        OrganizationMetaPage.organization_id == DEMO_ORG_ID
+    ).all()
+    forms = db.query(MetaLeadForm).filter(
+        MetaLeadForm.organization_id == DEMO_ORG_ID
+    ).all()
+    ads = db.query(MetaAdsAd).filter(MetaAdsAd.organization_id == DEMO_ORG_ID).all()
+    if not pages or not forms or not ads:
+        logger.warning(
+            "Missing Meta scaffolding (pages/forms/ads) — skipping organization_meta_leads seed"
+        )
+        return
+
+    page_by_id = {p.page_id: p for p in pages}
+    # Group forms by page so a Florida ad routes to a Florida form
+    forms_by_page = {}
+    for f in forms:
+        forms_by_page.setdefault(f.page_id, []).append(f)
+
+    rng = random.Random(63)
+    now = datetime.utcnow()
+    rows = []
+    statuses = ["new", "contacted", "qualified", "promoted", "archived"]
+    status_weights = [0.45, 0.25, 0.15, 0.10, 0.05]
+
+    # Florida facility = page 1, Arizona = page 2, Tennessee = page 3
+    # Map ad → page by parsing the facility index out of the ad_id (DEMO_AD_001_...)
+    def page_for_ad(ad: MetaAdsAd) -> OrganizationMetaPage:
+        fac_idx = int(ad.ad_id.split("_")[2]) - 1
+        return pages[fac_idx]
+
+    LEAD_FIRST = FIRST_NAMES
+    LEAD_LAST = LAST_NAMES
+
+    for i in range(150):
+        ad = rng.choice(ads)
+        page = page_for_ad(ad)
+        # Some leads have no form_id (organic from page), most do
+        if forms_by_page.get(page.page_id) and rng.random() < 0.92:
+            form = rng.choice(forms_by_page[page.page_id])
+            form_id = form.form_id
+            form_name = form.form_name
+        else:
+            form_id, form_name = None, None
+
+        first = rng.choice(LEAD_FIRST)
+        last = rng.choice(LEAD_LAST)
+        phone_digits = f"555{rng.randint(1000000, 9999999)}"
+        phone_e164 = f"+1{phone_digits}"
+        email = f"{first.lower()}.{last.lower()}{rng.randint(1, 99)}@example.com"
+
+        # Lead age — recency-skewed
+        days_ago = int(rng.triangular(0, 90, 7))
+        created_dt = now - timedelta(days=days_ago, hours=rng.randint(0, 23))
+        status = rng.choices(statuses, weights=status_weights, k=1)[0]
+
+        # Best-effort hashes — return None in dev if PII_HASH_KEY missing
+        try:
+            phone_hash = compute_pii_hash(phone_e164, "phone")
+            email_hash = compute_pii_hash(email, "email")
+        except Exception:
+            phone_hash = None
+            email_hash = None
+
+        # Map page → state
+        fac_idx = list(page_by_id.values()).index(page) if page in page_by_id.values() else 0
+        state = FACILITIES[fac_idx]["state"]
+        city = FACILITIES[fac_idx]["city"]
+
+        rows.append(OrganizationMetaLead(
+            organization_id=DEMO_ORG_ID,
+            meta_lead_id=f"DEMO_ML_{i + 1:05d}",
+            form_id=form_id,
+            page_id=page.page_id,
+            page_id_ref=page.id,
+            ad_id=ad.ad_id,
+            ad_name=ad.name,
+            adset_id=ad.adset_id,
+            adset_name=None,
+            campaign_id=ad.campaign_id,
+            campaign_name=None,
+            form_name=form_name,
+            full_name=f"{first} {last}",
+            first_name=first,
+            last_name=last,
+            email=email,
+            phone_number=phone_e164,
+            phone_raw=f"({phone_digits[:3]}) {phone_digits[3:6]}-{phone_digits[6:]}",
+            phone_number_hash=phone_hash,
+            email_hash=email_hash,
+            city=city,
+            state=state,
+            zip_code=rng.choice(["33480", "33401", "85251", "85260", "37201", "37203"]),
+            country="US",
+            form_responses={"what_substance": rng.choice(["alcohol", "opioids", "stimulants", "other"]),
+                            "insurance": rng.choice(["Aetna", "BCBS", "Cigna", "UnitedHealthcare", "Other"])},
+            platform="fb" if rng.random() < 0.6 else "ig",
+            is_organic=False,
+            created_time=created_dt,
+            status=status,
+            promoted_to_dialer_at=created_dt + timedelta(hours=rng.randint(1, 24)) if status == "promoted" else None,
+            crm_lead_id=None,
+            created_at=created_dt,
+            updated_at=created_dt + timedelta(hours=rng.randint(0, 48)),
+        ))
+
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo organization_meta_leads")
 
 
 def seed_demo_leads(db: Session) -> None:
@@ -1962,6 +2438,9 @@ def seed_all_demo_data(db: Session) -> None:
         ("google_ads_change_events", lambda: seed_demo_google_ads_change_events(db)),
         ("keyword_recommendations", lambda: seed_demo_keyword_recommendations(db)),
         ("meta_ads", lambda: seed_demo_meta_ads(db)),
+        ("meta_demographics", lambda: seed_demo_meta_demographics(db)),
+        ("meta_pages_and_forms", lambda: seed_demo_meta_pages_and_forms(db)),
+        ("organization_meta_leads", lambda: seed_demo_organization_meta_leads(db)),
         ("ga4", lambda: seed_demo_ga4(
             db,
             demo_org_id=DEMO_ORG_ID,
@@ -2009,8 +2488,15 @@ def _delete_demo_data(db: Session) -> None:
         CallLevelData,
         PowerDialerLead,
         CRMEnhancement,
+        OrganizationMetaLead,
+        MetaLeadForm,
+        OrganizationMetaPage,
+        MetaAdsInsightsDemographics,
         MetaAdsInsightsDaily,
         MetaAdsAd,
+        MetaAdsCreative,
+        MetaAdsImage,
+        MetaAdsVideo,
         MetaAdsAdSet,
         MetaAdsCampaign,
         SearchTermNegativeKeywordRecommendation,
