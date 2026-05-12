@@ -1,7 +1,7 @@
 """Migrate VOB records from 5-status to 6-stage workflow.
 
 Revision ID: 174_vob_6_stage_status_migration
-Revises: 173_vob_record_ben_check_link
+Revises: 174_vob_record_ben_check_link
 
 Maps old statuses to new:
   working  -> in_progress
@@ -15,7 +15,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "174_vob_6_stage_status_migration"
-down_revision = "173_vob_record_ben_check_link"
+down_revision = "174_vob_record_ben_check_link"
 
 
 def upgrade():
