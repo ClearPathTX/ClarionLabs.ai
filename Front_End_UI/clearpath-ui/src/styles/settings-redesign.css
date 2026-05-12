@@ -1163,6 +1163,10 @@
   font-size: 9.5px;
   color: var(--ink-mute);
 }
+.settings-shell .conn-hero-meta-pending {
+  font-style: italic;
+  color: var(--ink-mute);
+}
 
 /* Re-skin the embedded ConnectionsPanel inside the new shell.
  * Keep the visual changes minimal so the inner panel's logic stays intact. */
@@ -1511,6 +1515,165 @@
   display: flex; align-items: center; gap: 10px;
   font-family: var(--f-display); font-size: 17px; font-weight: 700;
   color: var(--ink);
+}
+.settings-shell .team-roster-count {
+  font-family: var(--f-mono); font-size: 12px; font-weight: 600;
+  color: var(--ink-mute);
+  margin-left: 4px;
+}
+
+/* Tab pills — filter the roster by ALL / ADMINS / MEMBERS / INACTIVE. */
+.settings-shell .team-roster-tabs {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px;
+  background: var(--surface-3);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+.settings-shell .team-roster-tab {
+  appearance: none; background: transparent; border: 0;
+  padding: 6px 12px;
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink-mute);
+  cursor: pointer; border-radius: 7px;
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .team-roster-tab:hover { color: var(--ink-soft); }
+.settings-shell .team-roster-tab.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Roster table — Member / Role / Last Active / Permissions / Actions. */
+.settings-shell .team-roster-table { width: 100%; }
+.settings-shell .team-roster-thead {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) 110px 130px minmax(180px, 1.4fr) 90px;
+  gap: 14px; align-items: center;
+  padding: 12px 22px;
+  font-family: var(--f-mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--ink-mute);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.settings-shell .team-roster-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) 110px 130px minmax(180px, 1.4fr) 90px;
+  gap: 14px; align-items: center;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--hairline);
+  transition: background var(--dur-fast) var(--ease);
+}
+.settings-shell .team-roster-row:last-child { border-bottom: 0; }
+.settings-shell .team-roster-row:hover { background: var(--surface-2); }
+.settings-shell .team-roster-member {
+  display: flex; align-items: center; gap: 12px;
+  min-width: 0;
+}
+.settings-shell .team-roster-avatar {
+  width: 36px; height: 36px;
+  border-radius: 50%;
+  display: grid; place-items: center;
+  font-family: var(--f-display); font-weight: 700; font-size: 13px;
+  color: #fff;
+  position: relative;
+  flex-shrink: 0;
+}
+.settings-shell .team-roster-avatar.is-online::after {
+  content: '';
+  position: absolute; right: -1px; bottom: -1px;
+  width: 10px; height: 10px;
+  background: var(--ok);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+}
+.settings-shell .team-roster-name {
+  font-family: var(--f-display); font-size: 14px; font-weight: 700;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.settings-shell .team-roster-email {
+  font-family: var(--f-mono); font-size: 11px;
+  color: var(--ink-mute);
+  margin-top: 2px;
+}
+.settings-shell .team-roster-last {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.settings-shell .team-roster-last.is-online { color: var(--ok); font-weight: 600; }
+.settings-shell .team-roster-perms {
+  display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
+}
+.settings-shell .team-perm-chip {
+  font-family: var(--f-mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 3px 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 999px;
+  border: 1px solid var(--accent-line);
+}
+.settings-shell .team-roster-actions {
+  display: inline-flex; align-items: center; gap: 4px;
+  justify-content: flex-end;
+}
+.settings-shell .team-roster-action {
+  appearance: none; background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  width: 28px; height: 28px;
+  display: grid; place-items: center;
+  color: var(--ink-mute);
+  cursor: pointer;
+  transition: var(--dur-fast) var(--ease);
+}
+.settings-shell .team-roster-action:hover {
+  color: var(--ink);
+  border-color: var(--accent-line);
+}
+.settings-shell .team-roster-action.is-danger:hover {
+  color: var(--crit);
+  border-color: var(--crit-line);
+  background: var(--crit-soft);
+}
+.settings-shell .team-roster-action[disabled] {
+  opacity: 0.4; cursor: not-allowed; pointer-events: none;
+}
+
+/* Role pill in roster — three flavors (owner / admin / member). */
+.settings-shell .team-role-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px;
+  font-family: var(--f-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  border-radius: 999px;
+}
+.settings-shell .team-role-pill.owner {
+  background: color-mix(in oklab, var(--accent-2) 12%, transparent);
+  color: var(--accent-2);
+  border: 1px solid color-mix(in oklab, var(--accent-2) 40%, transparent);
+}
+.settings-shell .team-role-pill.admin {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+.settings-shell .team-role-pill.member {
+  background: var(--surface-3);
+  color: var(--ink-soft);
+  border: 1px solid var(--hairline);
+}
+
+/* Empty state when the active tab has no matches. */
+.settings-shell .team-roster-empty {
+  padding: 32px 22px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-mute);
 }
 
 /* ============= USER GROUPS ============= */

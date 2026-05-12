@@ -54,12 +54,16 @@ function computeMappingPct(status: SalesforceMappingStatusResponse | null): numb
 /* ──────────────────────────────────────────────────────────────────────
  * Service metadata — drives the rendering of each hero card. Keeps the
  * descriptive copy + brand color out of the render path.
+ *
+ * Logos here intentionally match the connection cards in `SaaSConnections`
+ * (the same brand SVGs + stroke glyphs) so the upper hero strip and the
+ * lower per-account cards read as one surface, not two parallel systems.
  * ──────────────────────────────────────────────────────────────────── */
 interface ServiceMeta {
   key: 'salesforce' | 'google_ads' | 'meta_ads' | 'ga4' | 'ctm'
   label: string
-  abbrev: string  // logo letters
   logoColor: string
+  logo: React.ReactNode
   tagline: string
 }
 
@@ -67,32 +71,56 @@ const SERVICE_META: ServiceMeta[] = [
   {
     key: 'google_ads',
     label: 'Google Ads',
-    abbrev: 'GA',
     logoColor: '#4285F4',
+    logo: <img src="/brand/google-ads.svg" alt="" width={28} height={28} />,
     tagline: 'Campaign spend, click data, and conversion attribution. Drives the cost side of every ROAS calculation.',
   },
   {
     key: 'meta_ads',
     label: 'Meta Ads',
-    abbrev: 'M',
     logoColor: '#1877F2',
+    logo: <img src="/brand/meta.svg" alt="" width={28} height={28} />,
     tagline: 'Facebook + Instagram ads — campaigns, creative, audiences. Powers the Meta dashboard and creative refresh recs.',
   },
   {
     key: 'ga4',
     label: 'Google Analytics 4',
-    abbrev: 'G4',
     logoColor: '#F9AB00',
+    logo: (
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+        stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="14" y="3" width="6" height="18" rx="2" />
+        <rect x="9" y="10" width="6" height="11" rx="2" />
+        <rect x="4" y="15" width="6" height="6" rx="2" />
+      </svg>
+    ),
     tagline: 'Web sessions, events, and on-site conversion paths. Complements ad-platform data for end-to-end attribution.',
   },
   {
     key: 'ctm',
     label: 'CallTrackingMetrics',
-    abbrev: 'CT',
     logoColor: '#FF6B35',
+    logo: (
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+        stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 4h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z" />
+      </svg>
+    ),
     tagline: 'Inbound call routing, tracking numbers, and recordings. Feeds the Activity dashboard and call-quality analytics.',
   },
 ]
+
+/**
+ * Salesforce hero uses the same stroke-glyph cloud the SF connection card uses,
+ * rendered on a colored tile to match the other heroes' silhouette.
+ */
+const SF_HERO_LOGO_COLOR = '#00A1E0'
+const SfHeroLogo = () => (
+  <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+    stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 14a4 4 0 0 1 4-4 5 5 0 0 1 9 0 4 4 0 1 1 .5 8H6a3 3 0 0 1-1-5.8" />
+  </svg>
+)
 
 function formatRelative(iso?: string): string {
   if (!iso) return '—'
@@ -136,10 +164,12 @@ function ServiceHero({ meta, conn, loading }: {
     return <span className="badge badge-ok"><span className="dot" /> Active</span>
   })()
 
-  // Build the supporting meta line below the tagline (connected_at + last_refresh).
+  // Build the supporting meta line below the tagline (connected_at + last data sync).
+  // Prefer `last_data_sync_at` (real "when did data last arrive") over
+  // `last_refresh` (OAuth token rotation — meaningless to end users).
   const refreshLine = (() => {
     if (loading || !isConnected) return null
-    const refresh = conn?.last_refresh
+    const lastSync = conn?.last_data_sync_at
     const connected = conn?.connected_at
     return (
       <div className="conn-hero-meta">
@@ -149,10 +179,15 @@ function ServiceHero({ meta, conn, loading }: {
             {formatRelative(connected)}
           </span>
         )}
-        {refresh && (
+        {lastSync ? (
           <span>
-            <span className="conn-hero-meta-eye">Last refresh</span>
-            {formatRelative(refresh)}
+            <span className="conn-hero-meta-eye">Last sync</span>
+            {formatRelative(lastSync)}
+          </span>
+        ) : (
+          <span>
+            <span className="conn-hero-meta-eye">Last sync</span>
+            <span className="conn-hero-meta-pending">Awaiting first sync</span>
           </span>
         )}
       </div>
@@ -161,7 +196,9 @@ function ServiceHero({ meta, conn, loading }: {
 
   return (
     <div className="conn-hero-card">
-      <div className="conn-hero-logo" style={{ background: meta.logoColor }}>{meta.abbrev}</div>
+      <div className="conn-hero-logo" style={{ background: meta.logoColor }}>
+        {meta.logo}
+      </div>
       <div className="conn-hero-body">
         <div className="conn-hero-name">
           {meta.label}
@@ -256,7 +293,9 @@ export function ConnectionsPage({ salesforceMappingPct, onGoToMapping }: Props) 
 
       {/* Salesforce hero — anchored at the top because it powers the most reports */}
       <div className="sf-hero-card">
-        <div className="sf-hero-logo">SF</div>
+        <div className="sf-hero-logo" style={{ background: SF_HERO_LOGO_COLOR }}>
+          <SfHeroLogo />
+        </div>
         <div style={{ minWidth: 0 }}>
           <div className="sf-hero-name">
             Salesforce

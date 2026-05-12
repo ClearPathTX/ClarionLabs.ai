@@ -271,6 +271,7 @@ class ServiceConnectionStatus(BaseModel):
     healthy: bool
     connected_at: Optional[datetime] = None
     last_refresh: Optional[datetime] = None
+    last_data_sync_at: Optional[datetime] = None
     error_message: Optional[str] = None
 
 
@@ -2387,6 +2388,23 @@ async def get_connection_status(
     for c in all_connections:
         service_groups.setdefault(c.service, []).append(c)
 
+    # Latest completed-data-sync timestamp per platform — sourced from data_sync_jobs,
+    # which is the shared table that CPTS Backend + Meta Ads Pipeline write to as
+    # they finish backfills / incremental syncs. This is the value users actually
+    # care about ("when was my Meta data last pulled?"), as opposed to OAuth token
+    # refresh time (which only updates every ~60 days for Meta).
+    last_sync_rows = db.query(
+        DataSyncJob.platform,
+        sa_func.max(DataSyncJob.completed_at).label("last_completed_at"),
+    ).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.status == "completed",
+        DataSyncJob.completed_at.isnot(None),
+    ).group_by(DataSyncJob.platform).all()
+    last_sync_by_platform: dict[str, datetime] = {
+        row.platform: row.last_completed_at for row in last_sync_rows
+    }
+
     def get_status(service: str) -> ServiceConnectionStatus:
         conns = service_groups.get(service, [])
         if not conns:
@@ -2403,6 +2421,7 @@ async def get_connection_status(
             healthy=any_healthy,
             connected_at=connected_at,
             last_refresh=last_refresh,
+            last_data_sync_at=last_sync_by_platform.get(service),
             error_message=error_msg,
         )
 

@@ -92,7 +92,18 @@ export interface ServiceConnection {
   connected: boolean
   healthy: boolean
   connected_at?: string
+  /**
+   * OAuth token refresh timestamp. Updates every ~60 days for Meta and as
+   * needed for Google. Don't surface as "Last sync" — use `last_data_sync_at`.
+   */
   last_refresh?: string
+  /**
+   * Latest successful data-sync completion for this service, sourced from the
+   * shared `data_sync_jobs` table. CPTS Backend (Google/GA4/SF/CTM) and the
+   * Meta Ads Pipeline write completions here. This is the value users mean
+   * when they ask "when was my data last pulled?".
+   */
+  last_data_sync_at?: string
   error_message?: string
 }
 
