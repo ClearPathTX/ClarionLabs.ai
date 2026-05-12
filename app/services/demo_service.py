@@ -11,7 +11,7 @@ Usage:
 """
 import random
 import traceback
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from decimal import Decimal
 from typing import List
 
@@ -29,7 +29,12 @@ from app.models.sqlalchemy_models import (
     OrganizationMetaAdsAccount,
     OrganizationOAuthConnection,
     AdGroupPerformance,
+    AdsPerformance,
     CampaignPerformance,
+    GoogleAdsChangeEvent,
+    SearchTermKeywordRecommendation,
+    SearchTermNegativeKeywordRecommendation,
+    SearchTermPerformance,
     MetaAdsCampaign,
     MetaAdsAdSet,
     MetaAdsAd,
@@ -763,6 +768,604 @@ def seed_demo_campaign_performance(db: Session) -> None:
     logger.info(f"Created {len(rows)} demo campaign performance rows")
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 2.1 — Google Ads depth: ads, search terms, change events, recommendations
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Responsive search ad copy per campaign template. Two ad variants per ad group
+# so the demo can show A/B comparison and ad strength badges.
+# (headline, description_1, description_2, ad_strength)
+_DEMO_AD_CREATIVE = {
+    "Detox": [
+        ("Medically Supervised Detox | 24/7 Care",
+         "Safe alcohol & drug detox with on-site medical staff. Most insurance accepted.",
+         "Get help today — confidential phone screening in under 5 minutes.", "EXCELLENT"),
+        ("Start Detox in 24 Hours",
+         "Private rooms, board-certified addictionologists, accredited facility.",
+         "Insurance verified while you wait. Call now for same-day admission.", "GOOD"),
+    ],
+    "Residential": [
+        ("30 / 60 / 90-Day Residential Rehab",
+         "Evidence-based inpatient treatment with individualized care plans.",
+         "Dual-diagnosis specialists on staff. Insurance accepted.", "EXCELLENT"),
+        ("Inpatient Addiction Treatment",
+         "Heal in a structured, distraction-free environment.",
+         "Free, confidential assessment. Insurance verified in minutes.", "AVERAGE"),
+    ],
+    "Insurance VOB": [
+        ("Free Insurance Verification",
+         "We bill Aetna, BCBS, Cigna, UnitedHealthcare. Find out your coverage.",
+         "Instant phone or online verification. No obligation, fully confidential.", "EXCELLENT"),
+        ("Does Your Insurance Cover Rehab?",
+         "Most PPO plans cover residential treatment at 80–100%.",
+         "Submit your member ID for an instant benefits check.", "GOOD"),
+    ],
+    "Brand": [
+        ("__FACILITY__ — Official Site",
+         "Get help directly from __FACILITY__. Licensed staff, accredited facility.",
+         "Speak with admissions today. Insurance verified in minutes.", "EXCELLENT"),
+        ("__FACILITY__ Admissions",
+         "Talk to a real admissions counselor — not a call center.",
+         "Same-day intake available. Most insurance accepted.", "GOOD"),
+    ],
+    # Display campaign — responsive display ad creative
+    "Remarketing": [
+        ("Still Considering Treatment?",
+         "When you're ready, we're here. Confidential. Insurance accepted.",
+         "Talk to admissions when the time is right.", "AVERAGE"),
+        ("Recovery Is Possible",
+         "Thousands have started their journey with __FACILITY__.",
+         "Reach out when you're ready — we'll be here.", "GOOD"),
+    ],
+}
+
+
+def seed_demo_ads_performance(db: Session) -> None:
+    """Generate 90 days of AdsPerformance rows: 15 campaigns × 1 ad group × 2 ads × 90 days = 2,700.
+
+    Builds on the campaign_id / ad_group_id scheme from seed_demo_google_ads so
+    every ad ladders up to a real campaign + ad group already in the DB.
+    """
+    existing = db.query(AdsPerformance).filter(
+        AdsPerformance.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo ads performance data already exists, skipping")
+        return
+
+    rng = random.Random(51)
+    today = date.today()
+    rows = []
+    campaign_idx = 0
+
+    for fac_idx, facility in enumerate(FACILITIES):
+        for tmpl_idx, tmpl in enumerate(CAMPAIGN_TEMPLATES):
+            campaign_idx += 1
+            campaign_id = DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx
+            campaign_name = f"{facility['name']} - {tmpl['suffix']} | {facility['city']}"
+            ad_group_id = campaign_id * 10 + 1
+            ad_group_name = f"{tmpl['suffix']} - Primary"
+            is_display = tmpl_idx == 4  # Remarketing slot
+            ad_type = "RESPONSIVE_DISPLAY_AD" if is_display else "RESPONSIVE_SEARCH_AD"
+
+            creatives = _DEMO_AD_CREATIVE.get(tmpl["suffix"], _DEMO_AD_CREATIVE["Brand"])
+
+            for ad_variant_idx, (headline, desc1, desc2, strength) in enumerate(creatives):
+                ad_id = ad_group_id * 100 + ad_variant_idx + 1
+                # Substitute facility name in brand/remarketing creatives
+                hl = headline.replace("__FACILITY__", facility["name"])
+                d1 = desc1.replace("__FACILITY__", facility["name"])
+                d2 = desc2.replace("__FACILITY__", facility["name"])
+
+                # Ad B usually performs 10-25% worse on CTR to mimic a real test
+                variant_factor = 1.0 if ad_variant_idx == 0 else rng.uniform(0.75, 0.90)
+                base_ctr = rng.uniform(0.045, 0.085) if not is_display else rng.uniform(0.004, 0.012)
+
+                for day_offset in range(90):
+                    d = today - timedelta(days=90 - day_offset)
+                    day_factor = 0.65 if d.weekday() >= 5 else 1.0
+                    month_factor = max(0.7, min(1.3, 1.0 + 0.08 * rng.gauss(0, 1)))
+
+                    impressions = int(rng.uniform(800, 2400) * day_factor * month_factor *
+                                      (0.6 if ad_variant_idx == 1 else 1.0))
+                    ctr = base_ctr * variant_factor
+                    clicks = max(0, int(impressions * ctr * rng.uniform(0.85, 1.15)))
+                    cpc = rng.uniform(35, 85) if not is_display else rng.uniform(3, 8)
+                    cost_micros = int(clicks * cpc * 1_000_000)
+                    conv_rate = rng.uniform(0.05, 0.15) if not is_display else rng.uniform(0.005, 0.02)
+                    conversions = round(clicks * conv_rate, 2)
+                    conv_value = round(conversions * rng.uniform(500, 2000), 2)
+                    cost_per_conv = round((cost_micros / 1_000_000) / conversions, 2) if conversions > 0 else 0.0
+                    roas_int = int(round(conv_value / (cost_micros / 1_000_000))) if cost_micros > 0 else 0
+                    engagements = int(clicks * rng.uniform(1.1, 1.4))
+                    interactions = clicks + int(impressions * rng.uniform(0.001, 0.003))
+
+                    rows.append(AdsPerformance(
+                        organization_id=DEMO_ORG_ID,
+                        customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+                        campaign_id=campaign_id,
+                        campaign_name=campaign_name,
+                        ad_group_id=ad_group_id,
+                        ad_group_name=ad_group_name,
+                        ad_id=ad_id,
+                        ad_type=ad_type,
+                        ad_status="ENABLED",
+                        ad_strength=strength,
+                        text_ad_headline=hl,
+                        text_ad_description_1=d1,
+                        text_ad_description_2=d2,
+                        clicks=clicks,
+                        impressions=impressions,
+                        cost_micros=cost_micros,
+                        click_through_rate=round(ctr, 4),
+                        average_cpc=round(cpc, 2),
+                        average_cpm=round((cost_micros / 1_000_000) / impressions * 1000, 2) if impressions > 0 else 0.0,
+                        conversions=conversions,
+                        conversion_value=conv_value,
+                        conversion_rate=round(conv_rate, 4),
+                        conversions_from_interactions_rate=round(conv_rate * 0.95, 4),
+                        cost_per_conversion=cost_per_conv,
+                        value_per_conversion=round(conv_value / conversions, 2) if conversions > 0 else 0.0,
+                        all_conversions=round(conversions * rng.uniform(1.0, 1.2), 2),
+                        all_conversions_value=round(conv_value * rng.uniform(1.0, 1.2), 2),
+                        roas=roas_int,
+                        engagements=engagements,
+                        engagement_rate=round(engagements / impressions, 4) if impressions > 0 else 0.0,
+                        interactions=interactions,
+                        interaction_rate=round(interactions / impressions, 4) if impressions > 0 else 0.0,
+                        device="MOBILE" if rng.random() < 0.62 else "DESKTOP",
+                        date=datetime(d.year, d.month, d.day),
+                    ))
+
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo ads performance rows")
+
+
+# Per campaign-suffix: list of (keyword_text, keyword_match_type, [(search_term, search_term_match_type), ...])
+# Search terms differ from keywords — they're the actual queries users typed.
+# Remarketing is omitted (DISPLAY network, no search terms).
+_DEMO_SEARCH_TERMS = {
+    "Detox": [
+        ("alcohol detox", "PHRASE", [
+            ("alcohol detox near me", "NEAR_EXACT"),
+            ("medical alcohol detox center", "BROAD"),
+            ("7 day alcohol detox program", "BROAD"),
+            ("inpatient alcohol detox", "PHRASE"),
+        ]),
+        ("drug detox center", "BROAD", [
+            ("drug detox center near me", "BROAD"),
+            ("opioid detox program", "BROAD"),
+            ("benzo detox treatment", "BROAD"),
+            ("heroin detox facility", "BROAD"),
+        ]),
+        ("medical detox", "EXACT", [
+            ("medical detox", "EXACT"),
+            ("medically supervised detox", "NEAR_EXACT"),
+            ("hospital based detox program", "BROAD"),
+        ]),
+    ],
+    "Residential": [
+        ("inpatient rehab", "PHRASE", [
+            ("inpatient rehab near me", "NEAR_EXACT"),
+            ("30 day inpatient rehab", "BROAD"),
+            ("inpatient drug rehab", "BROAD"),
+            ("60 day inpatient program", "BROAD"),
+        ]),
+        ("residential treatment", "PHRASE", [
+            ("residential addiction treatment", "PHRASE"),
+            ("residential rehab program", "BROAD"),
+            ("residential mental health and addiction", "BROAD"),
+        ]),
+    ],
+    "Insurance VOB": [
+        ("rehab covered by insurance", "BROAD", [
+            ("does aetna cover rehab", "BROAD"),
+            ("blue cross rehab coverage", "BROAD"),
+            ("rehab covered by cigna", "BROAD"),
+            ("united healthcare rehab benefits", "BROAD"),
+            ("rehab insurance verification", "BROAD"),
+        ]),
+        ("verify insurance benefits rehab", "PHRASE", [
+            ("verify rehab insurance benefits", "PHRASE"),
+            ("free rehab insurance check", "BROAD"),
+            ("instant insurance verification for treatment", "BROAD"),
+        ]),
+    ],
+    "Brand": [
+        # Brand terms are templated per-facility at loop time
+        ("__BRAND__", "EXACT", [
+            ("__BRAND__", "EXACT"),
+            ("__BRAND__ reviews", "PHRASE"),
+            ("__BRAND__ admissions", "PHRASE"),
+        ]),
+    ],
+}
+
+# Brand keyword/search-term root per facility index
+_FACILITY_BRAND_ROOTS = [
+    "serenity springs recovery",
+    "new horizons php",
+    "pathway outpatient",
+]
+
+
+def seed_demo_search_term_performance(db: Session) -> None:
+    """Generate 90 days of SearchTermPerformance rows for the 12 SEARCH campaigns
+    (Remarketing/DISPLAY is omitted). ~12 campaigns × ~3 keywords × ~3-4 search terms × 90 days.
+    """
+    existing = db.query(SearchTermPerformance).filter(
+        SearchTermPerformance.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo search term performance data already exists, skipping")
+        return
+
+    rng = random.Random(53)
+    today = date.today()
+    rows = []
+    campaign_idx = 0
+
+    for fac_idx, facility in enumerate(FACILITIES):
+        for tmpl_idx, tmpl in enumerate(CAMPAIGN_TEMPLATES):
+            campaign_idx += 1
+            if tmpl["type"] == "Display":
+                continue
+            campaign_id = DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx
+            campaign_name = f"{facility['name']} - {tmpl['suffix']} | {facility['city']}"
+            ad_group_id = campaign_id * 10 + 1
+            ad_group_name = f"{tmpl['suffix']} - Primary"
+
+            templates = _DEMO_SEARCH_TERMS.get(tmpl["suffix"], [])
+            brand_root = _FACILITY_BRAND_ROOTS[fac_idx]
+
+            for kw_idx, (keyword_raw, keyword_match, search_term_list) in enumerate(templates):
+                keyword_text = keyword_raw.replace("__BRAND__", brand_root)
+                keyword_criterion_id = ad_group_id * 1000 + kw_idx + 1
+
+                for st_raw, st_match in search_term_list:
+                    search_term = st_raw.replace("__BRAND__", brand_root)
+                    # Per-search-term baseline performance — brand terms convert much better
+                    is_brand = tmpl["suffix"] == "Brand"
+                    base_daily_clicks = rng.uniform(3, 12) if is_brand else rng.uniform(1, 8)
+                    base_cpc = rng.uniform(8, 22) if is_brand else rng.uniform(35, 95)
+                    base_conv_rate = rng.uniform(0.18, 0.32) if is_brand else rng.uniform(0.04, 0.14)
+
+                    for day_offset in range(90):
+                        d = today - timedelta(days=90 - day_offset)
+                        day_factor = 0.65 if d.weekday() >= 5 else 1.0
+                        month_factor = max(0.6, min(1.4, 1.0 + 0.15 * rng.gauss(0, 1)))
+
+                        clicks = max(0, int(base_daily_clicks * day_factor * month_factor))
+                        if clicks == 0 and rng.random() < 0.3:
+                            # Some days have no clicks at all for long-tail terms
+                            continue
+                        ctr_real = rng.uniform(0.04, 0.09)
+                        impressions = int(clicks / ctr_real) if clicks > 0 else int(rng.uniform(10, 80))
+                        cpc = base_cpc * rng.uniform(0.85, 1.15)
+                        cost_micros = int(clicks * cpc * 1_000_000)
+                        conv_rate = base_conv_rate * rng.uniform(0.7, 1.3)
+                        conversions = round(clicks * conv_rate, 2)
+                        conv_value = round(conversions * rng.uniform(500, 2000), 2)
+                        cost_per_conv = round((cost_micros / 1_000_000) / conversions, 2) if conversions > 0 else 0.0
+
+                        rows.append(SearchTermPerformance(
+                            organization_id=DEMO_ORG_ID,
+                            customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+                            campaign_id=campaign_id,
+                            campaign_name=campaign_name,
+                            ad_group_id=ad_group_id,
+                            ad_group_name=ad_group_name,
+                            keyword_criterion_id=keyword_criterion_id,
+                            keyword_text=keyword_text,
+                            keyword_match_type=keyword_match,
+                            search_term=search_term,
+                            search_term_match_type=st_match,
+                            impressions=impressions,
+                            clicks=clicks,
+                            click_through_rate=round(clicks / impressions, 4) if impressions > 0 else 0.0,
+                            cost_micros=cost_micros,
+                            conversions=conversions,
+                            conversions_value=conv_value,
+                            conversions_from_interactions_rate=round(conv_rate * 0.95, 4),
+                            conversion_rate=round(conv_rate, 4),
+                            cost_per_conversion=cost_per_conv,
+                            all_conversions=round(conversions * rng.uniform(1.0, 1.2), 2),
+                            all_conversions_value=round(conv_value * rng.uniform(1.0, 1.2), 2),
+                            average_cost=round((cost_micros / 1_000_000) / clicks, 2) if clicks > 0 else 0.0,
+                            average_cpc=round(cpc, 2),
+                            average_cpm=round((cost_micros / 1_000_000) / impressions * 1000, 2) if impressions > 0 else 0.0,
+                            engagements=clicks,
+                            engagement_rate=round(clicks / impressions, 4) if impressions > 0 else 0.0,
+                            interactions=clicks,
+                            interaction_rate=round(clicks / impressions, 4) if impressions > 0 else 0.0,
+                            device="MOBILE" if rng.random() < 0.62 else "DESKTOP",
+                            ad_network_type="SEARCH",
+                            date=datetime(d.year, d.month, d.day),
+                        ))
+
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo search term performance rows")
+
+
+# Realistic Google Ads change events that would naturally appear in 90 days of optimization.
+# (change_resource_type, resource_change_operation, days_ago_range, changed_fields, weight)
+_CHANGE_EVENT_TEMPLATES = [
+    ("CAMPAIGN_BUDGET", "UPDATE",  ["amount_micros"],                     3),
+    ("CAMPAIGN",        "UPDATE",  ["status"],                            1),
+    ("CAMPAIGN",        "UPDATE",  ["bidding_strategy_type"],             1),
+    ("AD_GROUP",        "UPDATE",  ["cpc_bid_micros"],                    3),
+    ("AD_GROUP",        "UPDATE",  ["status"],                            1),
+    ("AD_GROUP_CRITERION", "CREATE", ["criterion.keyword.text"],          2),
+    ("AD_GROUP_CRITERION", "UPDATE", ["cpc_bid_micros"],                  2),
+    ("AD_GROUP_CRITERION", "REMOVE", ["status"],                          1),
+    ("AD_GROUP_AD",     "CREATE",  ["ad.responsive_search_ad.headlines"], 1),
+    ("AD_GROUP_AD",     "UPDATE",  ["ad.responsive_search_ad.descriptions"], 1),
+    ("AD_GROUP_AD",     "REMOVE",  ["status"],                            1),
+    ("CAMPAIGN_CRITERION", "CREATE", ["negative", "criterion.keyword.text"], 2),
+    ("CAMPAIGN_ASSET",  "CREATE",  ["asset"],                             1),
+]
+_CHANGE_CLIENT_TYPES = ["GOOGLE_ADS_WEB_CLIENT", "GOOGLE_ADS_API", "GOOGLE_ADS_EDITOR"]
+_CHANGE_USER_EMAILS = ["ops@clarionlabs.ai", "media@clarionlabs.ai", "automation@google.com"]
+
+
+def seed_demo_google_ads_change_events(db: Session) -> None:
+    """Generate ~60 change events across 90 days, distributed across the 15 demo campaigns.
+
+    Used by the Change History page (`/change-history/...`) to demonstrate the
+    "what was changed, when, and what happened after" timeline view.
+    """
+    existing = db.query(GoogleAdsChangeEvent).filter(
+        GoogleAdsChangeEvent.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo Google Ads change events already exist, skipping")
+        return
+
+    rng = random.Random(57)
+    now = datetime.now(timezone.utc)
+    rows = []
+
+    # Build campaign list
+    campaigns = []
+    campaign_idx = 0
+    for fac_idx, facility in enumerate(FACILITIES):
+        for tmpl in CAMPAIGN_TEMPLATES:
+            campaign_idx += 1
+            cid = DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx
+            cname = f"{facility['name']} - {tmpl['suffix']} | {facility['city']}"
+            campaigns.append((cid, cname))
+
+    # Weighted template pool
+    template_pool = []
+    for tmpl in _CHANGE_EVENT_TEMPLATES:
+        template_pool.extend([tmpl] * tmpl[3])
+
+    # ~60 events over 90 days
+    for _ in range(60):
+        change_type, operation, fields, _w = rng.choice(template_pool)
+        cid, cname = rng.choice(campaigns)
+        ag_id = cid * 10 + 1
+        ag_name = "Primary"
+        days_ago = rng.uniform(0.5, 90)
+        change_dt = now - timedelta(days=days_ago)
+        synced_dt = change_dt + timedelta(minutes=rng.randint(2, 30))
+        user_email = rng.choice(_CHANGE_USER_EMAILS)
+
+        # Synthesize old / new resource snapshots
+        old_json, new_json = _make_change_snapshot(change_type, operation, fields, rng)
+
+        rows.append(GoogleAdsChangeEvent(
+            organization_id=DEMO_ORG_ID,
+            customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+            resource_name=f"customers/{DEMO_GOOGLE_CUSTOMER_ID}/changeEvents/{rng.randint(10**10, 10**11)}~1",
+            change_resource_name=f"customers/{DEMO_GOOGLE_CUSTOMER_ID}/{change_type.lower()}s/{rng.randint(10**6, 10**9)}",
+            change_date_time=change_dt,
+            campaign_resource_name=f"customers/{DEMO_GOOGLE_CUSTOMER_ID}/campaigns/{cid}",
+            ad_group_resource_name=f"customers/{DEMO_GOOGLE_CUSTOMER_ID}/adGroups/{ag_id}",
+            asset_resource_name="",
+            change_resource_type=change_type,
+            resource_change_operation=operation,
+            user_email=user_email,
+            user_email_hash=None,
+            client_type=rng.choice(_CHANGE_CLIENT_TYPES),
+            changed_fields={"paths": fields},
+            old_resource_json=old_json,
+            new_resource_json=new_json,
+            synced_at=synced_dt,
+            campaign_id=cid,
+            campaign_name=cname,
+            ad_group_id=ag_id,
+            ad_group_name=ag_name,
+            asset_id=None,
+            asset_name=None,
+        ))
+
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo Google Ads change events")
+
+
+def _make_change_snapshot(change_type: str, operation: str, fields: list, rng: random.Random) -> tuple:
+    """Build (old_resource_json, new_resource_json) for a change event.
+
+    For CREATE the old is None; for REMOVE the new is None. Otherwise both are populated.
+    """
+    if change_type == "CAMPAIGN_BUDGET":
+        old_amt = rng.choice([50, 75, 100, 150, 200, 250]) * 1_000_000
+        new_amt = old_amt + rng.choice([-50, -25, 25, 50, 75]) * 1_000_000
+        return (
+            {"amount_micros": old_amt},
+            {"amount_micros": max(10_000_000, new_amt)},
+        )
+    if change_type == "AD_GROUP" and "cpc_bid_micros" in fields:
+        old_bid = rng.choice([2, 3, 4, 5, 6]) * 1_000_000
+        new_bid = old_bid + rng.choice([-1, -500_000, 500_000, 1]) * 1
+        return (
+            {"cpc_bid_micros": old_bid},
+            {"cpc_bid_micros": max(500_000, new_bid)},
+        )
+    if change_type == "AD_GROUP_CRITERION":
+        kw = rng.choice(["luxury detox", "private rehab", "alcohol treatment center",
+                         "drug rehab program", "rehab insurance covered"])
+        if operation == "CREATE":
+            return None, {"criterion": {"keyword": {"text": kw, "match_type": "PHRASE"}}}
+        if operation == "REMOVE":
+            return {"status": "ENABLED"}, {"status": "REMOVED"}
+        # UPDATE
+        return (
+            {"cpc_bid_micros": rng.choice([2, 3, 4]) * 1_000_000},
+            {"cpc_bid_micros": rng.choice([3, 4, 5]) * 1_000_000},
+        )
+    if change_type == "AD_GROUP_AD":
+        if operation == "CREATE":
+            return None, {"ad": {"responsive_search_ad": {"headlines": [
+                {"text": "Get Help Today"}, {"text": "Insurance Accepted"},
+                {"text": "Same-Day Admission"},
+            ]}}}
+        if operation == "REMOVE":
+            return {"status": "ENABLED"}, {"status": "REMOVED"}
+        return (
+            {"ad": {"responsive_search_ad": {"descriptions": [{"text": "Old copy"}]}}},
+            {"ad": {"responsive_search_ad": {"descriptions": [{"text": "New conversion-tested copy"}]}}},
+        )
+    if change_type == "CAMPAIGN_CRITERION":
+        neg_kw = rng.choice(["free rehab", "rehab jobs", "rehab reviews", "rehab cost",
+                             "drug test", "drug rehab cell phone"])
+        return None, {"negative": True, "criterion": {"keyword": {"text": neg_kw, "match_type": "PHRASE"}}}
+    if change_type == "CAMPAIGN_ASSET":
+        return None, {"asset": f"customers/{rng.randint(10**9, 10**10)}/assets/{rng.randint(10**6, 10**9)}"}
+    if change_type == "CAMPAIGN" and "status" in fields:
+        return {"status": "PAUSED"}, {"status": "ENABLED"}
+    if change_type == "CAMPAIGN" and "bidding_strategy_type" in fields:
+        return {"bidding_strategy_type": "MANUAL_CPC"}, {"bidding_strategy_type": "MAXIMIZE_CONVERSIONS"}
+    # Default
+    return {"status": "OLD"}, {"status": "NEW"}
+
+
+# Positive keyword recommendations (promote a search term into a managed keyword)
+# (campaign_suffix, search_term_template, recommended_match_type, opportunity_score,
+#  confidence, conversions, cost, ctr, cpa, volume, estimated_monthly_impact)
+_DEMO_KEYWORD_PROMOTIONS = [
+    ("Detox", "luxury alcohol detox florida",     "PHRASE", 87, 92, 18, 4250.00, 0.072, 236.11, 142, 14_500),
+    ("Detox", "private medical detox program",    "EXACT",  82, 88, 12, 2980.00, 0.058, 248.33,  98,  9_800),
+    ("Residential", "ppo covered rehab",          "PHRASE", 84, 90, 22, 5840.00, 0.064, 265.45, 220, 18_200),
+    ("Residential", "30 day inpatient drug rehab","PHRASE", 79, 86, 16, 4120.00, 0.061, 257.50, 165, 12_500),
+    ("Insurance VOB", "aetna ppo rehab coverage", "PHRASE", 91, 95, 28, 5200.00, 0.078, 185.71, 310, 22_000),
+    ("Insurance VOB", "bcbs rehab benefits check","EXACT",  86, 92, 21, 3950.00, 0.071, 188.10, 245, 17_800),
+    ("Brand", "__BRAND__ reviews",                "EXACT",  88, 94, 14, 1280.00, 0.124, 91.43,  180, 11_200),
+    ("Detox", "medically supervised drug detox",  "PHRASE", 76, 84,  9, 2640.00, 0.054, 293.33,  85,  8_400),
+    ("Residential", "60 day residential program", "PHRASE", 72, 80,  7, 2010.00, 0.049, 287.14,  72,  6_900),
+    ("Insurance VOB", "cigna addiction treatment","BROAD",  74, 82, 11, 2780.00, 0.057, 252.73, 132,  9_500),
+]
+
+# Negative keyword recommendations (block wasteful search terms)
+# (campaign_suffix, search_term_template, reason, risk_score, confidence, clicks, cost, conversions,
+#  estimated_monthly_savings)
+_DEMO_NEGATIVE_PROMOTIONS = [
+    ("Detox",          "free rehab no insurance",      "no_conversions",       89, 94, 48, 2160.00, 0,  6_800),
+    ("Detox",          "rehab cell phone",             "wrong_intent",         95, 98, 32, 1280.00, 0,  4_200),
+    ("Residential",    "rehab jobs near me",           "wrong_intent",         97, 99, 64, 2880.00, 0,  9_100),
+    ("Residential",    "rehab reviews complaints",     "wrong_intent",         84, 88, 28, 1340.00, 0,  4_500),
+    ("Insurance VOB",  "rehab cost without insurance", "no_conversions",       82, 87, 41, 1980.00, 0,  6_200),
+    ("Insurance VOB",  "medicaid rehab",               "low_conversion_rate",  76, 82, 56, 2240.00, 1,  3_900),
+    ("Brand",          "__BRAND__ lawsuit",            "wrong_intent",         92, 96, 18,  720.00, 0,  2_400),
+    ("Detox",          "12 step meetings near me",     "wrong_intent",         78, 85, 38, 1520.00, 0,  4_800),
+    ("Residential",    "rehab gym workouts",           "wrong_intent",         96, 98, 22,  880.00, 0,  2_900),
+    ("Insurance VOB",  "obamacare rehab coverage",     "low_conversion_rate",  71, 78, 44, 1760.00, 1,  3_200),
+]
+
+
+def seed_demo_keyword_recommendations(db: Session) -> None:
+    """Seed positive (add-as-keyword) and negative (add-as-negative) recommendations.
+
+    Tied to the seeded SEARCH campaigns so when a user clicks through to the
+    Recommendations page they see actionable items grouped by campaign that
+    actually exist in the demo data.
+    """
+    has_positive = db.query(SearchTermKeywordRecommendation).filter(
+        SearchTermKeywordRecommendation.organization_id == DEMO_ORG_ID
+    ).first()
+    has_negative = db.query(SearchTermNegativeKeywordRecommendation).filter(
+        SearchTermNegativeKeywordRecommendation.organization_id == DEMO_ORG_ID
+    ).first()
+    if has_positive and has_negative:
+        logger.info("Demo keyword recommendations already exist, skipping")
+        return
+
+    rng = random.Random(59)
+    now = datetime.utcnow()
+
+    # Index campaigns by (facility_idx, suffix) → (campaign_id, campaign_name)
+    campaign_lookup = {}
+    campaign_idx = 0
+    for fac_idx, facility in enumerate(FACILITIES):
+        for tmpl in CAMPAIGN_TEMPLATES:
+            campaign_idx += 1
+            cid = DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx
+            cname = f"{facility['name']} - {tmpl['suffix']} | {facility['city']}"
+            campaign_lookup.setdefault(tmpl["suffix"], []).append((fac_idx, cid, cname))
+
+    positive_rows = []
+    negative_rows = []
+
+    if not has_positive:
+        for (suffix, term_tpl, match, opp, conf, convs, cost, ctr, cpa, vol, impact) in _DEMO_KEYWORD_PROMOTIONS:
+            # Pick a random facility variant for this campaign suffix
+            fac_idx, cid, cname = rng.choice(campaign_lookup[suffix])
+            search_term = term_tpl.replace("__BRAND__", _FACILITY_BRAND_ROOTS[fac_idx])
+            created_dt = now - timedelta(days=rng.randint(2, 14))
+            positive_rows.append(SearchTermKeywordRecommendation(
+                organization_id=DEMO_ORG_ID,
+                campaign_id=cid,
+                campaign_name=cname,
+                search_term=search_term,
+                opportunity_score=float(opp),
+                confidence=float(conf),
+                conversions=convs,
+                cost=cost,
+                ctr=ctr,
+                cpa=cpa,
+                volume=vol,
+                recommended_match_type=match.lower(),
+                estimated_monthly_impact=float(impact),
+                status="pending",
+                created_at=created_dt,
+            ))
+
+    if not has_negative:
+        for (suffix, term_tpl, reason, risk, conf, clicks, cost, convs, savings) in _DEMO_NEGATIVE_PROMOTIONS:
+            fac_idx, cid, cname = rng.choice(campaign_lookup[suffix])
+            search_term = term_tpl.replace("__BRAND__", _FACILITY_BRAND_ROOTS[fac_idx])
+            created_dt = now - timedelta(days=rng.randint(2, 14))
+            negative_rows.append(SearchTermNegativeKeywordRecommendation(
+                organization_id=DEMO_ORG_ID,
+                campaign_id=cid,
+                campaign_name=cname,
+                search_term=search_term,
+                risk_score=float(risk),
+                confidence=float(conf),
+                clicks=clicks,
+                cost=cost,
+                conversions=convs,
+                reason=reason,
+                recommended_match_type="phrase",
+                estimated_monthly_savings=float(savings),
+                status="pending",
+                created_at=created_dt,
+            ))
+
+    if positive_rows:
+        _bulk_insert_batched(db, positive_rows)
+    if negative_rows:
+        _bulk_insert_batched(db, negative_rows)
+    db.commit()
+    logger.info(
+        f"Created {len(positive_rows)} positive + {len(negative_rows)} negative keyword recommendations"
+    )
+
+
 def seed_demo_meta_ads(db: Session) -> None:
     """Generate 30 days of Meta Ads data: campaigns, ad sets, ads, and daily insights."""
     existing = db.query(MetaAdsCampaign).filter(
@@ -1354,6 +1957,10 @@ def seed_all_demo_data(db: Session) -> None:
         ("ctm_form_reactors", lambda: seed_demo_ctm_form_reactors(db)),
         ("google_ads", lambda: seed_demo_google_ads(db)),
         ("campaign_performance", lambda: seed_demo_campaign_performance(db)),
+        ("ads_performance", lambda: seed_demo_ads_performance(db)),
+        ("search_term_performance", lambda: seed_demo_search_term_performance(db)),
+        ("google_ads_change_events", lambda: seed_demo_google_ads_change_events(db)),
+        ("keyword_recommendations", lambda: seed_demo_keyword_recommendations(db)),
         ("meta_ads", lambda: seed_demo_meta_ads(db)),
         ("ga4", lambda: seed_demo_ga4(
             db,
@@ -1406,6 +2013,11 @@ def _delete_demo_data(db: Session) -> None:
         MetaAdsAd,
         MetaAdsAdSet,
         MetaAdsCampaign,
+        SearchTermNegativeKeywordRecommendation,
+        SearchTermKeywordRecommendation,
+        GoogleAdsChangeEvent,
+        SearchTermPerformance,
+        AdsPerformance,
         CampaignPerformance,
         AdGroupPerformance,
         CtmFormReactor,
