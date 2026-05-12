@@ -112,9 +112,11 @@ import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
 import { BENWidgetProvider } from './contexts/BENWidgetContext'
+import { MessengerWidgetProvider } from './contexts/MessengerWidgetContext'
 import { TourProvider } from './contexts/TourContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { BENWidgetGlobal } from './components/BENWidgetGlobal'
+import { MessengerWidgetGlobal } from './components/MessengerWidgetGlobal'
 import { ActiveCallProvider } from './contexts/ActiveCallContext'
 import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
 import { MiniCallBar } from './components/calls/MiniCallBar'
@@ -265,6 +267,7 @@ function App() {
           <ActiveCallProvider>
           <AnalystWidgetProvider>
           <BENWidgetProvider>
+          <MessengerWidgetProvider>
           <TourProvider>
           <PersistentDialerHost />
           <Suspense fallback={<RouteLoadingFallback />}>
@@ -488,9 +491,11 @@ function App() {
           <HelpWidgetGlobal />
           <AnalystWidgetGlobal />
           <BENWidgetGlobal />
+          <MessengerWidgetGlobal />
           <MiniCallBar />
           <CookieConsentBanner />
           </TourProvider>
+          </MessengerWidgetProvider>
           </BENWidgetProvider>
           </AnalystWidgetProvider>
           </ActiveCallProvider>
