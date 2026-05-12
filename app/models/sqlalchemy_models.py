@@ -892,7 +892,7 @@ class Message(Base):
     confidence_reasoning = Column(JSONB, nullable=True)  # per-block-id reasoning strings
     # Phase 3 — full-text search vector maintained by Postgres trigger
     # `messages_search_vector_trigger`. Indexed via GIN; backed by
-    # alembic 157_add_message_search_index.
+    # alembic 180_add_message_search_index.
     search_vector = Column(TSVECTOR, nullable=True)
     # Phase 4 Track A — thread-memory substrate. One embedding per Q-A
     # pair (user message + assistant summary, concatenated) so semantic
@@ -1159,7 +1159,7 @@ class Notification(Base):
 #   - TemplateRun       → durable history of every firing (scheduled or run-now)
 #   - MessageNote       → per-user durable commentary on assistant messages
 #
-# Backed by alembic 163_phase7_workflow_multipliers. Notification.notification_type
+# Backed by alembic 185_phase7_workflow_multipliers. Notification.notification_type
 # gains a new value 'template_run_complete' (no schema change — column is
 # String(50) and free-form, by convention).
 
@@ -1358,7 +1358,7 @@ class MessageNote(Base):
 # ---------------------------------------------------------------------------
 # ChartAnnotation        → per-org event log surfaced on charts ("budget paused")
 # AnalysisShareLink      → token-based public share for a single assistant message
-# Backed by migration 164_phase8_10_annotations_share.
+# Backed by migration 186_phase8_10_annotations_share.
 
 
 # Phase 8 ChartAnnotation category enum — mirrors the VARCHAR(20) column.

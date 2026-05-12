@@ -1,7 +1,7 @@
 """Add Phase 4 Track B project_memory table.
 
-Revision ID: 160_phase4_track_b_project_memory
-Revises: 159_phase4_track_a_thread_memory
+Revision ID: 183_phase4_track_b_project_memory
+Revises: 182_phase4_track_a_thread_memory
 
 Phase 4 Track B introduces a per-project rolling memory row that the
 nightly ``refresh_project_memory`` worker maintains:
@@ -35,8 +35,8 @@ The migration is idempotent (``CREATE TABLE IF NOT EXISTS``,
 from alembic import op
 
 
-revision = '160_phase4_track_b_project_memory'
-down_revision = '159_phase4_track_a_thread_memory'
+revision = '183_phase4_track_b_project_memory'
+down_revision = '182_phase4_track_a_thread_memory'
 branch_labels = None
 depends_on = None
 

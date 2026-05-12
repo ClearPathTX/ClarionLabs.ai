@@ -1,7 +1,7 @@
 """Add Phase 1 trust-metadata JSONB columns to messages.
 
-Revision ID: 158_phase1_message_trust_metadata
-Revises: 157_add_message_search_index
+Revision ID: 181_phase1_message_trust_metadata
+Revises: 180_add_message_search_index
 
 Phase 1 ("Trust & Feedback Foundations") adds three nullable JSONB columns
 to the messages table so the analyst can persist:
@@ -24,8 +24,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = '158_phase1_message_trust_metadata'
-down_revision = '157_add_message_search_index'
+revision = '181_phase1_message_trust_metadata'
+down_revision = '180_add_message_search_index'
 branch_labels = None
 depends_on = None
 

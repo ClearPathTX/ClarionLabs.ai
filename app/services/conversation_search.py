@@ -6,7 +6,7 @@ chat history search returns relevance-ordered hits (with `<mark>`-highlighted
 snippets) instead of the older naive `ILIKE %query%` substring match.
 
 The `Message.search_vector` column is maintained by a BEFORE INSERT/UPDATE
-trigger (see migration 157_add_message_search_index). Callers only run
+trigger (see migration 180_add_message_search_index). Callers only run
 SELECTs here.
 """
 from typing import Any, Dict, List

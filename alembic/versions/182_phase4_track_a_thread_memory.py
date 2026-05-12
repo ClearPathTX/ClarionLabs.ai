@@ -1,7 +1,7 @@
 """Add Phase 4 Track A thread-memory columns to messages.
 
-Revision ID: 159_phase4_track_a_thread_memory
-Revises: 158_phase1_message_trust_metadata
+Revision ID: 182_phase4_track_a_thread_memory
+Revises: 181_phase1_message_trust_metadata
 
 Phase 4 ("Memory & Context") Track A adds three nullable columns to the
 messages table so the analyst can persist:
@@ -33,8 +33,8 @@ existing call_note_embedding HNSW index in migration
 from alembic import op
 
 
-revision = '159_phase4_track_a_thread_memory'
-down_revision = '158_phase1_message_trust_metadata'
+revision = '182_phase4_track_a_thread_memory'
+down_revision = '181_phase1_message_trust_metadata'
 branch_labels = None
 depends_on = None
 

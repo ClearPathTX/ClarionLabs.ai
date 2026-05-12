@@ -1,7 +1,7 @@
 """Add Phase 6 anomaly-detection columns + dedupe index.
 
-Revision ID: 161_phase6_anomaly_detection
-Revises: 160_phase4_track_b_project_memory
+Revision ID: 184_phase6_anomaly_detection
+Revises: 183_phase4_track_b_project_memory
 
 Phase 6 (Proactive Surface) introduces an hourly anomaly detector that writes
 in-app `Notification` rows with `notification_type='anomaly_detected'`. Two
@@ -33,8 +33,8 @@ CPTS replay scenarios are safe.
 from alembic import op
 
 
-revision = '161_phase6_anomaly_detection'
-down_revision = '160_phase4_track_b_project_memory'
+revision = '184_phase6_anomaly_detection'
+down_revision = '183_phase4_track_b_project_memory'
 branch_labels = None
 depends_on = None
 

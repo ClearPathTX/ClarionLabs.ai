@@ -1,7 +1,7 @@
 """Backfill OrganizationMember rows for internal users created since migration 036
 
-Revision ID: 165_backfill_internal_org_members
-Revises: 164_phase8_10_annotations_share
+Revision ID: 187_backfill_internal_org_members
+Revises: 186_phase8_10_annotations_share
 Create Date: 2026-05-11
 
 Migration 036 seeded the ClearPath sentinel organization
@@ -28,8 +28,8 @@ from datetime import datetime
 
 
 # revision identifiers, used by Alembic.
-revision = '165_backfill_internal_org_members'
-down_revision = '164_phase8_10_annotations_share'
+revision = '187_backfill_internal_org_members'
+down_revision = '186_phase8_10_annotations_share'
 branch_labels = None
 depends_on = None
 

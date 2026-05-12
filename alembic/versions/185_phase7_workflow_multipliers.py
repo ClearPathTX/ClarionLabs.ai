@@ -1,7 +1,7 @@
 """Add Phase 7 workflow-multiplier tables.
 
-Revision ID: 163_phase7_workflow_multipliers
-Revises: 161_phase6_anomaly_detection
+Revision ID: 185_phase7_workflow_multipliers
+Revises: 184_phase6_anomaly_detection
 
 Phase 7 (Workflow Multipliers) introduces four primitives that turn the analyst
 from a tool the user *visits* into part of the user's workweek:
@@ -43,8 +43,8 @@ revisions can land in either order.
 from alembic import op
 
 
-revision = '163_phase7_workflow_multipliers'
-down_revision = '161_phase6_anomaly_detection'
+revision = '185_phase7_workflow_multipliers'
+down_revision = '184_phase6_anomaly_detection'
 branch_labels = None
 depends_on = None
 

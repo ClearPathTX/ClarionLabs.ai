@@ -1,7 +1,7 @@
 """Add full-text search vector + GIN index to messages.
 
-Revision ID: 157_add_message_search_index
-Revises: 174_vob_record_ben_check_link
+Revision ID: 180_add_message_search_index
+Revises: 179_widen_ben_patients_lead_id
 Create Date: 2026-05-03
 
 Adds a `search_vector` tsvector column to messages plus a trigger that keeps
@@ -15,7 +15,7 @@ Chain history: originally chained off 156_add_crm_import_jobs as the first
 of the Analyst V3 phase migrations. When `feature/analyst-polish-integration`
 merged main (commit ffe512f8) the main-side chain had grown to
 174_vob_record_ben_check_link in the same numeric range, leaving the phase
-chain (157_add_message_search_index → 164_phase8_10_annotations_share)
+chain (180_add_message_search_index → 186_phase8_10_annotations_share)
 orphaned. Re-pointing this `down_revision` to the main-chain head linearizes
 the two branches so the phase migrations apply in order on top of main.
 """
@@ -23,8 +23,8 @@ the two branches so the phase migrations apply in order on top of main.
 from alembic import op
 import sqlalchemy as sa
 
-revision = '157_add_message_search_index'
-down_revision = '174_vob_record_ben_check_link'
+revision = '180_add_message_search_index'
+down_revision = '179_widen_ben_patients_lead_id'
 branch_labels = None
 depends_on = None
 

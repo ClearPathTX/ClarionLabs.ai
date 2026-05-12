@@ -1,7 +1,7 @@
 """BAA tables — documents, signatories, sub-processors registry
 
-Revision ID: 167_baa_tables
-Revises: 166_rbac_capability_matrix
+Revision ID: 189_baa_tables
+Revises: 188_rbac_capability_matrix
 Create Date: 2026-05-11
 
 Creates the three tables backing the Business Associate Agreement
@@ -22,8 +22,8 @@ import sqlalchemy as sa
 from sqlalchemy import inspect
 
 
-revision = '167_baa_tables'
-down_revision = '166_rbac_capability_matrix'
+revision = '189_baa_tables'
+down_revision = '188_rbac_capability_matrix'
 branch_labels = None
 depends_on = None
 

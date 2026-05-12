@@ -1,7 +1,7 @@
 """Add Phase 8 chart_annotations + Phase 10 analysis_share_links tables.
 
-Revision ID: 164_phase8_10_annotations_share
-Revises: 163_phase7_workflow_multipliers
+Revision ID: 186_phase8_10_annotations_share
+Revises: 185_phase7_workflow_multipliers
 
 Phase 8 ships chart annotations: per-org, time-windowed events users mark on
 charts (campaign launches, budget pauses, site outages, client changes). The
@@ -48,8 +48,8 @@ already skips it on integration. If a competing 164 lands first, bump to 165.
 from alembic import op
 
 
-revision = '164_phase8_10_annotations_share'
-down_revision = '163_phase7_workflow_multipliers'
+revision = '186_phase8_10_annotations_share'
+down_revision = '185_phase7_workflow_multipliers'
 branch_labels = None
 depends_on = None
 

@@ -1,7 +1,7 @@
 """RBAC capability matrix — catalog + role defaults + per-group overrides
 
-Revision ID: 166_rbac_capability_matrix
-Revises: 165_backfill_internal_org_members
+Revision ID: 188_rbac_capability_matrix
+Revises: 187_backfill_internal_org_members
 Create Date: 2026-05-11
 
 Creates three tables driving the editable RBAC matrix on the User Groups
@@ -34,8 +34,8 @@ import sqlalchemy as sa
 from sqlalchemy import inspect
 
 
-revision = '166_rbac_capability_matrix'
-down_revision = '165_backfill_internal_org_members'
+revision = '188_rbac_capability_matrix'
+down_revision = '187_backfill_internal_org_members'
 branch_labels = None
 depends_on = None
 
