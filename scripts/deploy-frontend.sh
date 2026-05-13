@@ -77,10 +77,17 @@ aws s3 sync dist/ "s3://$S3_BUCKET" \
   --cache-control "public,max-age=0,must-revalidate" \
   --region us-east-1
 
-echo "--- Invalidating CloudFront cache (html shell only) ---"
+echo "--- Invalidating CloudFront cache ---"
+# Use /* (single wildcard) — the previous "/" "/index.html" two-path form
+# was rejected by the AWS CLI as InvalidArgument on every run since
+# 128d8ca5, leaving CloudFront serving stale html shells until the
+# distribution's TTL refreshed naturally. /* covers the html shell
+# (the only mutable path; hashed assets are immutable so re-invalidating
+# them is harmless) and is the form deploy-frontend.sh used before the
+# regression.
 aws cloudfront create-invalidation \
   --distribution-id "$CF_DISTRIBUTION" \
-  --paths "/" "/index.html" \
+  --paths "/*" \
   --region us-east-1
 
 cd ../..

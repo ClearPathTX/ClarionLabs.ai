@@ -127,10 +127,14 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
       --cache-control "public,max-age=0,must-revalidate" \
       --region us-east-1
 
-    # Invalidate only the HTML shell — hashed assets don't need invalidation
-    # because their filenames change per build.
+    # Invalidate the html shell via /* — hashed assets don't need invalidation
+    # because their filenames change per build, but re-invalidating them is
+    # harmless. The previous two-path form `--paths "/" "/index.html"` was
+    # rejected by the AWS CLI as InvalidArgument on every run since the
+    # two-pass deploy landed; using /* is the form the script had before the
+    # regression and works on every CLI version.
     aws cloudfront create-invalidation --distribution-id "$CF_DISTRIBUTION" \
-      --paths "/" "/index.html" --region us-east-1
+      --paths "/*" --region us-east-1
     cd ../..
     echo "--- Frontend deployed: prior build chunks retained for in-flight sessions ---"
   fi
