@@ -41,6 +41,7 @@ def retrain_ml_models():
         # Retrain Call Prediction Model
         logger.info("Retraining Call Prediction Model...")
         try:
+            call_training_started_at = datetime.now()
             call_engineer = CallPredictionFeatureEngineer(db)
             call_start_date = datetime.now() - timedelta(days=120)
             call_end_date = datetime.now()
@@ -56,9 +57,37 @@ def retrain_ml_models():
                 call_model = CallPredictionModel(model_dir="./models/call_prediction")
                 call_metrics = call_model.train(call_df, test_size=0.2)
                 call_model.save()
+
+                call_version_string = "unknown"
+                try:
+                    from app.ml.model_registry import UnifiedModelVersionManager
+                    mgr = UnifiedModelVersionManager("call_prediction", db)
+                    call_version_string = mgr.next_version_string()
+                    mgr.register_version(
+                        models={
+                            "classifier": call_model.classifier,
+                            "regressor": call_model.regressor,
+                            "feature_columns": call_model.feature_columns,
+                        },
+                        version_string=call_version_string,
+                        metrics=call_metrics,
+                        feature_columns=call_model.feature_columns or [],
+                        training_data_info={
+                            "samples": len(call_df),
+                            "lookback_days": 120,
+                            "min_impressions": 5,
+                        },
+                        training_started_at=call_training_started_at,
+                        set_as_active=True,
+                    )
+                    logger.info(f"Registered call_prediction model version {call_version_string}")
+                except Exception as reg_err:
+                    logger.warning(f"Failed to register call_prediction model version: {reg_err}")
+
                 logger.success(f"Call Prediction retraining complete! AUC: {call_metrics['classification']['auc']:.4f}")
                 results['call_prediction'] = {
                     "status": "success",
+                    "version": call_version_string,
                     "samples": len(call_df),
                     "auc": call_metrics['classification']['auc']
                 }
@@ -66,12 +95,13 @@ def retrain_ml_models():
                 logger.warning("No training data for Call Prediction")
                 results['call_prediction'] = {"status": "skipped", "reason": "no_data"}
         except Exception as e:
-            logger.error(f"Error retraining Call Prediction: {e}")
+            logger.exception(f"Error retraining Call Prediction: {e}")
             results['call_prediction'] = {"status": "error", "error": str(e)}
 
         # Retrain Lead Prediction Model
         logger.info("Retraining Lead Prediction Model...")
         try:
+            lead_training_started_at = datetime.now()
             lead_engineer = LeadPredictionFeatureEngineer(db)
             lead_start_date = datetime.now() - timedelta(days=180)
             lead_end_date = datetime.now()
@@ -87,9 +117,36 @@ def retrain_ml_models():
                 lead_model = LeadPredictionModel(model_dir="./models/lead_prediction")
                 lead_metrics = lead_model.train(lead_df, test_size=0.2)
                 lead_model.save()
+
+                lead_version_string = "unknown"
+                try:
+                    from app.ml.model_registry import UnifiedModelVersionManager
+                    mgr = UnifiedModelVersionManager("lead_prediction", db)
+                    lead_version_string = mgr.next_version_string()
+                    mgr.register_version(
+                        models={
+                            "regressor": lead_model.regressor,
+                            "feature_columns": lead_model.feature_columns,
+                        },
+                        version_string=lead_version_string,
+                        metrics=lead_metrics,
+                        feature_columns=lead_model.feature_columns or [],
+                        training_data_info={
+                            "samples": len(lead_df),
+                            "lookback_days": 180,
+                            "min_clicks": 5,
+                        },
+                        training_started_at=lead_training_started_at,
+                        set_as_active=True,
+                    )
+                    logger.info(f"Registered lead_prediction model version {lead_version_string}")
+                except Exception as reg_err:
+                    logger.warning(f"Failed to register lead_prediction model version: {reg_err}")
+
                 logger.success(f"Lead Prediction retraining complete! MAE: {lead_metrics['metrics']['mae']:.4f}, R²: {lead_metrics['metrics']['r2']:.4f}")
                 results['lead_prediction'] = {
                     "status": "success",
+                    "version": lead_version_string,
                     "samples": len(lead_df),
                     "mae": lead_metrics['metrics']['mae'],
                     "r2": lead_metrics['metrics']['r2']
@@ -98,7 +155,7 @@ def retrain_ml_models():
                 logger.warning("No training data for Lead Prediction")
                 results['lead_prediction'] = {"status": "skipped", "reason": "no_data"}
         except Exception as e:
-            logger.error(f"Error retraining Lead Prediction: {e}")
+            logger.exception(f"Error retraining Lead Prediction: {e}")
             results['lead_prediction'] = {"status": "error", "error": str(e)}
 
         return {

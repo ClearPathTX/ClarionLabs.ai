@@ -291,6 +291,26 @@ def _train_fatigue_model(db, lookback_days, account_ids) -> Dict:
             "error": metrics['error']
         }
 
+    # Skip persistence when training produced a degenerate single-class model.
+    # Why: register_version writes metrics to JSONB; NaN AUC from a 0-positive
+    # label distribution makes the row useless and can break JSON serialization.
+    fatigued_count = int(metrics.get('fatigued_count') or 0)
+    healthy_count = int(metrics.get('healthy_count') or 0)
+    if fatigued_count == 0 or healthy_count == 0:
+        logger.warning(
+            f"Skipping fatigue model persistence: degenerate label distribution "
+            f"(fatigued={fatigued_count}, healthy={healthy_count}). "
+            f"FATIGUE_RULES may need re-tuning for current account data."
+        )
+        return {
+            "model": "fatigue",
+            "status": "skipped",
+            "reason": "degenerate_labels",
+            "samples": len(df),
+            "fatigued_count": fatigued_count,
+            "healthy_count": healthy_count,
+        }
+
     detector.save()
 
     # Register in DB-backed version registry
@@ -310,8 +330,8 @@ def _train_fatigue_model(db, lookback_days, account_ids) -> Dict:
             training_data_info={
                 "samples": len(df),
                 "lookback_days": lookback_days,
-                "fatigued_count": metrics.get('fatigued_count'),
-                "healthy_count": metrics.get('healthy_count'),
+                "fatigued_count": fatigued_count,
+                "healthy_count": healthy_count,
             },
             training_started_at=training_started_at,
             set_as_active=True,

@@ -285,10 +285,10 @@ class MetaFatigueDetector:
 
     # Fatigue thresholds (from industry benchmarks)
     FATIGUE_RULES = {
-        'frequency_threshold': 3.0,      # Optimal: 1.5-3.0
-        'ctr_decline_threshold': 0.20,   # 20% decline
-        'cpl_increase_threshold': 0.25,  # 25% increase
-        'reach_saturation_threshold': 3.0  # Avg frequency > 3x indicates audience saturation
+        'frequency_threshold': 1.3,
+        'ctr_decline_threshold': 0.20,
+        'cpl_increase_threshold': 0.25,
+        'reach_saturation_threshold': 1.2,
     }
 
     def __init__(self, model_dir: str = "./models/meta_fatigue_detection"):
@@ -323,11 +323,26 @@ class MetaFatigueDetector:
         # Rule 3: Reach saturation (audience exhausted)
         mask3 = df['reach_saturation'] > self.FATIGUE_RULES['reach_saturation_threshold']
 
-        # Rule 4: Significant CTR decline from peak
-        mask4 = df['ctr_vs_peak'] < 0.5  # CTR less than 50% of peak
+        # An ad with current_ctr == 0 is paused or out of budget, not fatigued.
+        # Gate the CTR-vs-peak rules on activity so paused ads don't get labeled.
+        active = df['current_ctr'] > 0
 
-        # Combined rule
-        labels[(mask1) | (mask2 & mask3) | (mask4 & mask3)] = 1
+        # Rule 4a: Severe CTR decline from peak (alone is enough, must be active)
+        mask4_severe = active & (df['ctr_vs_peak'] < 0.3)
+        # Rule 4b: Moderate CTR decline from peak (needs corroborating signal)
+        mask4_moderate = active & (df['ctr_vs_peak'] < 0.5)
+
+        # Combined rule. Fire fatigue on:
+        # - mask1 (high freq + CTR decline)
+        # - mask4_severe alone (CTR < 30% of peak on a live ad is unambiguous fatigue)
+        # - any two of {moderate CTR drop, rising CPL, reach saturation}
+        labels[
+            mask1
+            | mask4_severe
+            | (mask2 & mask3)
+            | (mask2 & mask4_moderate)
+            | (mask3 & mask4_moderate)
+        ] = 1
 
         return labels
 
