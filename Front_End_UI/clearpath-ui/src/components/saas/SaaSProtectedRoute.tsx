@@ -4,12 +4,11 @@ import { Eye, Users } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import { DemoModeBanner } from './DemoModeBanner'
 
-// Biller (external billing-company staff) can only reach the biller portal,
-// internal messenger, and their own profile. Everything else snaps back to
-// /saas/biller/queue. Matches the existing rep allowlist pattern below.
+// Biller (external billing-company staff) is locked to the biller portal
+// and their own profile (needed for logout). Everything else — including
+// /saas/messages — snaps back to /saas/biller/queue.
 const BILLER_ALLOWED_PREFIXES = [
   '/saas/biller',
-  '/saas/messages',
   '/saas/settings/profile',
 ]
 

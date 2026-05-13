@@ -1,11 +1,10 @@
 import { NavLink, useLocation } from 'react-router-dom'
-import { ClipboardCheck, MessagesSquare } from 'lucide-react'
+import { ClipboardCheck } from 'lucide-react'
 import { SaaSProfileButton } from '../SaaSProfileButton'
 import { saasApi } from '../../../services/saasApi'
 
 const NAV = [
   { label: 'VOB Queue', to: '/saas/biller/queue', icon: ClipboardCheck },
-  { label: 'Messages', to: '/saas/messages', icon: MessagesSquare },
 ] as const
 
 /**

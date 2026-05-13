@@ -33,7 +33,7 @@ from .timeline import router as timeline_router
 from .audit_history import router as audit_history_router
 from .picklists import router as picklists_router
 from .import_wizard import router as import_wizard_router
-from .files import router as files_router
+from .files import lead_files_router, vob_files_router
 from .workflows import router as workflows_router
 from .ctm_lead_sync import router as ctm_lead_sync_router
 from .team_groups import router as team_groups_router
@@ -70,6 +70,7 @@ router = APIRouter(prefix="/crm", tags=["CRM"])
 # ── VOB routes — biller-accessible ──────────────────────────────────
 router.include_router(vob_router)
 router.include_router(vob_records_router)
+router.include_router(vob_files_router)
 
 # ── All other routes — biller blocked ───────────────────────────────
 router.include_router(leads_router, dependencies=_no_biller)
@@ -86,7 +87,7 @@ router.include_router(timeline_router, dependencies=_no_biller)
 router.include_router(audit_history_router, dependencies=_no_biller)
 router.include_router(picklists_router, dependencies=_no_biller)
 router.include_router(import_wizard_router, dependencies=_no_biller)
-router.include_router(files_router)  # VOB file endpoints need biller access; lead-file endpoints guard internally
+router.include_router(lead_files_router, dependencies=_no_biller)
 router.include_router(workflows_router, dependencies=_no_biller)
 router.include_router(ctm_lead_sync_router, dependencies=_no_biller)
 router.include_router(team_groups_router, dependencies=_no_biller)
@@ -108,7 +109,7 @@ async def get_crm_config(
     """Return CRM-specific org settings + user role for the current user's organization."""
     org_id = get_org_id_for_user(user, db)
     role = get_member_role(user, org_id, db) if org_id else "viewer"
-    defaults = {"skip_prospect_stage": True, "disable_lead_delete": False, "user_role": role}
+    defaults = {"skip_prospect_stage": False, "disable_lead_delete": False, "user_role": role}
     if not org_id:
         return defaults
     org = db.query(Organization).filter(Organization.id == org_id).first()
@@ -116,7 +117,7 @@ async def get_crm_config(
         return defaults
     crm_settings = (org.settings or {}).get("crm", {})
     return {
-        "skip_prospect_stage": crm_settings.get("skip_prospect_stage", True),
+        "skip_prospect_stage": crm_settings.get("skip_prospect_stage", False),
         "disable_lead_delete": crm_settings.get("disable_lead_delete", False),
         "facility_contact_email": crm_settings.get("facility_contact_email", ""),
         "quarterly_admit_target": crm_settings.get("quarterly_admit_target", 18),

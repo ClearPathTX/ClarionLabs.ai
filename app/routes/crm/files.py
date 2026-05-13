@@ -15,10 +15,13 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMLeadFile
 from app.models.crm_models import CRMVOBRecord
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, reject_biller
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_DELETE
 
-router = APIRouter(tags=["CRM Files"])
+# Two routers so __init__.py can apply the biller-gate dependency to lead-file
+# routes at include-time, while leaving VOB-file routes biller-accessible.
+lead_files_router = APIRouter(tags=["CRM Lead Files"])
+vob_files_router = APIRouter(tags=["CRM VOB Files"])
 
 S3_BUCKET = getattr(settings, 'S3_META_ADS_BUCKET', 'clarion-meta-ads-media')
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
@@ -73,7 +76,7 @@ def _to_response(f: CRMLeadFile) -> FileResponse:
     )
 
 
-@router.get("/leads/{lead_id}/files", response_model=List[FileResponse])
+@lead_files_router.get("/leads/{lead_id}/files", response_model=List[FileResponse])
 async def list_files(
     lead_id: int = Path(...),
     app_db: Session = Depends(get_db),
@@ -81,7 +84,6 @@ async def list_files(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
-    reject_biller(user, org_id, app_db)  # Billers use VOB file endpoints instead
     get_lead_or_403(lead_id, org_id, db)
     files = db.query(CRMLeadFile).filter(
         CRMLeadFile.lead_id == lead_id,
@@ -90,7 +92,7 @@ async def list_files(
     return [_to_response(f) for f in files]
 
 
-@router.post("/leads/{lead_id}/files", response_model=FileResponse)
+@lead_files_router.post("/leads/{lead_id}/files", response_model=FileResponse)
 async def upload_file(
     request: Request,
     lead_id: int = Path(...),
@@ -101,7 +103,6 @@ async def upload_file(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
-    reject_biller(user, org_id, app_db)  # Billers use VOB file endpoints instead
     lead = get_lead_or_403(lead_id, org_id, db)
 
     # Read file content
@@ -145,7 +146,7 @@ async def upload_file(
     return _to_response(record)
 
 
-@router.delete("/leads/{lead_id}/files/{file_id}", status_code=204)
+@lead_files_router.delete("/leads/{lead_id}/files/{file_id}", status_code=204)
 async def delete_file(
     request: Request,
     lead_id: int = Path(...),
@@ -155,7 +156,6 @@ async def delete_file(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
-    reject_biller(user, org_id, app_db)  # Billers use VOB file endpoints instead
     get_lead_or_403(lead_id, org_id, db)
 
     record = db.query(CRMLeadFile).filter(
@@ -188,7 +188,7 @@ def _vob_file_key(org_id: str, lead_id: int, vob_id: str, file_id: str, file_nam
     return f"crm-files/{org_id}/{lead_id}/vob-{vob_id}/{file_id}_{safe_name}"
 
 
-@router.get("/leads/{lead_id}/vob-records/{vob_id}/files", response_model=List[FileResponse])
+@vob_files_router.get("/leads/{lead_id}/vob-records/{vob_id}/files", response_model=List[FileResponse])
 async def list_vob_files(
     lead_id: int = Path(...),
     vob_id: str = Path(...),
@@ -207,7 +207,7 @@ async def list_vob_files(
     return [_to_response(f) for f in files]
 
 
-@router.post("/leads/{lead_id}/vob-records/{vob_id}/files", response_model=FileResponse)
+@vob_files_router.post("/leads/{lead_id}/vob-records/{vob_id}/files", response_model=FileResponse)
 async def upload_vob_file(
     request: Request,
     lead_id: int = Path(...),
@@ -269,7 +269,7 @@ async def upload_vob_file(
     return _to_response(record)
 
 
-@router.delete("/leads/{lead_id}/vob-records/{vob_id}/files/{file_id}", status_code=204)
+@vob_files_router.delete("/leads/{lead_id}/vob-records/{vob_id}/files/{file_id}", status_code=204)
 async def delete_vob_file(
     request: Request,
     lead_id: int = Path(...),

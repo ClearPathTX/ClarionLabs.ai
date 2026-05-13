@@ -8,8 +8,17 @@
  */
 import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
+import { authApi } from './authApi'
 
 const BASE = `${API_URL}/crm`
+
+// Backend uses HTTPBearer — apiFetch only ships cookies, so we have to
+// attach the SaaS token explicitly. authApi.getToken() returns saas_token
+// when is_saas_user='true', which the biller login sets.
+function billerHeaders(): HeadersInit {
+  const token = authApi.getToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
 
 export interface BillerStats {
   assigned_to_me: number
@@ -54,7 +63,7 @@ export interface BillerQueueFilters {
 export const billerApi = {
   /** Tile counts for the queue header. */
   async getStats(): Promise<BillerStats> {
-    const res = await apiFetch(`${BASE}/vob-records/biller-stats`)
+    const res = await apiFetch(`${BASE}/vob-records/biller-stats`, { headers: billerHeaders() })
     if (!res.ok) throw new Error(`biller-stats failed: ${res.status}`)
     return res.json()
   },
@@ -70,7 +79,7 @@ export const billerApi = {
     if (filters.page_size) qs.set('page_size', String(filters.page_size))
     if (filters.sort_by) qs.set('sort_by', filters.sort_by)
     if (filters.sort_order) qs.set('sort_order', filters.sort_order)
-    const res = await apiFetch(`${BASE}/vob-queue?${qs.toString()}`)
+    const res = await apiFetch(`${BASE}/vob-queue?${qs.toString()}`, { headers: billerHeaders() })
     if (!res.ok) throw new Error(`vob-queue failed: ${res.status}`)
     return res.json()
   },

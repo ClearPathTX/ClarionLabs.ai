@@ -36,6 +36,8 @@ DEFAULT_ORG_SETTINGS: Dict[str, Any] = {
     "crm": {
         "skip_prospect_stage": False,
         "disable_lead_delete": False,
+        "quarterly_admit_target": 18,
+        "facility_contact_email": "",
     },
 }
 

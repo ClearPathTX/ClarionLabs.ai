@@ -138,6 +138,7 @@ import { CookiePolicy } from './pages/CookiePolicy'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
 import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
 import { SaaSGlobalBanners } from './components/saas/SaaSGlobalBanners'
+import { saasApi } from './services/saasApi'
 
 const SaaSRegister = lazyNamed(() => import('./pages/saas/SaaSRegister'), 'SaaSRegister')
 const SaaSDashboard = lazyNamed(() => import('./pages/saas/SaaSDashboard'), 'SaaSDashboard')
@@ -261,6 +262,10 @@ const SalesforceMappingLanding = () => {
 }
 
 function App() {
+  // Billers get a stripped-down portal — no global widgets (B.E.N., Clarion,
+  // Phone, Help, Messenger FAB, MiniCallBar). Re-read on every render so a
+  // post-login navigation picks the new role up without a hard refresh.
+  const isBiller = saasApi.getUser()?.role === 'biller'
   return (
     <ErrorBoundary>
       <ToastProvider>
@@ -489,14 +494,18 @@ function App() {
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
           </Suspense>
-          <SaaSGlobalBannersMount />
-          <PendingDeletionBannerGlobal />
-          <PhoneWidgetGlobal />
-          <HelpWidgetGlobal />
-          <AnalystWidgetGlobal />
-          <BENWidgetGlobal />
-          <MessengerWidgetGlobal />
-          <MiniCallBar />
+          {!isBiller && (
+            <>
+              <SaaSGlobalBannersMount />
+              <PendingDeletionBannerGlobal />
+              <PhoneWidgetGlobal />
+              <HelpWidgetGlobal />
+              <AnalystWidgetGlobal />
+              <BENWidgetGlobal />
+              <MessengerWidgetGlobal />
+              <MiniCallBar />
+            </>
+          )}
           <CookieConsentBanner />
           </TourProvider>
           </MessengerWidgetProvider>
