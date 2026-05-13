@@ -283,18 +283,14 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=1, minute=0),  # Run daily at 1 AM UTC (before other ML tasks)
         'options': {'expires': 7200}  # 2 hour expiry
     },
-    # Copy Learning ML Feedback Loop Tasks
-    'collect-copy-performance-daily': {
-        'task': 'app.workers.copy_learning_tasks.collect_copy_performance',
-        'schedule': crontab(hour=7, minute=30),  # Run daily at 7:30 AM UTC (after other ML tasks)
-        'kwargs': {'days': 7},
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
-    'retrain-copy-weights-weekly': {
-        'task': 'app.workers.copy_learning_tasks.retrain_copy_weights',
-        'schedule': crontab(day_of_week=0, hour=6, minute=0),  # Run weekly on Sunday at 6 AM
-        'options': {'expires': 7200}  # 2 hour expiry
-    },
+    # Copy Learning ML Feedback Loop Tasks — beat entries deactivated per
+    # ticket 86e1bpkqu (audit DEFER bucket). Task code + service code +
+    # tables (copy_generation_log, copy_pattern_weights) are intact and
+    # importable; the AI copy generation feature that feeds copy_generation_log
+    # is dormant, so the daily collector and weekly retrainer were running
+    # against an empty table. Restore by re-adding the two beat entries when
+    # the copy-generation UI ships and rows start flowing.
+
     # B.E.N. Eligibility Tasks
     'ben-auto-reverify-census': {
         'task': 'app.workers.ben_eligibility_tasks.auto_reverify_census',
