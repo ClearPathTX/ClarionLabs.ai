@@ -3829,6 +3829,9 @@ class BenEligibilityCheck(Base):
     tags = Column(ARRAY(Text), default=[])
     internal_notes = Column(Text, nullable=True)
     workflow_status = Column(String(30), default='new')  # new, in_review, pending_auth, approved, denied, completed
+    # Internal placement-friendliness ranking — set by rep_admin only.
+    # Allowed values: tier_1, tier_2, tier_3, tier_4, tier_5 (NULL = unranked).
+    policy_ranking = Column(String(10), nullable=True, index=True)
     due_date = Column(Date, nullable=True)
     last_activity_at = Column(DateTime, default=datetime.utcnow)
 
@@ -3849,6 +3852,7 @@ class BenEligibilityCheck(Base):
         Index('ix_ben_check_created', 'created_at'),
         Index('ix_ben_check_workflow_status', 'workflow_status'),
         Index('ix_ben_check_priority', 'priority'),
+        Index('ix_ben_check_policy_ranking', 'policy_ranking'),
     )
 
 
