@@ -449,13 +449,26 @@ def _persist_candidate(db: Session, cand: _Candidate) -> str:
     fired_any = False
     deferred_any = False
 
+    # Mature accounts with low daily variance rarely reach z >= 2.0 even on
+    # genuinely material moves, and the band-weight × |z|/3 confidence formula
+    # then can't clear the default 0.6 min_confidence — which is why this task
+    # silently produced zero notifications for every production org since
+    # launch. Cross-into-action and cross-into-review are themselves material
+    # signals: a campaign moving from "excellent" to "action" is meaningful
+    # regardless of how many sigmas the daily series happens to be. Override
+    # both z and min_confidence gates for material crosses. Cosmetic moves
+    # within healthy ranges (excellent→good) still need z to fire, so we don't
+    # spam on noise.
+    material_band_cross = cand.today_class.band in ("review", "action")
+
     for tgt in targets:
         if not tgt["enabled"]:
             continue
-        if tgt["sensitivity_min_confidence"] > cand.confidence:
-            continue
-        if tgt["sensitivity_z_threshold"] > abs(cand.z_score):
-            continue
+        if not material_band_cross:
+            if tgt["sensitivity_min_confidence"] > cand.confidence:
+                continue
+            if tgt["sensitivity_z_threshold"] > abs(cand.z_score):
+                continue
         muted = set(tgt["muted_types"] or [])
         if "anomaly_detected" in muted:
             continue
