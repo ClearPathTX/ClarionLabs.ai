@@ -16,13 +16,7 @@ from app.ml.lead_prediction import (
     LeadPredictionFeatureEngineer,
     LeadPredictionModel
 )
-from app.models.recommendation_feedback import RecommendationFeedback
 from app.workers.recommendation_linkage_tasks import link_recommendations_to_changes
-from app.ml.feedback_driven_training import (
-    retrain_call_prediction_with_feedback,
-    retrain_lead_prediction_with_feedback,
-    compare_model_versions
-)
 
 
 @shared_task(name='retrain_ml_models')
@@ -167,69 +161,6 @@ def retrain_ml_models():
     except Exception as e:
         logger.error(f"Error during model retraining: {e}")
         return {"status": "error", "error": str(e), "timestamp": datetime.now().isoformat()}
-    finally:
-        db.close()
-
-
-@shared_task(name='learn_from_feedback')
-def learn_from_feedback():
-    """
-    Analyze recommendation feedback and incorporate learnings.
-    This creates a feedback loop for continuous improvement.
-    """
-    logger.info("Starting feedback learning process...")
-
-    db = get_unscoped_session()
-
-    try:
-        # Get recent feedback that has been measured
-        recent_feedback = db.query(RecommendationFeedback).filter(
-            RecommendationFeedback.feedback_status == 'measured',
-            RecommendationFeedback.success.isnot(None),
-            RecommendationFeedback.measurement_date >= datetime.now() - timedelta(days=30)
-        ).all()
-
-        if not recent_feedback:
-            logger.info("No recent feedback to learn from")
-            return {"status": "no_feedback"}
-
-        # Analyze feedback patterns
-        successful_patterns = []
-        failed_patterns = []
-
-        for feedback in recent_feedback:
-            pattern = {
-                'type': feedback.recommendation_type,
-                'campaign_id': feedback.campaign_id,
-                'success': feedback.success,
-                'impact_score': feedback.impact_score,
-                'confidence': feedback.confidence_score
-            }
-
-            if feedback.success:
-                successful_patterns.append(pattern)
-            else:
-                failed_patterns.append(pattern)
-
-        logger.info(f"Analyzed {len(recent_feedback)} feedback items")
-        logger.info(f"Successful: {len(successful_patterns)}, Failed: {len(failed_patterns)}")
-
-        # TODO: Implement feedback incorporation into model training
-        # This could involve:
-        # 1. Adjusting feature weights based on success patterns
-        # 2. Creating new training samples from feedback
-        # 3. Fine-tuning model hyperparameters
-
-        return {
-            "status": "success",
-            "feedback_analyzed": len(recent_feedback),
-            "successful": len(successful_patterns),
-            "failed": len(failed_patterns)
-        }
-
-    except Exception as e:
-        logger.error(f"Error during feedback learning: {e}")
-        return {"status": "error", "error": str(e)}
     finally:
         db.close()
 
@@ -421,80 +352,3 @@ def link_recs_to_changes():
     return result
 
 
-@shared_task(name='retrain_with_feedback')
-def retrain_with_feedback():
-    """
-    STAGE 3: Retrain ML models using feedback-learned patterns.
-
-    Uses learnings extracted from successful Google Ads changes (Stage 2)
-    to improve model training via sample weighting and feature importance.
-
-    This task:
-    1. Extracts ml_change_learnings from database
-    2. Calculates sample weights based on successful patterns
-    3. Retrains both Call Prediction and Lead Prediction models
-    4. Saves new versions with feedback metadata
-    5. Compares against previous versions
-
-    Scheduled: Weekly (Sunday at 5:00 AM UTC) or can be triggered manually
-    """
-    logger.info("Starting Stage 3: Feedback-Driven Model Retraining...")
-
-    results = {}
-
-    # Retrain Call Prediction with feedback
-    logger.info("Retraining Call Prediction model with feedback...")
-    try:
-        call_result = retrain_call_prediction_with_feedback(days=120, apply_feedback=True)
-        results['call_prediction'] = call_result
-
-        if call_result['status'] == 'success':
-            logger.success(
-                f"Call Prediction retrained: Version {call_result['version']}, "
-                f"AUC: {call_result['metrics']['classification']['auc']:.4f}"
-            )
-
-            # Compare with previous version
-            try:
-                comparison = compare_model_versions("call_prediction")
-                if 'improvements' in comparison:
-                    logger.info(f"Call Prediction improvements: {comparison['improvements']}")
-            except Exception as e:
-                logger.warning(f"Could not compare Call Prediction versions: {e}")
-
-    except Exception as e:
-        logger.error(f"Error retraining Call Prediction: {e}")
-        results['call_prediction'] = {"status": "error", "error": str(e)}
-
-    # Retrain Lead Prediction with feedback
-    logger.info("Retraining Lead Prediction model with feedback...")
-    try:
-        lead_result = retrain_lead_prediction_with_feedback(days=180, apply_feedback=True)
-        results['lead_prediction'] = lead_result
-
-        if lead_result['status'] == 'success':
-            logger.success(
-                f"Lead Prediction retrained: Version {lead_result['version']}, "
-                f"MAE: {lead_result['metrics']['metrics']['mae']:.4f}"
-            )
-
-            # Compare with previous version
-            try:
-                comparison = compare_model_versions("lead_prediction")
-                if 'improvements' in comparison:
-                    logger.info(f"Lead Prediction improvements: {comparison['improvements']}")
-            except Exception as e:
-                logger.warning(f"Could not compare Lead Prediction versions: {e}")
-
-    except Exception as e:
-        logger.error(f"Error retraining Lead Prediction: {e}")
-        results['lead_prediction'] = {"status": "error", "error": str(e)}
-
-    logger.success("Stage 3 feedback-driven retraining complete!")
-
-    return {
-        "status": "success",
-        "stage": "3_feedback_retraining",
-        "models": results,
-        "timestamp": datetime.now().isoformat()
-    }

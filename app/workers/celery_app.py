@@ -49,7 +49,6 @@ INCLUDE_MODULES = [
     'app.workers.ctm_forward_tasks',
     'app.workers.connection_health_tasks',
     'app.workers.meta_sync_health_tasks',
-    'app.workers.learning_quality_tasks',
     'app.workers.insight_digest_tasks',
     'app.workers.synth_takeaway_tasks',
     # Phase 4 Track A — analyst thread memory (per-message embed +
@@ -159,7 +158,6 @@ celery_config['task_routes'] = {
     'app.workers.anomaly_detection_tasks.*':        {'queue': 'batch'},
     'app.workers.template_scheduler_tasks.*':       {'queue': 'batch'},
     'app.workers.call_notes_embedding_tasks.*':     {'queue': 'batch'},
-    'app.workers.learning_quality_tasks.*':         {'queue': 'batch'},
     'app.workers.search_term_learning_tasks.*':     {'queue': 'batch'},
     'app.workers.change_learning_tasks.*':          {'queue': 'batch'},
     'app.workers.copy_learning_tasks.*':            {'queue': 'batch'},
@@ -200,10 +198,6 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.ml_training_tasks.retrain_ml_models',
         'schedule': crontab(hour=2, minute=0, day_of_week=0),  # Run weekly on Sunday at 2 AM
     },
-    'learn-from-feedback': {
-        'task': 'app.workers.ml_training_tasks.learn_from_feedback',
-        'schedule': crontab(hour=5, minute=0),  # Run daily at 5 AM
-    },
     'optimize-search-terms-weekly': {
         'task': 'app.workers.search_term_tasks.optimize_search_terms_weekly',
         'schedule': crontab(day_of_week=6, hour=2, minute=30),  # Run weekly on Sunday at 2:30 AM
@@ -217,15 +211,6 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=6, minute=30),  # Run daily at 6:30 AM (after measurement at 6 AM)
         'options': {'expires': 3600}
     },
-    'analyze-search-term-success': {
-        'task': 'app.workers.search_term_learning_tasks.analyze_search_term_success_rate',
-        'schedule': crontab(hour=7, minute=0),  # Run daily at 7:00 AM (after learning extraction)
-        'options': {'expires': 3600}
-    },
-    'analyze-search-term-trends': {
-        'task': 'app.workers.search_term_tasks.analyze_search_term_trends',
-        'schedule': crontab(day_of_week=0, hour=3, minute=0),  # Run weekly on Monday at 3 AM
-    },
     'sync-fireflies-daily': {
         'task': 'app.workers.fireflies_tasks.sync_fireflies_for_all_users',
         'schedule': crontab(hour=18, minute=0),  # Run daily at 6 PM
@@ -237,14 +222,6 @@ celery_app.conf.beat_schedule = {
     'extract-change-learnings': {
         'task': 'app.workers.change_learning_tasks.extract_change_learnings',
         'schedule': crontab(hour=4, minute=0),  # Run daily at 4:00 AM (after linkage)
-    },
-    'analyze-recommendation-success': {
-        'task': 'app.workers.change_learning_tasks.analyze_recommendation_success_rate',
-        'schedule': crontab(hour=4, minute=30),  # Run daily at 4:30 AM (after learning extraction)
-    },
-    'retrain-with-feedback': {
-        'task': 'app.workers.ml_training_tasks.retrain_with_feedback',
-        'schedule': crontab(day_of_week=0, hour=5, minute=0),  # Run weekly on Sunday at 5:00 AM (Stage 3)
     },
     # B.E.N. Eligibility Tasks
     'ben-auto-reverify-census': {
@@ -286,11 +263,6 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 30}
     },
     # Generate daily activity report at 1 AM
-    'activity-daily-report': {
-        'task': 'app.workers.activity_tasks.generate_daily_report',
-        'schedule': crontab(hour=1, minute=0),  # Daily at 1 AM
-        'options': {'expires': 3600}
-    },
     # Cleanup old activity logs weekly on Sunday at 3 AM
     'activity-cleanup-old': {
         'task': 'app.workers.activity_tasks.cleanup_old_activities',
@@ -316,11 +288,6 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 7200}  # 2 hour expiry
     },
     # Daily anomaly check for all Meta Ads accounts at 10 AM
-    'meta-daily-anomaly-check': {
-        'task': 'check_meta_anomalies_daily',
-        'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
     # Back-fill actual lead outcomes into ml_predictions_log for A/B test significance
     'backfill-ml-prediction-actuals': {
         'task': 'backfill_ml_prediction_actuals',
@@ -435,11 +402,6 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # Weekly quality check: compares acceptance rate + impact scores week-over-week.
     # Runs Sunday 6:15 AM (after Stage 3 retraining at 5 AM, after copy weights at 6 AM).
-    'evaluate-learning-quality': {
-        'task': 'app.workers.learning_quality_tasks.evaluate_learning_quality',
-        'schedule': crontab(day_of_week=0, hour=6, minute=15),  # Weekly Sunday 6:15 AM
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
     # =========================================================================
     # CONNECTION HEALTH MONITORING (Phase 7)
     # =========================================================================
@@ -511,11 +473,6 @@ celery_app.conf.beat_schedule = {
     },
     # Re-tag Google Ads + GA4 rows written by CPTS under the internal sentinel
     # org_id so SaaS users can see them through RLS. Runs daily at 8 AM UTC.
-    'retag-sentinel-data': {
-        'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_data',
-        'schedule': crontab(hour=8, minute=0),
-        'options': {'expires': 7200}
-    },
     # =========================================================================
     # DATA QUALITY VALIDATION
     # =========================================================================

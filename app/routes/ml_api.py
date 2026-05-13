@@ -174,28 +174,6 @@ async def get_learning_quality_history(
         raise HTTPException(status_code=503, detail="Quality history unavailable (Redis error)")
 
 
-@router.post("/quality/evaluate")
-async def trigger_quality_evaluation(
-    api_key: str = Depends(get_api_key_audited),
-    ctx: TenantContext = Depends(get_tenant_context),
-):
-    """
-    Manually trigger a learning quality evaluation.
-
-    Useful for testing or on-demand checks outside the weekly schedule.
-    """
-    from app.workers.learning_quality_tasks import evaluate_learning_quality
-
-    task = evaluate_learning_quality.delay()
-
-    return {
-        "task_id": task.id,
-        "status": "started",
-        "message": "Learning quality evaluation started",
-        "timestamp": datetime.now().isoformat(),
-    }
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

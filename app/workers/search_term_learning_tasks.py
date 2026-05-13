@@ -4,7 +4,6 @@ Search Term Feedback Loop - Learning Extraction Tasks
 This module implements Stage 2 of the search term optimizer feedback loop:
 1. extract_search_term_learnings() - Extract patterns from measured recommendations (6:30 AM UTC daily)
 2. get_scoring_adjustments() - Get tier-aware scoring adjustments for a search term
-3. analyze_search_term_success_rate() - Calculate success rates by recommendation type and tier
 
 The learnings extracted here are used to improve future search term scoring.
 Supports three learning tiers: account (50%), industry (30%), global (20%).
@@ -14,7 +13,6 @@ from datetime import datetime, timedelta
 from collections import defaultdict
 from sqlalchemy import text
 from loguru import logger
-import json
 
 from app.workers.celery_app import celery_app
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
@@ -351,68 +349,6 @@ def get_scoring_adjustments(self, search_term: str, confidence: float,
     except Exception as e:
         logger.error(f"Error getting scoring adjustments for '{search_term}'", exc_info=True)
         return neutral
-    finally:
-        if db:
-            db.close()
-
-
-# ---------------------------------------------------------------------------
-# Task: analyze_search_term_success_rate (grouped by tier)
-# ---------------------------------------------------------------------------
-@celery_app.task(bind=True, name='app.workers.search_term_learning_tasks.analyze_search_term_success_rate')
-def analyze_search_term_success_rate(self):
-    """
-    Analyze overall success rates by recommendation type and learning tier.
-
-    Returns:
-        dict: Success rates grouped by tier and recommendation type
-    """
-    db = None
-
-    try:
-        db = get_unscoped_session()
-
-        result = db.execute(text("""
-            SELECT
-                learning_tier,
-                recommendation_type,
-                AVG(success_rate) as avg_success_rate,
-                AVG(avg_accuracy) as avg_accuracy,
-                COUNT(*) as pattern_count,
-                MAX(updated_at) as last_updated
-            FROM search_term_learnings
-            WHERE confidence >= 50
-            GROUP BY learning_tier, recommendation_type
-            ORDER BY learning_tier, recommendation_type
-        """))
-
-        success_rates = {}
-        for row in result.fetchall():
-            tier, rec_type, avg_success, avg_acc, count, last_update = row
-            key = f"{tier}/{rec_type or 'unknown'}"
-            success_rates[key] = {
-                'learning_tier': tier,
-                'avg_success_rate': float(avg_success) if avg_success else 0.0,
-                'avg_accuracy': float(avg_acc) if avg_acc else 0.0,
-                'pattern_count': count,
-                'last_updated': str(last_update) if last_update else None,
-            }
-
-        logger.info(f"Search term success rates: {json.dumps(success_rates, indent=2)}")
-
-        return {
-            "status": "success",
-            "success_rates": success_rates,
-            "timestamp": datetime.utcnow().isoformat(),
-        }
-
-    except Exception as e:
-        logger.error("Error analyzing search term success rates", exc_info=True)
-        return {
-            "status": "error",
-            "error": str(e),
-            "success_rates": {},
-        }
     finally:
         if db:
             db.close()

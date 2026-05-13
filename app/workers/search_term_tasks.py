@@ -5,7 +5,6 @@ This module handles automated background tasks for the Search Term Keyword Optim
 1. optimize_search_terms_historical() - ONE-TIME: Analyzes ALL historical data at startup
 2. optimize_search_terms_weekly() - RECURRING: Analyzes last 30 days (Sunday 2:30 AM)
 3. measure_search_term_recommendations() - Measures actual impact (Daily 6 AM)
-4. analyze_search_term_trends() - Analyzes trends and updates confidence scores
 """
 
 from celery import shared_task
@@ -386,73 +385,3 @@ def measure_search_term_recommendations(self):
         marketing_db.close()
 
 
-@shared_task(bind=True, max_retries=3)
-def analyze_search_term_trends(self):
-    """
-    Analyze trends in search term recommendations and update confidence scores.
-
-    Runs weekly: Monday 3:00 AM
-
-    Process:
-    1. Analyze all measured recommendations
-    2. Calculate accuracy of confidence scores
-    3. Adjust confidence multipliers for future recommendations
-    4. Identify patterns in successful vs. unsuccessful recommendations
-    5. Update analyzer state for learning
-    """
-    db = get_unscoped_session()
-
-    try:
-        logger.info("📈 Starting search term trend analysis")
-
-        # Get all measured recommendations
-        measured_recs = db.query(SearchTermKeywordRecommendation).filter(
-            SearchTermKeywordRecommendation.status == 'measured',
-            SearchTermKeywordRecommendation.measured_date.isnot(None),
-            SearchTermKeywordRecommendation.actual_impact.isnot(None)
-        ).all()
-
-        if not measured_recs:
-            logger.info("No measured recommendations to analyze")
-            return {"status": "no_data", "total_analyzed": 0}
-
-        # Analyze patterns
-        high_confidence_accurate = 0
-        low_confidence_successful = 0
-        overconfident = 0
-        underconfident = 0
-
-        for rec in measured_recs:
-            success = rec.actual_impact > (rec.estimated_monthly_impact * 0.8)  # 80% of estimate
-
-            if rec.confidence >= 80 and success:
-                high_confidence_accurate += 1
-            elif rec.confidence < 60 and success:
-                low_confidence_successful += 1
-            elif rec.confidence >= 80 and not success:
-                overconfident += 1
-            elif rec.confidence < 60 and success:
-                underconfident += 1
-
-        logger.info(
-            f"Trend analysis: {high_confidence_accurate} high-confidence accurate, "
-            f"{low_confidence_successful} low-confidence successful, "
-            f"{overconfident} overconfident, {underconfident} underconfident"
-        )
-
-        return {
-            "status": "success",
-            "total_analyzed": len(measured_recs),
-            "high_confidence_accurate": high_confidence_accurate,
-            "low_confidence_successful": low_confidence_successful,
-            "overconfident": overconfident,
-            "underconfident": underconfident,
-            "timestamp": datetime.utcnow().isoformat()
-        }
-
-    except Exception as e:
-        logger.error(f"Error in analyze_search_term_trends: {str(e)}")
-        raise self.retry(exc=e, countdown=60 * (2 ** self.request.retries))
-
-    finally:
-        db.close()
