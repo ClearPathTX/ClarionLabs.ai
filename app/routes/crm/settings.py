@@ -14,6 +14,7 @@ Endpoints:
   POST   /settings/email-templates/{template_id}/preview — render a template with lead data
   GET    /settings/admin/membership                — inspect a user's org/role (X-Admin-API-Key)
   POST   /settings/admin/membership                — set a user's org/role (X-Admin-API-Key)
+  POST   /settings/admin/unclaim-org-vobs          — bulk-null pulled_by_user_id (X-Admin-API-Key)
 """
 
 from datetime import datetime
@@ -34,7 +35,7 @@ from app.models.sqlalchemy_models import (
     OrganizationMember,
     User,
 )
-from app.models.crm_models import CRMNotificationPref
+from app.models.crm_models import CRMNotificationPref, CRMVOBRecord
 from app.services.crm_notification_service import CRM_EVENT_TYPES, DEFAULT_PREFS
 
 
@@ -694,4 +695,68 @@ async def admin_set_membership(
         "organization_name": org.name,
         "role_before": role_before,
         "role_after": member.role,
+    }
+
+
+class AdminUnclaimOrgVOBs(BaseModel):
+    organization_id: str = Field(..., max_length=36)
+    statuses: Optional[List[str]] = Field(default=None, description="Limit to these statuses; default: sent, in_progress")
+    dry_run: bool = False
+
+
+@router.post("/settings/admin/unclaim-org-vobs")
+async def admin_unclaim_org_vobs(
+    body: AdminUnclaimOrgVOBs,
+    x_admin_api_key: Optional[str] = Header(None, alias="X-Admin-API-Key"),
+    db: Session = Depends(get_db),
+):
+    """
+    Bulk-null ``pulled_by_user_id`` on an org's open VOBs so the org's biller
+    can pick them up via the biller portal. One-shot helper for orgs that have
+    existing VOBs created BEFORE the auto-unclaim change shipped.
+
+    Only touches in-flight VOBs (default statuses: sent, in_progress). Never
+    touches approved/denied/expired records.
+    """
+    _require_admin_key(x_admin_api_key)
+
+    org = db.query(Organization).filter(Organization.id == body.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail=f"Organization {body.organization_id} not found")
+
+    statuses = body.statuses or ["sent", "in_progress"]
+
+    q = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.organization_id == body.organization_id,
+        CRMVOBRecord.status.in_(statuses),
+        CRMVOBRecord.pulled_by_user_id.isnot(None),
+    )
+
+    affected = q.all()
+    summary = [
+        {
+            "vob_id": v.id,
+            "status": v.status,
+            "previous_pulled_by_user_id": v.pulled_by_user_id,
+        }
+        for v in affected
+    ]
+
+    if not body.dry_run:
+        for v in affected:
+            v.pulled_by_user_id = None
+            v.pulled_at = None
+        db.commit()
+        logger.info(
+            f"admin_unclaim_org_vobs: org={body.organization_id} statuses={statuses} unclaimed={len(affected)}"
+        )
+
+    return {
+        "ok": True,
+        "org_id": body.organization_id,
+        "org_name": org.name,
+        "statuses": statuses,
+        "dry_run": body.dry_run,
+        "unclaimed_count": len(affected),
+        "vobs": summary,
     }

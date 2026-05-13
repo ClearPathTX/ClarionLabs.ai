@@ -554,13 +554,19 @@ async def run_vob_check_from_lead(
             ).first()
             if not existing_vob:
                 vob_record_id = str(uuid.uuid4())
+                # Auto-created VOBs land unclaimed (pulled_by_user_id=None) so the
+                # org's billing-company staff can pick them up via the biller portal.
+                # Internal CRM users still see them (the biller-scope filter only
+                # applies to role='biller' users). If an internal user wants to
+                # handle it themselves, they can claim it from the internal VOB
+                # drawer just like a biller would.
                 vob_record = CRMVOBRecord(
                     id=vob_record_id,
                     organization_id=lead.organization_id,
                     lead_id=lead_id,
                     ben_eligibility_check_id=check_id,
-                    pulled_by_user_id=user.id if user else None,
-                    pulled_at=datetime.utcnow(),
+                    pulled_by_user_id=None,
+                    pulled_at=None,
                     insurance_provider=db_check.payer_name_from_response or request.payer_name,
                     member_id=request.member_id,
                     plan_type=db_check.plan_type,
