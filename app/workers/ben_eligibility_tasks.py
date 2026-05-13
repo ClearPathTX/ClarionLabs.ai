@@ -36,8 +36,15 @@ def get_db():
         raise
 
 
-@celery_app.task(name='app.workers.ben_eligibility_tasks.auto_reverify_census')
+@celery_app.task(
+    name='app.workers.ben_eligibility_tasks.auto_reverify_census',
+    bind=True,
+    max_retries=3,
+    soft_time_limit=1800,
+    time_limit=1920,
+)
 def auto_reverify_census(
+    self,
     max_age_hours: int = 24,
     facility_npi: Optional[str] = None,
     limit: int = 100,
@@ -100,6 +107,8 @@ def auto_reverify_census(
         npi = facility_npi or os.getenv("DEFAULT_FACILITY_NPI", "1234567893")
         facility_name = os.getenv("DEFAULT_FACILITY_NAME", "ClearPath Treatment Center")
 
+        import asyncio
+
         for patient in stale_patients:
             try:
                 # Get primary policy
@@ -112,97 +121,153 @@ def auto_reverify_census(
                     logger.warning(f"No primary policy for patient {patient.id}")
                     continue
 
-                # Get previous check to compare
+                # Skip policies that never resolved a Stedi payer_id — Stedi
+                # won't accept a request without one, and the interactive
+                # eligibility flow is where payer resolution happens. The
+                # auto-reverify task can't resolve payers on its own.
+                if not policy.payer_id:
+                    logger.info(
+                        f"Skipping patient {patient.id}: policy {policy.id} "
+                        f"has no resolved Stedi payer_id (payer_name='{policy.payer_name}')"
+                    )
+                    continue
+
+                # Get previous check to compare for coverage-change detection
                 previous_check = db.query(BenEligibilityCheck).filter(
                     BenEligibilityCheck.patient_id == patient.id
                 ).order_by(BenEligibilityCheck.created_at.desc()).first()
 
                 was_active = previous_check.is_active if previous_check else None
 
-                # Run eligibility check
                 logger.info(f"Re-verifying patient {patient.id} with policy {policy.id}")
 
-                response = stedi_service.check_eligibility_sync(
-                    patient=patient,
-                    policy=policy,
-                    provider_npi=npi,
-                    provider_name=facility_name,
+                # stedi_service.check_eligibility is async; we're in a sync
+                # Celery task, so wrap with asyncio.run. The route layer
+                # (eligibility.py:433) demonstrates the canonical call signature.
+                service_codes = previous_check.service_type_codes if (
+                    previous_check and previous_check.service_type_codes
+                ) else ["30"]
+                request_payload, response_payload = asyncio.run(
+                    stedi_service.check_eligibility(
+                        payer_id=policy.payer_id,
+                        member_id=policy.member_id,
+                        first_name=patient.first_name,
+                        last_name=patient.last_name,
+                        date_of_birth=patient.date_of_birth,
+                        gender=patient.gender,
+                        service_type_codes=service_codes,
+                        subscriber_first_name=policy.subscriber_first_name,
+                        subscriber_last_name=policy.subscriber_last_name,
+                        subscriber_dob=policy.subscriber_dob,
+                        subscriber_relationship=policy.subscriber_relationship or "self",
+                        provider_name=facility_name,
+                        provider_npi=npi,
+                    )
                 )
 
-                if response.get("success"):
-                    results["success"] += 1
-
-                    # Parse and save result
-                    parsed = stedi_service.parse_eligibility_response(response.get("data", {}))
-
-                    # Create new check record
+                # Empty response = effectively a Stedi failure with no body.
+                # Persist as status=error so dashboards surface it correctly.
+                if not response_payload:
                     new_check = BenEligibilityCheck(
                         id=str(uuid.uuid4()),
                         patient_id=patient.id,
                         policy_id=policy.id,
                         organization_id=patient.organization_id,
-                        # Sentinel — no human triggered this; the periodic
-                        # auto_reverify_census task did. Lets analytics filter
-                        # system-generated checks out of "verified by user" views.
                         requested_by="system:auto_reverify",
-                        status="completed",
-                        is_active=parsed.get("is_active"),
-                        coverage_status=parsed.get("coverage_status"),
-                        plan_name=parsed.get("plan_name"),
-                        plan_type=parsed.get("plan_type"),
-                        # ... (other fields populated from parsed data)
+                        service_type_codes=service_codes,
+                        request_payload=request_payload,
+                        response_payload={},
+                        status="error",
+                        error_message="empty response from Stedi",
+                        provider_npi_used=npi,
+                        provider_name_used=facility_name,
                         created_at=datetime.utcnow(),
-                        response_received_at=datetime.utcnow(),
-                        stedi_eligibility_search_id=response.get("search_id"),
                     )
                     db.add(new_check)
-
-                    # Add history
-                    history = BenCheckHistory(
-                        id=str(uuid.uuid4()),
-                        check_id=new_check.id,
-                        action="auto_reverified",
-                        details={"max_age_hours": max_age_hours},
-                    )
-                    db.add(history)
-
-                    # Check for coverage lapse
-                    is_now_active = parsed.get("is_active", False)
-                    if is_now_active:
-                        results["coverage_active"] += 1
-                    else:
-                        results["coverage_lapsed"] += 1
-
-                    # Alert on coverage change
-                    if was_active is not None and was_active != is_now_active:
-                        alert = {
-                            "patient_id": str(patient.id),
-                            "patient_name": f"{patient.last_name}, {patient.first_name}",
-                            "payer": policy.payer_name,
-                            "member_id": policy.member_id,
-                            "previous_status": "active" if was_active else "inactive",
-                            "current_status": "active" if is_now_active else "inactive",
-                            "change_type": "lapsed" if was_active and not is_now_active else "activated",
-                        }
-                        results["alerts"].append(alert)
-                        # Log non-PHI fields only — alert dict carries patient_name + member_id
-                        # which downstream handlers need but logs should not.
-                        logger.warning(
-                            f"Coverage change detected: patient_id={patient.id} "
-                            f"payer='{policy.payer_name}' change_type={alert['change_type']}"
-                        )
-
-                else:
                     results["failed"] += 1
                     results["errors"].append({
                         "patient_id": str(patient.id),
-                        "error": response.get("error", "Unknown error"),
+                        "error": "empty response from Stedi",
                     })
+                    results["processed"] += 1
+                    continue
 
+                policy_context = {
+                    "group_number": policy.group_number,
+                    "plan_name": policy.plan_name,
+                    "payer_name": policy.payer_name,
+                }
+                parsed = stedi_service.parse_response(
+                    response_payload,
+                    policy_context=policy_context,
+                    requested_service_type_codes=service_codes,
+                )
+
+                new_check = BenEligibilityCheck(
+                    id=str(uuid.uuid4()),
+                    patient_id=patient.id,
+                    policy_id=policy.id,
+                    organization_id=patient.organization_id,
+                    # Sentinel — no human triggered this; the periodic
+                    # auto_reverify_census task did. Lets analytics filter
+                    # system-generated checks out of "verified by user" views.
+                    requested_by="system:auto_reverify",
+                    service_type_codes=service_codes,
+                    request_payload=request_payload,
+                    response_payload=response_payload,
+                    status="success",
+                    is_active=parsed.get("is_active"),
+                    coverage_status=parsed.get("coverage_status"),
+                    matched_plan_status=parsed.get("matched_plan_status"),
+                    matched_plan_details=parsed.get("matched_plan_details"),
+                    provider_npi_used=npi,
+                    provider_name_used=facility_name,
+                    created_at=datetime.utcnow(),
+                )
+                db.add(new_check)
+                db.flush()  # populate new_check.id for the history FK
+
+                # Add history row — this is what the audit specifically tracked
+                # as missing (0 'auto_reverified' history rows).
+                history = BenCheckHistory(
+                    id=str(uuid.uuid4()),
+                    check_id=new_check.id,
+                    action="auto_reverified",
+                    details={"max_age_hours": max_age_hours, "service_codes": service_codes},
+                )
+                db.add(history)
+
+                results["success"] += 1
                 results["processed"] += 1
 
+                # Check for coverage lapse
+                is_now_active = bool(parsed.get("is_active"))
+                if is_now_active:
+                    results["coverage_active"] += 1
+                else:
+                    results["coverage_lapsed"] += 1
+
+                # Alert on coverage change
+                if was_active is not None and was_active != is_now_active:
+                    alert = {
+                        "patient_id": str(patient.id),
+                        "patient_name": f"{patient.last_name}, {patient.first_name}",
+                        "payer": policy.payer_name,
+                        "member_id": policy.member_id,
+                        "previous_status": "active" if was_active else "inactive",
+                        "current_status": "active" if is_now_active else "inactive",
+                        "change_type": "lapsed" if was_active and not is_now_active else "activated",
+                    }
+                    results["alerts"].append(alert)
+                    # Log non-PHI fields only — alert dict carries patient_name + member_id
+                    # which downstream handlers need but logs should not.
+                    logger.warning(
+                        f"Coverage change detected: patient_id={patient.id} "
+                        f"payer='{policy.payer_name}' change_type={alert['change_type']}"
+                    )
+
             except Exception as e:
-                logger.error(f"Error re-verifying patient {patient.id}: {e}")
+                logger.exception(f"Error re-verifying patient {patient.id}: {e}")
                 results["failed"] += 1
                 results["errors"].append({
                     "patient_id": str(patient.id),
