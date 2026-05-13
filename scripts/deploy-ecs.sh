@@ -97,10 +97,34 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
     cd Front_End_UI/clearpath-ui
     npm ci
     VITE_API_URL=$VITE_API_URL VITE_API_KEY=$VITE_API_KEY npm run build
-    aws s3 sync dist/ "s3://$S3_BUCKET" --delete --region us-east-1
-    aws cloudfront create-invalidation --distribution-id "$CF_DISTRIBUTION" --paths "/*" --region us-east-1
+
+    # Two-pass deploy to avoid the "Failed to fetch dynamically imported module"
+    # error during deploys. A user holding a cached index.html that references
+    # the previous build's chunk hashes must still be able to load those chunks
+    # for ~15 minutes after deploy, otherwise lazy route imports break.
+    #
+    # Pass 1: upload hashed assets (long-cache, immutable) WITHOUT --delete so
+    # the prior build's chunks remain reachable for in-flight sessions.
+    echo "--- Pass 1: upload hashed assets (no --delete, long cache) ---"
+    aws s3 sync dist/assets/ "s3://$S3_BUCKET/assets/" \
+      --cache-control "public,max-age=31536000,immutable" \
+      --region us-east-1
+
+    # Pass 2: sync everything else (index.html, favicon, etc) WITH --delete
+    # but exclude assets/ so we don't nuke the previous build's chunks. HTML
+    # gets no-cache so the next page load picks up the new bundle hashes.
+    echo "--- Pass 2: sync html shell with --delete (excludes assets/) ---"
+    aws s3 sync dist/ "s3://$S3_BUCKET" \
+      --delete --exclude "assets/*" \
+      --cache-control "public,max-age=0,must-revalidate" \
+      --region us-east-1
+
+    # Invalidate only the HTML shell — hashed assets don't need invalidation
+    # because their filenames change per build.
+    aws cloudfront create-invalidation --distribution-id "$CF_DISTRIBUTION" \
+      --paths "/" "/index.html" --region us-east-1
     cd ../..
-    echo "--- Frontend deployed to S3 + CloudFront invalidated ---"
+    echo "--- Frontend deployed: prior build chunks retained for in-flight sessions ---"
   fi
 fi
 
