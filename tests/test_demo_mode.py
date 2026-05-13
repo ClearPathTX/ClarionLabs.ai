@@ -98,7 +98,6 @@ from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
     AdGroupPerformance, AdsPerformance, CampaignPerformance,
     GoogleAdsChangeEvent, SearchTermPerformance,
-    SearchTermKeywordRecommendation, SearchTermNegativeKeywordRecommendation,
     MetaAdsCampaign, MetaAdsAdSet, MetaAdsAd, MetaAdsInsightsDaily,
     MetaAdsCreative, MetaAdsImage, MetaAdsVideo, MetaAdsInsightsDemographics,
     OrganizationMetaPage, MetaLeadForm, OrganizationMetaLead,
@@ -141,8 +140,6 @@ _DEMO_TEST_TABLES = [
     AdsPerformance.__table__,
     SearchTermPerformance.__table__,
     GoogleAdsChangeEvent.__table__,
-    SearchTermKeywordRecommendation.__table__,
-    SearchTermNegativeKeywordRecommendation.__table__,
     # Meta Ads (Phase 2.2)
     MetaAdsImage.__table__,
     MetaAdsVideo.__table__,
@@ -557,14 +554,6 @@ class TestPhase2RowCounts:
         assert db_session.query(GoogleAdsChangeEvent).filter(
             GoogleAdsChangeEvent.organization_id == DEMO_ORG_ID
         ).count() == 60
-
-        # Keyword recommendations: 10 positive + 10 negative
-        assert db_session.query(SearchTermKeywordRecommendation).filter(
-            SearchTermKeywordRecommendation.organization_id == DEMO_ORG_ID
-        ).count() == 10
-        assert db_session.query(SearchTermNegativeKeywordRecommendation).filter(
-            SearchTermNegativeKeywordRecommendation.organization_id == DEMO_ORG_ID
-        ).count() == 10
 
         # CampaignPerformance: 15 × 90
         assert db_session.query(CampaignPerformance).filter(

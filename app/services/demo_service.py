@@ -32,8 +32,6 @@ from app.models.sqlalchemy_models import (
     AdsPerformance,
     CampaignPerformance,
     GoogleAdsChangeEvent,
-    SearchTermKeywordRecommendation,
-    SearchTermNegativeKeywordRecommendation,
     SearchTermPerformance,
     MetaAdsCampaign,
     MetaAdsAdSet,
@@ -1271,128 +1269,6 @@ def _make_change_snapshot(change_type: str, operation: str, fields: list, rng: r
     return {"status": "OLD"}, {"status": "NEW"}
 
 
-# Positive keyword recommendations (promote a search term into a managed keyword)
-# (campaign_suffix, search_term_template, recommended_match_type, opportunity_score,
-#  confidence, conversions, cost, ctr, cpa, volume, estimated_monthly_impact)
-_DEMO_KEYWORD_PROMOTIONS = [
-    ("Detox", "luxury alcohol detox florida",     "PHRASE", 87, 92, 18, 4250.00, 0.072, 236.11, 142, 14_500),
-    ("Detox", "private medical detox program",    "EXACT",  82, 88, 12, 2980.00, 0.058, 248.33,  98,  9_800),
-    ("Residential", "ppo covered rehab",          "PHRASE", 84, 90, 22, 5840.00, 0.064, 265.45, 220, 18_200),
-    ("Residential", "30 day inpatient drug rehab","PHRASE", 79, 86, 16, 4120.00, 0.061, 257.50, 165, 12_500),
-    ("Insurance VOB", "aetna ppo rehab coverage", "PHRASE", 91, 95, 28, 5200.00, 0.078, 185.71, 310, 22_000),
-    ("Insurance VOB", "bcbs rehab benefits check","EXACT",  86, 92, 21, 3950.00, 0.071, 188.10, 245, 17_800),
-    ("Brand", "__BRAND__ reviews",                "EXACT",  88, 94, 14, 1280.00, 0.124, 91.43,  180, 11_200),
-    ("Detox", "medically supervised drug detox",  "PHRASE", 76, 84,  9, 2640.00, 0.054, 293.33,  85,  8_400),
-    ("Residential", "60 day residential program", "PHRASE", 72, 80,  7, 2010.00, 0.049, 287.14,  72,  6_900),
-    ("Insurance VOB", "cigna addiction treatment","BROAD",  74, 82, 11, 2780.00, 0.057, 252.73, 132,  9_500),
-]
-
-# Negative keyword recommendations (block wasteful search terms)
-# (campaign_suffix, search_term_template, reason, risk_score, confidence, clicks, cost, conversions,
-#  estimated_monthly_savings)
-_DEMO_NEGATIVE_PROMOTIONS = [
-    ("Detox",          "free rehab no insurance",      "no_conversions",       89, 94, 48, 2160.00, 0,  6_800),
-    ("Detox",          "rehab cell phone",             "wrong_intent",         95, 98, 32, 1280.00, 0,  4_200),
-    ("Residential",    "rehab jobs near me",           "wrong_intent",         97, 99, 64, 2880.00, 0,  9_100),
-    ("Residential",    "rehab reviews complaints",     "wrong_intent",         84, 88, 28, 1340.00, 0,  4_500),
-    ("Insurance VOB",  "rehab cost without insurance", "no_conversions",       82, 87, 41, 1980.00, 0,  6_200),
-    ("Insurance VOB",  "medicaid rehab",               "low_conversion_rate",  76, 82, 56, 2240.00, 1,  3_900),
-    ("Brand",          "__BRAND__ lawsuit",            "wrong_intent",         92, 96, 18,  720.00, 0,  2_400),
-    ("Detox",          "12 step meetings near me",     "wrong_intent",         78, 85, 38, 1520.00, 0,  4_800),
-    ("Residential",    "rehab gym workouts",           "wrong_intent",         96, 98, 22,  880.00, 0,  2_900),
-    ("Insurance VOB",  "obamacare rehab coverage",     "low_conversion_rate",  71, 78, 44, 1760.00, 1,  3_200),
-]
-
-
-def seed_demo_keyword_recommendations(db: Session) -> None:
-    """Seed positive (add-as-keyword) and negative (add-as-negative) recommendations.
-
-    Tied to the seeded SEARCH campaigns so when a user clicks through to the
-    Recommendations page they see actionable items grouped by campaign that
-    actually exist in the demo data.
-    """
-    has_positive = db.query(SearchTermKeywordRecommendation).filter(
-        SearchTermKeywordRecommendation.organization_id == DEMO_ORG_ID
-    ).first()
-    has_negative = db.query(SearchTermNegativeKeywordRecommendation).filter(
-        SearchTermNegativeKeywordRecommendation.organization_id == DEMO_ORG_ID
-    ).first()
-    if has_positive and has_negative:
-        logger.info("Demo keyword recommendations already exist, skipping")
-        return
-
-    rng = random.Random(59)
-    now = datetime.utcnow()
-
-    # Index campaigns by (facility_idx, suffix) → (campaign_id, campaign_name)
-    campaign_lookup = {}
-    campaign_idx = 0
-    for fac_idx, facility in enumerate(FACILITIES):
-        for tmpl in CAMPAIGN_TEMPLATES:
-            campaign_idx += 1
-            cid = DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx
-            cname = f"{facility['name']} - {tmpl['suffix']} | {facility['city']}"
-            campaign_lookup.setdefault(tmpl["suffix"], []).append((fac_idx, cid, cname))
-
-    positive_rows = []
-    negative_rows = []
-
-    if not has_positive:
-        for (suffix, term_tpl, match, opp, conf, convs, cost, ctr, cpa, vol, impact) in _DEMO_KEYWORD_PROMOTIONS:
-            # Pick a random facility variant for this campaign suffix
-            fac_idx, cid, cname = rng.choice(campaign_lookup[suffix])
-            search_term = term_tpl.replace("__BRAND__", _FACILITY_BRAND_ROOTS[fac_idx])
-            created_dt = now - timedelta(days=rng.randint(2, 14))
-            positive_rows.append(SearchTermKeywordRecommendation(
-                organization_id=DEMO_ORG_ID,
-                campaign_id=cid,
-                campaign_name=cname,
-                search_term=search_term,
-                opportunity_score=float(opp),
-                confidence=float(conf),
-                conversions=convs,
-                cost=cost,
-                ctr=ctr,
-                cpa=cpa,
-                volume=vol,
-                recommended_match_type=match.lower(),
-                estimated_monthly_impact=float(impact),
-                status="pending",
-                created_at=created_dt,
-            ))
-
-    if not has_negative:
-        for (suffix, term_tpl, reason, risk, conf, clicks, cost, convs, savings) in _DEMO_NEGATIVE_PROMOTIONS:
-            fac_idx, cid, cname = rng.choice(campaign_lookup[suffix])
-            search_term = term_tpl.replace("__BRAND__", _FACILITY_BRAND_ROOTS[fac_idx])
-            created_dt = now - timedelta(days=rng.randint(2, 14))
-            negative_rows.append(SearchTermNegativeKeywordRecommendation(
-                organization_id=DEMO_ORG_ID,
-                campaign_id=cid,
-                campaign_name=cname,
-                search_term=search_term,
-                risk_score=float(risk),
-                confidence=float(conf),
-                clicks=clicks,
-                cost=cost,
-                conversions=convs,
-                reason=reason,
-                recommended_match_type="phrase",
-                estimated_monthly_savings=float(savings),
-                status="pending",
-                created_at=created_dt,
-            ))
-
-    if positive_rows:
-        _bulk_insert_batched(db, positive_rows)
-    if negative_rows:
-        _bulk_insert_batched(db, negative_rows)
-    db.commit()
-    logger.info(
-        f"Created {len(positive_rows)} positive + {len(negative_rows)} negative keyword recommendations"
-    )
-
-
 def seed_demo_meta_ads(db: Session) -> None:
     """Generate 90 days of Meta Ads data: campaigns, ad sets, images, videos,
     creatives, ads, and daily insights. The creative→ad→adset→campaign chain
@@ -2457,7 +2333,6 @@ def seed_all_demo_data(db: Session) -> None:
         ("ads_performance", lambda: seed_demo_ads_performance(db)),
         ("search_term_performance", lambda: seed_demo_search_term_performance(db)),
         ("google_ads_change_events", lambda: seed_demo_google_ads_change_events(db)),
-        ("keyword_recommendations", lambda: seed_demo_keyword_recommendations(db)),
         ("meta_ads", lambda: seed_demo_meta_ads(db)),
         ("meta_demographics", lambda: seed_demo_meta_demographics(db)),
         ("meta_pages_and_forms", lambda: seed_demo_meta_pages_and_forms(db)),
@@ -2531,8 +2406,6 @@ def _delete_demo_data(db: Session) -> None:
         MetaAdsVideo,
         MetaAdsAdSet,
         MetaAdsCampaign,
-        SearchTermNegativeKeywordRecommendation,
-        SearchTermKeywordRecommendation,
         GoogleAdsChangeEvent,
         SearchTermPerformance,
         AdsPerformance,
