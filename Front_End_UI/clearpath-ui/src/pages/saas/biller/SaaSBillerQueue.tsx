@@ -1,31 +1,92 @@
-import { useEffect, useState } from 'react'
-import { ClipboardList, FilePlus2, Clock, CheckCircle2, XCircle } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BillerLayout } from '../../../components/saas/biller/BillerLayout'
-import { billerApi, type BillerStats } from '../../../services/billerApi'
+import { BillerStatsRow, type BillerStatsFilter } from '../../../components/saas/biller/BillerStatsRow'
+import { BillerVOBList, type SortKey } from '../../../components/saas/biller/BillerVOBList'
+import { billerApi, type BillerStats, type BillerVOBQueueItem } from '../../../services/billerApi'
+import { saasApi } from '../../../services/saasApi'
 
-const TILE_DEFS = [
-  { key: 'assigned_to_me',     label: 'Assigned to me',      icon: ClipboardList, accent: 'text-teal-300' },
-  { key: 'available_to_claim', label: 'Available to claim',  icon: FilePlus2,     accent: 'text-sky-300'  },
-  { key: 'awaiting_manager',   label: 'Awaiting manager',    icon: Clock,         accent: 'text-amber-300'},
-  { key: 'approved_this_week', label: 'Approved this week',  icon: CheckCircle2,  accent: 'text-emerald-300'},
-  { key: 'denied_this_week',   label: 'Denied this week',    icon: XCircle,       accent: 'text-rose-300' },
-] as const
+// Translates a clicked stats tile into the status filter list the queue
+// query needs. Date-bounded tiles (approved-this-week / denied-this-week)
+// rely on the page list being recent enough; tightening them server-side
+// is a Phase 2.5 refinement.
+const TILE_TO_STATUS: Record<BillerStatsFilter, string[]> = {
+  assigned_to_me:     ['sent', 'in_progress'],
+  available_to_claim: ['sent'],
+  awaiting_manager:   ['pending_approval'],
+  approved_this_week: ['approved', 'approved_with_funds'],
+  denied_this_week:   ['denied'],
+}
 
 /**
- * Biller portal landing page — VOB queue with stats tiles + list.
- *
- * Phase 1: stats tiles render against /vob-records/biller-stats. List is
- * a placeholder until Phase 2 brings the filter bar + virtualized rows.
+ * Biller portal landing page. Stats tiles drive status filters; pill bar
+ * + search refine the list further. Clicking a row opens the VOB drawer
+ * (Phase 3 implementation; current behavior is a console placeholder).
  */
 export const SaaSBillerQueue = () => {
   const [stats, setStats] = useState<BillerStats | null>(null)
+  const [tile, setTile] = useState<BillerStatsFilter | null>(null)
+  const [statusFilter, setStatusFilter] = useState<string[]>([])
+  const [search, setSearch] = useState('')
+  const [sort, setSort] = useState<SortKey>('newest')
+  const [items, setItems] = useState<BillerVOBQueueItem[]>([])
+  const [loadingList, setLoadingList] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    billerApi.getStats()
+  const currentUserId = useMemo(() => {
+    const u = saasApi.getUser()
+    return u ? Number(u.user_id) : null
+  }, [])
+
+  // ── Stats fetch ────────────────────────────────────────────────────
+  const reloadStats = useCallback(() => {
+    billerApi
+      .getStats()
       .then(setStats)
       .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load stats'))
   }, [])
+
+  useEffect(() => {
+    reloadStats()
+  }, [reloadStats])
+
+  // ── Queue fetch — re-run whenever filter or sort changes ───────────
+  useEffect(() => {
+    const effectiveStatus = tile ? TILE_TO_STATUS[tile] : statusFilter
+    const params = {
+      status: effectiveStatus.length ? effectiveStatus.join(',') : undefined,
+      sort_by: sort === 'priority' ? 'file_priority' : 'created_at',
+      sort_order: (sort === 'oldest' ? 'asc' : 'desc') as 'asc' | 'desc',
+      page_size: 100,
+    }
+    setLoadingList(true)
+    setError(null)
+    billerApi
+      .getQueue(params)
+      .then((res) => setItems(res.vobs))
+      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load queue'))
+      .finally(() => setLoadingList(false))
+  }, [tile, statusFilter, sort])
+
+  const onTileSelect = (next: BillerStatsFilter | null) => {
+    setTile(next)
+    // Picking a tile overrides the pill filter to keep the UI honest:
+    // the user shouldn't see "Awaiting manager" tile active while the
+    // status pill bar still shows different filters.
+    if (next) setStatusFilter([])
+  }
+
+  const onStatusFilterChange = (next: string[]) => {
+    setStatusFilter(next)
+    // Engaging a pill clears the tile selection for the same reason.
+    if (next.length > 0) setTile(null)
+  }
+
+  const handleOpen = (vobId: string) => {
+    // Phase 3 wires the drawer. For Phase 2 we log so smoke testing
+    // can confirm click-through and the URL plumbing path forward.
+    // eslint-disable-next-line no-console
+    console.log('TODO Phase 3: open biller drawer for', vobId)
+  }
 
   return (
     <BillerLayout>
@@ -42,28 +103,21 @@ export const SaaSBillerQueue = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {TILE_DEFS.map(({ key, label, icon: Icon, accent }) => {
-          const value = stats?.[key]
-          return (
-            <div
-              key={key}
-              className="rounded-lg border border-slate-800 bg-slate-900/60 p-4"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs uppercase tracking-wider text-slate-500">{label}</span>
-                <Icon className={`h-4 w-4 ${accent}`} />
-              </div>
-              <div className="mt-2 text-3xl font-semibold text-white">
-                {value ?? (stats ? 0 : '—')}
-              </div>
-            </div>
-          )
-        })}
-      </div>
+      <BillerStatsRow stats={stats} active={tile} onSelect={onTileSelect} />
 
-      <div className="mt-6 rounded-lg border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-500">
-        Queue list lands in Phase 2. Tiles are wired and live.
+      <div className="mt-6">
+        <BillerVOBList
+          items={items}
+          loading={loadingList}
+          search={search}
+          onSearchChange={setSearch}
+          statusFilter={statusFilter}
+          onStatusFilterChange={onStatusFilterChange}
+          sort={sort}
+          onSortChange={setSort}
+          onOpen={handleOpen}
+          currentUserId={currentUserId}
+        />
       </div>
     </BillerLayout>
   )
