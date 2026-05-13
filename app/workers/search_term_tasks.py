@@ -106,35 +106,50 @@ def optimize_search_terms_historical(self):
                     industry=industry,
                 )
 
-                # Get historical data stats
-                campaign_data = marketing_db.query(SearchTermPerformance).filter(
-                    SearchTermPerformance.campaign_id == campaign_id
-                ).all()
-
-                if not campaign_data:
-                    logger.info(f"  No search term data found for {campaign_name}")
+                # Stateless optimizer API — fetch + benchmarks
+                # explicitly, then pass into the scorers. See ticket
+                # 86e1bpjj9 Fix 1.
+                df = optimizer.fetch_search_terms(
+                    campaign_ids=[campaign_id], min_clicks=1
+                )
+                if df is None or len(df) == 0:
+                    logger.info(f"  No search-term data for {campaign_name}")
                     continue
 
-                logger.info(f"  Analyzing {len(campaign_data)} historical search term records")
+                logger.info(f"  Analyzing {len(df)} historical search-term aggregates")
+
+                benchmarks = optimizer.fetch_campaign_benchmarks(
+                    campaign_ids=[campaign_id]
+                )
 
                 # Score opportunities on ALL historical data
-                keyword_opps = optimizer.score_keyword_opportunities()
+                keyword_opps = optimizer.score_keyword_opportunities(df, benchmarks)
                 if keyword_opps is not None and len(keyword_opps) > 0:
-                    optimizer.save_keyword_opportunities(db, top_n=50)  # Save top 50 from history
-                    total_keyword_recs += min(50, len(keyword_opps))
-                    logger.info(f"  ✓ Generated {min(50, len(keyword_opps))} keyword opportunities (historical)")
+                    saved = optimizer.save_keyword_opportunities(
+                        keyword_opps.nlargest(50, "opportunity_score")
+                    )
+                    total_keyword_recs += saved
+                    logger.info(f"  ✓ Saved {saved} keyword opportunities (of {len(keyword_opps)} scored, historical)")
 
                 # Score negative keywords on ALL historical data
-                negative_opps = optimizer.score_negative_keywords()
+                negative_opps = optimizer.score_negative_keywords(df, benchmarks)
                 if negative_opps is not None and len(negative_opps) > 0:
-                    optimizer.save_negative_keywords(db, top_n=50)  # Save top 50 from history
-                    total_negative_recs += min(50, len(negative_opps))
-                    logger.info(f"  ✓ Generated {min(50, len(negative_opps))} negative keywords (historical)")
+                    saved = optimizer.save_negative_keywords(
+                        negative_opps.nlargest(50, "risk_score")
+                    )
+                    total_negative_recs += saved
+                    logger.info(f"  ✓ Saved {saved} negative keywords (of {len(negative_opps)} scored, historical)")
 
                 processed_campaigns += 1
 
             except Exception as e:
-                logger.error(f"Error processing campaign {campaign_name}: {str(e)}")
+                # logger.exception captures the full traceback so future
+                # per-campaign failures surface loudly. Was logger.error
+                # which hid the stack trace and masked the
+                # MarketingFeatureEngineer(db=) bug for months (every
+                # campaign crashed; task reported success). See ticket
+                # 86e1bpjj9 Fix 1.
+                logger.exception(f"Error processing campaign {campaign_name}: {e}")
                 continue
 
         logger.info(f"")
@@ -214,26 +229,52 @@ def optimize_search_terms_weekly(self):
                     industry=industry,
                 )
 
+                # The optimizer API takes pre-fetched df + benchmarks
+                # explicitly. Previously this worker called the score_*
+                # methods with no args (worked when the optimizer held
+                # internal state), which has been broken since the
+                # optimizer was refactored to a stateless API. See
+                # ticket 86e1bpjj9 Fix 1 for the diagnosis.
+                df = optimizer.fetch_search_terms(
+                    campaign_ids=[campaign_id], min_clicks=1
+                )
+                if df is None or len(df) == 0:
+                    logger.info(f"  No search-term data for {campaign_name}")
+                    processed_campaigns += 1
+                    continue
+
+                benchmarks = optimizer.fetch_campaign_benchmarks(
+                    campaign_ids=[campaign_id]
+                )
+
                 # Score opportunities
-                keyword_opps = optimizer.score_keyword_opportunities()
+                keyword_opps = optimizer.score_keyword_opportunities(df, benchmarks)
                 if keyword_opps is not None and len(keyword_opps) > 0:
-                    # Save top 20 to database
-                    optimizer.save_keyword_opportunities(db, top_n=20)
-                    total_keyword_recommendations += min(20, len(keyword_opps))
-                    logger.info(f"  ✓ Generated {min(20, len(keyword_opps))} keyword opportunities")
+                    saved = optimizer.save_keyword_opportunities(
+                        keyword_opps.nlargest(20, "opportunity_score")
+                    )
+                    total_keyword_recommendations += saved
+                    logger.info(f"  ✓ Saved {saved} keyword opportunities (of {len(keyword_opps)} scored)")
 
                 # Score negative keywords
-                negative_opps = optimizer.score_negative_keywords()
+                negative_opps = optimizer.score_negative_keywords(df, benchmarks)
                 if negative_opps is not None and len(negative_opps) > 0:
-                    # Save top 20 to database
-                    optimizer.save_negative_keywords(db, top_n=20)
-                    total_negative_recommendations += min(20, len(negative_opps))
-                    logger.info(f"  ✓ Generated {min(20, len(negative_opps))} negative keyword recommendations")
+                    saved = optimizer.save_negative_keywords(
+                        negative_opps.nlargest(20, "risk_score")
+                    )
+                    total_negative_recommendations += saved
+                    logger.info(f"  ✓ Saved {saved} negative-keyword recommendations (of {len(negative_opps)} scored)")
 
                 processed_campaigns += 1
 
             except Exception as e:
-                logger.error(f"Error processing campaign {campaign_name}: {str(e)}")
+                # logger.exception captures the full traceback so future
+                # per-campaign failures surface loudly. Was logger.error
+                # which hid the stack trace and masked the
+                # MarketingFeatureEngineer(db=) bug for months (every
+                # campaign crashed; task reported success). See ticket
+                # 86e1bpjj9 Fix 1.
+                logger.exception(f"Error processing campaign {campaign_name}: {e}")
                 continue
 
         logger.info(f"✅ Weekly optimization complete: {total_keyword_recommendations} keyword + {total_negative_recommendations} negative recommendations from {processed_campaigns} campaigns")

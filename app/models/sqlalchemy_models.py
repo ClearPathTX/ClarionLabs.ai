@@ -1739,7 +1739,9 @@ class SearchTermKeywordRecommendation(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    campaign_id = Column(Integer, nullable=False, index=True)
+    # BigInteger: Google Ads campaign IDs are 11+ digits and overflow int32.
+    # Migration 190 widens the DB column from integer → bigint.
+    campaign_id = Column(BigInteger, nullable=False, index=True)
     campaign_name = Column(String(255), nullable=False)
     search_term = Column(String(500), nullable=False, index=True)
 
@@ -1781,7 +1783,8 @@ class SearchTermNegativeKeywordRecommendation(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    campaign_id = Column(Integer, nullable=False, index=True)
+    # BigInteger: see comment in SearchTermKeywordRecommendation above.
+    campaign_id = Column(BigInteger, nullable=False, index=True)
     campaign_name = Column(String(255), nullable=False)
     search_term = Column(String(500), nullable=False, index=True)
 

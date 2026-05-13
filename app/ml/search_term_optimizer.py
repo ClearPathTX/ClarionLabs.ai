@@ -53,7 +53,13 @@ class SearchTermKeywordOptimizer:
         self.lookback_days = lookback_days
         self.organization_id = organization_id
         self.industry = industry
-        self.feature_engineer = MarketingFeatureEngineer()
+        # MarketingFeatureEngineer.__init__ requires a Session — passing
+        # without the db arg raised TypeError on every campaign in the
+        # weekly run for months. Exception was swallowed at the caller
+        # (search_term_tasks.py) so the task summary reported
+        # processed_campaigns=0 without surfacing the error. See ticket
+        # 86e1bpjj9 Fix 1.
+        self.feature_engineer = MarketingFeatureEngineer(db)
         logger.info(f"SearchTermKeywordOptimizer initialized with {lookback_days} days lookback")
 
     def fetch_search_terms(
@@ -102,11 +108,11 @@ class SearchTermKeywordOptimizer:
             " SUM(s.conversions) as conversions,"
             " SUM(s.conversions_value) as conversions_value,"
             " COUNT(DISTINCT DATE(s.date)) as days_appeared,"
-            " AVG(CAST(s.ctr AS FLOAT)) as ctr,"
-            " AVG(CAST(s.cost_per_click AS FLOAT)) as cost_per_click,"
+            " AVG(CAST(s.click_through_rate AS FLOAT)) as ctr,"
+            " AVG(CAST(s.average_cpc AS FLOAT)) as cost_per_click,"
             " COUNT(*) as record_count"
             " FROM search_term_performance s"
-            " LEFT JOIN campaigns c ON s.campaign_id = c.id"
+            " LEFT JOIN google_ads_campaigns c ON s.campaign_id = c.campaign_id"
             " WHERE"
             " s.date >= :start_date"
             " AND s.date <= :end_date"
@@ -178,14 +184,18 @@ class SearchTermKeywordOptimizer:
         if campaign_ids:
             campaign_filter = "AND campaign_id = ANY(:campaign_ids)"
 
+        # Column-name corrections: search_term_performance uses
+        # `average_cpc` (not `cost_per_click`) and `click_through_rate`
+        # (not `ctr`). `quality_score` doesn't exist on this table at
+        # all — drop from the query; downstream code already defaults
+        # to 7.0 when avg_quality_score is missing.
         query = text(
             "SELECT"
             " campaign_id,"
             " AVG(CASE WHEN clicks > 0 THEN conversions / clicks ELSE 0 END) as avg_conversion_rate,"
             " AVG(CASE WHEN conversions > 0 THEN cost_micros / 1000000.0 / conversions ELSE 0 END) as avg_cpa,"
-            " AVG(CAST(cost_per_click AS FLOAT)) as avg_cpc,"
-            " AVG(CAST(ctr AS FLOAT)) as avg_ctr,"
-            " AVG(CAST(quality_score AS FLOAT)) as avg_quality_score"
+            " AVG(CAST(average_cpc AS FLOAT)) as avg_cpc,"
+            " AVG(CAST(click_through_rate AS FLOAT)) as avg_ctr"
             " FROM search_term_performance"
             " WHERE date >= :start_date AND date <= :end_date"
             " " + campaign_filter +
@@ -207,7 +217,7 @@ class SearchTermKeywordOptimizer:
                     'avg_cpa': float(row[2] or 0),
                     'avg_cpc': float(row[3] or 0),
                     'avg_ctr': float(row[4] or 0),
-                    'avg_quality_score': float(row[5] or 7.0)  # Default to 7 if missing
+                    'avg_quality_score': 7.0  # search_term_performance has no quality_score column; use industry midpoint
                 }
 
             logger.info(f"Fetched benchmarks for {len(benchmarks)} campaigns")
@@ -404,10 +414,13 @@ class SearchTermKeywordOptimizer:
         # Reason for negative keyword recommendation
         df['reason'] = df.apply(lambda row: self._determine_negative_reason(row), axis=1)
 
-        # Estimated monthly savings
-        df['estimated_monthly_savings'] = (
-            (df['cost'] / (datetime.now() - timedelta(days=self.lookback_days)).days) * 30
-        )
+        # Estimated monthly savings: daily cost burn × 30. The original
+        # expression `(datetime.now() - timedelta(days=lookback_days)).days`
+        # was always a TypeError — subtracting a timedelta from a datetime
+        # yields a datetime (no `.days` attribute), not a timedelta. The
+        # intent is "cost was accumulated over lookback_days days," so
+        # divide by `self.lookback_days` directly.
+        df['estimated_monthly_savings'] = (df['cost'] / self.lookback_days) * 30
 
         # Recommended negative match type
         df['recommended_match_type'] = df.apply(
