@@ -1,25 +1,29 @@
+/**
+ * Tests for the right pane of the templates workbench (single-run view).
+ *
+ * The old standalone /analyst/template-runs/:id route is now a redirect;
+ * the actual run-detail logic lives in TemplateRunDetailPane. These tests
+ * mount the pane directly with the props the workbench provides.
+ */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
-import { TemplateRunDetail } from '../TemplateRunDetail'
+import { MemoryRouter } from 'react-router-dom'
+import { TemplateRunDetailPane } from '../workbench/TemplateRunDetailPane'
+import { ToastProvider } from '../../../components/ui/Toast'
 import type { Template, TemplateRun } from '../../../services/templatesApi'
-
-// Capture <AskClarionButton> navigations indirectly via useNavigate.
-const navigateMock = vi.fn()
-vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
-  return {
-    ...actual,
-    useNavigate: () => navigateMock,
-  }
-})
 
 const getRunMock = vi.fn()
 const getTemplateMock = vi.fn()
+const listSchedulesMock = vi.fn()
+const listTemplateRunsMock = vi.fn()
+const runTemplateNowMock = vi.fn()
 vi.mock('../../../services/templatesApi', () => ({
   default: {
     getTemplateRun: (...args: unknown[]) => getRunMock(...args),
     getTemplate: (...args: unknown[]) => getTemplateMock(...args),
+    listSchedules: (...args: unknown[]) => listSchedulesMock(...args),
+    listTemplateRuns: (...args: unknown[]) => listTemplateRunsMock(...args),
+    runTemplateNow: (...args: unknown[]) => runTemplateNowMock(...args),
   },
 }))
 
@@ -29,11 +33,15 @@ vi.mock('../../../services/authApi', () => ({
   },
 }))
 
-// Stub BlockDispatcher so the test asserts the integration shape (block JSON
-// gets passed into something) without depending on individual block view
-// internals (which call hooks like useToast etc.).
+// Stub BlockDispatcher so the test asserts the integration shape (block
+// JSON gets passed into something) without depending on individual block
+// view internals (which call hooks like useToast etc.).
 vi.mock('../blocks/BlockDispatcher', () => ({
-  BlockDispatcher: ({ block }: { block: { block_type?: string; block_id?: string } }) => (
+  BlockDispatcher: ({
+    block,
+  }: {
+    block: { block_type?: string; block_id?: string }
+  }) => (
     <div data-testid={`stub-block-${block.block_type ?? 'unknown'}`}>
       {block.block_id ?? ''}
     </div>
@@ -79,31 +87,54 @@ function makeTemplate(partial: Partial<Template> = {}): Template {
   }
 }
 
-function renderAt(path: string) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/analyst/template-runs/:id" element={<TemplateRunDetail />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+
+interface Callbacks {
+  onSelectRun: ReturnType<typeof vi.fn<(runId: number) => void>>
+  onEditTemplate: ReturnType<typeof vi.fn<() => void>>
 }
 
-describe('TemplateRunDetail', () => {
+
+function mountPane(runId = 1): Callbacks {
+  const cb: Callbacks = {
+    onSelectRun: vi.fn<(runId: number) => void>(),
+    onEditTemplate: vi.fn<() => void>(),
+  }
+  render(
+    <MemoryRouter>
+      <ToastProvider>
+        <TemplateRunDetailPane
+          runId={runId}
+          onSelectRun={cb.onSelectRun}
+          onEditTemplate={cb.onEditTemplate}
+        />
+      </ToastProvider>
+    </MemoryRouter>,
+  )
+  return cb
+}
+
+
+describe('TemplateRunDetailPane', () => {
   beforeEach(() => {
-    navigateMock.mockClear()
     getRunMock.mockReset()
     getTemplateMock.mockReset()
+    listSchedulesMock.mockReset()
+    listTemplateRunsMock.mockReset()
+    runTemplateNowMock.mockReset()
     getTemplateMock.mockResolvedValue(makeTemplate())
+    listSchedulesMock.mockResolvedValue([])
+    listTemplateRunsMock.mockResolvedValue([])
   })
 
   it('renders the template name + scheduled date + status pill once loaded', async () => {
     getRunMock.mockResolvedValue(makeRun({ status: 'succeeded' }))
-    renderAt('/analyst/template-runs/1')
+    mountPane()
     await waitFor(() =>
       expect(screen.getByText('Phoenix CPL Daily')).toBeInTheDocument(),
     )
-    expect(screen.getByTestId('run-detail-status')).toHaveTextContent('Succeeded')
+    expect(screen.getByTestId('run-detail-status')).toHaveTextContent(
+      'Succeeded',
+    )
     expect(screen.getByText(/America\/Phoenix/)).toBeInTheDocument()
   })
 
@@ -114,7 +145,7 @@ describe('TemplateRunDetail', () => {
         result_text: 'Phoenix CPL rose 12% week-over-week.',
       }),
     )
-    renderAt('/analyst/template-runs/1')
+    mountPane()
     await waitFor(() =>
       expect(screen.getByTestId('run-detail-prose')).toHaveTextContent(
         /Phoenix CPL rose 12%/,
@@ -132,7 +163,7 @@ describe('TemplateRunDetail', () => {
         ],
       }),
     )
-    renderAt('/analyst/template-runs/1')
+    mountPane()
     await waitFor(() =>
       expect(screen.getByTestId('run-detail-blocks')).toBeInTheDocument(),
     )
@@ -147,7 +178,7 @@ describe('TemplateRunDetail', () => {
         result_blocks: [{ weird: 'shape' } as unknown],
       }),
     )
-    renderAt('/analyst/template-runs/1')
+    mountPane()
     await waitFor(() =>
       expect(screen.getByTestId('stored-block-json')).toBeInTheDocument(),
     )
@@ -156,7 +187,7 @@ describe('TemplateRunDetail', () => {
 
   it('shows the running banner when the run is still in flight', async () => {
     getRunMock.mockResolvedValue(makeRun({ status: 'running' }))
-    renderAt('/analyst/template-runs/1')
+    mountPane()
     await waitFor(() =>
       expect(screen.getByTestId('run-detail-running')).toBeInTheDocument(),
     )
@@ -167,7 +198,7 @@ describe('TemplateRunDetail', () => {
     getRunMock.mockResolvedValue(
       makeRun({ status: 'failed', error_message: 'tool timeout' }),
     )
-    renderAt('/analyst/template-runs/1')
+    mountPane()
     await waitFor(() =>
       expect(screen.getByTestId('run-detail-failed')).toBeInTheDocument(),
     )
@@ -175,8 +206,10 @@ describe('TemplateRunDetail', () => {
   })
 
   it('renders the empty-result message on status=empty with no blocks', async () => {
-    getRunMock.mockResolvedValue(makeRun({ status: 'empty', result_blocks: [] }))
-    renderAt('/analyst/template-runs/1')
+    getRunMock.mockResolvedValue(
+      makeRun({ status: 'empty', result_blocks: [] }),
+    )
+    mountPane()
     await waitFor(() =>
       expect(
         screen.getByText(/completed but produced no data/i),
@@ -186,7 +219,7 @@ describe('TemplateRunDetail', () => {
 
   it('renders the "Continue this thread" CTA via AskClarionButton', async () => {
     getRunMock.mockResolvedValue(makeRun({ status: 'succeeded' }))
-    renderAt('/analyst/template-runs/1')
+    mountPane()
     await waitFor(() =>
       expect(
         screen.getByRole('button', { name: 'Continue this thread' }),
@@ -196,16 +229,20 @@ describe('TemplateRunDetail', () => {
 
   it('surfaces an error banner on getTemplateRun failure', async () => {
     getRunMock.mockRejectedValue(new Error('not found'))
-    renderAt('/analyst/template-runs/1')
+    mountPane()
     await waitFor(() =>
-      expect(screen.getByTestId('run-detail-error')).toHaveTextContent(/not found/),
+      expect(screen.getByTestId('run-detail-error')).toHaveTextContent(
+        /not found/,
+      ),
     )
   })
 
-  it('rejects an invalid id (non-numeric) with the error banner', async () => {
-    renderAt('/analyst/template-runs/abc')
+  it('rejects an invalid id (non-positive) with the error banner', async () => {
+    mountPane(0)
     await waitFor(() =>
-      expect(screen.getByTestId('run-detail-error')).toHaveTextContent(/Invalid run id/),
+      expect(screen.getByTestId('run-detail-error')).toHaveTextContent(
+        /Invalid run id/,
+      ),
     )
     expect(getRunMock).not.toHaveBeenCalled()
   })

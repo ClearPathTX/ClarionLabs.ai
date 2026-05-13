@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { RecentRunsSection } from '../RecentRunsSection'
+import { ToastProvider } from '../../../components/ui/Toast'
 import type { TemplateRun, Template } from '../../../services/templatesApi'
 
 const navigateMock = vi.fn()
@@ -63,7 +64,13 @@ function makeTemplate(partial: Partial<Template> = {}): Template {
 }
 
 function renderWithRouter(ui: React.ReactNode) {
-  return render(<MemoryRouter>{ui}</MemoryRouter>)
+  // ToastProvider is required because RecentRunsSection calls useToast()
+  // for terminal-status transition toasts (Day 3 expansion).
+  return render(
+    <MemoryRouter>
+      <ToastProvider>{ui}</ToastProvider>
+    </MemoryRouter>
+  )
 }
 
 describe('RecentRunsSection', () => {
@@ -139,13 +146,33 @@ describe('RecentRunsSection', () => {
 
   it('refreshToken bump triggers a re-fetch', async () => {
     listRunsMock.mockResolvedValue([])
-    const { rerender } = renderWithRouter(<RecentRunsSection refreshToken={1} />)
-    await waitFor(() => expect(listRunsMock).toHaveBeenCalledTimes(1))
-    rerender(
+    // Wrap once at the top; rerender swaps the child prop in-place so the
+    // section's `useEffect` re-fires on the refreshToken dep without
+    // unmounting/remounting the surrounding providers. We assert "called
+    // more than once" rather than an exact count because `fetchRuns` is
+    // also a dependency of the polling effect — when `namesById` resolves,
+    // `fetchRuns` identity changes and the effect re-fires once more on
+    // top of the bump-triggered call. The behavior under test is "a bump
+    // triggers another fetch," and a strict count would be flaky against
+    // that intentional cascade.
+    const { rerender } = render(
       <MemoryRouter>
-        <RecentRunsSection refreshToken={2} />
+        <ToastProvider>
+          <RecentRunsSection refreshToken={1} />
+        </ToastProvider>
       </MemoryRouter>,
     )
-    await waitFor(() => expect(listRunsMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(listRunsMock).toHaveBeenCalled())
+    const baseline = listRunsMock.mock.calls.length
+    rerender(
+      <MemoryRouter>
+        <ToastProvider>
+          <RecentRunsSection refreshToken={2} />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() =>
+      expect(listRunsMock.mock.calls.length).toBeGreaterThan(baseline),
+    )
   })
 })

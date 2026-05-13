@@ -20,9 +20,11 @@ vi.mock('react-router-dom', async () => {
 })
 
 const listTemplatesMock = vi.fn()
+const listTemplateSummaryMock = vi.fn()
 vi.mock('../../../services/templatesApi', () => ({
   default: {
     listTemplates: (...args: unknown[]) => listTemplatesMock(...args),
+    listTemplateSummary: (...args: unknown[]) => listTemplateSummaryMock(...args),
   },
 }))
 
@@ -78,7 +80,12 @@ describe('TemplatesSection', () => {
     navigateMock.mockClear()
     listTemplatesMock.mockReset()
     listProjectsMock.mockReset()
+    listTemplateSummaryMock.mockReset()
     listProjectsMock.mockResolvedValue([])
+    // Summary endpoint is best-effort — tests don't rely on its shape, but
+    // it must resolve so the Promise.all() doesn't hang. Default to empty
+    // so dot badges stay absent unless a test opts in.
+    listTemplateSummaryMock.mockResolvedValue([])
   })
 
   it('renders the empty-state copy when no templates exist', async () => {
@@ -88,7 +95,7 @@ describe('TemplatesSection', () => {
       expect(screen.getByTestId('templates-empty')).toBeInTheDocument()
     )
     expect(
-      screen.getByText(/save a thread to get started/i)
+      screen.getByText(/save any thread to re-run it later/i)
     ).toBeInTheDocument()
   })
 
@@ -138,7 +145,11 @@ describe('TemplatesSection', () => {
     )
     await user.click(screen.getByTestId('templates-row-42'))
     expect(navigateMock).toHaveBeenCalledTimes(1)
-    expect(navigateMock).toHaveBeenCalledWith('/analyst/templates/42')
+    // Phase D: sidebar links into the workbench shell via ?template_id=
+    // rather than the old /templates/:id route (which is now a redirect).
+    expect(navigateMock).toHaveBeenCalledWith(
+      '/analyst/templates?template_id=42',
+    )
   })
 
   it('+ button navigates to the templates list page', async () => {
