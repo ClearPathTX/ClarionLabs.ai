@@ -157,6 +157,28 @@ export interface RunNowResponse {
 }
 
 
+/** Per-template aggregate returned by `GET /api/templates/summary`. Powers
+ *  the templates dashboard's stat chips without N round-trips. */
+export interface TemplateSummary {
+  template_id: number
+  name: string
+  description: string | null
+  project_id: number | null
+  schedule_count: number
+  enabled_schedule_count: number
+  next_run_at: string | null
+  last_run: {
+    id: number
+    status: TemplateRunStatus
+    scheduled_at: string
+    finished_at: string | null
+  } | null
+  in_flight_count: number
+  /** Newest-first, capped at 5. */
+  last_5_statuses: TemplateRunStatus[]
+}
+
+
 // ---------------------------------------------------------------------------
 // Auth header helper — same shape every other service in this folder uses
 // ---------------------------------------------------------------------------
@@ -212,6 +234,20 @@ const templatesApi = {
       headers: getAuthHeaders(),
     })
     return _json<Template>(res)
+  },
+
+  /** Dashboard aggregate. One call returns schedule counts, next-run, last
+   *  run, in-flight counts, and the last 5 statuses for every non-archived
+   *  template owned by the user. */
+  async listTemplateSummary(opts?: { projectId?: number }): Promise<TemplateSummary[]> {
+    const params = new URLSearchParams()
+    if (opts?.projectId != null) params.set('project_id', String(opts.projectId))
+    const qs = params.toString()
+    const url = qs
+      ? `${API_BASE}/api/templates/summary?${qs}`
+      : `${API_BASE}/api/templates/summary`
+    const res = await apiFetch(url, { headers: getAuthHeaders() })
+    return _json<TemplateSummary[]>(res)
   },
 
   async createTemplate(body: TemplateCreatePayload): Promise<Template> {

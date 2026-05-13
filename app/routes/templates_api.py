@@ -36,7 +36,7 @@ from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import asc, desc
+from sqlalchemy import asc, desc, func
 from sqlalchemy.orm import Session
 from zoneinfo import ZoneInfo
 
@@ -230,6 +230,28 @@ class SaveAsTemplateResponse(BaseModel):
     source_message_id: int
 
 
+class TemplateSummaryLastRun(BaseModel):
+    id: int
+    status: str
+    scheduled_at: datetime
+    finished_at: Optional[datetime]
+
+
+class TemplateSummary(BaseModel):
+    """Per-template aggregate for the templates dashboard. One round trip
+    instead of N listSchedules / N listTemplateRuns calls."""
+    template_id: int
+    name: str
+    description: Optional[str]
+    project_id: Optional[int]
+    schedule_count: int
+    enabled_schedule_count: int
+    next_run_at: Optional[datetime]
+    last_run: Optional[TemplateSummaryLastRun]
+    in_flight_count: int
+    last_5_statuses: List[str]  # newest-first
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -367,6 +389,131 @@ def list_templates(
     if project_id is not None:
         q = q.filter(Template.project_id == project_id)
     return q.order_by(desc(Template.updated_at)).all()
+
+
+@router.get("/templates/summary", response_model=List[TemplateSummary])
+def list_templates_summary(
+    project_id: Optional[int] = Query(None, description="Filter by project; None = all"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Dashboard aggregate. For each non-archived template owned by the user,
+    returns schedule counts, soonest next_run_at, the latest run, in-flight
+    counts, and the last 5 run statuses (newest-first).
+
+    One round trip — saves N listSchedules + N listTemplateRuns fan-out from
+    the templates dashboard. Bounded by the number of templates per user,
+    which is small (single-digit dozens in practice).
+
+    NOTE: route declared BEFORE `/templates/{template_id}` so FastAPI does not
+    interpret "summary" as a path parameter.
+    """
+    q = db.query(Template).filter(
+        Template.owner_user_id == current_user.id,
+        Template.archived_at.is_(None),
+    )
+    if project_id is not None:
+        q = q.filter(Template.project_id == project_id)
+    templates = q.order_by(desc(Template.updated_at)).all()
+    if not templates:
+        return []
+
+    tpl_ids = [t.id for t in templates]
+
+    # Schedule aggregates per template: total count, enabled count, and
+    # soonest next_run_at across ENABLED schedules. Pulled in two scans for
+    # clarity vs. one CASE-aggregate scan; the row count is bounded by the
+    # user's template/schedule count so the cost is negligible.
+    sched_all = (
+        db.query(
+            TemplateSchedule.template_id,
+            func.count(TemplateSchedule.id).label("c"),
+        )
+        .filter(TemplateSchedule.template_id.in_(tpl_ids))
+        .group_by(TemplateSchedule.template_id)
+        .all()
+    )
+    sched_enabled = (
+        db.query(
+            TemplateSchedule.template_id,
+            func.count(TemplateSchedule.id).label("c"),
+            func.min(TemplateSchedule.next_run_at).label("next_run_at"),
+        )
+        .filter(
+            TemplateSchedule.template_id.in_(tpl_ids),
+            TemplateSchedule.enabled.is_(True),
+        )
+        .group_by(TemplateSchedule.template_id)
+        .all()
+    )
+    sched_total_map: dict[int, int] = {r.template_id: int(r.c) for r in sched_all}
+    sched_enabled_map: dict[int, dict] = {
+        r.template_id: {"count": int(r.c), "next_run_at": r.next_run_at}
+        for r in sched_enabled
+    }
+
+    # Per-template: in-flight count + last 5 runs (status only, newest first).
+    # We pull last-5-runs in one query and bucket client-side; for the
+    # expected order-of-magnitude (≤50 templates × 5 = 250 rows) this is fine
+    # without window functions. We also reuse this scan to compute in-flight
+    # counts in Python.
+    inflight_rows = (
+        db.query(TemplateRun.template_id, func.count(TemplateRun.id))
+        .filter(
+            TemplateRun.template_id.in_(tpl_ids),
+            TemplateRun.status.in_(("queued", "running")),
+        )
+        .group_by(TemplateRun.template_id)
+        .all()
+    )
+    inflight_map: dict[int, int] = {tid: int(c) for tid, c in inflight_rows}
+
+    # Pull the most recent ~5 runs per template. SQLAlchemy doesn't have a
+    # clean cross-DB row_number portable here without a CTE, so we just pull
+    # the most recent K-per-template by ordering and slicing in Python. For
+    # the expected sizes (≤50 templates), pulling top (5 * N) rows is fine.
+    PER_TEMPLATE = 5
+    recent_runs = (
+        db.query(TemplateRun)
+        .filter(TemplateRun.template_id.in_(tpl_ids))
+        .order_by(desc(TemplateRun.scheduled_at))
+        .limit(PER_TEMPLATE * len(tpl_ids) * 4)  # over-fetch to absorb skew
+        .all()
+    )
+    by_template: dict[int, list[TemplateRun]] = {}
+    for r in recent_runs:
+        bucket = by_template.setdefault(r.template_id, [])
+        if len(bucket) < PER_TEMPLATE:
+            bucket.append(r)
+
+    out: list[TemplateSummary] = []
+    for t in templates:
+        runs = by_template.get(t.id, [])
+        last_run = runs[0] if runs else None
+        last_run_payload: Optional[TemplateSummaryLastRun] = None
+        if last_run is not None:
+            last_run_payload = TemplateSummaryLastRun(
+                id=last_run.id,
+                status=last_run.status,
+                scheduled_at=last_run.scheduled_at,
+                finished_at=last_run.finished_at,
+            )
+        enabled = sched_enabled_map.get(t.id) or {}
+        out.append(
+            TemplateSummary(
+                template_id=t.id,
+                name=t.name,
+                description=t.description,
+                project_id=t.project_id,
+                schedule_count=int(sched_total_map.get(t.id, 0)),
+                enabled_schedule_count=int(enabled.get("count", 0)),
+                next_run_at=enabled.get("next_run_at"),
+                last_run=last_run_payload,
+                in_flight_count=int(inflight_map.get(t.id, 0)),
+                last_5_statuses=[r.status for r in runs],
+            )
+        )
+    return out
 
 
 @router.get("/templates/{template_id}", response_model=TemplateResponse)

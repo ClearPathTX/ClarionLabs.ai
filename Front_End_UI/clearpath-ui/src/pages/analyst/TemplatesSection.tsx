@@ -20,8 +20,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BookmarkPlus, FileText, Plus } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import templatesApi, { type Template } from '../../services/templatesApi'
+import templatesApi, {
+  type Template,
+  type TemplateSummary,
+} from '../../services/templatesApi'
 import { projectsApi, type Project } from '../../services/projectsApi'
+import { groupTemplates, statusToneCompact } from './templateStatus'
 
 interface TemplatesSectionProps {
   /** When true, render the rail-mode (icon only). */
@@ -33,49 +37,22 @@ interface TemplatesSectionProps {
   refreshToken?: number
 }
 
-interface GroupedTemplates {
-  /** Ordered groups, with uncategorized appended last. `project` is null for
-   *  the uncategorized bucket. */
-  groups: Array<{ project: Project | null; templates: Template[] }>
+/** Returns a 3-letter weekday tag for the next run, e.g. "Mon" or "Today"
+ *  if the timestamp falls within the next 24 hours. */
+function formatNextWeekday(iso: string): string {
+  const d = new Date(iso)
+  if (!Number.isFinite(d.getTime())) return ''
+  const diffMs = d.getTime() - Date.now()
+  if (diffMs < 0) return 'Now'
+  if (diffMs < 24 * 60 * 60 * 1000) return 'Today'
+  if (diffMs < 48 * 60 * 60 * 1000) return 'Tmrw'
+  try {
+    return new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d)
+  } catch {
+    return ''
+  }
 }
 
-function groupTemplates(
-  templates: Template[],
-  projects: Project[]
-): GroupedTemplates {
-  const byProject = new Map<number, Template[]>()
-  const uncategorized: Template[] = []
-  for (const t of templates) {
-    if (t.project_id == null) {
-      uncategorized.push(t)
-      continue
-    }
-    const arr = byProject.get(t.project_id) ?? []
-    arr.push(t)
-    byProject.set(t.project_id, arr)
-  }
-  const projectsById = new Map(projects.map((p) => [p.id, p]))
-  const groups: GroupedTemplates['groups'] = []
-  // Walk the projects in their stored order so the sidebar feels stable
-  // across reloads.
-  for (const p of projects) {
-    const tpls = byProject.get(p.id)
-    if (tpls && tpls.length > 0) {
-      groups.push({ project: p, templates: tpls })
-    }
-  }
-  // Templates whose project_id refers to an archived/missing project still
-  // need a home — fall through into uncategorized so they're not orphaned.
-  for (const [pid, tpls] of byProject.entries()) {
-    if (!projectsById.has(pid)) {
-      uncategorized.push(...tpls)
-    }
-  }
-  if (uncategorized.length > 0) {
-    groups.push({ project: null, templates: uncategorized })
-  }
-  return { groups }
-}
 
 export function TemplatesSection({
   collapsed = false,
@@ -86,6 +63,7 @@ export function TemplatesSection({
   const location = useLocation()
   const [templates, setTemplates] = useState<Template[]>([])
   const [projects, setProjects] = useState<Project[]>([])
+  const [summaries, setSummaries] = useState<TemplateSummary[]>([])
   const [loaded, setLoaded] = useState(false)
 
   // Mirror AnomaliesSection's path heuristic so the sidebar works on both
@@ -96,12 +74,16 @@ export function TemplatesSection({
 
   const fetchAll = useCallback(async () => {
     try {
-      const [tpls, projs] = await Promise.all([
+      const [tpls, projs, sums] = await Promise.all([
         templatesApi.listTemplates(),
         projectsApi.list(),
+        // Tolerate summary failures — the sidebar still works without
+        // status dots, falling back to the bare list.
+        templatesApi.listTemplateSummary().catch(() => [] as TemplateSummary[]),
       ])
       setTemplates(tpls)
       setProjects(projs)
+      setSummaries(sums)
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn('TemplatesSection: list failed', err)
@@ -119,10 +101,20 @@ export function TemplatesSection({
     [templates, projects]
   )
 
+  const summaryById = useMemo(() => {
+    const map = new Map<number, TemplateSummary>()
+    for (const s of summaries) map.set(s.template_id, s)
+    return map
+  }, [summaries])
+
   const totalCount = templates.length
 
   const handleOpenTemplate = (id: number) => {
-    navigate(`${analystPath}/templates/${id}`)
+    // Workbench shell uses ?template_id= as the selection param so the
+    // user lands inside the three-pane layout with this template already
+    // selected. The old /templates/:id route still redirects here for
+    // bookmark / notification deep-link compatibility.
+    navigate(`${analystPath}/templates?template_id=${id}`)
   }
 
   const handleOpenList = () => {
@@ -194,30 +186,55 @@ export function TemplatesSection({
                 {group.project ? group.project.name : 'Uncategorized'}
               </div>
               <ul className="cla-templates-list" role="list">
-                {group.templates.map((t) => (
-                  <li
-                    key={t.id}
-                    className="cla-templates-row"
-                    data-testid={`templates-row-${t.id}`}
-                    onClick={() => handleOpenTemplate(t.id)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        handleOpenTemplate(t.id)
-                      }
-                    }}
-                    title={t.description ?? t.name}
-                  >
-                    <FileText
-                      size={11}
-                      aria-hidden="true"
-                      className="cla-templates-row-ic"
-                    />
-                    <span className="cla-templates-row-name">{t.name}</span>
-                  </li>
-                ))}
+                {group.templates.map((t) => {
+                  const summary = summaryById.get(t.id)
+                  const lastTone = summary?.last_run
+                    ? statusToneCompact(summary.last_run.status)
+                    : null
+                  const nextLabel = summary?.next_run_at
+                    ? formatNextWeekday(summary.next_run_at)
+                    : null
+                  return (
+                    <li
+                      key={t.id}
+                      className="cla-templates-row"
+                      data-testid={`templates-row-${t.id}`}
+                      onClick={() => handleOpenTemplate(t.id)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          handleOpenTemplate(t.id)
+                        }
+                      }}
+                      title={t.description ?? t.name}
+                    >
+                      <FileText
+                        size={11}
+                        aria-hidden="true"
+                        className="cla-templates-row-ic"
+                      />
+                      <span className="cla-templates-row-name">{t.name}</span>
+                      {lastTone ? (
+                        <span
+                          className="cla-templates-row-dot"
+                          data-tone={lastTone.tone}
+                          aria-label={`Last run: ${lastTone.label}`}
+                          title={`Last run: ${lastTone.label}`}
+                        />
+                      ) : null}
+                      {nextLabel ? (
+                        <span
+                          className="cla-templates-row-next"
+                          title={`Next run: ${summary?.next_run_at ?? ''}`}
+                        >
+                          {nextLabel}
+                        </span>
+                      ) : null}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           ))}

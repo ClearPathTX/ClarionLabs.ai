@@ -586,7 +586,7 @@ export function SchedulesPanel({ templateId }: SchedulesPanelProps) {
 }
 
 /** One-line human description of a schedule, used as the list-item title. */
-function describeSchedule(s: TemplateSchedule): string {
+export function describeSchedule(s: TemplateSchedule): string {
   const t = formatTime(s.at_local_time)
   if (s.cadence === 'daily') return `Daily at ${t}`
   if (s.cadence === 'weekly') {
