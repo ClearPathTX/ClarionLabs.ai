@@ -12,89 +12,122 @@ from sqlalchemy import text
 from loguru import logger
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.llm.embedding_service import EmbeddingService
+from app.workers.celery_app import celery_app
 
 
-def embed_all_call_notes():
+# Notes whose entire content is a CTM transcription URL ("/api/v1/.../transcription.json"
+# or "https://..."). Embedding a URL string carries no semantic signal for the
+# AI Analyst RAG over call notes; exclude them at the SQL filter so we don't
+# waste OpenAI tokens or pollute the vector index.
+_URL_NOTE_FILTER = "AND call_note NOT LIKE 'http%' AND call_note NOT LIKE '/api/%'"
+
+
+def _generate_embeddings_batch(db, embedding_service, rows) -> int:
+    """Embed a fetched batch of (id, call_note) rows and UPDATE rows in place.
+
+    Returns the number of rows successfully embedded.
     """
-    One-time bulk embedding of all existing call notes.
+    if not rows:
+        return 0
 
-    This task processes all 18,850+ call notes without embeddings.
-    Can be run as: celery -A app.workers call_notes_embedding_tasks.embed_all_call_notes
-    Or triggered with: embed_all_call_notes.delay()
+    note_ids = [row.id for row in rows]
+    texts = [row.call_note for row in rows]
+
+    import asyncio
+    embeddings = asyncio.run(embedding_service.embed_batch(texts, batch_size=100))
+
+    updated = 0
+    for note_id, embedding in zip(note_ids, embeddings):
+        if not embedding:
+            continue
+        embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
+        db.execute(text(
+            "UPDATE crm_enhancement"
+            " SET call_note_embedding = CAST(:embedding AS vector),"
+            " embedding_generated_at = NOW(),"
+            " embedding_model = 'text-embedding-3-small'"
+            " WHERE id = :note_id"
+        ), {"embedding": embedding_str, "note_id": note_id})
+        updated += 1
+
+    db.commit()
+    return updated
+
+
+@celery_app.task(
+    name="app.workers.call_notes_embedding_tasks.embed_all_call_notes",
+    bind=True,
+    soft_time_limit=7200,
+    time_limit=7500,
+)
+def embed_all_call_notes(self, batch_size: int = 500, max_batches: int = 100):
+    """One-time bulk embedding of all existing call notes that lack one.
+
+    Default cap of 100 batches × 500 rows = 50,000 notes per invocation. Re-run
+    until the count reaches 0; this prevents a single 7-hour run from hogging
+    the queue if the backlog is large.
+
+    Args:
+        batch_size: Notes per OpenAI batch (default 500).
+        max_batches: Safety cap on batches per invocation.
     """
-    logger.info("🚀 Starting bulk embedding task for all call notes...")
+    logger.info("Starting bulk embedding task for all call notes...")
 
     db = get_unscoped_session()
     embedding_service = EmbeddingService()
 
     try:
-        # Count notes without embeddings
-        result = db.execute(text("""
-            SELECT COUNT(*) FROM crm_enhancement
-            WHERE call_note IS NOT NULL
-            AND call_note != ''
-            AND (call_note_embedding IS NULL OR embedding_generated_at IS NULL)
-        """))
+        result = db.execute(text(
+            "SELECT COUNT(*) FROM crm_enhancement"
+            " WHERE call_note IS NOT NULL"
+            " AND call_note != ''"
+            " AND call_note_embedding IS NULL"
+            f" {_URL_NOTE_FILTER}"
+        ))
         total_notes = result.scalar()
         logger.info(f"Found {total_notes} notes without embeddings")
 
         if total_notes == 0:
-            logger.info("✓ All call notes already have embeddings!")
-            return
+            logger.info("All call notes already have embeddings")
+            return {"status": "noop", "processed": 0, "remaining": 0}
 
-        # Process in batches
-        batch_size = 1000
         processed = 0
-
-        while processed < total_notes:
-            logger.info(f"Processing batch {processed // batch_size + 1}...")
-
-            # Fetch batch of notes without embeddings
+        batches = 0
+        while batches < max_batches:
             result = db.execute(text(
                 "SELECT id, call_note FROM crm_enhancement"
                 " WHERE call_note IS NOT NULL"
                 " AND call_note != ''"
-                " AND (call_note_embedding IS NULL OR embedding_generated_at IS NULL)"
+                " AND call_note_embedding IS NULL"
+                f" {_URL_NOTE_FILTER}"
                 " LIMIT :batch_size"
             ), {"batch_size": batch_size})
-
             rows = result.fetchall()
             if not rows:
                 break
 
-            # Extract texts and note IDs
-            note_ids = [row.id for row in rows]
-            texts = [row.call_note for row in rows]
+            updated = _generate_embeddings_batch(db, embedding_service, rows)
+            processed += updated
+            batches += 1
 
-            # Generate embeddings in parallel
-            import asyncio
-            embeddings = asyncio.run(embedding_service.embed_batch(texts, batch_size=100))
-
-            # Update database with embeddings
-            for note_id, embedding in zip(note_ids, embeddings):
-                if embedding:
-                    embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
-                    db.execute(text(
-                        "UPDATE crm_enhancement"
-                        " SET call_note_embedding = :embedding::vector,"
-                        " embedding_generated_at = NOW(),"
-                        " embedding_model = 'text-embedding-3-small'"
-                        " WHERE id = :note_id"
-                    ), {"embedding": embedding_str, "note_id": note_id})
-
-            db.commit()
-            processed += len(rows)
-
-            # Log progress
             pct = (processed / total_notes * 100) if total_notes > 0 else 0
-            logger.info(f"✓ Progress: {processed}/{total_notes} ({pct:.1f}%)")
+            logger.info(f"Progress: {processed}/{total_notes} ({pct:.1f}%)")
 
-        logger.info(f"✓ Bulk embedding complete! Processed {processed} notes")
+        remaining = max(total_notes - processed, 0)
         cost, cost_str = EmbeddingService.estimate_cost(processed)
-        logger.info(f"Estimated cost: {cost_str}")
+        logger.info(
+            f"Bulk embedding batch complete: {processed} notes embedded "
+            f"(remaining: {remaining}, est. cost this run: {cost_str})"
+        )
+        return {
+            "status": "success",
+            "processed": processed,
+            "remaining": remaining,
+            "estimated_cost": cost_str,
+        }
 
-    except Exception as e:
-        logger.error(f"Error during bulk embedding: {str(e)}")
+    except Exception:
+        logger.exception("Error during bulk embedding")
         db.rollback()
         raise
 
@@ -102,15 +135,90 @@ def embed_all_call_notes():
         db.close()
 
 
-def embed_call_notes_batch(offset: int = 0, limit: int = 1000):
-    """
-    Process a batch of call notes for embedding.
+@celery_app.task(
+    name="app.workers.call_notes_embedding_tasks.embed_new_call_notes_daily",
+    bind=True,
+    soft_time_limit=1800,
+    time_limit=1920,
+)
+def embed_new_call_notes_daily(self, max_rows: int = 5000):
+    """Daily task to embed call notes that lack an embedding.
 
-    Useful for backfilling embeddings for large datasets.
+    Originally filtered on `lead_created_at >= NOW() - 24h`, which produced 0
+    rows in steady state because call notes are added to *existing* leads over
+    days/weeks/months — the lead row's created_at stays anchored at acquisition
+    time, but `call_note` text gets appended later. The right filter is
+    `call_note_embedding IS NULL`: it picks up newly-written notes regardless
+    of when the parent lead was created.
 
     Args:
-        offset: Starting position
-        limit: Number of notes to process in this batch
+        max_rows: Cap on rows per daily run. Default 5000 lets one day's typical
+            note volume drain and still finishes well under the soft-time-limit.
+    """
+    logger.info("Running daily embedding task for call notes...")
+
+    db = get_unscoped_session()
+    embedding_service = EmbeddingService()
+
+    try:
+        result = db.execute(text(
+            "SELECT COUNT(*) FROM crm_enhancement"
+            " WHERE call_note IS NOT NULL"
+            " AND call_note != ''"
+            " AND call_note_embedding IS NULL"
+            f" {_URL_NOTE_FILTER}"
+        ))
+        total_pending = result.scalar()
+        logger.info(f"Found {total_pending} unembedded notes")
+
+        if total_pending == 0:
+            logger.info("No notes to embed")
+            return {"status": "noop", "processed": 0}
+
+        result = db.execute(text(
+            "SELECT id, call_note FROM crm_enhancement"
+            " WHERE call_note IS NOT NULL"
+            " AND call_note != ''"
+            " AND call_note_embedding IS NULL"
+            f" {_URL_NOTE_FILTER}"
+            " ORDER BY id DESC"
+            " LIMIT :max_rows"
+        ), {"max_rows": max_rows})
+        rows = result.fetchall()
+
+        updated = _generate_embeddings_batch(db, embedding_service, rows)
+
+        cost, cost_str = EmbeddingService.estimate_cost(updated)
+        logger.info(
+            f"Daily embedding complete: {updated} embedded "
+            f"(remaining: {max(total_pending - updated, 0)}, est. cost: {cost_str})"
+        )
+        return {
+            "status": "success",
+            "processed": updated,
+            "remaining": max(total_pending - updated, 0),
+        }
+
+    except Exception:
+        logger.exception("Error in daily embedding task")
+        db.rollback()
+        raise
+
+    finally:
+        db.close()
+
+
+@celery_app.task(
+    name="app.workers.call_notes_embedding_tasks.embed_call_notes_batch",
+    bind=True,
+    soft_time_limit=1800,
+    time_limit=1920,
+)
+def embed_call_notes_batch(self, offset: int = 0, limit: int = 1000):
+    """Manual batch helper for ad-hoc backfill operations.
+
+    Unlike the daily/bulk tasks, this one explicitly OFFSETs into the unembedded
+    backlog so an operator can chunk a large backfill by hand if needed.
     """
     logger.info(f"Processing batch: offset={offset}, limit={limit}")
 
@@ -118,123 +226,27 @@ def embed_call_notes_batch(offset: int = 0, limit: int = 1000):
     embedding_service = EmbeddingService()
 
     try:
-        # Fetch batch
         result = db.execute(text(
             "SELECT id, call_note FROM crm_enhancement"
             " WHERE call_note IS NOT NULL"
             " AND call_note != ''"
+            " AND call_note_embedding IS NULL"
+            f" {_URL_NOTE_FILTER}"
+            " ORDER BY id"
             " OFFSET :offset LIMIT :limit"
         ), {"offset": offset, "limit": limit})
 
         rows = result.fetchall()
         if not rows:
             logger.info("No notes found for this batch")
-            return
+            return {"status": "noop", "processed": 0}
 
-        # Extract data
-        note_ids = [row.id for row in rows]
-        texts = [row.call_note for row in rows]
+        updated = _generate_embeddings_batch(db, embedding_service, rows)
+        logger.info(f"Batch complete: {updated}/{len(rows)} notes embedded")
+        return {"status": "success", "processed": updated, "scanned": len(rows)}
 
-        # Generate embeddings
-        import asyncio
-        embeddings = asyncio.run(embedding_service.embed_batch(texts))
-
-        # Update database
-        updated = 0
-        for note_id, embedding in zip(note_ids, embeddings):
-            if embedding:
-                embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
-                db.execute(text(
-                    "UPDATE crm_enhancement"
-                    " SET call_note_embedding = :embedding::vector,"
-                    " embedding_generated_at = NOW(),"
-                    " embedding_model = 'text-embedding-3-small'"
-                    " WHERE id = :note_id"
-                ), {"embedding": embedding_str, "note_id": note_id})
-                updated += 1
-
-        db.commit()
-        logger.info(f"✓ Batch complete: {updated}/{len(rows)} notes embedded")
-
-    except Exception as e:
-        logger.error(f"Error in batch embedding: {str(e)}")
-        db.rollback()
-        raise
-
-    finally:
-        db.close()
-
-
-def embed_new_call_notes_daily():
-    """
-    Daily task to embed new call notes (those created since yesterday).
-
-    Scheduled to run every day at 7 AM.
-    Keeps embeddings current for new leads added overnight.
-    """
-    logger.info("🌅 Running daily embedding task for new call notes...")
-
-    db = get_unscoped_session()
-    embedding_service = EmbeddingService()
-
-    try:
-        # Find new notes from last 24 hours without embeddings
-        result = db.execute(text("""
-            SELECT COUNT(*) FROM crm_enhancement
-            WHERE call_note IS NOT NULL
-            AND call_note != ''
-            AND lead_created_at >= NOW() - INTERVAL '24 hours'
-            AND call_note_embedding IS NULL
-        """))
-
-        count = result.scalar()
-        logger.info(f"Found {count} new call notes to embed")
-
-        if count == 0:
-            logger.info("✓ No new notes to embed")
-            return
-
-        # Fetch new notes
-        result = db.execute(text("""
-            SELECT id, call_note FROM crm_enhancement
-            WHERE call_note IS NOT NULL
-            AND call_note != ''
-            AND lead_created_at >= NOW() - INTERVAL '24 hours'
-            AND call_note_embedding IS NULL
-            LIMIT 1000
-        """))
-
-        rows = result.fetchall()
-
-        # Extract data
-        note_ids = [row.id for row in rows]
-        texts = [row.call_note for row in rows]
-
-        # Generate embeddings
-        import asyncio
-        embeddings = asyncio.run(embedding_service.embed_batch(texts))
-
-        # Update database
-        updated = 0
-        for note_id, embedding in zip(note_ids, embeddings):
-            if embedding:
-                embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
-                db.execute(text(
-                    "UPDATE crm_enhancement"
-                    " SET call_note_embedding = :embedding::vector,"
-                    " embedding_generated_at = NOW(),"
-                    " embedding_model = 'text-embedding-3-small'"
-                    " WHERE id = :note_id"
-                ), {"embedding": embedding_str, "note_id": note_id})
-                updated += 1
-
-        db.commit()
-
-        cost, cost_str = EmbeddingService.estimate_cost(updated)
-        logger.info(f"✓ Daily embedding complete: {updated} notes embedded (cost: {cost_str})")
-
-    except Exception as e:
-        logger.error(f"Error in daily embedding task: {str(e)}")
+    except Exception:
+        logger.exception("Error in batch embedding")
         db.rollback()
         raise
 
