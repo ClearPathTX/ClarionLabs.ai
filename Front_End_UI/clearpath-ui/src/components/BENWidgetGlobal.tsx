@@ -5,7 +5,7 @@ import { apiFetch } from '../services/apiFetch'
 import { API_URL } from '../config'
 import { BENWidget } from './BENWidget'
 
-/** Routes where the B.E.N. widget should NOT render.
+/** Exact-match routes where the B.E.N. widget should NOT render.
  *  - Public/auth pages: no user context
  *  - Full B.E.N. page: the widget is redundant there
  *  - Mission Control dashboards: keep the UI clean */
@@ -22,6 +22,16 @@ const EXCLUDED_PATHS = [
   '/saas/ben',
   '/home',
   '/saas/dashboard',
+]
+
+/** Prefix-match routes where the widget should NOT render. Anything
+ *  under these prefixes (e.g. `/analyst/templates/123`,
+ *  `/saas/analyst/template-runs/45`) is excluded. The analyst surface
+ *  has its own knowledge canvas + sidebar; the floating BEN widget
+ *  competes for the same chrome space, so we suppress it here. */
+const EXCLUDED_PREFIXES = [
+  '/analyst',
+  '/saas/analyst',
 ]
 
 // Cached BEN-access probe result so we don't repeatedly call a 403
@@ -72,6 +82,15 @@ export function BENWidgetGlobal() {
   }, [access])
 
   if (EXCLUDED_PATHS.includes(location.pathname)) return null
+  if (
+    EXCLUDED_PREFIXES.some(
+      (prefix) =>
+        location.pathname === prefix ||
+        location.pathname.startsWith(`${prefix}/`),
+    )
+  ) {
+    return null
+  }
   if (!authApi.isAuthenticated()) return null
   if (authApi.isClient()) return null
   if (access === 'denied') return null

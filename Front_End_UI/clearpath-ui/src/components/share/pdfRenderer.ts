@@ -135,6 +135,192 @@ function safeDate(iso?: string): string {
 }
 
 
+export interface RenderableConversation {
+  /** Conversation title — surfaced as the document <h1>. */
+  title: string
+  /** Optional project name eyebrow rendered above the title. */
+  projectName?: string | null
+  /** All assistant messages in the conversation, in order. The
+   *  conversation-level PDF renders each message as a section with a
+   *  page break between when needed. */
+  messages: RenderableMessage[]
+}
+
+
+/** Render a multi-page PDF covering every assistant message in a
+ *  conversation. Each message becomes its own section header +
+ *  prose + block summary; a hairline separator divides them and we
+ *  page-break when the content would overflow.
+ *
+ *  Compared to v1 `renderMessagePdf`, this variant:
+ *    - Adds proper page-break support (was single-page).
+ *    - Adds a per-message section header so readers can scan.
+ *    - Adds prose paragraph spacing so blobs of text don't run
+ *      together.
+ *  The output is still text-only — full block-to-PDF rendering
+ *  (charts, KPI tiles, etc.) would require a canvas-snapshot pass
+ *  and is out of scope for this iteration.
+ */
+export async function renderConversationPdf(
+  conversation: RenderableConversation,
+  options: RenderPdfOptions = {},
+): Promise<Blob> {
+  const includeProse = options.includeProse !== false
+  const includeBlocks = options.includeBlocks !== false
+  const includeBranding = options.includeBranding !== false
+
+  const { default: jsPDF } = await import('jspdf')
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  let y = MARGIN_MM
+  let pageCount = 1
+
+  // Add a page if the next block of content (`requiredMm` tall)
+  // wouldn't fit on the current page. Resets y to the top margin.
+  const ensureSpace = (requiredMm: number): void => {
+    if (y + requiredMm > PAGE_HEIGHT_MM - MARGIN_MM - (includeBranding ? 12 : 4)) {
+      doc.addPage()
+      pageCount += 1
+      y = MARGIN_MM
+    }
+  }
+
+  // ── Cover header ──────────────────────────────────────────────
+  if (conversation.projectName) {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9)
+    doc.setTextColor(120, 120, 130)
+    doc.text(conversation.projectName.toUpperCase(), MARGIN_MM, y)
+    y += 5
+  }
+
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(18)
+  doc.setTextColor(20, 20, 24)
+  const titleLines = doc.splitTextToSize(
+    conversation.title || 'Untitled conversation',
+    MAX_TEXT_WIDTH_MM,
+  )
+  doc.text(titleLines, MARGIN_MM, y)
+  y += titleLines.length * 8
+
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9)
+  doc.setTextColor(120, 120, 130)
+  doc.text(
+    `${conversation.messages.length} response${conversation.messages.length === 1 ? '' : 's'} · ${new Date().toLocaleDateString()}`,
+    MARGIN_MM,
+    y,
+  )
+  y += 8
+
+  doc.setDrawColor(200, 200, 210)
+  doc.line(MARGIN_MM, y, PAGE_WIDTH_MM - MARGIN_MM, y)
+  y += 8
+
+  // ── Per-message sections ─────────────────────────────────────
+  conversation.messages.forEach((message, idx) => {
+    ensureSpace(14)
+    // Section eyebrow + per-message timestamp.
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8)
+    doc.setTextColor(120, 130, 150)
+    doc.text(
+      `RESPONSE ${idx + 1} · ${safeDate(message.createdAt)}`.toUpperCase(),
+      MARGIN_MM,
+      y,
+    )
+    y += 5
+
+    doc.setDrawColor(230, 230, 235)
+    doc.line(MARGIN_MM, y, PAGE_WIDTH_MM - MARGIN_MM, y)
+    y += 5
+
+    doc.setTextColor(30, 30, 36)
+
+    if (includeProse) {
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(11)
+      for (const part of message.parts) {
+        if (part.kind !== 'text' || !part.text) continue
+        const text = stripMarkdown(part.text)
+        if (!text) continue
+        const wrapped = doc.splitTextToSize(text, MAX_TEXT_WIDTH_MM) as string[]
+        for (const line of wrapped) {
+          ensureSpace(5)
+          doc.text(line, MARGIN_MM, y)
+          y += 5
+        }
+        y += 3
+      }
+    }
+
+    if (includeBlocks) {
+      for (const part of message.parts) {
+        if (part.kind !== 'block') continue
+        if (part.block.block_type === 'follow_up_chips') continue
+        ensureSpace(10)
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(10)
+        doc.setTextColor(40, 40, 50)
+        const summaryLines = summariseBlock(part.block)
+        for (let i = 0; i < summaryLines.length; i++) {
+          ensureSpace(5)
+          if (i > 0) {
+            doc.setFont('helvetica', 'normal')
+            doc.setFontSize(10)
+            doc.setTextColor(60, 60, 70)
+          }
+          const wrapped = doc.splitTextToSize(
+            summaryLines[i],
+            MAX_TEXT_WIDTH_MM,
+          ) as string[]
+          for (const line of wrapped) {
+            ensureSpace(5)
+            doc.text(line, MARGIN_MM, y)
+            y += 5
+          }
+        }
+        y += 3
+      }
+    }
+
+    // Trailing rule between messages (skip after the last).
+    if (idx < conversation.messages.length - 1) {
+      y += 4
+      ensureSpace(2)
+      doc.setDrawColor(220, 220, 225)
+      doc.line(MARGIN_MM, y, PAGE_WIDTH_MM - MARGIN_MM, y)
+      y += 8
+    }
+  })
+
+  // ── Branding footer on every page ────────────────────────────
+  if (includeBranding) {
+    const footer = `Generated by ClarionLabs · ${new Date().toLocaleDateString()}`
+    for (let p = 1; p <= pageCount; p++) {
+      doc.setPage(p)
+      doc.setFont('helvetica', 'italic')
+      doc.setFontSize(8)
+      doc.setTextColor(160, 160, 170)
+      doc.text(
+        footer,
+        PAGE_WIDTH_MM - MARGIN_MM,
+        PAGE_HEIGHT_MM - 10,
+        { align: 'right' },
+      )
+      doc.text(
+        `${p} of ${pageCount}`,
+        MARGIN_MM,
+        PAGE_HEIGHT_MM - 10,
+      )
+    }
+  }
+
+  return doc.output('blob')
+}
+
+
 export async function renderMessagePdf(
   message: RenderableMessage,
   options: RenderPdfOptions = {}

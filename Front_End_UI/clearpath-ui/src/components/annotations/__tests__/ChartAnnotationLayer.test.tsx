@@ -42,6 +42,7 @@ function makeAnn(partial: Partial<ChartAnnotation> = {}): ChartAnnotation {
   return {
     id: 1,
     author_user_id: 7,
+    author_name: 'Test User',
     label: 'Budget paused',
     description: null,
     starts_at: '2026-05-15T00:00:00Z',

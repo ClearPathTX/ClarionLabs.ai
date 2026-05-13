@@ -1777,6 +1777,140 @@
 .cla .cla-know-asset-flash {
   animation: cla-asset-flash 2s ease-out;
 }
+
+/* ── Annotations section in the Knowledge Canvas ──────────────────── */
+.cla .cla-know-anns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cla .cla-know-anns-empty,
+.cla .cla-know-anns-loading {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cla .cla-know-anns-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #f3c8c8;
+  border-radius: 8px;
+  background: #fcecec;
+  color: #8a2222;
+  font-size: 12px;
+}
+.cla .cla-know-anns-group-head {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 0 0 4px 2px;
+}
+.cla .cla-know-anns-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-know-anns-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.cla .cla-know-anns-row:hover {
+  border-color: var(--border-card);
+  background: var(--surface);
+}
+.cla .cla-know-anns-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cla .cla-know-anns-row-main:disabled {
+  cursor: default;
+}
+.cla .cla-know-anns-row-main:not(:disabled):hover {
+  background: var(--surface-2);
+}
+.cla .cla-know-anns-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+.cla .cla-know-anns-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.cla .cla-know-anns-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+  line-height: 1.3;
+}
+.cla .cla-know-anns-meta {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  line-height: 1.35;
+}
+.cla .cla-know-anns-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-mute);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+  flex-shrink: 0;
+}
+.cla .cla-know-anns-row:hover .cla-know-anns-delete {
+  opacity: 1;
+}
+.cla .cla-know-anns-delete:hover {
+  background: #fcecec;
+  color: #8a2222;
+}
+.cla .cla-know-anns-delete:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
 .cla .cla-know-asset:hover { border-color: var(--accent-line); }
 .cla .cla-know-asset-ic {
   width: 28px; height: 28px;
@@ -2022,6 +2156,73 @@
   width: 100%;
   height: 220px;
   padding: 8px 4px 0;
+}
+
+/* ── Annotation header chips — Phase 8 Day 6 ──────────────────────── */
+/* Inline pills that sit in the chart block's title bar, between the
+ * `+` add button and the pin button. Overflow pattern shows the
+ * most-recent annotation as a single chip; if there are more, a
+ * "+N" pill follows. Both compact: 20px tall, low-saturation
+ * resting state, no shadow.
+ */
+.cla .cla-ann-header-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  /* Don't let chips push the pin/add buttons off-screen on narrow
+   * cards. The label inside the lead chip truncates with ellipsis. */
+  max-width: 220px;
+}
+.cla .cla-ann-headchip {
+  --ann-color: var(--accent);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ann-color) 40%, var(--hairline) 60%);
+  background: color-mix(in srgb, var(--ann-color) 10%, var(--surface) 90%);
+  color: var(--ann-color);
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  /* Pill is a leading-color-marker + label. Subtle left-edge tinting
+   * is what carries the category color in resting state. */
+}
+.cla .cla-ann-headchip:hover {
+  background: var(--ann-color);
+  color: var(--surface);
+  border-color: var(--ann-color);
+}
+.cla .cla-ann-headchip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+
+/* "+N" overflow pill — neutral chrome (no category color), tight
+ * monospace-numeric so multi-digit counts stay aligned. */
+.cla .cla-ann-headchip-more {
+  background: var(--surface-2);
+  color: var(--ink-mute);
+  border-color: var(--hairline);
+  min-width: 26px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.cla .cla-ann-headchip-more:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-line);
 }
 
 /* --------------------------------------------------------------------------
@@ -4828,4 +5029,250 @@
 }
 .cla-shared-cta:hover {
   border-bottom-color: var(--accent);
+}
+
+/* ── ShareConversationModal — Phase 10 redesign ───────────────────── */
+/* Modal is portaled into <body> + uses unscoped `cla-share-*` chrome
+ * (shared with ShareAnalysisModal) for the outer shell. The
+ * conversation-specific bits live here under `cla-conv-share-*`. */
+
+/* Preview band under the header — shows what's being shared. */
+.cla-conv-share-preview {
+  padding: 12px 16px 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--canvas-2);
+}
+.cla-conv-share-preview-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.cla-conv-share-preview-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.cla-conv-share-preview-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+
+/* Recipients section — visible whenever any user is selected. */
+.cla-conv-share-recipients {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 2px;
+}
+.cla-conv-share-recipients-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.cla-conv-share-recipients-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cla-conv-share-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.cla-conv-share-chip-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.cla-conv-share-chip-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla-conv-share-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.cla-conv-share-chip-remove:hover {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+/* Search input row. */
+.cla-conv-share-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.cla-conv-share-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--ink-mute);
+  pointer-events: none;
+}
+.cla-conv-share-search-input {
+  width: 100%;
+  padding: 8px 32px 8px 30px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.cla-conv-share-search-input:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.cla-conv-share-search-input::placeholder {
+  color: var(--ink-mute);
+}
+.cla-conv-share-search-spin {
+  position: absolute;
+  right: 10px;
+  color: var(--accent);
+  animation: cla-conv-share-spin 1s linear infinite;
+}
+@keyframes cla-conv-share-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Results list. */
+.cla-conv-share-result-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.cla-conv-share-result-list > li + li {
+  border-top: 1px solid var(--hairline);
+}
+.cla-conv-share-result-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.cla-conv-share-result-row:hover,
+.cla-conv-share-result-row:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.cla-conv-share-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.cla-conv-share-result-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.cla-conv-share-result-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla-conv-share-result-email {
+  font-size: 11px;
+  color: var(--ink-mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Success banner replaces the form body after a successful share. */
+.cla-conv-share-success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--ok-soft, rgba(16, 185, 129, 0.08));
+  border: 1px solid var(--ok-line, rgba(16, 185, 129, 0.3));
+  color: var(--ok, #10b981);
+  font-size: 13px;
+}
+
+/* Footer — matches cla-share-actions but lives below the body
+ * border. */
+.cla-conv-share-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas-2);
 }

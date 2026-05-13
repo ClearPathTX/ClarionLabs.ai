@@ -197,7 +197,7 @@ export function AnnotationPopover({
           letterSpacing: '0.04em',
         }}
       >
-        Added by user #{annotation.author_user_id}
+        Added by {annotation.author_name}
       </div>
 
       {canEdit ? (

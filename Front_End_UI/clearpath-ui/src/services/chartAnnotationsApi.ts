@@ -30,6 +30,10 @@ export type AnnotationCategory =
 export interface ChartAnnotation {
   id: number
   author_user_id: number
+  /** Display name resolved server-side from User.full_name → first+last
+   *  → email local-part → "User #<id>" fallback. Rendered directly in
+   *  AnnotationPopover so the UI never shows the raw author id. */
+  author_name: string
   label: string
   description: string | null
   /** ISO 8601 timestamp. */

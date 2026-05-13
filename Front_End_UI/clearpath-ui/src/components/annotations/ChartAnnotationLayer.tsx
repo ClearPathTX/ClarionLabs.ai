@@ -91,116 +91,63 @@ export interface ChartAnnotationLayerProps {
    *  by string equality against rows in the chart data. */
   xKey?: string
   onAnnotationClick: (a: ChartAnnotation) => void
+  /** Fired when the user clicks a cluster marker (>=2 annotations
+   *  collapsed into one badge). Parent should open a list popover. */
+  onClusterClick?: (cluster: ChartAnnotation[]) => void
 }
 
 
-/** Build a tiny inline SVG-friendly label component for the
- *  ReferenceLine that draws a small filled circle at the top axis
- *  with the category icon inside. Recharts' `label` accepts a
- *  function that receives a `viewBox` { x, y, width, height } and
- *  must return an SVG element. The render function is typed to
- *  satisfy Recharts' `ImplicitLabelType` overload — its expected
- *  return is `ReactElement<SVGElement>`, so we cast the JSX. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeLineLabel(
-  annotation: ChartAnnotation,
-  onClick: (a: ChartAnnotation) => void,
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-): (props: any) => ReactElement<SVGElement> {
-  const color = CATEGORY_COLOR[annotation.category] ?? CATEGORY_COLOR.other
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return ({ viewBox }: any) => {
-    const cx = viewBox?.x ?? 0
-    const cy = (viewBox?.y ?? 0) + 8
-    const node = (
-      <g
-        style={{ cursor: 'pointer' }}
-        onClick={(e) => {
-          e.stopPropagation()
-          onClick(annotation)
-        }}
-      >
-        <title>{annotation.label}</title>
-        <circle cx={cx} cy={cy} r={7} fill={color} stroke="#0b1525" strokeWidth={1.5} />
-      </g>
-    )
-    return node as unknown as ReactElement<SVGElement>
-  }
-}
+// Day 5 redesign: clustering, chip labels, and category-prioritized
+// cluster colors moved to ChartAnnotationMarginStrip (HTML-side).
+// This file now only emits the in-chart connector primitives — thin
+// dotted lines and translucent range bands. The previous
+// makeLineLabel / makeAreaLabel / makeClusterLabel helpers and the
+// in-SVG clusterAnnotations() bucketing live in git history (see
+// commit ea1676d1's predecessor edits) if we ever need to revive an
+// SVG-side label path.
 
 
-/** Build a label component for ReferenceArea that draws a small
- *  category-colored chip at the top of the band with a truncated
- *  label. Clicking opens the popover. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeAreaLabel(
-  annotation: ChartAnnotation,
-  onClick: (a: ChartAnnotation) => void,
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-): (props: any) => ReactElement<SVGElement> {
-  const color = CATEGORY_COLOR[annotation.category] ?? CATEGORY_COLOR.other
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return ({ viewBox }: any) => {
-    const x = viewBox?.x ?? 0
-    const y = viewBox?.y ?? 0
-    const w = viewBox?.width ?? 0
-    // Center the chip horizontally over the band; clamp width.
-    const chipW = Math.min(Math.max(w - 8, 32), 140)
-    const chipX = x + (w - chipW) / 2
-    const chipY = y + 4
-    // Truncate label to roughly fit chip width (rough 6.5px/char).
-    const maxChars = Math.max(4, Math.floor(chipW / 6.5))
-    const text =
-      annotation.label.length > maxChars
-        ? `${annotation.label.slice(0, Math.max(1, maxChars - 1))}…`
-        : annotation.label
-    const node = (
-      <g
-        style={{ cursor: 'pointer' }}
-        onClick={(e) => {
-          e.stopPropagation()
-          onClick(annotation)
-        }}
-      >
-        <title>{annotation.label}</title>
-        <rect
-          x={chipX}
-          y={chipY}
-          width={chipW}
-          height={16}
-          rx={3}
-          ry={3}
-          fill={color}
-          fillOpacity={0.9}
-        />
-        <text
-          x={chipX + chipW / 2}
-          y={chipY + 11}
-          textAnchor="middle"
-          fontSize={10}
-          fontFamily="'Inter', sans-serif"
-          fontWeight={600}
-          fill="#ffffff"
-        >
-          {text}
-        </text>
-      </g>
-    )
-    return node as unknown as ReactElement<SVGElement>
-  }
+/** Coerce an annotation's ISO timestamp (e.g. `"2026-04-29T04:00:00.000Z"`)
+ *  to the bare naive-ISO format the chart data uses (e.g.
+ *  `"2026-04-29T00:00:00"`). Without this normalization Recharts can't
+ *  match the annotation against any data row by string equality, falls
+ *  back to numeric coercion, and emits NaN for the rect/text x/width
+ *  attributes (visible as "Received NaN for the `x` attribute" warnings
+ *  in the console).
+ *
+ *  Logic: parse the timestamp, take the UTC date portion, anchor to
+ *  midnight, and format as `YYYY-MM-DDT00:00:00`. We use UTC components
+ *  to avoid timezone shifts pushing the annotation off the intended
+ *  calendar day. */
+function toChartXKey(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso // fall through; Recharts will warn
+  const y = d.getUTCFullYear()
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${day}T00:00:00`
 }
 
 
 export function ChartAnnotationLayer({
   annotations,
   xKey: _xKey = 'x',
-  onAnnotationClick,
+  onAnnotationClick: _onAnnotationClick,
+  onClusterClick: _onClusterClick,
 }: ChartAnnotationLayerProps): ReactElement | null {
   // _xKey is currently unused but kept in the public API: Recharts
   // matches ReferenceLine `x` against the parent chart's XAxis dataKey
   // automatically, so we don't need to thread it. Keeping the prop
   // documents the assumption and future-proofs against axis renames.
   void _xKey
+  // Day 5 redesign: chip labels and cluster badges moved OUT of the
+  // SVG and into ChartAnnotationMarginStrip (HTML siblings of the
+  // chart). This layer now only emits the in-chart "connector" — thin
+  // vertical lines (or translucent bands for ranges) showing WHERE on
+  // the timeline each annotation lives. The chip in the margin is the
+  // clickable affordance; we no-op the click props here.
+  void _onAnnotationClick
+  void _onClusterClick
   if (!annotations || annotations.length === 0) return null
 
   return (
@@ -208,32 +155,37 @@ export function ChartAnnotationLayer({
       {annotations.map((annotation) => {
         const color = CATEGORY_COLOR[annotation.category] ?? CATEGORY_COLOR.other
         if (annotation.ends_at == null) {
-          // Single point — vertical dotted line.
+          // Single point — thin DOTTED vertical line. Just a visual
+          // tick connecting the in-chart timeline to the chip above.
+          // No label; the chip in the margin strip carries that.
           return (
             <ReferenceLine
               key={`ann-line-${annotation.id}`}
-              x={annotation.starts_at}
+              x={toChartXKey(annotation.starts_at)}
               stroke={color}
-              strokeWidth={1}
-              strokeDasharray="3 3"
+              strokeWidth={1.5}
+              strokeDasharray="2 3"
+              strokeOpacity={0.55}
               ifOverflow="extendDomain"
-              label={makeLineLabel(annotation, onAnnotationClick)}
             />
           )
         }
-        // Range — translucent shaded band.
+        // Range — translucent shaded band. Still visible in-chart so
+        // the user sees the time RANGE, but no label (it's in the
+        // margin chip). Opacities slightly toned down vs. Day 4 since
+        // the chip now does the framing work.
         return (
           <ReferenceArea
             key={`ann-area-${annotation.id}`}
-            x1={annotation.starts_at}
-            x2={annotation.ends_at}
+            x1={toChartXKey(annotation.starts_at)}
+            x2={toChartXKey(annotation.ends_at)}
             fill={color}
-            fillOpacity={0.08}
+            fillOpacity={0.10}
             stroke={color}
-            strokeOpacity={0.35}
+            strokeOpacity={0.45}
             strokeWidth={1}
+            strokeDasharray="3 3"
             ifOverflow="extendDomain"
-            label={makeAreaLabel(annotation, onAnnotationClick)}
           />
         )
       })}

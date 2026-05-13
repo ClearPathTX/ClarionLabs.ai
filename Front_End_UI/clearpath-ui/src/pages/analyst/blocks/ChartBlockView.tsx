@@ -18,7 +18,9 @@ import { PinButton } from '../PinButton'
 import { SectionHeader } from './SectionHeader'
 import { useDrill } from '../DrillContext'
 import ChartAnnotationLayer from '../../../components/annotations/ChartAnnotationLayer'
+import ChartAnnotationHeaderChips from '../../../components/annotations/ChartAnnotationHeaderChips'
 import AnnotationPopover from '../../../components/annotations/AnnotationPopover'
+import AnnotationClusterPopover from '../../../components/annotations/AnnotationClusterPopover'
 import AnnotationEditorModal from '../../../components/annotations/AnnotationEditorModal'
 import AddAnnotationButton from '../../../components/annotations/AddAnnotationButton'
 import chartAnnotationsApi, {
@@ -172,6 +174,10 @@ export function ChartBlockView({
   const [annotations, setAnnotations] = useState<ChartAnnotation[]>([])
   const [popoverFor, setPopoverFor] = useState<ChartAnnotation | null>(null)
   const [popoverAnchor, setPopoverAnchor] = useState<{ x: number; y: number } | null>(null)
+  // Cluster popover state. Mutually exclusive with `popoverFor` — when
+  // the user clicks a row in the cluster popover, we close the cluster
+  // popover and open the single-annotation popover instead.
+  const [clusterFor, setClusterFor] = useState<ChartAnnotation[] | null>(null)
   const [editing, setEditing] = useState<ChartAnnotation | null>(null)
   const [refreshToken, setRefreshToken] = useState(0)
   const chartWrapRef = useRef<HTMLDivElement>(null)
@@ -210,10 +216,17 @@ export function ChartBlockView({
   }, [chartWindow, platformDefault, refreshToken])
 
   const handleAnnotationClick = (a: ChartAnnotation) => {
+    setClusterFor(null)
     setPopoverFor(a)
     // Anchor the popover at the chart container's right edge so it
     // doesn't trample the click target. A future iteration can
     // capture the SVG event coords; for v1 a fixed corner is fine.
+    setPopoverAnchor({ x: 12, y: 12 })
+  }
+
+  const handleClusterClick = (cluster: ChartAnnotation[]) => {
+    setPopoverFor(null)
+    setClusterFor(cluster)
     setPopoverAnchor({ x: 12, y: 12 })
   }
 
@@ -334,6 +347,7 @@ export function ChartBlockView({
         annotations={annotations}
         xKey="x"
         onAnnotationClick={handleAnnotationClick}
+        onClusterClick={handleClusterClick}
       />
     )
 
@@ -420,7 +434,17 @@ export function ChartBlockView({
         title={block.title}
         subtitle={block.subtitle}
         rightSlot={
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            {/* Day 6 redesign: annotation chips render INLINE in the
+                title bar (next to + and pin) rather than in a separate
+                strip above the chart, so they don't eat vertical
+                space. Overflow pattern: show one chip + "+N" pill
+                that opens the cluster popover. */}
+            <ChartAnnotationHeaderChips
+              annotations={annotations}
+              onAnnotationClick={handleAnnotationClick}
+              onClusterClick={handleClusterClick}
+            />
             <AddAnnotationButton
               chartTitle={block.title}
               startDefault={chartWindow?.start}
@@ -458,6 +482,20 @@ export function ChartBlockView({
                 setPopoverFor(null)
               }}
               onDelete={handleAnnotationDelete}
+              anchor={popoverAnchor ?? undefined}
+            />
+          ) : null}
+          {clusterFor ? (
+            <AnnotationClusterPopover
+              cluster={clusterFor}
+              onClose={() => setClusterFor(null)}
+              onPickAnnotation={(a) => {
+                // Swap cluster popover for the single-annotation
+                // popover so edit/delete flow through the existing
+                // auth-gated path.
+                setClusterFor(null)
+                setPopoverFor(a)
+              }}
               anchor={popoverAnchor ?? undefined}
             />
           ) : null}

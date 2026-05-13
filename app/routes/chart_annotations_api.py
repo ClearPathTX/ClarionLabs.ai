@@ -94,6 +94,11 @@ class AnnotationUpdate(BaseModel):
 class AnnotationResponse(BaseModel):
     id: int
     author_user_id: int
+    # Human-readable author name resolved server-side. Falls back to
+    # "User #<id>" when no name fields are populated on the user row.
+    # Frontend renders this directly in the AnnotationPopover so we
+    # never have to expose the raw id in the UI.
+    author_name: str
     label: str
     description: Optional[str]
     starts_at: datetime
@@ -106,6 +111,69 @@ class AnnotationResponse(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+def _resolve_author_name(db: Session, user_id: int) -> str:
+    """Return the author's display name. Prefers `full_name`, falls back
+    to `"first last"`, then to `"User #<id>"`. Single query per call;
+    callers that fetch many annotations should batch via the helper
+    below."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        return f"User #{user_id}"
+    return _format_user_display_name(user)
+
+
+def _format_user_display_name(user: User) -> str:
+    """Best-effort display name from a User row."""
+    full = (getattr(user, "full_name", None) or "").strip()
+    if full:
+        return full
+    first = (getattr(user, "first_name", None) or "").strip()
+    last = (getattr(user, "last_name", None) or "").strip()
+    if first or last:
+        return f"{first} {last}".strip()
+    email = (getattr(user, "email", None) or "").strip()
+    if email:
+        # Use the local-part as a fallback handle so the popover doesn't
+        # surface a raw email if the user hasn't set a name.
+        return email.split("@")[0]
+    return f"User #{user.id}"
+
+
+def _batch_author_names(db: Session, user_ids: List[int]) -> dict[int, str]:
+    """Resolve many author names in one query. Returns id → display
+    name; missing ids map to `"User #<id>"`."""
+    if not user_ids:
+        return {}
+    unique = list({uid for uid in user_ids if uid is not None})
+    rows = db.query(User).filter(User.id.in_(unique)).all()
+    by_id = {u.id: _format_user_display_name(u) for u in rows}
+    # Fill any missing with the fallback.
+    for uid in unique:
+        by_id.setdefault(uid, f"User #{uid}")
+    return by_id
+
+
+def _to_response(
+    ann: ChartAnnotation, author_name: str
+) -> "AnnotationResponse":
+    """Build a response model from an ORM row + a pre-resolved name."""
+    return AnnotationResponse(
+        id=ann.id,
+        author_user_id=ann.author_user_id,
+        author_name=author_name,
+        label=ann.label,
+        description=ann.description,
+        starts_at=ann.starts_at,
+        ends_at=ann.ends_at,
+        platform=ann.platform,
+        entity_type=ann.entity_type,
+        entity_id=ann.entity_id,
+        category=ann.category,
+        created_at=ann.created_at,
+        updated_at=ann.updated_at,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +229,8 @@ def create_annotation(
     db.add(ann)
     db.commit()
     db.refresh(ann)
-    return ann
+    # Author is always the current user on create; skip the DB roundtrip.
+    return _to_response(ann, _format_user_display_name(current_user))
 
 
 @router.get("", response_model=List[AnnotationResponse])
@@ -177,7 +246,8 @@ def list_annotations(
         ChartAnnotation.organization_id == ctx.org_id,
         ChartAnnotation.deleted_at.is_(None),
     ).order_by(desc(ChartAnnotation.starts_at)).limit(limit).all()
-    return rows
+    names = _batch_author_names(db, [r.author_user_id for r in rows])
+    return [_to_response(r, names.get(r.author_user_id, f"User #{r.author_user_id}")) for r in rows]
 
 
 @router.get("/for-window", response_model=List[AnnotationResponse])
@@ -239,7 +309,9 @@ def list_annotations_for_window(
             q = q.filter(or_(ChartAnnotation.entity_id == entity_id,
                               ChartAnnotation.entity_id.is_(None)))
 
-    return q.order_by(desc(ChartAnnotation.starts_at)).limit(50).all()
+    rows = q.order_by(desc(ChartAnnotation.starts_at)).limit(50).all()
+    names = _batch_author_names(db, [r.author_user_id for r in rows])
+    return [_to_response(r, names.get(r.author_user_id, f"User #{r.author_user_id}")) for r in rows]
 
 
 @router.get("/{annotation_id}", response_model=AnnotationResponse)
@@ -249,7 +321,8 @@ def get_annotation(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    return _load_annotation(db, annotation_id, ctx.org_id)
+    ann = _load_annotation(db, annotation_id, ctx.org_id)
+    return _to_response(ann, _resolve_author_name(db, ann.author_user_id))
 
 
 @router.patch("/{annotation_id}", response_model=AnnotationResponse)
@@ -275,7 +348,7 @@ def update_annotation(
     ann.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(ann)
-    return ann
+    return _to_response(ann, _resolve_author_name(db, ann.author_user_id))
 
 
 @router.delete("/{annotation_id}", status_code=status.HTTP_204_NO_CONTENT)

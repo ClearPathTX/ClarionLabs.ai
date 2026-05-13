@@ -258,7 +258,7 @@ export function ShareAnalysisModal({
 
   const modal = (
     <div
-      className="cla-share-backdrop"
+      className="cla cla-share-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="Share analysis"

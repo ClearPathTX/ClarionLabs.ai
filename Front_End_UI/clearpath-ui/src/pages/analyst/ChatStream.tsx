@@ -350,6 +350,37 @@ export function ChatStream({
           onClose={() => setShareOpen(false)}
           conversationId={conversationId}
           conversationTitle={conversationTitle ?? ''}
+          conversationSubtitle={
+            messages.length > 0
+              ? `${messages.filter((m) => m.role === 'assistant').length} response${
+                  messages.filter((m) => m.role === 'assistant').length === 1
+                    ? ''
+                    : 's'
+                } · ${messages.length} message${messages.length === 1 ? '' : 's'}`
+              : null
+          }
+          anchorMessageId={(() => {
+            // Public share-link rows require a message_id today (the
+            // schema is per-message). Anchor to the LATEST assistant
+            // message that has a persisted DB id (numeric). The public
+            // page renders the whole conversation, not just this one
+            // message — the anchor is only the row's FK.
+            for (let i = messages.length - 1; i >= 0; i--) {
+              const m = messages[i]
+              if (m.role === 'assistant' && typeof m.id === 'number') {
+                return m.id
+              }
+            }
+            return null
+          })()}
+          messages={messages
+            .filter((m) => m.role === 'assistant')
+            .map((m) => ({
+              conversationTitle: conversationTitle ?? '',
+              projectName: project?.name ?? null,
+              createdAt: m.timestamp,
+              parts: m.parts,
+            }))}
         />
       ) : null}
 

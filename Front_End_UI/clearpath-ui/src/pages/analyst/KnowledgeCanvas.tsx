@@ -15,6 +15,8 @@ import {
 import { PinnedArtifactsSection } from './KnowledgePanel/PinnedArtifactsSection'
 import { RecurringTopicsSection } from './KnowledgePanel/RecurringTopicsSection'
 import { DataSourceHealthSection } from './KnowledgePanel/DataSourceHealthSection'
+import { AnnotationsSection } from './KnowledgePanel/AnnotationsSection'
+import { authApi } from '../../services/authApi'
 
 interface KnowledgeCanvasProps {
   project: Project | null
@@ -247,6 +249,20 @@ export const KnowledgeCanvas = forwardRef<KnowledgeCanvasHandle, KnowledgeCanvas
               Select a project to see its context, pinned artifacts, and
               connected sources.
             </div>
+
+            {/* Annotations are ORG-scoped (not project-scoped) so they
+                belong here even when no project is selected. Without
+                this surface, the only way to find an annotation was to
+                re-open the chart it was attached to. */}
+            <AnnotationsSection
+              currentUserId={(() => {
+                const raw = authApi.getUser()?.id
+                if (raw == null) return null
+                const n = typeof raw === 'number' ? raw : Number(raw)
+                return Number.isFinite(n) ? n : null
+              })()}
+              refreshToken={refreshToken}
+            />
           </div>
         </aside>
       )
@@ -345,6 +361,20 @@ export const KnowledgeCanvas = forwardRef<KnowledgeCanvasHandle, KnowledgeCanvas
             topics={recurringTopics}
             onTopicClick={onRecurringTopicClick}
             onOpenNewThread={onRecurringTopicOpenNewThread}
+          />
+
+          <AnnotationsSection
+            currentUserId={(() => {
+              // User.id is `number | string` in the auth model;
+              // annotations carry `author_user_id: number`. Coerce
+              // to a number for comparison, defaulting to null when
+              // unavailable or unparseable.
+              const raw = authApi.getUser()?.id
+              if (raw == null) return null
+              const n = typeof raw === 'number' ? raw : Number(raw)
+              return Number.isFinite(n) ? n : null
+            })()}
+            refreshToken={refreshToken}
           />
 
           <DataSourceHealthSection health={sourceHealth} />

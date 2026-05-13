@@ -25,7 +25,11 @@ import { sortPartsByPyramid } from './blockOrdering'
 import { featureFlags } from '../../lib/featureFlags'
 import { MessageNoteList } from '../../components/notes/MessageNoteList'
 import { MessageNoteComposer } from '../../components/notes/MessageNoteComposer'
-import { ShareAnalysisModal } from '../../components/share/ShareAnalysisModal'
+// Phase 10 Day 6 consolidation: per-response Share button removed.
+// Sharing is conversation-level only — the chat header's share button
+// owns the unified flow (send-to-teammate / public-link / PDF). The
+// ShareAnalysisModal file is kept on disk in case we ever revive
+// response-scoped sharing, but no longer imported from here.
 
 export interface AnalystMessage {
   id: string | number
@@ -160,7 +164,11 @@ export function MessageBubble({
   projectId,
   projectName,
   conversationId,
-  conversationTitle,
+  // conversationTitle was previously passed to ShareAnalysisModal; the
+  // per-response Share button was removed in the Day 6 consolidation,
+  // so this prop is no longer read. Kept in the public prop type for
+  // backward compatibility — callers may still pass it harmlessly.
+  conversationTitle: _conversationTitle,
   messageId,
   onRegenerate,
   regenerateDisabled,
@@ -176,9 +184,6 @@ export function MessageBubble({
   // Phase 7 Track B4 — refresh token bumped by the inline-note composer
   // each time it commits a new note. <MessageNoteList> watches it.
   const [notesRefreshToken, setNotesRefreshToken] = useState(0)
-  // Phase 10 Track B2 — share-this-analysis modal open state. Only opens
-  // for assistant messages with a persisted DB id (numeric).
-  const [shareOpen, setShareOpen] = useState(false)
 
   // Phase 5 Track C1 — prefer the backend-emitted FollowUpChipsBlock
   // over the legacy heuristic (`message.followUpChips`). The block lands
@@ -404,24 +409,6 @@ export function MessageBubble({
             messageText={partsToPlainText(message.parts)}
             onRegenerate={() => onRegenerate(message.id)}
             regenerateDisabled={regenerateDisabled}
-            onShare={
-              typeof messageId === 'number'
-                ? () => setShareOpen(true)
-                : undefined
-            }
-          />
-        ) : null}
-        {isAssistant && typeof messageId === 'number' ? (
-          <ShareAnalysisModal
-            isOpen={shareOpen}
-            onClose={() => setShareOpen(false)}
-            messageId={messageId}
-            message={{
-              conversationTitle: conversationTitle || 'Shared analysis',
-              projectName: projectName ?? null,
-              createdAt: message.timestamp,
-              parts: message.parts,
-            }}
           />
         ) : null}
         {/* Phase 7 Track B4 — inline notes. Only render once the message is
