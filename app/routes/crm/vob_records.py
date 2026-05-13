@@ -176,6 +176,15 @@ class VOBQueueMetrics(BaseModel):
     avg_completion_hours: Optional[float] = None
 
 
+class BillerStatsResponse(BaseModel):
+    """Tile counts for the biller portal queue header."""
+    assigned_to_me: int = 0
+    available_to_claim: int = 0
+    awaiting_manager: int = 0
+    approved_this_week: int = 0
+    denied_this_week: int = 0
+
+
 class VOBQueueResponse(BaseModel):
     vobs: List[VOBQueueItem]
     total: int
@@ -715,6 +724,71 @@ async def get_vob_metrics(
 
     biller_scope_id = user.id if (user and is_biller_role(user, org_id, app_db)) else None
     return _compute_vob_metrics(db, org_id, biller_user_id=biller_scope_id)
+
+
+@router.get("/vob-records/biller-stats", response_model=BillerStatsResponse)
+async def get_biller_stats(
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Tile counts for the biller portal queue page.
+
+    Returns five counts scoped to the requesting biller:
+    - assigned_to_me: VOBs the biller has claimed (sent/in_progress)
+    - available_to_claim: unclaimed VOBs in 'sent' status
+    - awaiting_manager: biller's own VOBs in pending_approval
+    - approved_this_week: biller's own VOBs approved in the last 7 days
+    - denied_this_week: biller's own VOBs denied in the last 7 days
+
+    Non-biller users get the same shape but scoped to the whole org's queue
+    (useful for manager-side eyeballing). Biller scope tracks pulled_by_user_id.
+    """
+    from datetime import timedelta
+
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    is_biller = is_biller_role(user, org_id, app_db)
+    week_ago = datetime.utcnow() - timedelta(days=7)
+
+    base = db.query(CRMVOBRecord).filter(CRMVOBRecord.organization_id == org_id)
+    # Scope: billers only see their own counts; managers see org-wide counts
+    mine = base.filter(CRMVOBRecord.pulled_by_user_id == user.id) if is_biller else base
+
+    assigned_to_me = mine.filter(
+        CRMVOBRecord.status.in_(['sent', 'in_progress'])
+    ).count()
+
+    available_to_claim = base.filter(
+        CRMVOBRecord.pulled_by_user_id.is_(None),
+        CRMVOBRecord.status == 'sent',
+    ).count()
+
+    awaiting_manager = mine.filter(
+        CRMVOBRecord.status == 'pending_approval'
+    ).count()
+
+    approved_this_week = mine.filter(
+        CRMVOBRecord.status.in_(['approved', 'approved_with_funds']),
+        CRMVOBRecord.approved_at >= week_ago,
+    ).count()
+
+    denied_this_week = mine.filter(
+        CRMVOBRecord.status == 'denied',
+        CRMVOBRecord.updated_at >= week_ago,
+    ).count()
+
+    return BillerStatsResponse(
+        assigned_to_me=assigned_to_me,
+        available_to_claim=available_to_claim,
+        awaiting_manager=awaiting_manager,
+        approved_this_week=approved_this_week,
+        denied_this_week=denied_this_week,
+    )
 
 
 @router.get("/vob-queue/{vob_id}", response_model=VOBDetailResponse)
