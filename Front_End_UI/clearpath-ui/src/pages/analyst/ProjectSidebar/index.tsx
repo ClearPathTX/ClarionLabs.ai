@@ -17,7 +17,6 @@ import { SearchResultsPanel } from './SearchResultsPanel'
 // separate inbox; nothing imports it today.
 import { TemplatesSection } from '../TemplatesSection'
 import { RecentRunsSection } from '../RecentRunsSection'
-import { WhatChangedCTA } from '../WhatChangedCTA'
 import { NotesSearchDrawer } from '../../../components/notes/NotesSearchDrawer'
 
 const INBOX_PROJECT_ID = 0 // sentinel for "no project" / uncategorized
@@ -187,10 +186,6 @@ export function ProjectSidebar({
           onExpand={onToggleCollapsed}
           refreshToken={refreshToken}
         />
-        <WhatChangedCTA
-          collapsed
-          onExpand={onToggleCollapsed}
-        />
       </aside>
     )
   }
@@ -220,7 +215,6 @@ export function ProjectSidebar({
 
       <TemplatesSection refreshToken={refreshToken} />
       <RecentRunsSection refreshToken={refreshToken} />
-      <WhatChangedCTA />
 
       <SidebarSearch
         query={search}

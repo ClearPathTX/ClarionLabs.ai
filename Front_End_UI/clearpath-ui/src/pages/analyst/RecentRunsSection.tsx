@@ -2,8 +2,8 @@
  * RecentRunsSection — Phase 7 Track B2.
  *
  * Sidebar section that lists the last 20 template runs across the user's
- * templates. Slotted between B1's <TemplatesSection> and B3's
- * <WhatChangedCTA> in the analyst's ProjectSidebar.
+ * templates. Slotted below <TemplatesSection> in the analyst's
+ * ProjectSidebar.
  *
  * Behavior:
  *   - Polls `templatesApi.listTemplateRuns({limit: 20})` on mount and
