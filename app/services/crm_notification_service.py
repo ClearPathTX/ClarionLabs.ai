@@ -135,7 +135,7 @@ def notify_crm_event(
             user = db.query(User).filter(User.id == target_user_id).first()
             if user and user.email:
                 from app.services.email_service import email_service
-                link = _build_event_deep_link(event_type, extra_data or {}, user)
+                link = _build_event_deep_link(event_type, extra_data or {}, user, db=db)
                 link_html = (
                     f"<p><a href='{link}'>View in ClarionLabs</a></p>" if link else ""
                 )
@@ -151,21 +151,62 @@ def notify_crm_event(
             logger.error(f"Failed to send CRM email notification: {e}")
 
 
+def _is_biller_recipient(db: Optional[Session], user_id: Optional[int]) -> bool:
+    """True if the user has an active biller-role membership in any org.
+
+    Billers can only reach the biller portal — they get redirected away from
+    /saas/crm/* paths — so notifications must point them at /saas/biller/...
+    instead. We do the lookup defensively (best-effort) so a missing db or
+    transient query failure falls back to the non-biller link.
+    """
+    if not db or not user_id:
+        return False
+    try:
+        from app.models.sqlalchemy_models import OrganizationMember
+        return db.query(OrganizationMember).filter(
+            OrganizationMember.user_id == user_id,
+            OrganizationMember.role == 'biller',
+            OrganizationMember.status == 'active',
+        ).first() is not None
+    except Exception:
+        return False
+
+
 def _build_event_deep_link(
     event_type: str,
     extra_data: dict,
     recipient: Optional[User] = None,
+    db: Optional[Session] = None,
 ) -> Optional[str]:
     """Build a deep-link URL for an emailed CRM notification.
 
-    SaaS users (User.user_type == 'saas') get `/saas/crm/...` paths so
-    ProtectedRoute doesn't bounce them to /saas/dashboard. Internal users
-    get `/crm/...`. Pulls base URL from settings.FRONTEND_URL.
+    Routing by audience:
+    - Billers (OrganizationMember.role='biller') get /saas/biller/queue links
+      because every other /saas/crm path snaps them back to the portal.
+    - Other SaaS users (User.user_type == 'saas') get /saas/crm/... paths.
+    - Internal users get /crm/... paths.
+
+    Pulls base URL from settings.FRONTEND_URL.
     """
     from app.core.config import settings
     base = (settings.FRONTEND_URL or "https://www.clarionlabs.ai").rstrip("/")
-    crm_root = "/saas/crm" if (recipient and recipient.user_type == "saas") else "/crm"
+
+    is_biller = _is_biller_recipient(db, recipient.id if recipient else None)
+    is_saas = bool(recipient and recipient.user_type == "saas")
+    crm_root = "/saas/crm" if is_saas else "/crm"
     lead_id = extra_data.get("lead_id")
+    vob_id = extra_data.get("vob_id")
+
+    # ── Biller routing — they can't reach prospect/lead pages at all ────
+    if is_biller:
+        # All biller events route into the queue; vob_id is preserved as a
+        # query param so the drawer can auto-open once Phase 3.5 wires URL
+        # state. /messages handles @mentions and messenger events.
+        if event_type in ("mention", "messenger_message"):
+            return f"{base}/saas/messages"
+        if vob_id:
+            return f"{base}/saas/biller/queue?vob={vob_id}"
+        return f"{base}/saas/biller/queue"
 
     if event_type == "mention":
         room_id = extra_data.get("room_id")
@@ -182,7 +223,6 @@ def _build_event_deep_link(
         return None
     if event_type in ("vob_sent", "vob_in_progress", "vob_pending_approval",
                       "vob_approved", "vob_complete", "vob_denied", "vob_assigned"):
-        vob_id = extra_data.get("vob_id")
         if vob_id:
             return f"{base}{crm_root}/vob-dashboard?vob={vob_id}"
         return f"{base}{crm_root}/vob-dashboard"
