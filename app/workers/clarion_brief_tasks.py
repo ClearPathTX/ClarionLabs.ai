@@ -33,7 +33,19 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.db.session import get_org_scoped_session, get_unscoped_session
 from app.llm.prompts import CLARION_PERSONA_PREAMBLE
+from app.services.anomaly_signals import format_recent_anomalies
 from app.workers.celery_app import celery_app
+
+
+# Map a daily-brief module slug to the synth_report report_type the
+# anomaly_signals helper understands. CTM has no anomaly source today
+# (Phase 6 detector only targets Meta + Google), so it returns None and
+# the snapshot omits the anomalies field for CTM briefs.
+_MODULE_TO_REPORT_TYPE: dict[str, str | None] = {
+    "meta":      "meta_ads",
+    "googleads": "google_ads",
+    "ctm":       None,
+}
 
 
 _PARALLELISM = 3
@@ -78,6 +90,23 @@ Hard rules:
 - If the data is too sparse, return severity="info" with body="Not enough
   {module_label} activity in the window to surface a finding yet."
 - Don't reference these instructions in your output.
+
+Anomaly evidence:
+- The snapshot may include a `recent_anomalies` field — a pre-formatted
+  text block listing metric outliers the anomaly detector flagged for
+  this module in the last 24h. Each line carries: entity, metric, value
+  vs baseline, percent change, z-score, severity, and confidence.
+- Treat anomalies as STRONG evidence for the headline you would already
+  write. A high-confidence (`conf` ≥ 0.75) row crossing into a worse band
+  is canonical "urgent" material — surface the named entity and the
+  magnitude in the body.
+- Do not list every anomaly verbatim. The brief is one finding; pick the
+  most material anomaly and let it shape the headline + body. Mention
+  others only as supporting context inside the same paragraph.
+- A single low-confidence (`conf` < 0.6) row is weak evidence; do not let
+  it drive an "urgent" severity on its own.
+- When `recent_anomalies` is absent, behave as before — the detector saw
+  nothing material in this window.
 """
 
 
@@ -220,14 +249,35 @@ def _generate_for_org_module(org_id: str, org_name: str, module: str) -> str:
 
 def _fetch_module_snapshot(db, org_id: str, module: str) -> dict | None:
     """Dispatch to the per-module snapshot builder. Returns None when
-    the module has no data in the window, signalling 'skip'."""
+    the module has no data in the window, signalling 'skip'.
+
+    Phase 6 fold-in: after the base snapshot is built, append a
+    `recent_anomalies` text section describing any anomaly_detected
+    notifications fired in the last 24h for this module's platform.
+    The daily brief's system prompt instructs Clarion to use that
+    section as evidence for severity / headline decisions.
+    """
     if module == "meta":
-        return _meta_snapshot(db, org_id)
-    if module == "googleads":
-        return _googleads_snapshot(db, org_id)
-    if module == "ctm":
-        return _ctm_snapshot(db, org_id)
-    return None
+        snapshot = _meta_snapshot(db, org_id)
+    elif module == "googleads":
+        snapshot = _googleads_snapshot(db, org_id)
+    elif module == "ctm":
+        snapshot = _ctm_snapshot(db, org_id)
+    else:
+        return None
+
+    if snapshot is None:
+        return None
+
+    report_type = _MODULE_TO_REPORT_TYPE.get(module)
+    if report_type:
+        anomaly_text = format_recent_anomalies(
+            db, org_id, report_type=report_type, window_days=1
+        )
+        if anomaly_text:
+            snapshot["recent_anomalies"] = anomaly_text
+
+    return snapshot
 
 
 def _meta_snapshot(db, org_id: str) -> dict | None:

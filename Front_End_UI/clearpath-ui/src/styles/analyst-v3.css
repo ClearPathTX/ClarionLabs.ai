@@ -1118,6 +1118,59 @@
   cursor: not-allowed;
 }
 
+/* ── Recurring-prompts banner — Phase 7 Track A3 ──────────────────── */
+.cla .cla-recurring-banner {
+  /* Sits between the chat header and the scrollable message stream so
+   * the suggestion is visible without consuming scroll real estate.
+   * Accent-tinted so it reads as a Clarion-suggested action, not a
+   * critical alert. */
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 24px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+}
+.cla .cla-recurring-banner-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.cla .cla-recurring-banner-body {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.cla .cla-recurring-banner-lede {
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-recurring-banner-prompt {
+  color: var(--ink-soft);
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.cla .cla-recurring-banner-cta {
+  color: var(--ink-mute);
+  font-size: 12px;
+}
+.cla .cla-recurring-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .cla .cla-chat-stream {
   flex: 1;
   min-height: 0;
@@ -2662,32 +2715,56 @@
   border-radius: 2px;
 }
 .cla .cla-drillable-help {
+  /* Self-documenting "Ask ↗" pill that fades in on hover. Floated
+   * ABOVE the value (not to its right) so it never overlaps adjacent
+   * inline text — important when the drillable sits in the middle of
+   * a sentence like "$6,367 — Meta spent…". Anchored to the left edge
+   * of the value so it stays close to what it refers to. Above the
+   * baseline so prose flow underneath is undisturbed. */
   position: absolute;
-  top: -2px;
-  right: -14px;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--accent-soft);
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--accent-line);
+  border-radius: 9px;
+  background: var(--surface);
   color: var(--accent);
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 3px;
+  font-family: 'Inter', sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   opacity: 0;
-  transform: translateY(-2px);
-  transition: opacity 120ms ease, transform 120ms ease;
+  transform: translateY(2px);
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  transition: opacity 120ms ease, transform 120ms ease, background 120ms ease, color 120ms ease;
+  z-index: 5;
+}
+.cla .cla-drillable-help-label {
+  display: inline-block;
 }
 .cla .cla-drillable:hover .cla-drillable-help,
 .cla .cla-drillable-help:focus-visible {
   opacity: 1;
   transform: translateY(0);
+  pointer-events: auto;
 }
 .cla .cla-drillable-help:hover {
   background: var(--accent);
   color: var(--surface);
+  border-color: var(--accent);
+}
+.cla .cla-drillable-help:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* --------------------------------------------------------------------------
@@ -2706,6 +2783,9 @@
   z-index: 2;
 }
 .cla .cla-cmp-btn {
+  /* Always visible at low opacity so users discover the affordance
+   * without needing to hover the tile. Brightens on tile-hover, full
+   * opacity on direct hover / focus / open. */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2717,10 +2797,13 @@
   border: 1px solid var(--hairline);
   color: var(--ink-soft);
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.4;
   transition: opacity 120ms ease, border-color 120ms ease, color 120ms ease, background 120ms ease;
 }
-.cla .cla-kpi:hover .cla-cmp-btn,
+.cla .cla-kpi:hover .cla-cmp-btn {
+  opacity: 0.85;
+}
+.cla .cla-cmp-btn:hover,
 .cla .cla-cmp-btn:focus-visible,
 .cla .cla-cmp-btn[aria-expanded='true'] {
   opacity: 1;
@@ -3291,11 +3374,38 @@
 }
 
 .cla .cla-templates-empty {
-  padding: 6px 8px 10px;
+  padding: 8px 10px 12px;
   font-family: 'Inter', sans-serif;
   font-size: 11.5px;
-  font-style: italic;
   color: var(--ink-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-templates-empty-line1 {
+  font-weight: 600;
+  color: var(--ink);
+  font-style: normal;
+}
+.cla .cla-templates-empty-line2 {
+  font-size: 11px;
+  color: var(--ink-mute);
+  line-height: 1.45;
+}
+.cla .cla-templates-empty-cta {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cla .cla-templates-empty-cta:hover {
+  text-decoration: underline;
 }
 
 .cla .cla-templates-groups {
@@ -3400,18 +3510,36 @@
 }
 
 .cla .cla-templates-page-empty {
-  padding: 32px 0;
+  padding: 40px 28px;
   font-family: 'Inter', sans-serif;
   font-size: 14px;
   color: var(--ink-soft);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 14px;
+  max-width: 640px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas-2);
+}
+.cla .cla-templates-page-empty-headline {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
 }
 .cla .cla-templates-page-empty-hint {
-  font-size: 12.5px;
-  color: var(--ink-mute);
-  font-style: italic;
+  font-size: 13px;
+  color: var(--ink-soft);
+  font-style: normal;
+  margin: 0;
+  line-height: 1.55;
+}
+.cla .cla-templates-page-empty-hint svg {
+  display: inline-block;
+  vertical-align: text-bottom;
+  margin: 0 1px;
+  color: var(--accent);
 }
 
 .cla .cla-templates-page-list {
@@ -3621,13 +3749,233 @@
 }
 
 .cla .cla-templates-detail-schedules-slot {
-  padding: 18px 24px;
-  border: 1px dashed var(--hairline);
+  /* Outer slot: just contains SchedulesPanel; no chrome of its own
+   * anymore (panel owns its own border/background). Kept so existing
+   * test selectors continue to find the wrapper. */
+  display: block;
+}
+
+/* ── SchedulesPanel — Phase 7 Track B2 ────────────────────────────── */
+.cla .cla-tpl-sched-panel {
+  padding: 18px 22px;
+  border: 1px solid var(--hairline);
   border-radius: 12px;
   background: var(--canvas-2);
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+.cla .cla-tpl-sched-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cla .cla-tpl-sched-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+}
+.cla .cla-tpl-sched-loading,
+.cla .cla-tpl-sched-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-mute);
+  padding: 8px 0;
+}
+.cla .cla-tpl-sched-spin {
+  animation: cla-tpl-sched-spin 1s linear infinite;
+}
+@keyframes cla-tpl-sched-spin {
+  to { transform: rotate(360deg); }
+}
+.cla .cla-tpl-sched-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #f3c8c8;
+  border-radius: 8px;
+  background: #fcecec;
+  color: #8a2222;
+  font-size: 12px;
+}
+.cla .cla-tpl-sched-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-tpl-sched-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.cla .cla-tpl-sched-item.is-paused {
+  opacity: 0.7;
+}
+.cla .cla-tpl-sched-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.cla .cla-tpl-sched-item-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-tpl-sched-item-meta {
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+.cla .cla-tpl-sched-paused-label {
+  color: var(--ink-mute);
+  font-style: italic;
+}
+.cla .cla-tpl-sched-item-actions {
+  display: flex;
+  gap: 6px;
+}
+.cla .cla-iconbtn-danger:hover {
+  color: #b03030;
+}
+
+/* ── Schedule form (inline) ───────────────────────────────────────── */
+.cla .cla-tpl-sched-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.cla .cla-tpl-sched-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cla .cla-tpl-sched-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  min-width: 96px;
+}
+.cla .cla-tpl-sched-cadence {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cla .cla-tpl-sched-cadence-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+.cla .cla-tpl-sched-cadence-btn:hover {
+  border-color: var(--accent-line);
+}
+.cla .cla-tpl-sched-cadence-btn.is-active {
+  background: var(--accent);
+  color: var(--surface);
+  border-color: var(--accent);
+}
+.cla .cla-tpl-sched-weekday {
+  display: inline-flex;
+  gap: 4px;
+}
+.cla .cla-tpl-sched-weekday-btn {
+  width: 36px;
+  padding: 5px 0;
+  text-align: center;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+.cla .cla-tpl-sched-weekday-btn:hover {
+  border-color: var(--accent-line);
+}
+.cla .cla-tpl-sched-weekday-btn.is-active {
+  background: var(--accent);
+  color: var(--surface);
+  border-color: var(--accent);
+}
+.cla .cla-tpl-sched-time,
+.cla .cla-tpl-sched-dom,
+.cla .cla-tpl-sched-cron {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+}
+.cla .cla-tpl-sched-cron {
+  font-family: 'JetBrains Mono', monospace;
+  min-width: 200px;
+}
+.cla .cla-tpl-sched-dom {
+  width: 70px;
+}
+.cla .cla-tpl-sched-tz,
+.cla .cla-tpl-sched-hint {
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+.cla .cla-tpl-sched-preview {
+  flex: 1;
+  min-width: 200px;
+}
+.cla .cla-tpl-sched-preview-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  color: var(--ink);
+}
+.cla .cla-tpl-sched-preview-err {
+  font-size: 12px;
+  color: #8a2222;
+}
+.cla .cla-tpl-sched-form-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* ── "Save as template" modal ─────────────────────────────────────── */
@@ -3786,6 +4134,12 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+/* Unread terminal run — accent-tinted left border so the user sees
+ * which rows are new without reading every row's status. */
+.cla .cla-recent-runs-row--unread {
+  border-left: 2px solid var(--accent);
+  background: var(--accent-soft);
 }
 
 /* Reusable spinner — wrapper for any <Loader2> element. */

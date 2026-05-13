@@ -26,8 +26,43 @@ import templatesApi, {
   type TemplateRun,
   type TemplateRunStatus,
 } from '../../services/templatesApi'
+import { useToast } from '../../components/ui/Toast'
 
 const POLL_MS = 60_000
+
+/** localStorage key for tracking which run IDs the user has already
+ *  "seen" (either via opening the run-detail page or dismissing the
+ *  Recent Runs section). Used to derive the unread badge count. */
+const SEEN_RUNS_KEY = 'tpl.recent_runs.seen_v1'
+
+function readSeenRunIds(): Set<number> {
+  try {
+    const raw = window.localStorage.getItem(SEEN_RUNS_KEY)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) return new Set(parsed.filter((n) => typeof n === 'number'))
+  } catch {
+    /* corrupt storage — fall through */
+  }
+  return new Set()
+}
+
+function writeSeenRunIds(ids: Set<number>): void {
+  try {
+    // Cap at the most recent 200 to keep the entry small. Order is not
+    // meaningful since we're only using set membership.
+    const arr = Array.from(ids).slice(-200)
+    window.localStorage.setItem(SEEN_RUNS_KEY, JSON.stringify(arr))
+  } catch {
+    /* storage unavailable — ignore */
+  }
+}
+
+const TERMINAL_STATUSES: ReadonlySet<TemplateRunStatus> = new Set([
+  'succeeded',
+  'empty',
+  'failed',
+])
 
 interface RecentRunsSectionProps {
   /** Bump to force re-fetch (parent surface uses this after run-now). */
@@ -73,10 +108,20 @@ function formatRelative(iso: string): string {
 export function RecentRunsSection({ refreshToken }: RecentRunsSectionProps) {
   const navigate = useNavigate()
   const location = useLocation()
+  const toast = useToast()
   const [runs, setRuns] = useState<TemplateRun[]>([])
   const [loaded, setLoaded] = useState(false)
   const [namesById, setNamesById] = useState<Map<number, string>>(new Map())
+  const [seenRuns, setSeenRuns] = useState<Set<number>>(readSeenRunIds)
   const namesLoadedRef = useRef(false)
+  // Last-seen status per run id. Used to detect transitions (running →
+  // succeeded, etc.) so we fire exactly one toast per completion event
+  // even though the poll re-fetches the same rows every 60s.
+  const lastStatusRef = useRef<Map<number, TemplateRunStatus>>(new Map())
+  // Skip toasts on the very first fetch — those runs already completed
+  // before the user opened the surface and shouldn't pop up as
+  // "just-finished" notifications.
+  const firstFetchRef = useRef(true)
 
   // Mirror AnomaliesSection's heuristic — analyst lives at `/saas/analyst`
   // under SaaS surfaces and `/analyst` for the internal mission-control.
@@ -88,13 +133,48 @@ export function RecentRunsSection({ refreshToken }: RecentRunsSectionProps) {
     try {
       const rows = await templatesApi.listTemplateRuns({ limit: 20 })
       setRuns(rows)
+      // Transition detection: anything that flipped to a terminal
+      // status since the previous poll fires a toast. Reads the
+      // template name from the lookup map if available, falling back to
+      // the id otherwise. First fetch is silent (see firstFetchRef
+      // comment above).
+      if (!firstFetchRef.current) {
+        for (const r of rows) {
+          const prev = lastStatusRef.current.get(r.id)
+          if (
+            prev !== undefined &&
+            prev !== r.status &&
+            TERMINAL_STATUSES.has(r.status)
+          ) {
+            const name = namesById.get(r.template_id) ?? `Template #${r.template_id}`
+            const action = {
+              label: 'View',
+              onClick: () =>
+                navigate(`${analystBase}/template-runs/${r.id}`),
+            }
+            if (r.status === 'succeeded') {
+              toast.success(`"${name}" finished.`, { action })
+            } else if (r.status === 'empty') {
+              toast.info(`"${name}" ran but produced no data.`, { action })
+            } else if (r.status === 'failed') {
+              toast.error(`"${name}" failed. Click for details.`, { action })
+            }
+          }
+        }
+      } else {
+        firstFetchRef.current = false
+      }
+      // Always refresh the last-status map after processing.
+      const next = new Map<number, TemplateRunStatus>()
+      for (const r of rows) next.set(r.id, r.status)
+      lastStatusRef.current = next
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn('RecentRunsSection: listTemplateRuns failed', err)
     } finally {
       setLoaded(true)
     }
-  }, [])
+  }, [toast, navigate, analystBase, namesById])
 
   // Hydrate the template-name lookup once. Failure is non-fatal — the
   // row falls back to "Template #<id>".
@@ -131,13 +211,49 @@ export function RecentRunsSection({ refreshToken }: RecentRunsSectionProps) {
     }
   }, [fetchRuns, fetchNames, refreshToken])
 
+  const markSeen = useCallback(
+    (runId: number) => {
+      setSeenRuns((prev) => {
+        if (prev.has(runId)) return prev
+        const next = new Set(prev)
+        next.add(runId)
+        writeSeenRunIds(next)
+        return next
+      })
+    },
+    [],
+  )
+
   const handleOpen = (run: TemplateRun) => {
+    markSeen(run.id)
     navigate(`${analystBase}/template-runs/${run.id}`)
   }
 
-  // Derived: any unread/running indicator for the section header. Cheap
-  // hint — strictly UI.
-  const headerCount = useMemo(() => runs.length, [runs])
+  /** Mark every currently-visible run as seen. Wired to a "Mark all
+   *  read" action in the section header when there's at least one
+   *  unread terminal run. */
+  const markAllSeen = useCallback(() => {
+    setSeenRuns((prev) => {
+      const next = new Set(prev)
+      for (const r of runs) next.add(r.id)
+      writeSeenRunIds(next)
+      return next
+    })
+  }, [runs])
+
+  // Unread = terminal runs (succeeded / empty / failed) the user hasn't
+  // opened yet. Excludes queued/running because those aren't actionable
+  // results yet.
+  const unreadCount = useMemo(
+    () =>
+      runs.reduce(
+        (n, r) =>
+          n +
+          (TERMINAL_STATUSES.has(r.status) && !seenRuns.has(r.id) ? 1 : 0),
+        0,
+      ),
+    [runs, seenRuns],
+  )
 
   return (
     <div
@@ -146,16 +262,39 @@ export function RecentRunsSection({ refreshToken }: RecentRunsSectionProps) {
     >
       <div className="cla-anomalies-header">
         <span>Recent runs</span>
-        {headerCount > 0 ? (
+        {unreadCount > 0 ? (
+          <span
+            className="cla-anomalies-count"
+            data-testid="recent-runs-unread-count"
+            // Unread terminal runs use the accent tone (same as the
+            // anomaly inbox before the Phase 6 fold-in) so the user
+            // notices new results without ambiguity.
+            style={{ background: 'var(--accent)', color: 'var(--surface)' }}
+            title={`${unreadCount} unread`}
+          >
+            {unreadCount}
+          </span>
+        ) : runs.length > 0 ? (
           <span
             className="cla-anomalies-count"
             data-testid="recent-runs-count"
-            // The recent-runs counter is informational, not a "you have
-            // unread"-style accent — render with the neutral hairline tone.
+            // Total count fallback when nothing's unread — neutral tone.
             style={{ background: 'var(--surface-3)', color: 'var(--ink)' }}
           >
-            {headerCount}
+            {runs.length}
           </span>
+        ) : null}
+        {unreadCount > 0 ? (
+          <button
+            type="button"
+            className="cla-iconbtn"
+            onClick={markAllSeen}
+            style={{ marginLeft: 'auto', fontSize: 10 }}
+            title="Mark all as read"
+            aria-label="Mark all as read"
+          >
+            Mark read
+          </button>
         ) : null}
       </div>
 
@@ -168,12 +307,18 @@ export function RecentRunsSection({ refreshToken }: RecentRunsSectionProps) {
             const templateName =
               namesById.get(run.template_id) ?? `Template #${run.template_id}`
             const isSpinning = run.status === 'running' || run.status === 'queued'
+            const isUnread =
+              TERMINAL_STATUSES.has(run.status) && !seenRuns.has(run.id)
             return (
               <li
                 key={run.id}
-                className="cla-anomalies-row cla-anomalies-row--info"
+                className={
+                  'cla-anomalies-row cla-anomalies-row--info' +
+                  (isUnread ? ' cla-recent-runs-row--unread' : '')
+                }
                 data-testid={`recent-run-${run.id}`}
                 data-status={run.status}
+                data-unread={isUnread ? 'true' : 'false'}
                 onClick={() => handleOpen(run)}
                 role="button"
                 tabIndex={0}

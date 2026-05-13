@@ -1,8 +1,12 @@
 # Session Notes — 2026-05-11 → 2026-05-12 — Analyst V3 Polish & UX Overhaul
 
 > Picking this up without access to the chat? Start here.
-> Branch: `feature/analyst-polish-integration` (HEAD: `7b0bedc9 feat(analyst): merged Clarion's Read slab, pinned-artifact modal, and Phase 3/4 bug fixes`)
-> Last commits on branch:
+> Branch: `feature/analyst-polish-integration` (Day 3 work is uncommitted as of writing — see §9 Day 3 inventory).
+> Last commits on branch (chronological):
+> - `a10bb3bf` (2026-05-12) — Settings team-tab filtering + Meta data-sync timestamp (parallel work, not analyst)
+> - `bf6f903b` (2026-05-12) — Alembic rewire after renumbering analyst-phase migrations
+> - `ea1676d1` (2026-05-12) — Pulse synth_takeaways split into 7d/30d + anomaly fold-in (Day 3 backend)
+> - `41639b5b` (2026-05-12) — Celery worker bootstrap smoke test + task audit
 > - `7b0bedc9` (2026-05-12) — Day 2 work: merged slab + pin modal + Phase 3/4 fixes
 > - `7642c549` (2026-05-12) — Epic 07 settings wrap-up (parallel work, not analyst)
 > - `37c82b88` (2026-05-11) — Day 1 merge of main into the branch
@@ -55,6 +59,32 @@ Today's session walked through phase testing and triaged a dozen real bugs surfa
 
 Day 2 ended with a green typecheck, green strict build, and one clean commit (`7b0bedc9`) on the branch.
 
+### Day 3 (2026-05-12, evening) — Phase 5/6/7 testing + product decisions + Phase 7 buildout
+
+Today started with phase walkthroughs (5 / 6 / 7) and turned into the biggest scope day of the session. Three threads ran:
+
+1. **Phase 5 — Drill UX + duplicate-message bug.**
+   - Phase 5a (click-to-drill) works, but the affordance was discovery-hostile: hovering a number showed a generic `?` icon with no hint of what it does. Replaced with a labeled `Ask ↗` pill plus specific tooltips that name the metric and date range Clarion will pull.
+   - Phase 5b (compare-to popover) was already shipped — just hidden at `opacity: 0` until tile-hover. Made it always visible at 40% opacity so users can find it.
+   - **Major bug:** the "duplicate response on thread reopen" the user flagged was confirmed via DB query: 16 byte-identical duplicate assistant rows across the last 30d, all written 0.8–2.5s apart. Root cause: the previous "StrictMode-safe" onDone refactor called `conversationApi.addMessage(...)` inside a `setMessages` updater — React StrictMode dev-mode double-invocation was double-POSTing. Refactored with a synchronous per-message accumulator ref + a `persistedAssistantIdsRef` guard; deleted the 16 historical duplicates in a single transaction.
+   - Phase 5b/d marked as user-tested in this session; Phase 3 also re-confirmed.
+
+2. **Phase 6 — Folded into Pulse, cut the standalone surface.**
+   - Premise: anomaly inbox was a sidebar feature with hourly business-hours detection (`crontab(minute=15, hour='9-17')`), but user data refreshes only 1-2× per day — 8/10 hourly runs were wasted compute. Pulse already runs scheduled summaries on its own cadence, so a separate anomaly inbox duplicated the surface.
+   - **Decision: cut the standalone inbox, feed anomalies into Pulse.** New shared helper `app/services/anomaly_signals.py` formats recent `notification_type='anomaly_detected'` rows into a text section. Both `clarion_brief_tasks` (daily 03:30 briefs) and `synth_takeaway_tasks` (now split into 7d weekly / 30d monthly) append the section to the data blob they send to Clarion. The synth prompt addendum was updated to instruct Clarion how to weave anomalies in as *evidence* for insights it would already write, not a separate list.
+   - **Schedule rework:** anomaly detector moved from hourly business-hours → daily 03:15 UTC. Synth takeaways split into `generate_synth_takeaways_7d` (weekly Mon 04:30) and `generate_synth_takeaways_30d` (monthly 1st 05:00) so cadence matches purpose (tactical vs strategic horizon).
+   - **Audit blocker caught + fixed:** my schedule changes only landed in `app/workers/celery_app.py` (the secondary file). Prod uses `app/core/task_manager.py` via `app/worker.py`. Mirrored all three schedule entries into `task_manager.py` so prod beat actually picks them up. Also fixed an observability bug where `_call_clarion` swallowed API failures with `return {}` → caller counted them as `skipped` instead of `failed`. Now raises `ClarionSynthFailure` on real failures.
+   - **Frontend:** unmounted `AnomaliesSection` from `ProjectSidebar` (both rail and expanded modes). Kept the file in case we ever revive.
+   - Chart-level "Ask Clarion" overlay (Phase 6, was 🟡 partial) — **cut**. Overlaps with follow-up chips, composer, and Phase 8 chart annotations. Documented in §10 follow-ups.
+   - Notifications settings page — **abandoned**. With the inbox gone there's nothing to tune; columns kept dormant.
+
+3. **Phase 7 — Templates rebuilt from "bare bones" to first-class workflow surface.**
+   - Initial Phase 7 testing surfaced a cascade of bugs: SaaS-auth bug (4 services reading `localStorage.getItem('auth_token')` directly, which is empty for SaaS users; fixed in `templatesApi`, `notesApi`, `chartAnnotationsApi`, `analysisShareApi`); SaveAsTemplateModal CSS scope bug (modal portaled to body but CSS scoped under `.cla`, fixed by wrapping the portal content in `<div className="cla">`); `Ask ↗` pill overlapping inline prose (re-anchored to float ABOVE the value); celery worker missing `-Q batch` queue (rebuilt image with the Dockerfile's CMD now consuming `celery,critical,cpts,batch`); and an `AnalystToolExecutor.execute_tool` bug in `template_scheduler_tasks` — the method is named `execute` and takes a list, not a single block.
+   - After unblocking the basic Save → Run loop, user said the feature was "pretty bare bones and confusing." Did a deep audit (10 gap findings) and **proposed three directions**: A polish, B first-class workflow surface, C fold into Pulse. **Chose B** + custom cron support + skip email notifications.
+   - Shipped 5 chunks: (1) Run Now now navigates to canonical run-detail page; (2) full schedules UI on TemplateDetail with cadence picker, weekly day buttons, monthly day input, custom cron with **inline next-3-runs preview** (no extra deps — inline 5-field cron parser); (3) in-app toasts when scheduled runs complete + unread badge + accent-tinted unread row chrome on RecentRunsSection; (4) description field in SaveAsTemplateModal + promoted Save-as-Template to a visible iconbtn next to Pin/Share (removed the overflow menu entirely); better empty states selling the value-prop; (5) backend `/analyst/recurring-prompts` endpoint using pg_trgm trigram clustering + frontend dismissible banner inside ChatStream that suggests templating prompts asked ≥3× in 30d.
+
+Day 3 ended with a green typecheck (`tsc --noEmit`) AND a green strict build (`tsc -b --force`). One commit landed (`ea1676d1` — the Pulse 7d/30d split + anomaly fold-in); the Phase 7 buildout and the StrictMode persistence fix are still in the working tree, uncommitted.
+
 ---
 
 ## Table of Contents
@@ -106,21 +136,25 @@ Phase-by-phase smoke-test checklist. **Only Phase 1 was exercised**; the rest ar
 | **1** | Methodology callouts | ✅ Verified | Now rendered inside a `<CollapsibleBlock>` ("Methodology note ▸"). |
 | **2** | Inverted-pyramid block ordering | ✅ Verified (2026-05-12) | `blockOrdering.ts` reworked — hero blocks moved into slot 0 then merged into the takeaways slab. |
 | **2** | Intent-aware hero (comparison_summary / trend_summary) | ✅ Verified (2026-05-12) | Both renderered as nested visual lede inside the takeaways slab; comparison + trend test prompts both produced correct hero. |
-| **3** | Thread management & findability (full-text search) | ⬜ Untested | Migration applied; nothing exercised. |
+| **3** | Thread management & findability (full-text search) | ✅ Verified (2026-05-12) | User-tested. |
 | **4** | Thread memory recall | ✅ Verified (2026-05-12) | Asked "remind me what we said about CPL" — the analyst surfaced the prior turn's verdicts + numbers without re-fetching. |
 | **4** | Project memory + knowledge panel | ✅ Verified (2026-05-12) | Knowledge canvas right rail loads after backend 500 fix; pinned artifacts surface, data source health pulls real connection state. |
 | **4** | Pin toast → Knowledge canvas | ✅ Verified (2026-05-12) | Pin success now broadcasts `clarion:artifact-pinned` event → AnalystV3 bumps `sidebarToken` → canvas re-fetches and the new pin shows immediately (no manual reload required). |
 | **4** | Project context (Knowledge canvas → Edit context) | ✅ Verified (2026-05-12) | Saved a Meta Ads-specific context (CPL bands, fatigue threshold, video vs image weighting, admits-first framework). Subsequent prompt cited 5/5 rules by name. |
-| **5** | Click-to-drill (DrillableValue) | ⬜ Untested | Will pick up next session. |
-| **5** | Compare-to popover on KPI items | ⬜ Untested | |
+| **5** | Click-to-drill (DrillableValue) | ✅ Verified + UX upgrade (2026-05-12) | Replaced cryptic `?` icon with labeled `Ask ↗` pill + specific tooltips ("Drill into Meta CPL ($58.95) — Clarion will pull breakdown for May 1–11, 2026."). Pill repositioned ABOVE the value to avoid overlap with inline prose. |
+| **5** | Compare-to popover on KPI items | ✅ Verified + visible-by-default (2026-05-12) | Was shipped but hidden at opacity 0; now always visible at 40%, brightens to 100% on tile hover. Tooltip now names the action specifically. |
 | **5** | Follow-up chips (backend-emitted) | ✅ Verified | They render after the outro line. |
-| **5** | Recurring-topic deep-link UI | ⬜ Untested | |
-| **6** | Anomaly inbox in ProjectSidebar | ⬜ Untested | Phase 6 worker runs as celery beat; need to verify it actually fires. |
-| **6** | Sensitivity tuning UI (Settings → Notifications) | ✅ Wired | New Notifications tab added back; backend migration applied. Not exercised end-to-end. |
-| **6** | Pulse / BriefModal "Ask Clarion" CTAs | ⬜ Untested | |
-| **6** | Chart-level "Ask Clarion" overlay (`ChartHoverActions`) | 🟡 Partial | Preserved during conflict resolution but not exercised. |
-| **7** | Templates UI (list, detail, run-detail) | ⬜ Untested | `templates`, `template_runs`, `template_schedules` tables now exist. |
-| **7** | Schedules UI + Recent runs sidebar | ⬜ Untested | |
+| **5** | Recurring-topic deep-link UI | ✅ Verified (2026-05-12) | User-tested. |
+| **6** | Anomaly inbox in ProjectSidebar | ❌ Cut (2026-05-12) | Unmounted from ProjectSidebar. Anomaly evidence now folds into Pulse daily briefs + 7d/30d takeaways instead. Worker still runs, just on a daily cadence. See §10 "Phase 6 fold-in into Pulse" for the rationale. |
+| **6** | Sensitivity tuning UI (Settings → Notifications) | ❌ Cut (2026-05-12) | Inbox is gone, nothing to tune. `user_preferences.anomaly_*` columns left dormant. |
+| **6** | Pulse / BriefModal "Ask Clarion" CTAs | 🟡 Blocked by Anthropic 529 | Routing works (POST /analyst/chat/stream succeeds), but the stream-time tests we ran were interrupted by transient `Error code: 529 — overloaded_error` from Anthropic. Retry resolves it; not a Clarion bug. |
+| **6** | Chart-level "Ask Clarion" overlay (`ChartHoverActions`) | ❌ Cut (2026-05-12) | Decision: redundant with composer + follow-up chips + Phase 8 chart annotations. Component file stays in repo, just unmounted. |
+| **6** | Anomaly fold-in into Pulse | ✅ Shipped (2026-05-12, commit `ea1676d1`) | New `app/services/anomaly_signals.py` + section appended in `clarion_brief_tasks` and `synth_takeaway_tasks`. Prompt addendum tells Clarion how to weave anomalies in as insight evidence. |
+| **7** | Save as template (modal flow) | ✅ Verified + multiple fixes (2026-05-12) | SaaS-auth bug fixed in 4 services; modal CSS-scope bug fixed (portal wrapped in `<div className="cla">`); description field added; promoted Save-as-Template to visible iconbtn next to Pin/Share. |
+| **7** | Templates UI (list, detail, run-detail) | ✅ Verified + empty-state rewrite (2026-05-12) | List and detail pages tested. Empty states rewritten to sell the value-prop ("Save an analysis once. Re-run it anytime.") instead of bare instructions. Run-detail rendering uses the same BlockDispatcher as live chat. |
+| **7** | Schedules UI | ✅ Built (2026-05-12) | New `SchedulesPanel` on TemplateDetail: cadence picker (daily / weekly / monthly / custom cron), day-of-week buttons, day-of-month input, time picker. Custom cron has **inline next-3-runs preview** so users can sanity-check expressions. Inline 5-field cron parser — no new deps. Per-schedule pause/resume + edit + delete. |
+| **7** | Recent Runs sidebar + completion notifications | ✅ Built (2026-05-12) | RecentRunsSection now fires in-app toasts when a run flips to succeeded/empty/failed. Unread badge on the section header (accent-tinted count + "Mark all read" button). Unread terminal runs get an accent-tinted left border so they pop. Persisted via `localStorage` key `tpl.recent_runs.seen_v1` (capped at 200). |
+| **7** | Recurring-prompt detection banner | ✅ Built (2026-05-12) | New backend endpoint `GET /analyst/recurring-prompts` clusters user prompts via pg_trgm trigram similarity, filters to ≥3 occurrences in 30d, drops clusters already covered by an existing template. Frontend `RecurringPromptBanner` mounts above the chat stream when a suggestion exists; dismissal signature-tracked in sessionStorage. Click → opens SaveAsTemplateModal with `seedOverride` (synthetic draft, no source conversation). |
 | **7** | "What changed" CTAs | ⬜ Untested | |
 | **7** | Inline notes (message_notes) | ⬜ Untested | `message_notes` table now exists. |
 | **8** | Chart annotations UI | ⬜ Untested | `chart_annotations` table now exists. |
@@ -513,6 +547,59 @@ These showed up in `git status` but are from your parallel work. Leaving them ou
 
 ---
 
+### Day 3 inventory of changes (2026-05-12 evening)
+
+The Pulse fold-in / cadence split landed in commit `ea1676d1`. Everything else below is in the working tree, uncommitted at time of writing.
+
+**Files added:**
+
+- `app/services/anomaly_signals.py` — shared helper `format_recent_anomalies(db, org_id, *, report_type, window_days)` that returns a `=== RECENT ANOMALIES (LAST Nd) ===` text section from `notifications` rows where `notification_type='anomaly_detected'`. Used by both Pulse paths (daily briefs + 7d/30d takeaways). Per-anomaly line includes entity / metric / current vs baseline / Δpct / z-score / band shift / severity / confidence.
+- `Front_End_UI/clearpath-ui/src/pages/analyst/SchedulesPanel.tsx` — full schedules UI on TemplateDetail. Cadence picker (daily / weekly / monthly / custom cron), weekday buttons, day-of-month input, time picker. Custom cron has an **inline next-3-runs preview** that uses a hand-rolled 5-field cron parser (`parseCronField` + `nextCronRuns`; no extra deps). Per-schedule pause/resume + edit + delete. Reads user TZ via `authApi.getUser().timezone` with a defensive fallback to `Intl.DateTimeFormat().resolvedOptions().timeZone`.
+- `Front_End_UI/clearpath-ui/src/pages/analyst/RecurringPromptBanner.tsx` — surfaces a dismissible banner above the chat stream when the backend detects a recurring prompt cluster. Dismissal signature-tracked in `sessionStorage` (key `tpl.recurring_prompts.dismissed_v1`). Quiet failure if endpoint 404s/401s — never blocks the analyst UI.
+
+**Files modified — backend:**
+
+- `app/workers/synth_takeaway_tasks.py` — split the single `generate_synth_takeaways` task into `generate_synth_takeaways_7d` (weekly) and `generate_synth_takeaways_30d` (monthly), sharing a parameterized `_run_takeaway_generation(window_slug, window_days)` core. Window-aware dedupe (weekly cutoff for 7d, monthly cutoff for 30d). Backward-compat shim kept under the original name. **Observability fix:** added `ClarionSynthFailure` exception class — `_call_clarion` now raises on real API failures (was silently returning `{}` and being counted as `skipped`). Added anomaly section append via `format_recent_anomalies` in `_generate_for_org_and_type`.
+- `app/workers/clarion_brief_tasks.py` — `_fetch_module_snapshot` now appends `recent_anomalies` text to the snapshot dict for `meta` and `googleads` modules (CTM has no anomaly source today). Brief system prompt extended with anomaly handling rules.
+- `app/workers/anomaly_detection_tasks.py` — unchanged behavior; schedule moved (see below).
+- `app/workers/celery_app.py` AND `app/core/task_manager.py` — beat schedule rework (BOTH files; the secondary `celery_app.py` isn't used in prod but is kept in sync per its own header comment). Anomaly detector: `crontab(minute=15, hour='9-17')` → `crontab(hour=3, minute=15)`. New `weekly-synth-takeaways-7d` (Mon 04:30 UTC) and `monthly-synth-takeaways-30d` (1st 05:00 UTC), replacing the old single `weekly-synth-takeaways` entry. Critical: I initially only updated `celery_app.py` and the audit caught that prod uses `task_manager.py` via `app/worker.py` — mirrored all changes.
+- `app/llm/prompts.py` — added `ANOMALY EVIDENCE` section to `SYNTH_TAKEAWAYS_SYSTEM_ADDENDUM` instructing Clarion how to weave anomaly rows into insights as evidence (band-cross + high-conf = strong support for urgent insight; multiple anomalies on same metric across entities = systemic shift signal; low-conf alone never drives "urgent").
+- `app/workers/template_scheduler_tasks.py` — fixed `executor.execute_tool(tool_use_block)` → `executor.execute` (correct method name; takes a list, not a single block; matches what `analyst_chat_stream` does). Removed the wrapper closure entirely. Every template run was failing with AttributeError before this.
+- `app/routes/analyst_api.py` — new `GET /analyst/recurring-prompts` endpoint with `RecurringPrompt` Pydantic model. Two-pass clustering: SQL fetches each conversation's first user message in last 30d, Python greedy-clusters via per-pair pg_trgm `similarity()` calls. Filters to clusters with `>= min_occurrences` (default 3) and drops clusters already covered by an existing template (similarity >= 0.55 against any `templates.seed_message`).
+
+**Files modified — frontend (analyst):**
+
+- `pages/analyst/AnalystV3.tsx` — **StrictMode persistence fix:** removed the `messagesRef` mirror (was read at render time, missed in-flight state updates). Replaced with `assistantStreamPartsRef: Map<id, MessagePart[]>` — a synchronous per-message accumulator that's pushed into directly from `appendAssistantText` / `appendAssistantBlock` at SSE-callback time, alongside the `setMessages` call. `onDone` reads from the ref synchronously, never from React state. Plus `persistedAssistantIdsRef: Set<id>` so StrictMode's double-invoke can't double-POST. The previous `onDone` was reading stale state and writing `content_len=0` rows for every assistant turn (confirmed via DB query showing today's saves had 0 content vs yesterday's 3086).
+- `pages/analyst/TemplateDetail.tsx` — Run Now success now navigates to `/analyst/template-runs/<run_id>` (canonical run-detail page) instead of `?context_template_run_id=N` (chat thread deep-link). Replaced the schedules-slot placeholder with `<SchedulesPanel templateId={template.id} />`.
+- `pages/analyst/RecentRunsSection.tsx` — fires in-app toasts on terminal-status transitions (`succeeded` / `empty` / `failed`); maintains `seenRuns` Set in `localStorage` for unread tracking; accent-colored unread count + "Mark all read" button; accent-tinted left border on unread terminal-status rows. Skips toasts on the first poll (firstFetchRef) so historical runs don't pop as "just-finished."
+- `pages/analyst/ChatStream.tsx` — **Save as Template promoted out of overflow menu** to a visible iconbtn (BookmarkPlus) next to Pin / Share in the chat header. Removed the now-empty overflow menu + its click-outside listener + the `MoreHorizontal` import. Mounted `<RecurringPromptBanner />` above the message stream.
+- `pages/analyst/blocks/DrillableValue.tsx` — replaced `HelpCircle` icon with a labeled `Ask ↗` pill + specific tooltips that name metric + window. Repositioned pill ABOVE the value (was right-of, overlapped inline prose).
+- `pages/analyst/blocks/CompareToButton.tsx` — better hover tooltip text.
+- `pages/analyst/ProjectSidebar/index.tsx` — unmounted `<AnomaliesSection />` from both rail and expanded layouts. Removed the import. File kept on disk for potential revival.
+
+**Files modified — frontend (templates):**
+
+- `components/templates/SaveAsTemplateModal.tsx` — (a) Added optional `description` field with multiline textarea. (b) Wrapped the portaled modal content in `<div className="cla">` so the existing `.cla .cla-templates-modal-*` selectors actually match (CSS scope bug — modal was rendering completely unstyled at the bottom of the page). (c) Added `seedOverride` prop for the recurring-prompts-banner path: when set, synthesizes a draft locally instead of POSTing the per-conversation save-as-template endpoint. `conversationId` now optional-nullable to support that path. `handleSave` omits `source_*_id` when the synthetic draft has the sentinel value of 0.
+- `services/templatesApi.ts` — added `getRecurringPrompts()` API method + `RecurringPrompt` type. `getAuthHeaders()` now uses `authApi.getToken()` (was reading `localStorage.getItem('auth_token')` directly — 401s for SaaS users whose token lives under `saas_token`).
+- `services/notesApi.ts`, `services/chartAnnotationsApi.ts`, `services/analysisShareApi.ts` — same `getAuthHeaders()` fix applied. 30 other files in the codebase have the same `localStorage.getItem('auth_token')` pattern; left them for a separate cleanup sweep since they don't block the phases we tested today.
+- `pages/analyst/TemplatesPage.tsx` — empty state rewritten. Was "click overflow menu to save" instructions; now value-prop card with "Save an analysis once. Re-run it anytime." headline + how-to + cadence explanation. Added `BookmarkPlus` icon in the inline copy.
+- `pages/analyst/TemplatesSection.tsx` — sidebar empty state rewritten. Two-line copy + accent "Learn how →" CTA that navigates to the templates list page.
+
+**Files modified — styles:**
+
+- `styles/analyst-v3.css` — additions: `.cla-tpl-sched-*` (~200 lines for SchedulesPanel chrome including cadence buttons, weekday picker, cron preview, form), `.cla-recurring-banner-*` (~40 lines for the recurring-prompts banner), `.cla-recent-runs-row--unread` (accent border + soft background for unread rows). Edits: `.cla-templates-page-empty` reshaped into a value-prop card; `.cla-templates-empty` rewritten for the two-line sidebar empty state with CTA; `.cla-drillable-help` re-anchored above the value with solid surface bg + box-shadow + `pointer-events: none` when hidden; `.cla-cmp-btn` always-visible at `opacity: 0.4` instead of `opacity: 0`; old `.cla-templates-detail-schedules-slot` chrome stripped (panel owns its own border now).
+
+**Worker / infrastructure work (mostly behind-the-scenes):**
+
+- `docker-compose build celery && docker-compose up -d --no-deps celery` — rebuilt the celery worker image so the Dockerfile's `CMD` actually takes effect. The running container was stale from an earlier image build; new container runs with `-Q celery,critical,cpts,batch`. Template runs were queueing into the `batch` queue with no consumer; they're now picked up immediately.
+- DB cleanup — DELETE'd 16 duplicate assistant message rows (the byte-identical pairs from the StrictMode double-POST bug). Single transaction, defense-in-depth re-validation of byte equality at delete time.
+
+**Schema considerations:**
+
+- No new migrations in Day 3. Templates / template_runs / template_schedules tables were already in place from Phase 7 migrations applied earlier. The recurring-prompts endpoint uses only existing columns (messages.content, conversations.user_id/organization_id, templates.seed_message/owner_user_id) plus the pre-installed `pg_trgm` extension.
+
+---
+
 ## 10. Known issues and follow-ups
 
 ### Resolved on Day 2 (2026-05-12)
@@ -529,17 +616,38 @@ These showed up in `git status` but are from your parallel work. Leaving them ou
 - **Phase 6 Notifications PATCH** — anomaly preferences read/write was not end-to-end tested; the migration adds the three columns; verify a PATCH actually persists when picking up Phase 6 testing.
 - **One prod migration pending** — `165_backfill_internal_org_members` (file `182_backfill_internal_org_members.py`). Belongs to the Settings redesign; run it as part of shipping that work, not the analyst polish branch.
 
-### P2 — backlog
-- **Backend mini-classifier round-trip cost** — ~200ms per query for intent line. Heuristic fallback is in place (flip `ANALYST_INTENT_LINE_LLM=false`) if latency becomes a concern.
-- **Phase 3 (conversation search) and Phase 5 (click-to-drill, compare-to, recurring-topic deep-link)** — untested. See resume plan §11 step 4.
-- **Phases 6, 7, 8, 10** — most still untested. See checklist in §2.
-- **Recharts `width(-1) height(-1)` warnings** — chart containers rendering with no size during initial mount. Dev-time noise; add `minHeight` on chart wrappers if it ever surfaces in prod.
-- **Synthesis pill copy** — currently says "Synthesizing your read…". If users want it more specific ("Synthesizing your Google Ads read…"), the tool name is already available in `phases`.
+### Resolved on Day 3 (2026-05-12 evening)
 
-**P2 — backlog:**
-7. **Backend mini-classifier round-trip cost.** ~200ms per query for intent line. If we ever need to shave latency, the heuristic fallback is already in place — just flip `ANALYST_INTENT_LINE_LLM=false`.
-8. **Phase test coverage.** Only Phase 1 was exercised; Phases 2–10 still need a walkthrough.
-9. **`extractPartsExcludingHero` filter only handles `HeadlineBlock`.** `ComparisonSummaryBlock` and `TrendSummaryBlock` (the Phase 2 heros) might double-render once Phase 2 is exercised.
+- ✅ ~~Phase 5a drill affordance is cryptic~~ — replaced `?` icon with labeled `Ask ↗` pill + specific tooltips. Pill positioned above the value to avoid inline-prose overlap.
+- ✅ ~~Phase 5b compare-to is invisible~~ — was `opacity: 0` by default; now always visible at 40%, brightens to 100% on tile hover.
+- ✅ ~~"Duplicate response on thread reopen"~~ — confirmed via DB query (16 byte-identical pairs); root-caused to a `setMessages` updater that side-effectfully POSTed to `addMessage`. Refactored with a synchronous accumulator ref + `persistedAssistantIdsRef` dedupe guard. Historical dupes DELETE'd in one transaction.
+- ✅ ~~Stale assistant prose on reload (`content_len=0`)~~ — followup to the StrictMode fix above. The first fix had me reading from a render-time `messagesRef.current` mirror, which misses in-flight state updates from SSE handlers. Replaced with a synchronous per-message accumulator (`assistantStreamPartsRef`) populated at SSE-callback time.
+- ✅ ~~SaaS users 401 on templates / notes / chart annotations / shares~~ — four services were reading `localStorage.getItem('auth_token')` directly. Replaced with `authApi.getToken()` which handles the `is_saas_user` flag. 30 other files in the codebase still have the pattern; non-blocking for the phases we tested.
+- ✅ ~~SaveAsTemplateModal renders unstyled at page bottom~~ — modal is portaled to `<body>` but `.cla .cla-templates-modal-*` selectors required a `.cla` ancestor. Wrapped portal content in `<div className="cla">`.
+- ✅ ~~Template runs stuck in `queued` forever~~ — Celery worker was running stale image without `-Q batch` flag; rebuilt + recreated container so it consumes the queue per Dockerfile CMD.
+- ✅ ~~Every template run fails with AttributeError~~ — `template_scheduler_tasks` called `executor.execute_tool(block)` but the method is `execute(blocks: List)`. Fixed to match `analyst_chat_stream`'s usage.
+- ✅ ~~Phase 6 anomaly inbox duplicates Pulse~~ — folded anomaly evidence into Pulse daily briefs + 7d/30d takeaways via the shared `format_recent_anomalies` helper. Sidebar inbox unmounted, anomaly worker moved from hourly business-hours to daily 03:15 UTC.
+- ✅ ~~Phase 6 worker schedule changes only landed in secondary celery_app.py~~ — caught by audit; mirrored into `app/core/task_manager.py` which is what prod actually uses.
+- ✅ ~~`_call_clarion` silently swallows API failures~~ — added `ClarionSynthFailure` exception; failures now raise instead of returning `{}`, so the run summary counts them as `failed` not `skipped`.
+- ✅ ~~Chart-level "Ask Clarion" overlay~~ — cut per product decision (redundant with composer + chips + Phase 8 annotations).
+- ✅ ~~Phase 7 templates feel bare-bones~~ — built schedules UI + completion notifications + recurring-prompt detection + better empty states + promoted Save-as-Template to a visible button. See Day 3 inventory above.
+
+### P1 — still open
+
+- **Phase 7 "Save as Template" → end-to-end real Clarion run** — bounced off Anthropic 529 (overloaded) during the testing window. Routing + DB writes all confirmed working. Retry when their API has capacity.
+- **Phase 7 "What changed" CTAs** — never reached.
+- **Phase 7 Inline notes on messages** — never reached.
+- **Phase 8 chart annotations** — never reached.
+- **Phase 10 share modal + right-rail collapse** — never reached.
+- **One prod migration pending** — `165_backfill_internal_org_members` (file `182_backfill_internal_org_members.py`). Belongs to the Settings redesign, not analyst polish.
+
+### P2 — backlog
+
+- **Backend mini-classifier round-trip cost** — ~200ms per query for intent line. Heuristic fallback is in place (flip `ANALYST_INTENT_LINE_LLM=false`) if latency becomes a concern.
+- **30 other files reading `localStorage.getItem('auth_token')` directly** — same SaaS-auth bug pattern as the four we fixed. Sweep them in a separate cleanup task to migrate all to `authApi.getToken()`.
+- **Anthropic 529 UX** — when streaming hits an overloaded error, user sees generic "Clarion ran into an issue. Retry?" Two improvements worth considering: (a) detect 529 specifically and show a softer "Clarion's busy — try again in a moment" message; (b) auto-retry on 529 with exponential backoff before surfacing any error.
+- **Recharts `width(-1) height(-1)` warnings** — chart containers rendering with no size during initial mount. Dev-time noise; add `minHeight` on chart wrappers if it ever surfaces in prod.
+- **`extractPartsExcludingHero` filter only handles `HeadlineBlock`** — `ComparisonSummaryBlock` and `TrendSummaryBlock` (the Phase 2 heros) might double-render in edge cases. Untested.
 
 ---
 
@@ -573,26 +681,50 @@ Open `http://localhost:5173/analyst` (Vite dev — note: port changed back to 51
 
 If you see TWO `CLARION'S READ` pills in a single response, something regressed — check `MessageBubble.tsx` filter logic (`HERO_TYPES` set).
 
-### Step 4 — Resume the phase test walkthrough at Phase 5
-Phases 1, 2, and 4 are now ✅ verified (see §2). Phase 3 (full-text search) and Phase 5 (click-to-drill, compare-to, recurring-topic deep-link) remain. Suggested order:
+### Step 4 — End-to-end test the Phase 7 buildout (now top priority)
 
-1. **Phase 5 click-to-drill** — Ask "Show me Meta Ads performance for the last 30 days with top 5 campaigns broken out." Then click any numeric value (CPL, spend, conversions) in the KPI tiles or tables. Expect a grounded follow-up turn that knows what number you clicked and the date range it came from. The `DrillableValue` wrapper is what enables this.
-2. **Phase 5 compare-to popover** — Look for a compare affordance on KPI items. Click → date-range picker → "last period" → expect a grounded follow-up that compares the same metric across two windows.
-3. **Phase 5 recurring-topic deep-link** — Knowledge canvas → Recurring topics section. If empty, you've validated the empty-state UX. If topics exist, click body (seed composer) vs "Open new thread" (spawn fresh thread grounded in prior thread).
-4. **Phase 3 conversation search** — Sidebar search bar in `messages` mode. Type a keyword from a prior thread. Click a hit → expect navigation to that conversation + scroll-flash on the matched message.
+Day 3 shipped a major Phase 7 rebuild but a lot of it was blocked from end-to-end verification by Anthropic 529s. When their API has capacity, walk through:
 
-### Step 5 — Untested phases still to walk through
-- Phase 6 (anomaly inbox, sensitivity tuning, Pulse/Brief CTAs, chart-level "Ask Clarion")
-- Phase 7 (templates, schedules, "what changed" CTAs, inline notes)
-- Phase 8 (chart annotations)
-- Phase 10 (share modal, right-rail collapse, theme palette)
+1. **Save → Run loop, with the visible Save button.** Open an analyst thread, click the BookmarkPlus icon next to Pin / Share in the chat header (no more overflow menu). Modal opens with the new Name / Description / Seed / Date range form. Save → confirm a row appears in `/analyst/templates`. Click into the template → click "Run Now" → confirm you land on the run-detail page (not the chat thread).
 
-### Step 6 — Optional cleanups still pending from Day 1
+2. **Schedules UI on TemplateDetail.** On any template, scroll to the SCHEDULES section below the seed message. Click "Add schedule":
+   - **Daily** path — pick a time, confirm "Next run" populates correctly in the row.
+   - **Weekly** path — pick a weekday + time, confirm row reads "Weekly on Mon at 9am".
+   - **Monthly** path — pick a day-of-month (1–28 limit), confirm row.
+   - **Custom cron** path — type `0 9 * * 1`, confirm the "Next 3 runs" preview shows next three Monday 9am UTC slots. Type a deliberately bad expression (`bogus`) → confirm "Invalid expression" error and the Create button disables.
+   - Toggle Pause/Resume on a schedule → confirm row dims + "Paused" label appears.
+   - Click the trash icon → confirm/cancel dialog → confirm row disappears.
+
+3. **Run completion notifications.** Trigger a Run Now. While it runs, the row in RecentRunsSection sidebar shows a spinning indicator. When it transitions to `succeeded`, expect an in-app toast with a "View" action. Click View → navigates to run detail. The unread badge on the sidebar header should be cleared. Manually re-mark by triggering more runs.
+
+4. **Recurring-prompt banner.** This one is hard to trigger on demand because it requires you to have asked similar prompts ≥3 times in the last 30 days. To force a test: send the same prompt 3 times from new threads ("How are Meta Ads performing this week?"), refresh the analyst, and confirm the accent-tinted banner appears above the chat stream offering to save it. Click Save → modal opens pre-filled with the prompt as seed. Dismiss → banner disappears; reload → confirm it stays dismissed for the session.
+
+### Step 5 — Phase 6 verification (no UI, just the worker chain)
+
+The visible Phase 6 surface is gone (anomaly inbox removed, settings UI never built). What you can still verify:
+
+1. **Pulse 7d takeaway includes anomaly evidence.** Wait until Monday 04:30 UTC for `generate_synth_takeaways_7d` to fire, OR manually trigger via `docker exec clearpath-celery celery -A app.worker call app.workers.synth_takeaway_tasks.generate_synth_takeaways_7d`. Then read the resulting `synth_report_takeaways` row's `insights` — if there are anomalies in the 7d window, they should be named in insight bodies as evidence (entity + metric + magnitude). Same drill for 30d (monthly cadence, 1st of month 05:00).
+
+2. **Daily brief includes anomaly evidence.** Wait until tomorrow 03:30 UTC for `generate_module_briefs`. Read the `clarion_briefs` row for any module — the body should weave in any anomalies fired in the last 24h.
+
+3. **Anomaly worker runs on the new schedule.** Confirm via `docker exec clearpath-celery sh -c 'celery -A app.worker inspect scheduled'` that `detect-anomalies-daily` is the only anomaly entry (no `detect-anomalies-hourly`).
+
+### Step 6 — Untested phases still to walk through
+
+- **Phase 7** — "What changed" CTAs, inline notes on messages.
+- **Phase 8** — chart annotations end-to-end.
+- **Phase 10** — share modal + right-rail collapse + theme palette.
+
+### Step 7 — Backlog cleanups
+
+- Migrate the remaining 30 services from `localStorage.getItem('auth_token')` to `authApi.getToken()` so SaaS users don't hit silent 401s.
 - Strip residual `console.log` calls if any leaked through.
-- Recharts `width(-1) height(-1)` warnings still firing on initial chart mounts; not blocking but worth a `minHeight` on the chart wrapper if it becomes visually disruptive.
+- Recharts `width(-1) height(-1)` warnings — add `minHeight` on chart wrappers if it ever surfaces in prod.
+- Anthropic 529 UX — distinguish from generic errors; consider auto-retry.
 
-### Step 7 — Push when ready
-Branch is `2` commits ahead of origin (`7642c549` + `7b0bedc9`). Push when the phase walkthrough is far enough along that you're confident nothing else needs fixing in the same commit window.
+### Step 8 — Push when ready
+
+Day 3 work spanned a wide surface: backend (Pulse fold-in, recurring-prompts endpoint, template scheduler fix, observability), frontend (StrictMode persistence fix, schedules UI, recurring-prompt banner, save-flow polish), CSS, beat schedule rework, doc updates. Recommend a single comprehensive commit when ready (or splitting backend + frontend + infra into three). The Pulse 7d/30d split has already landed standalone as `ea1676d1`.
 
 ---
 

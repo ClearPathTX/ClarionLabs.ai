@@ -164,7 +164,19 @@ export function TemplatesSection({
 
       {loaded && totalCount === 0 ? (
         <div className="cla-templates-empty" data-testid="templates-empty">
-          No templates yet — save a thread to get started.
+          <div className="cla-templates-empty-line1">
+            No saved analyses yet.
+          </div>
+          <div className="cla-templates-empty-line2">
+            Save any thread to re-run it later, manually or on a schedule.
+          </div>
+          <button
+            type="button"
+            className="cla-templates-empty-cta"
+            onClick={handleOpenList}
+          >
+            Learn how →
+          </button>
         </div>
       ) : (
         <div className="cla-templates-groups" role="list">

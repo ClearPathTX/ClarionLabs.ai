@@ -1411,3 +1411,167 @@ def _build_data_summary(fetched_summaries: List[Dict[str, Any]]) -> Dict[str, An
         "platform_summaries": summaries,
         "tools_executed": [s.get("tool", "unknown") for s in fetched_summaries],
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 7 Track A3 — Recurring-prompt detection
+# ---------------------------------------------------------------------------
+
+class RecurringPrompt(BaseModel):
+    """A user prompt the system has detected as recurring — a candidate
+    for being saved as a template. The frontend surfaces one of these at
+    a time as a dismissible banner; clicking through pre-fills the
+    SaveAsTemplateModal with `representative_text`."""
+    representative_text: str = Field(
+        ..., description="The longest / most-recent variant of the cluster, used as the seed."
+    )
+    occurrence_count: int = Field(..., description="How many similar prompts were detected.")
+    last_asked: str = Field(..., description="ISO timestamp of the most recent variant.")
+    cluster_signature: str = Field(
+        ...,
+        description=(
+            "A stable hash of the lowercased representative text. The frontend "
+            "stashes dismissed signatures in sessionStorage so we don't keep "
+            "re-suggesting the same template after the user says no."
+        ),
+    )
+
+
+@router.get("/recurring-prompts", response_model=List[RecurringPrompt])
+def get_recurring_prompts(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+    min_occurrences: int = 3,
+    lookback_days: int = 30,
+    similarity_threshold: float = 0.45,
+    limit: int = 5,
+) -> List[RecurringPrompt]:
+    """Detect user prompts asked repeatedly in the trailing window that
+    don't already have a template covering them.
+
+    Approach (intentionally simple — not embedding-based):
+      1. Pull the user's first user-role messages from each conversation
+         in the lookback window (the "seed" question). Most conversations
+         are anchored on a single intent; the seed captures it.
+      2. Group by trigram similarity (pg_trgm) over the lowercased text.
+         Anything >= `similarity_threshold` joins the cluster.
+      3. Filter to clusters with `occurrence_count >= min_occurrences`.
+      4. Drop clusters whose representative text is highly similar
+         (>= 0.55) to an existing template's seed_message — the user has
+         already templated that question.
+      5. Return up to `limit` clusters, ordered by occurrence_count desc.
+
+    Returns an empty list when no clusters meet the threshold (no error).
+    The frontend treats an empty response as "no suggestion right now".
+    """
+    org_id = ctx.org_id
+    user_id = current_user.id
+
+    # 1+2+3: pull seed prompts and cluster via pg_trgm GROUP BY on
+    # similarity. We do the clustering in two passes for clarity: first
+    # fetch all seeds, then bucket them in Python. Postgres trigram
+    # clustering with GROUP BY is hard to express SQL-side cleanly.
+    seed_rows = db.execute(
+        text(
+            """
+            SELECT DISTINCT ON (c.id) c.id AS conv_id, m.content, m.created_at
+              FROM conversations c
+              JOIN messages m ON m.conversation_id = c.id
+             WHERE c.user_id = :user_id
+               AND c.organization_id = :org_id
+               AND m.role = 'user'
+               AND m.created_at >= NOW() - (:lookback_days || ' days')::interval
+               AND length(m.content) >= 12
+             ORDER BY c.id, m.created_at ASC
+            """
+        ),
+        {"user_id": user_id, "org_id": org_id, "lookback_days": lookback_days},
+    ).fetchall()
+
+    if len(seed_rows) < min_occurrences:
+        return []
+
+    # In-Python clustering: greedy, single-pass. For each seed, attach to
+    # the first existing cluster whose representative is similar enough.
+    # Otherwise start a new cluster. O(N * K) where K is cluster count,
+    # which is fine for typical N <= ~200 seeds in a 30d window.
+    import hashlib
+
+    clusters: list[dict] = []  # each: {rep, members:[(content, ts)], max_ts}
+
+    def _similar(a: str, b: str) -> float:
+        """Postgres trigram similarity via a one-shot SELECT. Kept inline
+        because we don't want a roundtrip per pair if N is large — but
+        with N <= ~200 the call cost is dominated by network anyway."""
+        try:
+            row = db.execute(
+                text("SELECT similarity(:a, :b) AS s"),
+                {"a": a.lower(), "b": b.lower()},
+            ).fetchone()
+            return float(row.s) if row else 0.0
+        except Exception:  # pragma: no cover
+            return 0.0
+
+    for row in seed_rows:
+        content = (row.content or "").strip()
+        if not content:
+            continue
+        attached = False
+        for cl in clusters:
+            if _similar(content, cl["rep"]) >= similarity_threshold:
+                cl["members"].append((content, row.created_at))
+                if row.created_at > cl["max_ts"]:
+                    cl["max_ts"] = row.created_at
+                    # Prefer the most recent variant as the rep — it
+                    # usually has the freshest date-range phrasing.
+                    cl["rep"] = content
+                attached = True
+                break
+        if not attached:
+            clusters.append({
+                "rep": content,
+                "members": [(content, row.created_at)],
+                "max_ts": row.created_at,
+            })
+
+    # 4: drop clusters already covered by an existing template. We do a
+    # single SQL fetch of the user's template seeds and similarity-test
+    # each cluster rep against them.
+    template_seeds = db.execute(
+        text(
+            """
+            SELECT seed_message FROM templates
+             WHERE owner_user_id = :user_id
+               AND organization_id = :org_id
+               AND archived_at IS NULL
+            """
+        ),
+        {"user_id": user_id, "org_id": org_id},
+    ).fetchall()
+    existing_seeds = [(r.seed_message or "") for r in template_seeds]
+
+    def _already_templated(rep: str) -> bool:
+        for s in existing_seeds:
+            if _similar(rep, s) >= 0.55:
+                return True
+        return False
+
+    surviving = [
+        cl for cl in clusters
+        if len(cl["members"]) >= min_occurrences and not _already_templated(cl["rep"])
+    ]
+    surviving.sort(key=lambda cl: len(cl["members"]), reverse=True)
+
+    out: List[RecurringPrompt] = []
+    for cl in surviving[:limit]:
+        sig = hashlib.sha256(cl["rep"].lower().encode("utf-8")).hexdigest()[:16]
+        out.append(
+            RecurringPrompt(
+                representative_text=cl["rep"],
+                occurrence_count=len(cl["members"]),
+                last_asked=cl["max_ts"].isoformat(),
+                cluster_signature=sig,
+            )
+        )
+    return out

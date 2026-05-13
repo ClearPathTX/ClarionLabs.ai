@@ -10,7 +10,11 @@ import { conversationApi, type Conversation } from '../../../services/conversati
 import { SidebarSearch, type SidebarSearchMode } from './SidebarSearch'
 import { ProjectGroup } from './ProjectGroup'
 import { SearchResultsPanel } from './SearchResultsPanel'
-import { AnomaliesSection } from '../AnomaliesSection'
+// AnomaliesSection was removed from the sidebar as part of the Phase 6
+// fold-in (2026-05-12) — anomaly evidence now flows into Pulse's daily
+// briefs and 7d/30d takeaways rather than a dedicated inbox surface.
+// Keep the AnomaliesSection.tsx file around in case we ever revive the
+// separate inbox; nothing imports it today.
 import { TemplatesSection } from '../TemplatesSection'
 import { RecentRunsSection } from '../RecentRunsSection'
 import { WhatChangedCTA } from '../WhatChangedCTA'
@@ -178,11 +182,6 @@ export function ProjectSidebar({
         >
           <Plus size={16} />
         </button>
-        <AnomaliesSection
-          collapsed
-          onExpand={onToggleCollapsed}
-          refreshToken={refreshToken}
-        />
         <TemplatesSection
           collapsed
           onExpand={onToggleCollapsed}
@@ -218,8 +217,6 @@ export function ProjectSidebar({
         </span>
         <kbd>⌘N</kbd>
       </button>
-
-      <AnomaliesSection refreshToken={refreshToken} />
 
       <TemplatesSection refreshToken={refreshToken} />
       <RecentRunsSection refreshToken={refreshToken} />

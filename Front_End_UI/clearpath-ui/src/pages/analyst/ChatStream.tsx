@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Folder, Share2, Pin, MoreHorizontal, BookmarkPlus } from 'lucide-react'
+import { Folder, Share2, Pin, BookmarkPlus } from 'lucide-react'
 import type { Project } from '../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../services/conversationApi'
 import type { FollowUpChip } from '../../types/analystBlocks'
@@ -8,6 +8,7 @@ import { MessageBubble, type AnalystMessage } from './MessageBubble'
 import { Composer } from './Composer'
 import { ShareConversationModal } from '../../components/messaging/ShareConversationModal'
 import { SaveAsTemplateModal } from '../../components/templates/SaveAsTemplateModal'
+import { RecurringPromptBanner } from './RecurringPromptBanner'
 import { useToast } from '../../components/ui/Toast'
 
 interface ChatStreamProps {
@@ -75,11 +76,13 @@ export function ChatStream({
   onViewPinned,
 }: ChatStreamProps) {
   const streamRef = useRef<HTMLDivElement>(null)
-  const overflowMenuRef = useRef<HTMLDivElement>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [pinBusy, setPinBusy] = useState(false)
-  const [overflowOpen, setOverflowOpen] = useState(false)
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false)
+  // Set when the user clicks "Save as template" on a recurring-prompt
+  // banner. Causes the modal to skip the per-conversation draft fetch
+  // and use this string as the seed. Cleared on modal close.
+  const [recurringSeed, setRecurringSeed] = useState<string | null>(null)
   // Whether the user is "stuck to the bottom" — auto-scroll respects this.
   // Flipped false when the user scrolls up while content is streaming.
   const [stuckToBottom, setStuckToBottom] = useState(true)
@@ -168,27 +171,6 @@ export function ChatStream({
     }
   }
 
-  // Close the overflow menu when the user clicks outside or presses Escape.
-  // Mounted only while the menu is open so the document listener is cheap.
-  useEffect(() => {
-    if (!overflowOpen) return
-    const onPointer = (e: MouseEvent) => {
-      const node = overflowMenuRef.current
-      if (node && !node.contains(e.target as Node)) {
-        setOverflowOpen(false)
-      }
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOverflowOpen(false)
-    }
-    document.addEventListener('mousedown', onPointer)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onPointer)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [overflowOpen])
-
   return (
     <main className="cla-chat">
       <div className="cla-chat-head">
@@ -241,45 +223,43 @@ export function ChatStream({
           >
             <Share2 size={14} />
           </button>
-          <div ref={overflowMenuRef} className="cla-conv-overflow-wrap">
-            <button
-              type="button"
-              className="cla-iconbtn"
-              title="More actions"
-              aria-haspopup="menu"
-              aria-expanded={overflowOpen}
-              disabled={!conversationId}
-              onClick={() => setOverflowOpen((v) => !v)}
-              data-testid="conversation-overflow-btn"
-            >
-              <MoreHorizontal size={14} />
-            </button>
-            {overflowOpen ? (
-              <div
-                className="cla-conv-overflow-menu"
-                role="menu"
-                data-testid="conversation-overflow-menu"
-              >
-                <button
-                  type="button"
-                  className="cla-conv-overflow-item"
-                  role="menuitem"
-                  disabled={!conversationId}
-                  onClick={() => {
-                    setOverflowOpen(false)
-                    if (conversationId == null) return
-                    setSaveTemplateOpen(true)
-                  }}
-                  data-testid="conversation-save-as-template-item"
-                >
-                  <BookmarkPlus size={12} aria-hidden="true" />
-                  <span>Save as template</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
+          {/* Promoted from the overflow menu — templates' main growth
+              lever is discovery, so the action lives next to Pin/Share
+              where new users will see it. Still requires an existing
+              conversationId (can't template a fresh empty thread). */}
+          <button
+            type="button"
+            className="cla-iconbtn"
+            title="Save as template — re-run this analysis later, manually or on a schedule"
+            disabled={!conversationId}
+            onClick={() => {
+              if (conversationId == null) return
+              setSaveTemplateOpen(true)
+            }}
+            data-testid="conversation-save-as-template-btn"
+            aria-label="Save as template"
+          >
+            <BookmarkPlus size={14} />
+          </button>
+          {/* Conversation overflow menu currently has no actions —
+              Save as Template was promoted out to a visible iconbtn
+              above so first-time users discover the feature. Wrapper
+              kept (commented out) so future actions can re-add a menu
+              without re-wiring the click-outside handler. */}
         </div>
       </div>
+
+      {/* Phase 7 Track A3 — recurring-prompts banner. Mounts only when
+          the backend detects a candidate prompt the user hasn't already
+          templated or dismissed this session. Quietly unmounts when
+          there's nothing to suggest. Click → opens the SaveAsTemplate
+          modal with the detected prompt pre-filled as the seed. */}
+      <RecurringPromptBanner
+        onSavePrompt={(p) => {
+          setRecurringSeed(p.representative_text)
+          setSaveTemplateOpen(true)
+        }}
+      />
 
       <div ref={streamRef} className="cla-chat-stream">
         {messages.length === 0 && !isStreaming ? (
@@ -373,18 +353,20 @@ export function ChatStream({
         />
       ) : null}
 
-      {conversationId != null ? (
+      {/* The modal renders for either path: a normal conversation-scoped
+          save, or the recurring-prompts-banner override path (where
+          conversationId may be null but recurringSeed is set). */}
+      {(conversationId != null || recurringSeed != null) ? (
         <SaveAsTemplateModal
           isOpen={saveTemplateOpen}
-          onClose={() => setSaveTemplateOpen(false)}
+          onClose={() => {
+            setSaveTemplateOpen(false)
+            setRecurringSeed(null)
+          }}
           conversationId={conversationId}
+          seedOverride={recurringSeed ?? undefined}
           onSaved={() => {
             toast.success('Saved as template — visible in the sidebar.')
-            // Bumping the sidebar refreshToken is owned by AnalystV3; the
-            // existing onConversationUpdated hook re-pulls thread state and
-            // is the closest analogue. The TemplatesSection polls on its
-            // own `refreshToken` from the same parent, so AnalystV3 will
-            // wire that in via the next refresh tick.
             onConversationUpdated?.()
           }}
         />

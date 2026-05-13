@@ -7,6 +7,7 @@
  */
 import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
+import { authApi } from './authApi'
 
 const API_BASE = API_URL
 
@@ -90,7 +91,10 @@ export interface AnnotationWindowQuery {
 // ---------------------------------------------------------------------------
 
 function getAuthHeaders(): HeadersInit {
-  const token = localStorage.getItem('auth_token')
+  // Use authApi.getToken() so SaaS users (whose JWT lives under
+  // `'saas_token'`) also authenticate correctly. Reading `'auth_token'`
+  // directly silently 401s for SaaS users.
+  const token = authApi.getToken()
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),

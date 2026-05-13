@@ -6,6 +6,7 @@
  */
 import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
+import { authApi } from './authApi'
 
 const API_BASE = API_URL
 
@@ -161,7 +162,11 @@ export interface RunNowResponse {
 // ---------------------------------------------------------------------------
 
 function getAuthHeaders(): HeadersInit {
-  const token = localStorage.getItem('auth_token')
+  // Use authApi.getToken() instead of reading localStorage directly. The
+  // raw `'auth_token'` key only holds the internal-user JWT; SaaS users'
+  // tokens live under `'saas_token'`. authApi.getToken() picks the right
+  // one based on the `is_saas_user` flag, so this works for both flows.
+  const token = authApi.getToken()
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -323,6 +328,25 @@ const templatesApi = {
     })
     return _json<TemplateRun>(res)
   },
+
+  /** Phase 7 Track A3 — recurring-prompt detection. Returns prompts the
+   *  user has asked >=3 times in the last 30d that aren't already
+   *  covered by a template. Empty list means "no suggestions". */
+  async getRecurringPrompts(): Promise<RecurringPrompt[]> {
+    const res = await apiFetch(
+      `${API_BASE}/analyst/recurring-prompts`,
+      { headers: getAuthHeaders() },
+    )
+    return _json<RecurringPrompt[]>(res)
+  },
+}
+
+export interface RecurringPrompt {
+  representative_text: string
+  occurrence_count: number
+  last_asked: string
+  /** Stable hash for sessionStorage dismissal tracking. */
+  cluster_signature: string
 }
 
 export default templatesApi

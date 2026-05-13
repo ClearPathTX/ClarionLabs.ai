@@ -50,6 +50,7 @@ import templatesApi, {
 } from '../../services/templatesApi'
 import { GlobalNav } from '../../components/navigation/GlobalNav'
 import { useToast, ToastProvider } from '../../components/ui/Toast'
+import { SchedulesPanel } from './SchedulesPanel'
 import '../../styles/analyst-v3.css'
 
 const RUN_POLL_INTERVAL_MS = 2000
@@ -161,7 +162,12 @@ function TemplateDetailSurface() {
         stopPolling()
         setRun({ status: tr.status, runId })
         if (tr.status === 'succeeded' || tr.status === 'empty') {
-          navigate(`${analystPath}?context_template_run_id=${runId}`)
+          // Land on the canonical run-detail page so the user sees the
+          // structured output rendered the same way scheduled runs are
+          // viewed. The chat-thread deep-link
+          // (`?context_template_run_id=`) remains available from the
+          // "Continue this thread" CTA on TemplateRunDetail for branching.
+          navigate(`${analystPath}/template-runs/${runId}`)
         } else if (tr.status === 'failed') {
           // Inline banner stays mounted on the detail surface; the toast is
           // a secondary nudge for users who navigated away and back.
@@ -465,24 +471,12 @@ function TemplateDetailSurface() {
           </div>
         </div>
 
-        {/* ===================================================================
-            SCHEDULES SLOT — Phase 7 Track B2 owns this section.
-            B2's PR replaces the placeholder below with:
-                <ScheduleList templateId={template.id} />
-            Until then we render a labeled placeholder so users see what's
-            coming + the merge surface stays a single import + section
-            replacement (no conflict with B1).
-            =================================================================== */}
         <section
           className="cla-templates-detail-schedules-slot"
           data-testid="template-schedules-slot"
           aria-label="Schedules"
         >
-          {/* TODO(phase7-b2): replace with <ScheduleList templateId={template.id} /> */}
-          <div className="cla-templates-detail-label">Schedules</div>
-          <p className="cla-templates-detail-muted">
-            Schedules — loaded by B2.
-          </p>
+          <SchedulesPanel templateId={template.id} />
         </section>
       </div>
     </div>

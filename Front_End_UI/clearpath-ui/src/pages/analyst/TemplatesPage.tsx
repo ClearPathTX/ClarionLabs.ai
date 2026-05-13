@@ -113,12 +113,26 @@ export function TemplatesPage() {
         {!loaded ? (
           <div className="cla-templates-page-empty">Loading…</div>
         ) : templates.length === 0 ? (
-          <div className="cla-templates-page-empty" data-testid="templates-page-empty">
-            <p>No templates yet.</p>
+          <div
+            className="cla-templates-page-empty"
+            data-testid="templates-page-empty"
+          >
+            <p className="cla-templates-page-empty-headline">
+              Save an analysis once. Re-run it anytime.
+            </p>
             <p className="cla-templates-page-empty-hint">
-              Open any conversation, click the overflow menu, and choose
-              "Save as template" to convert a question into a re-runnable
-              report.
+              Templates are saved analyst questions you can re-run on
+              demand — or on a schedule. Run the same Meta Ads audit
+              every Monday morning. Get a weekly funnel report without
+              re-typing the prompt. Each run produces the same kind of
+              structured response (Clarion's Read, KPI tiles, charts)
+              as a live chat.
+            </p>
+            <p className="cla-templates-page-empty-hint">
+              <strong>To create one:</strong> open any analyst thread,
+              click the <BookmarkPlus size={12} aria-hidden /> bookmark
+              icon next to Pin / Share in the chat header, then choose
+              a cadence on the template detail page.
             </p>
           </div>
         ) : (

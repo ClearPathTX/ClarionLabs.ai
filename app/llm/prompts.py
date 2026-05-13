@@ -1096,6 +1096,28 @@ RULES:
 - Flag any stages with 0 output despite spend as CRITICAL with severity "urgent".
 - Identify the best and worst performing source groups.
 - The severity field MUST be one of: "urgent", "watch", "info". Do not emit "red" / "amber" / "green".
+
+ANOMALY EVIDENCE:
+The data blob may include a `=== RECENT ANOMALIES (LAST Nd) ===` section listing
+metric outliers the anomaly detector flagged in the window. Each row carries:
+entity, metric, current value vs baseline, percent change, z-score, severity,
+and confidence. Use these rows as *evidence* for the insights you would write
+anyway — not as a separate section the user sees, and never as a verbatim list.
+
+How to weave them in:
+- A row with `band_before → band_after` showing a worsening band (e.g.
+  `good → action`) is strong support for a CRITICAL insight with severity
+  "urgent" — surface the named entity and the magnitude.
+- A high-confidence (`conf` ≥ 0.75) row that contradicts an otherwise-flat
+  aggregate average is the canonical TREND insight: it tells you the
+  average is hiding a specific entity's shift.
+- Multiple anomalies on the same metric across different entities are a
+  STRONG signal of a systemic shift — promote those above per-entity
+  takeaways to a single OPPORTUNITY / CRITICAL insight that names the pattern.
+- A single low-confidence (`conf` < 0.6) row is weak evidence; do not let it
+  drive an "urgent" insight on its own.
+- If no anomalies section is present, behave as before — the absence just
+  means the detector saw nothing material in this window.
 """
 
 

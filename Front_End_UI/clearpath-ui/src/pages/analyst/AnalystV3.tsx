@@ -134,6 +134,22 @@ function AnalystV3Surface() {
   const [conversationTitle, setConversationTitle] = useState<string | null>(null)
   const [currentConversation, setCurrentConversation] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<AnalystMessage[]>([])
+  // Per-assistant-message accumulator updated synchronously by the SSE
+  // chunk/block callbacks. We CANNOT read `messages` state from inside
+  // `onDone` because React batches state updates from event handlers —
+  // the latest `content` chunks may not have committed by the time
+  // onDone fires, so reading state directly misses them. We also can't
+  // read via `setMessages((prev) => ...)` because that updater runs in
+  // a future render, not synchronously. The ref pattern sidesteps both:
+  // every text/block chunk lands in the ref AT CALLBACK TIME, and
+  // onDone reads it immediately. The ref entry is cleared once the
+  // message is persisted.
+  const assistantStreamPartsRef = useRef<
+    Map<string | number, MessagePart[]>
+  >(new Map())
+  // Guard set so StrictMode's double-invocation of onDone doesn't fire
+  // the addMessage POST twice (we've shipped this dedupe bug before).
+  const persistedAssistantIdsRef = useRef<Set<string | number>>(new Set())
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
   const [lastError, setLastError] = useState<StreamError | null>(null)
@@ -455,6 +471,15 @@ function AnalystV3Surface() {
    * back to writing directly into `parts` so the message still updates.
    */
   const appendAssistantText = (assistantId: string | number, chunk: string) => {
+    // Sync-side accumulator: always push the chunk into the ref so
+    // onDone can read the FULL stream regardless of React's render
+    // timing. See `assistantStreamPartsRef` declaration above.
+    const live = assistantStreamPartsRef.current.get(assistantId) ?? []
+    assistantStreamPartsRef.current.set(assistantId, [
+      ...live,
+      { kind: 'text', text: chunk },
+    ])
+
     setMessages((prev) =>
       prev.map((msg) => {
         if (msg.id !== assistantId) return msg
@@ -480,6 +505,13 @@ function AnalystV3Surface() {
   }
 
   const appendAssistantBlock = (assistantId: string | number, block: AnalystBlock) => {
+    // Sync-side accumulator (see assistantStreamPartsRef declaration).
+    const live = assistantStreamPartsRef.current.get(assistantId) ?? []
+    assistantStreamPartsRef.current.set(assistantId, [
+      ...live,
+      { kind: 'block', block },
+    ])
+
     setMessages((prev) =>
       prev.map((msg) => {
         if (msg.id !== assistantId) return msg
@@ -782,80 +814,86 @@ function AnalystV3Surface() {
               setAssistantTools(assistantId, null)
               abortRef.current = null
 
-              // Persist assistant message + compute follow-up chips.
-              setMessages((prev) => {
-                const finalMsg = prev.find((m) => m.id === assistantId)
-                if (!finalMsg) return prev
+              // StrictMode (dev) can re-run this callback. Persist
+              // exactly once per assistantId.
+              if (persistedAssistantIdsRef.current.has(assistantId)) return
+              persistedAssistantIdsRef.current.add(assistantId)
 
-                // The reveal animator may still be draining revealQueue
-                // into parts at this point. For PERSISTENCE we want the
-                // full message body — anything visible PLUS anything
-                // still queued — so the saved row matches what the user
-                // will eventually see. The animator continues to drain
-                // into the live UI independently.
-                const allParts: MessagePart[] = [
-                  ...finalMsg.parts,
-                  ...(finalMsg.revealQueue ?? []),
-                ]
-                const body = allParts
-                  .filter((p) => p.kind === 'text')
-                  .map((p) => (p as { kind: 'text'; text: string }).text)
-                  .join('')
+              // Read the full ordered stream from the ref we've been
+              // pushing into synchronously during the stream. This is
+              // the AUTHORITATIVE source for persistence because:
+              //   1. React state updates from SSE handlers are batched —
+              //      reading `messages` state directly from inside
+              //      onDone misses the most recent chunks.
+              //   2. setMessages((prev) => ...) updaters run in a
+              //      future render, not synchronously — we can't grab
+              //      `prev` into a local var here.
+              // The ref is populated alongside every setMessages call
+              // in appendAssistantText / appendAssistantBlock.
+              const allParts: MessagePart[] =
+                assistantStreamPartsRef.current.get(assistantId) ?? []
+              assistantStreamPartsRef.current.delete(assistantId)
+              const body = allParts
+                .filter((p) => p.kind === 'text')
+                .map((p) => (p as { kind: 'text'; text: string }).text)
+                .join('')
 
-                if (conversationId != null) {
-                  // Phase 1 Track C — collect any per-block confidence
-                  // reasoning so the chip survives a page refresh.
-                  const reasoningMap: Record<string, string> = {}
-                  for (const part of allParts) {
-                    if (part.kind !== 'block') continue
-                    const blk = part.block as
-                      | (AnalystBlock & {
+              if (conversationId != null) {
+                // Phase 1 Track C — collect any per-block confidence
+                // reasoning so the chip survives a page refresh.
+                const reasoningMap: Record<string, string> = {}
+                for (const part of allParts) {
+                  if (part.kind !== 'block') continue
+                  const blk = part.block as
+                    | (AnalystBlock & {
+                        confidence_reasoning?: string
+                        items?: Array<{
+                          label: string
                           confidence_reasoning?: string
-                          items?: Array<{
-                            label: string
-                            confidence_reasoning?: string
-                          }>
-                        })
-                    if (blk.confidence_reasoning) {
-                      reasoningMap[blk.block_id] = blk.confidence_reasoning
-                    }
-                    // KPI items also carry per-item reasoning; store under
-                    // a `${block_id}:${label}` composite key so the chip
-                    // can be looked up on rehydrate (out of scope for
-                    // Phase 1 — we just persist for future use).
-                    if (Array.isArray(blk.items)) {
-                      for (const item of blk.items) {
-                        if (item.confidence_reasoning) {
-                          reasoningMap[
-                            `${blk.block_id}:${item.label}`
-                          ] = item.confidence_reasoning
-                        }
+                        }>
+                      })
+                  if (blk.confidence_reasoning) {
+                    reasoningMap[blk.block_id] = blk.confidence_reasoning
+                  }
+                  // KPI items also carry per-item reasoning; store under
+                  // a `${block_id}:${label}` composite key so the chip
+                  // can be looked up on rehydrate (out of scope for
+                  // Phase 1 — we just persist for future use).
+                  if (Array.isArray(blk.items)) {
+                    for (const item of blk.items) {
+                      if (item.confidence_reasoning) {
+                        reasoningMap[
+                          `${blk.block_id}:${item.label}`
+                        ] = item.confidence_reasoning
                       }
                     }
                   }
-
-                  conversationApi
-                    .addMessage(conversationId, {
-                      role: 'assistant',
-                      content: body,
-                      data_summary: { parts: allParts },
-                      time_window: resolvedRange ?? undefined,
-                      confidence_reasoning:
-                        Object.keys(reasoningMap).length > 0
-                          ? reasoningMap
-                          : undefined,
-                    })
-                    .catch(() => {
-                      /* best-effort */
-                    })
                 }
 
-                const chips = generateFollowUpChips(body, userText)
-                if (chips.length === 0) return prev
-                return prev.map((m) =>
-                  m.id === assistantId ? { ...m, followUpChips: chips } : m
+                conversationApi
+                  .addMessage(conversationId, {
+                    role: 'assistant',
+                    content: body,
+                    data_summary: { parts: allParts },
+                    time_window: resolvedRange ?? undefined,
+                    confidence_reasoning:
+                      Object.keys(reasoningMap).length > 0
+                        ? reasoningMap
+                        : undefined,
+                  })
+                  .catch(() => {
+                    /* best-effort */
+                  })
+              }
+
+              const chips = generateFollowUpChips(body, userText)
+              if (chips.length > 0) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantId ? { ...m, followUpChips: chips } : m
+                  )
                 )
-              })
+              }
             },
             onError: (errMsg) => {
               // Server-emitted SSE error event. Leave the partial bubble

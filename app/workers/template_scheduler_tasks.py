@@ -595,9 +595,14 @@ async def _drive_analyst(
                 f"block types when the data permits: {kinds}."
             )
 
-    # Tool-execution callback shape mirrors what `analyst_chat_stream` uses.
-    async def _tool_executor(tool_use_block):
-        return await executor.execute_tool(tool_use_block)
+    # Tool-execution callback: pass `executor.execute` directly the same
+    # way `analyst_chat_stream` does. The earlier wrapper that called
+    # `executor.execute_tool(tool_use_block)` was wrong on both the
+    # method name AND the arg shape — `AnalystToolExecutor.execute`
+    # takes a LIST of tool_use blocks (it parallelizes via asyncio.gather
+    # when more than one tool is requested in a round) and there is no
+    # `execute_tool` method. Caused every template run to fail with
+    # AttributeError before any tool was invoked.
 
     accumulated_text_parts: list[str] = []
     tool_call_log: list[dict[str, Any]] = []
@@ -607,7 +612,7 @@ async def _drive_analyst(
         system_prompt=system_prompt,
         conversation_history=[],
         tools=tools,
-        tool_executor=_tool_executor,
+        tool_executor=executor.execute,
         max_tool_rounds=_MAX_TOOL_ROUNDS,
         endpoint="/template-scheduler/run-template",
         user_id=owner_user_id,

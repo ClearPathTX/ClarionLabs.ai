@@ -179,7 +179,7 @@ export function CompareToButton({
         }}
         aria-label={`Compare ${item.label} to a prior period`}
         aria-expanded={open}
-        title="Compare to prior period"
+        title={`Compare ${item.label} to a prior period (last week, month, quarter, or custom range)`}
       >
         <History size={11} aria-hidden />
       </button>
