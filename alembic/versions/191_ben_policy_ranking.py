@@ -1,7 +1,7 @@
 """Add policy_ranking column to ben_eligibility_checks.
 
-Revision ID: 174_ben_policy_ranking
-Revises: 173_vob_record_ben_check_link
+Revision ID: 191_ben_policy_ranking
+Revises: 190_widen_search_term_rec_campaign_id
 
 Internal placement-friendliness ranking attached to verifications by
 rep_admin users. Allowed values: tier_1..tier_5 (NULL = unranked).
@@ -11,8 +11,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "174_ben_policy_ranking"
-down_revision = "173_vob_record_ben_check_link"
+revision = "191_ben_policy_ranking"
+down_revision = "190_widen_search_term_rec_campaign_id"
 branch_labels = None
 depends_on = None
 
