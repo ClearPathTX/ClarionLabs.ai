@@ -55,7 +55,14 @@ from app.models.sqlalchemy_models import (
 )
 
 
-router = APIRouter(prefix="/api", tags=["templates"])
+router = APIRouter(tags=["templates"])
+# NOTE: No `/api` prefix here. The nginx-ecs.conf sidecar handles the
+# `/api/` → backend mapping via `location /api/ { rewrite ^/api/(.*)$ /$1
+# break; }`. If we declared `prefix="/api"`, the route would register as
+# `/api/templates`, nginx would strip the `/api/`, FastAPI would receive
+# `/templates`, and no handler would match (FastAPI returned 404).
+# Routes live under `/templates`, `/template-runs`, `/template-schedules`
+# on the FastAPI side and clients hit them via `/api/templates` etc.
 
 
 # ---------------------------------------------------------------------------

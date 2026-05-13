@@ -36,7 +36,12 @@ from app.models.sqlalchemy_models import (
 )
 
 
-router = APIRouter(prefix="/api", tags=["analysis-share"])
+router = APIRouter(tags=["analysis-share"])
+# NOTE: No `/api` prefix. nginx strips `/api/` from incoming URLs before
+# forwarding to FastAPI (see templates_api.py for full context). Routes
+# inside this module live under `/messages/{id}/share-links`,
+# `/shared-links/{id}/revoke`, `/shared/analysis/{token}` on the FastAPI
+# side and clients hit them via `/api/messages/.../share-links` etc.
 
 
 # ---------------------------------------------------------------------------

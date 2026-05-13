@@ -39,7 +39,11 @@ from app.models.sqlalchemy_models import (
 )
 
 
-router = APIRouter(prefix="/api", tags=["notes"])
+router = APIRouter(tags=["notes"])
+# NOTE: No `/api` prefix. nginx strips `/api/` from incoming URLs before
+# forwarding to FastAPI (see templates_api.py for full context). Routes
+# inside this module live under `/notes`, `/messages/{id}/notes` on the
+# FastAPI side and clients hit them via `/api/notes`, `/api/messages/.../notes`.
 
 
 # ---------------------------------------------------------------------------

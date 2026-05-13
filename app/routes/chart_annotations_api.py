@@ -32,7 +32,11 @@ from app.models.sqlalchemy_models import (
 )
 
 
-router = APIRouter(prefix="/api/chart-annotations", tags=["chart-annotations"])
+router = APIRouter(prefix="/chart-annotations", tags=["chart-annotations"])
+# NOTE: No `/api` segment in the prefix. nginx strips `/api/` from
+# incoming URLs before forwarding to FastAPI (see templates_api.py for
+# the full story), so registering under `/chart-annotations` is the
+# correct backend path. Clients still hit `/api/chart-annotations`.
 
 
 # ---------------------------------------------------------------------------
