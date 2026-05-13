@@ -35,6 +35,7 @@ from app.services.sf_mapping_seed import (
     VALID_OBJECT_SCOPES,
 )
 from app.core.saas_security import get_current_saas_user
+from app.services.audit_service import log_audit, ACTION_UPDATE
 from app.constants.salesforce_mapping import (
     STANDARD_FIELD_CONCEPTS,
     REQUIRED_FIELD_CONCEPTS,
@@ -87,14 +88,24 @@ _CONCEPT_TABLE_MAP = {
     "opp_lead_source": ("organization_salesforce_opportunities",  "lead_source"),
 }
 
-# Concepts subject to the cross-org SF-Lead-Transfer allowlist filter. Only
-# the lead_source family is filtered — statuses/stages are mapped manually
-# and shouldn't be silently dropped.
-_LEAD_SOURCE_FILTERED_CONCEPTS = {"lead_source", "opp_lead_source"}
+# Concepts subject to the cross-org SF-Lead-Transfer allowlist filter. The
+# transfer worker (meta_lead_transfer_tasks) only copies Lead rows, so only
+# Lead-side lead_source can carry drift from another org — opp_lead_source
+# is filled exclusively from the org's own Opportunity sync.
+_LEAD_SOURCE_FILTERED_CONCEPTS = {"lead_source"}
 
-# Tables that carry a source_salesforce_id discriminator distinguishing
-# native rows (NULL) from rows copied in by meta_lead_transfer_tasks (NOT NULL).
-_TRANSFER_AWARE_TABLES = {"organization_salesforce_leads"}
+# Tables on which the per-org `source_lead_sources` allowlist applies in the
+# wizard. Mirrors _LEAD_SOURCE_FILTERED_CONCEPTS — the transfer worker only
+# deposits rows into organization_salesforce_leads, so that's the only table
+# where allowlist filtering is meaningful.
+_PER_ORG_ALLOWLIST_TABLES = {
+    "organization_salesforce_leads",
+}
+
+# Subset of _PER_ORG_ALLOWLIST_TABLES that carry a source_salesforce_id
+# discriminator distinguishing native rows (NULL) from rows copied in by
+# meta_lead_transfer_tasks (NOT NULL).
+_TRANSFER_DISCRIMINATOR_TABLES = {"organization_salesforce_leads"}
 
 
 def _get_transfer_allowed_lead_sources(db: Session, org_id: str) -> List[str]:
@@ -184,23 +195,33 @@ def _picklist_values_for_field(
             allowed_sources: List[str] = []
             if (
                 field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
-                and table in _TRANSFER_AWARE_TABLES
+                and table in _PER_ORG_ALLOWLIST_TABLES
             ):
                 allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
 
             if allowed_sources:
-                rows = db.execute(
-                    text(
-                        f"SELECT {expr} AS value, "
-                        f"BOOL_OR(source_salesforce_id IS NULL) AS has_native "
-                        f"FROM {table} "
-                        f"WHERE organization_id = :org_id AND {expr} IS NOT NULL "
-                        f"GROUP BY {expr}"
-                    ),
-                    {"org_id": str(org_id)},
-                ).fetchall()
-                for value, has_native in rows:
-                    if value and _value_passes_transfer_filter(value, bool(has_native), allowed_sources):
+                if table in _TRANSFER_DISCRIMINATOR_TABLES:
+                    rows = db.execute(
+                        text(
+                            f"SELECT {expr} AS value, "
+                            f"BOOL_OR(source_salesforce_id IS NULL) AS has_native "
+                            f"FROM {table} "
+                            f"WHERE organization_id = :org_id AND {expr} IS NOT NULL "
+                            f"GROUP BY {expr}"
+                        ),
+                        {"org_id": str(org_id)},
+                    ).fetchall()
+                    pairs = [(r[0], bool(r[1])) for r in rows]
+                else:
+                    # No source_salesforce_id column on this table → can't tell
+                    # native from drift. Filter degrades to allowlist-only.
+                    rows = db.execute(
+                        text(f"SELECT DISTINCT {expr} FROM {table} WHERE organization_id = :org_id AND {expr} IS NOT NULL"),
+                        {"org_id": str(org_id)},
+                    ).fetchall()
+                    pairs = [(r[0], False) for r in rows]
+                for value, has_native in pairs:
+                    if value and _value_passes_transfer_filter(value, has_native, allowed_sources):
                         seen.add(value)
             else:
                 rows = db.execute(
@@ -683,6 +704,18 @@ async def save_field_mappings(
                 **report,
             }
 
+    log_audit(
+        db, org_id, current_user.id, ACTION_UPDATE,
+        resource_type="salesforce_mapping_fields",
+        resource_id=None,
+        changes={
+            "concept_count": len(request.mappings),
+            "concepts": [m.mapped_to_standard for m in request.mappings],
+            "same_as_phone": request.same_as_phone,
+            "value_mapping_migration": migration_summary or None,
+        },
+    )
+
     db.commit()
 
     if migration_summary:
@@ -752,29 +785,33 @@ async def get_picklist_values(
     if (
         field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
         and source is not None
-        and source[0] in _TRANSFER_AWARE_TABLES
+        and source[0] in _PER_ORG_ALLOWLIST_TABLES
     ):
         allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
         if allowed_sources:
             allowed_set = set(allowed_sources)
             filter_active = True
-            try:
-                table, expr = source
-                native_rows = db.execute(
-                    text(
-                        f"SELECT DISTINCT {expr} FROM {table} "
-                        f"WHERE organization_id = :org_id "
-                        f"AND {expr} IS NOT NULL "
-                        f"AND source_salesforce_id IS NULL"
-                    ),
-                    {"org_id": str(org_id)},
-                ).fetchall()
-                native_value_set = {r[0] for r in native_rows if r[0]}
-            except Exception as e:
-                logger.warning(
-                    f"[SF-MAPPING] Could not query native values for "
-                    f"{field.mapped_to_standard} (org={org_id}): {e}"
-                )
+            table, expr = source
+            # Only tables with a transfer discriminator can identify "native"
+            # rows. Today that's just organization_salesforce_leads — the only
+            # table the transfer worker writes to.
+            if table in _TRANSFER_DISCRIMINATOR_TABLES:
+                try:
+                    native_rows = db.execute(
+                        text(
+                            f"SELECT DISTINCT {expr} FROM {table} "
+                            f"WHERE organization_id = :org_id "
+                            f"AND {expr} IS NOT NULL "
+                            f"AND source_salesforce_id IS NULL"
+                        ),
+                        {"org_id": str(org_id)},
+                    ).fetchall()
+                    native_value_set = {r[0] for r in native_rows if r[0]}
+                except Exception as e:
+                    logger.warning(
+                        f"[SF-MAPPING] Could not query native values for "
+                        f"{field.mapped_to_standard} (org={org_id}): {e}"
+                    )
 
     def _is_value_allowed(val: str) -> bool:
         if not filter_active:
@@ -956,6 +993,21 @@ async def save_stage_mappings(
                 display_order=i,
                 is_active=True,
             ))
+
+    log_audit(
+        db, org_id, current_user.id, ACTION_UPDATE,
+        resource_type="salesforce_mapping_stages",
+        resource_id=str(request.source_field_id),
+        changes={
+            "source_field_id": request.source_field_id,
+            "source_field_api_name": field.field_api_name,
+            "scope": scope,
+            "mappings": [
+                {"source_value": m.source_value, "standard_stage": m.standard_stage}
+                for m in request.mappings
+            ],
+        },
+    )
 
     db.commit()
 
@@ -1318,7 +1370,59 @@ async def get_lead_source_values(
             seen.add(val)
             all_values.append(val)
 
+    # Cross-org SF Lead Transfer allowlist. When this org receives leads from
+    # another org, hide every Lead Source value that isn't either (a) in its
+    # configured source_lead_sources allowlist, or (b) present on a native
+    # (non-transferred) row. Same logic as get_picklist_values — kept in sync
+    # because the wizard's Lead Source section calls THIS endpoint, not
+    # /picklist-values.
+    allowed_sources = _get_transfer_allowed_lead_sources(db, str(org_id))
+    allowed_set = set(allowed_sources)
+
     for field in source_fields:
+        source = _resolve_concept_data_source(field)
+        field_filter_active = bool(
+            allowed_sources
+            and field.mapped_to_standard in _LEAD_SOURCE_FILTERED_CONCEPTS
+            and source is not None
+            and source[0] in _PER_ORG_ALLOWLIST_TABLES
+        )
+
+        native_value_set: set[str] = set()
+        # Only tables with a source_salesforce_id discriminator can resolve a
+        # native-row set. Today that's just organization_salesforce_leads —
+        # the transfer worker only deposits Lead rows, so it's also the only
+        # table where the filter activates at all.
+        if (
+            field_filter_active
+            and source is not None
+            and source[0] in _TRANSFER_DISCRIMINATOR_TABLES
+        ):
+            try:
+                table, expr = source
+                native_rows = db.execute(
+                    text(
+                        f"SELECT DISTINCT {expr} FROM {table} "
+                        f"WHERE organization_id = :org_id "
+                        f"AND {expr} IS NOT NULL "
+                        f"AND source_salesforce_id IS NULL"
+                    ),
+                    {"org_id": str(org_id)},
+                ).fetchall()
+                native_value_set = {r[0] for r in native_rows if r[0]}
+            except Exception as e:
+                logger.warning(
+                    f"[SF-MAPPING] lead-source-values: native-value lookup failed "
+                    f"for {field.field_api_name}: {e}"
+                )
+
+        def _allowed(val: Optional[str]) -> bool:
+            if not val:
+                return False
+            if not field_filter_active:
+                return True
+            return val in allowed_set or val in native_value_set
+
         # 1) Configured picklist values from SF describe (active + inactive).
         raw = field.picklist_values
         if isinstance(raw, str):
@@ -1330,14 +1434,17 @@ async def get_lead_source_values(
         if isinstance(raw, list):
             for v in raw:
                 if isinstance(v, dict):
-                    _add(v.get("value") or v.get("label"))
+                    candidate = v.get("value") or v.get("label")
                 elif isinstance(v, str):
-                    _add(v)
+                    candidate = v
+                else:
+                    candidate = None
+                if _allowed(candidate):
+                    _add(candidate)
 
         # 2) Distinct values present in synced rows — covers retired picklist
         # entries plus any values our user can map even though SF didn't list
         # them in describe (common for non-restricted picklists).
-        source = _resolve_concept_data_source(field)
         if source is None:
             continue
         table, expr = source
@@ -1347,7 +1454,8 @@ async def get_lead_source_values(
                 {"org_id": str(org_id)},
             ).fetchall()
             for row in data_vals:
-                _add(row[0])
+                if _allowed(row[0]):
+                    _add(row[0])
         except Exception as e:
             logger.warning(f"[SF-MAPPING] lead-source-values: could not query {table} for {field.field_api_name}: {e}")
 
@@ -1423,6 +1531,20 @@ async def save_lead_source_mappings(
             display_order=display_order,
         )
         db.add(mapping)
+
+    log_audit(
+        db, org_id, user.id, ACTION_UPDATE,
+        resource_type="salesforce_mapping_lead_sources",
+        resource_id=str(request.source_field_id),
+        changes={
+            "source_field_id": request.source_field_id,
+            "source_field_api_name": field.field_api_name,
+            "mappings": [
+                {"source_value": m.source_value, "group_name": m.group_name}
+                for m in request.mappings
+            ],
+        },
+    )
 
     db.commit()
     logger.info(f"Saved {len(request.mappings)} lead source mappings for org {org_id}")
@@ -1540,6 +1662,24 @@ async def save_campaign_mappings(
             campaign_name=item.campaign_name,
         )
         db.add(mapping)
+
+    log_audit(
+        db, org_id, user.id, ACTION_UPDATE,
+        resource_type="salesforce_mapping_campaigns",
+        resource_id=None,
+        changes={
+            "mapping_count": len(request.mappings),
+            "mappings": [
+                {
+                    "source_value": m.source_value,
+                    "platform": m.platform,
+                    "campaign_id": m.campaign_id,
+                    "campaign_name": m.campaign_name,
+                }
+                for m in request.mappings
+            ],
+        },
+    )
 
     db.commit()
     logger.info(f"[SF-MAPPING] Saved {len(request.mappings)} campaign mappings for org {org_id}")

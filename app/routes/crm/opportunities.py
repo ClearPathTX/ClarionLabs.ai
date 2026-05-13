@@ -43,21 +43,130 @@ router = APIRouter(tags=["CRM - Opportunities"])
 # STAGE ↔ STATUS MAPPING
 # =============================================================================
 
-# Fallback when no pipeline_stage picklist is configured for the org
+# Canonical pipeline stages — always shown in this order on the Seller Hub
+CANONICAL_PIPELINE_STAGES = [
+    "Pending VOB",
+    "Needs Assessment",
+    "Approved to Admit",
+    "Rebook",
+    "Pending Admit",
+    "Admitted",
+    "Long Term Follow Up",
+]
+
+# Fallback when no pipeline_stage picklist is configured for the org.
+# Maps every known raw status (case-insensitive lookup) → canonical stage label.
 FALLBACK_STATUS_TO_LABEL = {
+    # Pending VOB
     "new": "Pending VOB",
     "open": "Pending VOB",
-    "contacted": "Pending VOB",
     "pending_vob": "Pending VOB",
+    "attempted contact": "Pending VOB",
+    "engaged": "Pending VOB",
+    "added to dialer": "Pending VOB",
+    "needs ins info": "Pending VOB",
+    # Needs Assessment
+    "contacted": "Needs Assessment",
     "needs_assessment": "Needs Assessment",
-    "qualified": "Approved to Admit",
+    "needs assessment": "Needs Assessment",
+    "needs follow up": "Needs Assessment",
+    "needs follow up - insurance": "Needs Assessment",
+    "needs follow up - private pay": "Needs Assessment",
+    "working": "Needs Assessment",
+    "working - contacted": "Needs Assessment",
+    "in progress": "Needs Assessment",
+    # Approved to Admit
+    "vob_verified": "Approved to Admit",
+    "approved_to_admit": "Approved to Admit",
+    "approved for admission": "Approved to Admit",
+    "viable vob": "Approved to Admit",
+    "pitched vob": "Approved to Admit",
+    # Rebook
+    "follow_up": "Rebook",
     "rebook": "Rebook",
-    "admitted": "Closed Won",
-    "closed_lost": "Closed",
-    "disqualified": "Closed",
+    "booked and backed out": "Rebook",
+    "missed call": "Rebook",
+    # Pending Admit
+    "qualified": "Pending Admit",
+    "pending_admit": "Pending Admit",
+    "pending admit": "Pending Admit",
+    "pending transferred": "Pending Admit",
+    # Admitted
+    "admitted": "Admitted",
+    "closed_won": "Admitted",
+    # Long Term Follow Up
+    "closed": "Long Term Follow Up",
+    "long_term_follow_up": "Long Term Follow Up",
+    "long term follow up": "Long Term Follow Up",
+    "ltfu": "Long Term Follow Up",
+    "nurturing": "Long Term Follow Up",
+    "alumni": "Long Term Follow Up",
 }
 
-CLOSED_STATUSES = {"admitted", "closed_lost", "disqualified"}
+# Statuses excluded from the pipeline view entirely.
+# These are denied/disqualified/non-lead records, or call-level statuses, not pipeline records.
+EXCLUDED_STATUSES = {
+    "prospect", "call_only", "closed_lost", "disqualified",
+    "do not call", "spam", "invalid number", "duplicate", "duplicate call",
+    "hang up/dead air", "hangup", "no answer", "not answering", "answered",
+    "busy", "failed",
+    "state insurance/medicaid/medicare/no insurance", "state insurance/no coverage",
+    "not seeking substance abuse/wrong number", "looking for a different facility",
+    "looking for treatment in there area", "financially denied", "clinically denied",
+    "no out of network benefits", "adolescent under 18", "spanish only",
+    "facility call", "facility call/ existing client", "careers",
+    "referred out", "referred out - cpts handled", "referred out - facility handled",
+    "referred out admitted",
+    "transferred_prism", "transferred - quadrant referral", "transferred - quadrant viable vob",
+    "transferred - peak path referral", "transferred - peak path viable vob",
+    "transferred - compassion viable vob", "transferred - compassion referral",
+    "transferred - treatment x viable vob", "transferred - treatment x referral",
+    "transferred - epiphany viable vob",
+    "web-form never made contact", "pending referral", "unqualified/ not mh or sud",
+}
+
+CLOSED_STATUSES = {"admitted", "long_term_follow_up", "closed_lost", "disqualified"}
+
+
+def normalize_status_to_stage(
+    raw_status: Optional[str],
+    status_to_label: Dict[str, str],
+) -> Optional[str]:
+    """Map any raw status (case-insensitive) to a canonical pipeline stage label.
+
+    Returns None if the status should be excluded from the pipeline view.
+    Tries: (1) direct match against canonical stage labels, (2) org picklist key/label,
+    (3) global FALLBACK map. Returns None if no canonical match.
+    """
+    if not raw_status:
+        return None
+    raw = raw_status.strip()
+    lower = raw.lower()
+
+    if lower in EXCLUDED_STATUSES:
+        return None
+
+    # (1) Direct case-insensitive match against canonical stage labels
+    for stage in CANONICAL_PIPELINE_STAGES:
+        if stage.lower() == lower:
+            return stage
+
+    # (2) Org picklist — try key (case-sensitive then -insensitive) and label
+    if raw in status_to_label:
+        label = status_to_label[raw]
+        if label in CANONICAL_PIPELINE_STAGES:
+            return label
+    for key, label in status_to_label.items():
+        if key.lower() == lower and label in CANONICAL_PIPELINE_STAGES:
+            return label
+        if label.lower() == lower and label in CANONICAL_PIPELINE_STAGES:
+            return label
+
+    # (3) Global fallback map
+    if lower in FALLBACK_STATUS_TO_LABEL:
+        return FALLBACK_STATUS_TO_LABEL[lower]
+
+    return None
 
 
 def _build_stage_maps(
@@ -218,8 +327,8 @@ def _lead_to_opp_dict(
         "custom_fields": getattr(lead, "custom_fields", None) or {},
         "owner_user_id": owner,
         "created_by_user_id": getattr(lead, "created_by_user_id", None),
-        "is_deleted": False,
-        "deleted_at": None,
+        "is_deleted": bool(getattr(lead, "is_deleted", False)),
+        "deleted_at": lead.deleted_at.isoformat() if getattr(lead, "deleted_at", None) else None,
         "created_at": lead.created_at.isoformat() if lead.created_at else None,
         "updated_at": lead.updated_at.isoformat() if lead.updated_at else None,
         # --- full lead fields (only present when source_crm == "lead") ---
@@ -380,7 +489,6 @@ async def list_opportunities(
         CRMEnhancement.organization_id == org_id,
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
         CRMEnhancement.status != "call_only",
-        CRMEnhancement.status != "prospect",
         # Exclude Salesforce bulk imports — only CRM-native records in pipeline
         ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
     )
@@ -533,20 +641,21 @@ async def opportunities_by_stage(
         .filter(
             CRMEnhancement.organization_id == org_id,
             or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-            CRMEnhancement.status != "call_only",
-            CRMEnhancement.status != "prospect",
             ~func.coalesce(CRMEnhancement.lead_id, '').like('SF-IMPORT-%'),
         )
     )
     stage_q = apply_facility_filter(stage_q, auth, db, CRMEnhancement)
     rows = stage_q.group_by(CRMEnhancement.status).all()
 
-    # Merge statuses that map to the same stage label
-    merged: Dict[str, Dict[str, Any]] = {}
+    # Normalize every raw status into a canonical pipeline stage.
+    # Rows that don't map to a canonical stage are excluded from the pipeline view.
+    merged: Dict[str, Dict[str, Any]] = {
+        stage: {"count": 0, "total_amount": 0.0} for stage in CANONICAL_PIPELINE_STAGES
+    }
     for r in rows:
-        label = status_to_label.get(r.status or "new", r.status or "Unknown")
-        if label not in merged:
-            merged[label] = {"count": 0, "total_amount": 0.0}
+        label = normalize_status_to_stage(r.status, status_to_label)
+        if label is None or label not in merged:
+            continue
         merged[label]["count"] += r.count
         if r.total_amount:
             merged[label]["total_amount"] += float(r.total_amount)
@@ -554,10 +663,10 @@ async def opportunities_by_stage(
     return [
         {
             "stage_name": stage,
-            "count": data["count"],
-            "total_amount": data["total_amount"],
+            "count": merged[stage]["count"],
+            "total_amount": merged[stage]["total_amount"],
         }
-        for stage, data in merged.items()
+        for stage in CANONICAL_PIPELINE_STAGES
     ]
 
 

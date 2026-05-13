@@ -145,7 +145,7 @@ def client(db, seed):
 def _add_vob_complete(db, lead):
     vob = CRMVOBRecord(
         id=str(uuid.uuid4()), organization_id=ORG_ID,
-        lead_id=lead.id, status="complete",
+        lead_id=lead.id, status="approved",
     )
     db.add(vob)
     db.commit()

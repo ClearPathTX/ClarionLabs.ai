@@ -539,6 +539,16 @@ class EligibilityCheckResponse(BaseModel):
     matched_plan_status: Optional[str] = None  # Active, Inactive, Mixed, Unknown
     matched_plan_details: Optional[str] = None  # planDetails string of matched entry
     other_active_plans: Optional[List[Dict[str, Any]]] = None  # [{plan_details, status, status_code, service_type_codes}]
+
+    # Payer AAA rejection (e.g. code 75 "Subscriber/Insured Not Found"). When set,
+    # coverage_status will be 'Payer Rejected' and the agent should re-check the
+    # entered patient/policy details rather than treat the result as Unknown.
+    payer_error_code: Optional[str] = None
+    payer_error_description: Optional[str] = None
+    payer_error_resolution: Optional[str] = None
+    payer_error_location: Optional[str] = None  # 'top' | 'subscriber' | 'payer'
+    payer_error_user_message: Optional[str] = None  # Short agent-facing label derived from code
+
     plan_name: Optional[str] = None
     plan_type: Optional[str] = None
     plan_begin_date: Optional[date] = None

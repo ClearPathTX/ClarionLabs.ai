@@ -6,6 +6,7 @@ executor that maps tool calls to existing data fetchers with
 multi-tenant isolation.
 """
 
+import asyncio
 import json
 from datetime import datetime, date, timedelta
 from typing import Any, Dict, List, Optional
@@ -323,7 +324,152 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "required": ["start_date", "end_date"],
         },
     },
+    # ── Phase 2: synthesis tool ─────────────────────────────────────────────
+    # `emit_takeaways` does NOT fetch data. It is the structured-output gate
+    # the model passes through after data fetches and before narration. The
+    # executor handler is a no-op; the block adapter reads the tool_input
+    # off `executor.raw_tool_outputs` and projects it into a KeyTakeawaysBlock
+    # (plus optionally ComparisonSummaryBlock or TrendSummaryBlock for the
+    # hero card).
+    {
+        "name": "emit_takeaways",
+        "description": (
+            "Emit the structured Key Takeaways block that leads the response. "
+            "Call this AFTER any data fetches and BEFORE writing the narrative. "
+            "Provide 3-5 short, scannable bullets capturing the headline story. "
+            "Optionally include a verdict (one-line headline), comparison data "
+            "(for comparison intents), or trend data (for trend intents). "
+            "These structured fields drive the hero card."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "takeaways": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": 6,
+                    "description": "3-5 short bullet takeaways (max 6).",
+                },
+                "verdict": {
+                    "type": "string",
+                    "description": (
+                        "Optional one-line verdict (e.g. 'Meta CPL beats "
+                        "Google by $48')."
+                    ),
+                },
+                "intent": {
+                    "type": "string",
+                    "enum": [
+                        "comparison",
+                        "trend",
+                        "diagnostic",
+                        "kpi_check",
+                        "how_to",
+                        "unknown",
+                    ],
+                    "description": (
+                        "Echo the query intent so the hero renders correctly."
+                    ),
+                },
+                "comparison": {
+                    "type": "object",
+                    "description": (
+                        "Optional: provide for comparison-intent queries."
+                    ),
+                    "properties": {
+                        "metric": {"type": "string"},
+                        "winner_label": {"type": "string"},
+                        "verdict": {"type": "string"},
+                        "sides": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 4,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "value": {"type": "string"},
+                                    "metrics": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "label": {"type": "string"},
+                                                "value": {"type": "string"},
+                                            },
+                                            "required": ["label", "value"],
+                                        },
+                                    },
+                                },
+                                "required": ["label", "value"],
+                            },
+                        },
+                    },
+                    "required": ["sides", "verdict"],
+                },
+                "trend": {
+                    "type": "object",
+                    "description": (
+                        "Optional: provide for trend-intent queries."
+                    ),
+                    "properties": {
+                        "metric": {"type": "string"},
+                        "direction": {
+                            "type": "string",
+                            "enum": ["up", "down", "flat", "mixed"],
+                        },
+                        "magnitude": {"type": "string"},
+                        "inflection_points": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "x": {"type": ["string", "number"]},
+                                    "label": {"type": "string"},
+                                    "direction": {
+                                        "type": "string",
+                                        "enum": ["up", "down", "flat"],
+                                    },
+                                },
+                                "required": ["x", "label"],
+                            },
+                        },
+                    },
+                    "required": ["direction"],
+                },
+            },
+            "required": ["takeaways"],
+        },
+    },
 ]
+
+
+# Phase 4 Track B — recall_project_thread. Append, don't insert, so existing
+# tool indices stay stable and the diff stays surgical.
+ANALYST_TOOL_DEFINITIONS.append(
+    {
+        "name": "recall_project_thread",
+        "description": (
+            "Search the current project's prior threads for relevant prior "
+            "conversations. Use when the user references something they "
+            "asked before — e.g. 'how does that compare to what I asked "
+            "Monday?'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Natural-language description of what to recall."
+                    ),
+                }
+            },
+            "required": ["query"],
+        },
+    }
+)
 
 
 def get_analyst_tool_definitions() -> List[Dict[str, Any]]:
@@ -352,6 +498,11 @@ class AnalystToolExecutor:
         user_type: str = "saas",
         is_rep_admin: bool = False,
         org_timezone: Optional[str] = None,
+        # Phase 4 Track B — conversation context so the
+        # recall_project_thread tool can resolve the active project.
+        # Optional + defaulted to None so callers that don't care
+        # (refresh-pinned-artifact path) still work unchanged.
+        conversation_id: Optional[int] = None,
     ):
         self.db = db
         self.organization_id = organization_id
@@ -360,6 +511,7 @@ class AnalystToolExecutor:
         self.user_type = user_type
         self.is_rep_admin = is_rep_admin
         self.org_timezone = org_timezone
+        self.conversation_id = conversation_id
         self.fetched_summaries: List[Dict[str, Any]] = []
         # Additive capture for V3 block adapters: stores {tool, tool_input, data}
         # for each handler invocation. Data is a reference to the fetched dict;
@@ -505,6 +657,11 @@ class AnalystToolExecutor:
             "get_available_ad_accounts": self._handle_get_ad_accounts,
             "fetch_salesforce_data": self._handle_salesforce,
             "fetch_dialer_analytics": self._handle_dialer_analytics,
+            "emit_takeaways": self._handle_emit_takeaways,
+            # Phase 4 Track B — semantic recall over the project's prior
+            # threads. Returns a small JSON-stringified payload Claude
+            # can paraphrase in its narrative.
+            "recall_project_thread": self._handle_recall_project_thread,
         }
 
         handler = handlers.get(name)
@@ -1036,6 +1193,39 @@ class AnalystToolExecutor:
             data_summary=data_summary,
         )
 
+    async def _handle_emit_takeaways(self, params: Dict[str, Any]) -> str:
+        """
+        Synthesis tool — does NOT fetch data.
+
+        `emit_takeaways` is the structured-output gate the model passes
+        through after data fetches and before narration. The block adapter
+        reads `tool_input` directly off `executor.raw_tool_outputs`; this
+        handler simply records the call so the adapter can find it, then
+        returns a tiny acknowledgement string so Claude proceeds straight
+        to text streaming.
+        """
+        # Capture for the block adapter. `data` is intentionally a copy of
+        # the inputs so adapters can rely on `tool_input` even if upstream
+        # mutates the params dict later.
+        self.fetched_summaries.append({
+            "tool": "emit_takeaways",
+            "platform": "synthesis",
+            "summary": {"intent": params.get("intent", "unknown")},
+        })
+        self.raw_tool_outputs.append({
+            "tool": "emit_takeaways",
+            "tool_input": dict(params),
+            "data": {"status": "emitted"},
+        })
+
+        logger.info(
+            f"emit_takeaways called for org={self.organization_id} "
+            f"intent={params.get('intent', 'unknown')} "
+            f"takeaways={len(params.get('takeaways') or [])}"
+        )
+
+        return "Takeaways emitted. Proceed to narration."
+
     # ----- Helpers -----
 
     async def _fetch_owner_performance(
@@ -1093,6 +1283,142 @@ class AnalystToolExecutor:
             })
 
         return {"owners": result, "total_owners": len(owner_totals)}
+
+    # ----- Phase 4 Track B: recall_project_thread -----
+
+    async def _handle_recall_project_thread(self, params: Dict[str, Any]) -> str:
+        """Semantic-search the active project's prior threads for prior
+        conversations relevant to the user's current question. Resolves
+        the project from the executor's ``conversation_id`` (the active
+        thread's project), then runs a cosine-similarity search over
+        ``messages.embedding`` for OTHER conversations in the same project.
+
+        Returns a JSON-encoded payload Claude can paraphrase:
+            {"threads": [
+                {
+                  "conversation_id": int,
+                  "title": str,
+                  "summary": str,
+                  "first_message_at": str,  # ISO
+                  "similarity": float,
+                },
+                ...
+            ]}
+
+        When no project / no embeddings / no matches, returns a
+        friendly empty payload — never raises.
+        """
+        result = self.execute_recall_project_thread(params.get("query", ""))
+        return json.dumps(result, default=str)
+
+    def execute_recall_project_thread(self, query: str) -> dict:
+        """Synchronous core of ``recall_project_thread``. Exposed as a
+        method (rather than a free function) so tests can call it directly
+        with a mocked executor + DB.
+
+        Returns: {"threads": [...]} or an "error" key when something
+        unrecoverable happens. Never raises.
+        """
+        from sqlalchemy import text as _sql_text
+
+        empty: Dict[str, Any] = {"threads": []}
+        if not query or not query.strip():
+            return {**empty, "note": "empty query"}
+
+        if self.conversation_id is None:
+            # No active thread context — recall is a no-op.
+            return {**empty, "note": "no active conversation"}
+
+        # Resolve the project for the active conversation. Org-scoped so a
+        # malicious caller can't recall threads from a different tenant
+        # even if RLS were misconfigured.
+        try:
+            row = self.db.execute(
+                _sql_text(
+                    "SELECT project_id FROM conversations "
+                    "WHERE id = :cid AND organization_id = :org"
+                ),
+                {"cid": self.conversation_id, "org": self.organization_id},
+            ).fetchone()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"recall_project_thread: project resolve failed: {e!r}")
+            return {**empty, "error": "project resolve failed"}
+
+        if not row or row[0] is None:
+            return {**empty, "note": "thread is not in a project"}
+
+        project_id = row[0]
+
+        # Embed the query.
+        try:
+            from app.llm.embedding_service import EmbeddingService
+            svc = EmbeddingService()
+            query_vec = asyncio.run(svc.embed_text(query))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"recall_project_thread: query embed failed: {e!r}")
+            return {**empty, "error": "embedding failed"}
+
+        if not query_vec:
+            return {**empty, "error": "embedding empty"}
+
+        embedding_str = "[" + ",".join(str(x) for x in query_vec) + "]"
+
+        # Cosine similarity over the project's assistant messages,
+        # EXCLUDING the active conversation. Group to one row per prior
+        # conversation (best-similarity match), order by similarity DESC,
+        # take top 3.
+        try:
+            sql = _sql_text(
+                """
+                SELECT
+                    c.id AS conversation_id,
+                    c.title AS title,
+                    MIN(m.created_at) AS first_message_at,
+                    MAX(1 - (m.embedding <=> :embedding_str::vector)) AS similarity,
+                    (ARRAY_AGG(
+                        m.summary ORDER BY 1 - (m.embedding <=> :embedding_str::vector) DESC
+                    ))[1] AS summary
+                FROM messages m
+                JOIN conversations c ON c.id = m.conversation_id
+                WHERE c.project_id = :pid
+                  AND c.organization_id = :org
+                  AND c.id <> :active_cid
+                  AND m.embedding IS NOT NULL
+                  AND m.role = 'assistant'
+                GROUP BY c.id, c.title
+                ORDER BY similarity DESC
+                LIMIT 3
+                """
+            )
+            rows = self.db.execute(
+                sql,
+                {
+                    "embedding_str": embedding_str,
+                    "pid": project_id,
+                    "org": self.organization_id,
+                    "active_cid": self.conversation_id,
+                },
+            ).fetchall()
+        except Exception as e:  # noqa: BLE001
+            # Most common in test/dev where pgvector isn't available.
+            logger.warning(f"recall_project_thread: similarity query failed: {e!r}")
+            return {**empty, "error": "similarity query failed"}
+
+        threads: List[Dict[str, Any]] = []
+        for r in rows:
+            threads.append(
+                {
+                    "conversation_id": r.conversation_id,
+                    "title": r.title or "",
+                    "summary": (r.summary or "").strip(),
+                    "first_message_at": r.first_message_at.isoformat()
+                    if r.first_message_at
+                    else None,
+                    "similarity": round(float(r.similarity or 0.0), 3),
+                }
+            )
+
+        return {"threads": threads}
 
     def _get_org_google_customer_ids(self) -> Optional[List[str]]:
         """Get all Google Ads customer IDs for this org."""

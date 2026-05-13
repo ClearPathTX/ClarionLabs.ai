@@ -17,6 +17,9 @@ from app.models.sqlalchemy_models import (
     OrganizationMember,
     OrganizationUserGroup,
     OrganizationUserGroupMember,
+    Capability,
+    RoleCapability,
+    UserGroupCapabilityOverride,
 )
 from app.core.tenant import TenantContext, get_tenant_context, require_access
 from app.core.feature_gate import require_admin_role
@@ -26,6 +29,12 @@ from app.services.audit_service import (
     ACTION_CREATE,
     ACTION_UPDATE,
     ACTION_DELETE,
+)
+from app.core.capability_catalog import (
+    role_has_capability_default,
+    EDITABLE_ROLES,
+    ALL_ROLES_IN_MATRIX,
+    CAPABILITY_KEYS,
 )
 
 router = APIRouter(prefix="/saas/user-groups", tags=["SaaS User Groups"])
@@ -401,4 +410,232 @@ async def list_my_groups(
             }
             for group, added_at in rows
         ]
+    }
+
+
+# =============================================================================
+# RBAC — Capability matrix
+# =============================================================================
+# The catalog endpoint returns capability metadata (key, label, description,
+# category). The matrix endpoint returns the effective role × capability
+# matrix for the requesting org, taking per-org RoleCapability overrides
+# into account on top of the in-code ROLE_DEFAULTS. Per-group overrides are
+# returned alongside so the UI can render "Per-group overrides" disclosures.
+
+class RoleCapabilityToggle(BaseModel):
+    allowed: bool
+
+
+class GroupCapabilityOverrideUpdate(BaseModel):
+    # Set `allowed` to true/false to upsert the override; set to null to
+    # clear the override (revert to role default).
+    allowed: Optional[bool] = None
+
+
+def _serialize_capability(c: Capability) -> dict:
+    return {
+        "key": c.key,
+        "category": c.category,
+        "label": c.label,
+        "description": c.description,
+    }
+
+
+@router.get("/capabilities/catalog")
+async def get_capability_catalog(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Return the capability catalog. Any authenticated org member can read it."""
+    _ = ctx  # tenant required so this isn't an anonymous endpoint
+    caps = db.query(Capability).order_by(Capability.category.asc(), Capability.key.asc()).all()
+    return {"capabilities": [_serialize_capability(c) for c in caps]}
+
+
+@router.get(
+    "/capabilities/matrix",
+    dependencies=[Depends(require_admin_role)],
+)
+async def get_capability_matrix(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Effective role × capability matrix for the requesting org plus all
+    per-group overrides.
+
+    Owner column is always true. Admin/editor/viewer cells fall back to
+    `role_has_capability_default(role, key)` when no `role_capabilities`
+    row exists for the org.
+    """
+    caps = db.query(Capability).order_by(Capability.category.asc(), Capability.key.asc()).all()
+
+    role_rows = db.query(RoleCapability).filter(
+        RoleCapability.organization_id == ctx.org_id,
+    ).all()
+    role_overrides: dict[tuple[str, str], bool] = {
+        (r.role, r.capability_key): r.allowed for r in role_rows
+    }
+
+    matrix: dict[str, dict[str, bool]] = {}
+    for role in ALL_ROLES_IN_MATRIX:
+        row: dict[str, bool] = {}
+        for c in caps:
+            if role == "owner":
+                row[c.key] = True
+            elif (role, c.key) in role_overrides:
+                row[c.key] = role_overrides[(role, c.key)]
+            else:
+                row[c.key] = role_has_capability_default(role, c.key)
+        matrix[role] = row
+
+    # Per-group overrides
+    override_rows = db.query(UserGroupCapabilityOverride).filter(
+        UserGroupCapabilityOverride.organization_id == ctx.org_id,
+    ).all()
+    overrides_by_group: dict[str, list[dict]] = {}
+    for r in override_rows:
+        overrides_by_group.setdefault(r.user_group_id, []).append({
+            "capability_key": r.capability_key,
+            "allowed": r.allowed,
+        })
+
+    return {
+        "capabilities": [_serialize_capability(c) for c in caps],
+        "roles": ALL_ROLES_IN_MATRIX,
+        "editable_roles": EDITABLE_ROLES,
+        "matrix": matrix,
+        "group_overrides": overrides_by_group,
+    }
+
+
+@router.put("/capabilities/role/{role}/{capability_key}")
+async def toggle_role_capability(
+    role: str,
+    capability_key: str,
+    body: RoleCapabilityToggle,
+    request: Request,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Owner-only. Set the role × capability cell for this org.
+
+    Locked-down to owner to prevent privilege escalation: an admin
+    shouldn't be able to grant themselves capabilities they don't have.
+    """
+    if ctx.membership.role != 'owner':
+        raise HTTPException(status_code=403, detail="Only the owner can edit role capabilities")
+    if role not in EDITABLE_ROLES:
+        raise HTTPException(status_code=400, detail=f"Role '{role}' is not editable")
+    if capability_key not in CAPABILITY_KEYS:
+        raise HTTPException(status_code=404, detail=f"Unknown capability '{capability_key}'")
+
+    existing = db.query(RoleCapability).filter(
+        RoleCapability.organization_id == ctx.org_id,
+        RoleCapability.role == role,
+        RoleCapability.capability_key == capability_key,
+    ).first()
+
+    previous = existing.allowed if existing else role_has_capability_default(role, capability_key)
+
+    if existing:
+        existing.allowed = body.allowed
+    else:
+        db.add(RoleCapability(
+            organization_id=ctx.org_id,
+            role=role,
+            capability_key=capability_key,
+            allowed=body.allowed,
+        ))
+
+    log_audit(
+        db, ctx.org_id, ctx.user.id, ACTION_UPDATE,
+        resource_type='rbac_role_capability',
+        resource_id=f"{role}:{capability_key}",
+        ip_address=get_client_ip(request),
+        changes={
+            'role': role,
+            'capability_key': capability_key,
+            'previous': previous,
+            'new': body.allowed,
+        },
+    )
+    db.commit()
+    return {'role': role, 'capability_key': capability_key, 'allowed': body.allowed}
+
+
+@router.put(
+    "/{group_id}/capabilities/{capability_key}",
+    dependencies=[Depends(require_admin_role)],
+)
+async def upsert_group_capability_override(
+    group_id: str,
+    capability_key: str,
+    body: GroupCapabilityOverrideUpdate,
+    request: Request,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Admin+. Upsert a per-user-group override on capability X. If
+    `allowed` is null, clears the override (reverts to role default).
+    """
+    if capability_key not in CAPABILITY_KEYS:
+        raise HTTPException(status_code=404, detail=f"Unknown capability '{capability_key}'")
+    _ = _get_group_or_404(db, ctx.org_id, group_id)
+
+    existing = db.query(UserGroupCapabilityOverride).filter(
+        UserGroupCapabilityOverride.organization_id == ctx.org_id,
+        UserGroupCapabilityOverride.user_group_id == group_id,
+        UserGroupCapabilityOverride.capability_key == capability_key,
+    ).first()
+
+    previous = existing.allowed if existing else None
+
+    if body.allowed is None:
+        if existing:
+            db.delete(existing)
+        action_changes = {
+            'group_id': group_id,
+            'capability_key': capability_key,
+            'previous': previous,
+            'new': None,
+            'cleared': True,
+        }
+    elif existing:
+        existing.allowed = body.allowed
+        action_changes = {
+            'group_id': group_id,
+            'capability_key': capability_key,
+            'previous': previous,
+            'new': body.allowed,
+        }
+    else:
+        db.add(UserGroupCapabilityOverride(
+            organization_id=ctx.org_id,
+            user_group_id=group_id,
+            capability_key=capability_key,
+            allowed=body.allowed,
+            created_by_user_id=ctx.user.id,
+        ))
+        action_changes = {
+            'group_id': group_id,
+            'capability_key': capability_key,
+            'previous': None,
+            'new': body.allowed,
+        }
+
+    log_audit(
+        db, ctx.org_id, ctx.user.id, ACTION_UPDATE,
+        resource_type='rbac_group_capability',
+        resource_id=f"{group_id}:{capability_key}",
+        ip_address=get_client_ip(request),
+        changes=action_changes,
+    )
+    db.commit()
+    return {
+        'group_id': group_id,
+        'capability_key': capability_key,
+        'allowed': body.allowed,
     }

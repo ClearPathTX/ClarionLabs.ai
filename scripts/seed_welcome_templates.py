@@ -21,8 +21,10 @@ TEMPLATES = [
         "name": "Business Hours Welcome",
         "template_type": "business_hours",
         "content": (
-            "Hey, this is {facility_name} \u2014 we saw you submitted a form. "
-            "A live representative will reach out to you shortly."
+            "Hey {first_name}, this is Sarah with the Admissions Center \u2014 we received your request. "
+            "You're not alone in this, and we can help today. "
+            "A live representative will be calling you shortly. "
+            "If texting is easier right now, just reply here."
         ),
         "is_active": True,
         "priority": 10,
@@ -31,12 +33,12 @@ TEMPLATES = [
         "name": "After-Hours Weekday Welcome",
         "template_type": "after_hours_weekday",
         "content": (
-            "Hi {first_name}, I'm with {facility_name}. I just saw your form come through "
-            "and wanted to reach out.\n\n"
+            "Hey {first_name}, this is Sarah with the Admissions Center \u2014 we received your request. "
+            "You're not alone in this, and we can help.\n\n"
             "We're outside of calling hours right now, but I'll be giving you a call "
             "tomorrow to talk through your options and answer any questions.\n\n"
             "What would be the best time to call you? (Morning, Afternoon, Evening)\n\n"
-            "If there's anything you want to share before then, you can text me here anytime \U0001f90d"
+            "If texting is easier right now, just reply here."
         ),
         "is_active": True,
         "priority": 10,
@@ -45,12 +47,12 @@ TEMPLATES = [
         "name": "Friday/Weekend Welcome",
         "template_type": "friday_weekend",
         "content": (
-            "Hi {first_name}, I'm with {facility_name}. I just received your form "
-            "and wanted to reach out right away.\n\n"
+            "Hey {first_name}, this is Sarah with the Admissions Center \u2014 we received your request. "
+            "You're not alone in this, and we can help.\n\n"
             "We're outside of office hours for the weekend, but I'll be calling you on "
             "Monday to go over your options and help you figure out next steps.\n\n"
             "What time on Monday would be best for a quick call \u2014 morning, afternoon, or evening?\n\n"
-            "If there's anything you want to share before then, you can text me here anytime \U0001f90d"
+            "If texting is easier right now, just reply here."
         ),
         "is_active": True,
         "priority": 10,

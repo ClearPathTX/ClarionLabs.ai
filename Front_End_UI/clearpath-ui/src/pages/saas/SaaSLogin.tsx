@@ -56,8 +56,12 @@ export const SaaSLogin = () => {
     try {
       await saasApi.login(email, password)
       setShowSplash(true)
+      // Billers land in their dedicated portal; everyone else hits the dashboard.
+      const landing = saasApi.getUser()?.role === 'biller'
+        ? '/saas/biller/queue'
+        : '/saas/dashboard'
       // Hold the splash long enough for ClarionMarkReveal (~2.4s) to play
-      setTimeout(() => navigate('/saas/dashboard'), 2400)
+      setTimeout(() => navigate(landing), 2400)
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Login failed'
       toast.error(errorMessage)

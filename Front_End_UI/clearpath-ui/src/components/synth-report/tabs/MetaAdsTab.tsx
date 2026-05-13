@@ -24,6 +24,7 @@ import {
   type DualLinePoint,
   type StatusPillTone,
 } from '../shared'
+import { ChartHoverActions } from '../shared/ChartHoverActions'
 
 // ---------------------------------------------------------------------------
 // Public contract
@@ -257,16 +258,22 @@ export function MetaAdsTab({ startDate, endDate }: MetaAdsTabProps): React.JSX.E
         {trendData.length === 0 ? (
           <div className="syn-empty">No trend data for this date range.</div>
         ) : (
-          <DualLineChart
-            data={trendData}
-            aLabel="Spend"
-            bLabel="Clicks"
-            aColor={META_PURPLE}
-            bColor={trendHasClicks ? META_AMBER : 'transparent'}
-            aFormat={(v) => '$' + (v >= 1000 ? (v / 1000).toFixed(1) + 'k' : v.toFixed(0))}
-            bFormat={(v) => Math.round(v).toString()}
-            height={220}
-          />
+          <ChartHoverActions
+            reportType="Meta Ads weekly synth report"
+            chartLabel={trendHasClicks ? 'daily spend vs. clicks trend' : 'daily spend trend'}
+            window={`${startDate} → ${endDate}`}
+          >
+            <DualLineChart
+              data={trendData}
+              aLabel="Spend"
+              bLabel="Clicks"
+              aColor={META_PURPLE}
+              bColor={trendHasClicks ? META_AMBER : 'transparent'}
+              aFormat={(v) => '$' + (v >= 1000 ? (v / 1000).toFixed(1) + 'k' : v.toFixed(0))}
+              bFormat={(v) => Math.round(v).toString()}
+              height={220}
+            />
+          </ChartHoverActions>
         )}
       </Slab>
 

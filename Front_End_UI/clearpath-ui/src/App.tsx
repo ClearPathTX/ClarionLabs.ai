@@ -1,8 +1,9 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
 import { ProtectedRoute } from './components/ProtectedRoute'
+import { authApi } from './services/authApi'
 
 /* Eagerly imported: auth + landing routes the user hits on first paint.
  * Everything else is lazy-loaded so the initial JS bundle stops dragging
@@ -46,6 +47,9 @@ const ClientDashboard = lazyNamed(() => import('./pages/ClientDashboard'), 'Clie
 const CampaignDetail = lazyNamed(() => import('./pages/CampaignDetail'), 'CampaignDetail')
 const Analyst = lazyNamed(() => import('./pages/Analyst'), 'Analyst')
 const AnalystV3 = lazy(() => import('./pages/analyst/AnalystV3'))
+const TemplatesPage = lazy(() => import('./pages/analyst/TemplatesPage'))
+const TemplateDetail = lazy(() => import('./pages/analyst/TemplateDetail'))
+const TemplateRunDetail = lazy(() => import('./pages/analyst/TemplateRunDetail'))
 const Settings = lazyNamed(() => import('./pages/Settings'), 'Settings')
 
 // Feature flag: V3 is the default Analyst experience. Set
@@ -61,8 +65,6 @@ const BlogpostJournalist = lazyNamed(() => import('./pages/BlogpostJournalist'),
 const GoogleAdsGenerator = lazyNamed(() => import('./pages/GoogleAdsGenerator'), 'GoogleAdsGenerator')
 const CRMHome = lazyNamed(() => import('./pages/CRMHome'), 'CRMHome')
 const MyLeads = lazy(() => import('./pages/MyLeads'))
-const Prospects = lazyNamed(() => import('./pages/Prospects'), 'Prospects')
-const ProspectDetail = lazyNamed(() => import('./pages/ProspectDetail'), 'ProspectDetail')
 const Opportunities = lazyNamed(() => import('./pages/Opportunities'), 'Opportunities')
 const OpportunityDetail = lazyNamed(() => import('./pages/OpportunityDetail'), 'OpportunityDetail')
 const Contacts = lazyNamed(() => import('./pages/Contacts'), 'Contacts')
@@ -74,6 +76,7 @@ const MetaLeadDetail = lazyNamed(() => import('./pages/MetaLeadDetail'), 'MetaLe
 const ActivityInsights = lazyNamed(() => import('./pages/ActivityInsights'), 'ActivityInsights')
 const CRMCalendar = lazyNamed(() => import('./pages/CRMCalendar'), 'CRMCalendar')
 const CRMSettings = lazyNamed(() => import('./pages/CRMSettings'), 'CRMSettings')
+const RecycleBin = lazyNamed(() => import('./pages/RecycleBin'), 'RecycleBin')
 const CRMReportBuilder = lazyNamed(() => import('./pages/CRMReportBuilder'), 'CRMReportBuilder')
 const VOBDashboard = lazyNamed(() => import('./pages/VOBDashboard'), 'VOBDashboard')
 const DataImportWizard = lazy(() => import('./pages/DataImportWizard'))
@@ -95,7 +98,9 @@ const GoogleAdsSearchTermDetail = lazyNamed(() => import('./pages/GoogleAdsSearc
 const GoogleAdsConversionActionDetail = lazyNamed(() => import('./pages/GoogleAdsConversionActionDetail'), 'GoogleAdsConversionActionDetail')
 const GoogleAdsLandingPageDetail = lazyNamed(() => import('./pages/GoogleAdsLandingPageDetail'), 'GoogleAdsLandingPageDetail')
 const BEN = lazyNamed(() => import('./pages/BEN'), 'BEN')
-const AutoDialer = lazyNamed(() => import('./pages/AutoDialer'), 'AutoDialer')
+// AutoDialer is now mounted by <PersistentDialerHost/> at App root, not via
+// the route element. The /auto-dialer route resolves to a placeholder; the
+// host shows/hides the persistent mount based on pathname.
 const ActivityDashboard = lazyNamed(() => import('./pages/ActivityDashboard'), 'ActivityDashboard')
 const RepMonitor = lazyNamed(() => import('./pages/RepMonitor'), 'RepMonitor')
 const SMSInbox = lazyNamed(() => import('./pages/SMSInbox'), 'SMSInbox')
@@ -108,16 +113,19 @@ const CTMAgentProfile = lazyNamed(() => import('./pages/CTMAgentProfile'), 'CTMA
 // not as a top-level route — direct import was leftover from earlier
 // routing and was failing the build with TS6133 (unused).
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
-import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
 import { BENWidgetProvider } from './contexts/BENWidgetContext'
+import { MessengerWidgetProvider } from './contexts/MessengerWidgetContext'
 import { TourProvider } from './contexts/TourContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { BENWidgetGlobal } from './components/BENWidgetGlobal'
+import { MessengerWidgetGlobal } from './components/MessengerWidgetGlobal'
+import { ActiveCallProvider } from './contexts/ActiveCallContext'
+import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
+import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
-import { authApi } from './services/authApi'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
@@ -130,9 +138,11 @@ import { SSOCallback } from './pages/saas/SSOCallback'
 import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
+import { SharedAnalysis } from './pages/SharedAnalysis'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
 import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
 import { SaaSGlobalBanners } from './components/saas/SaaSGlobalBanners'
+import { saasApi } from './services/saasApi'
 
 const SaaSRegister = lazyNamed(() => import('./pages/saas/SaaSRegister'), 'SaaSRegister')
 const SaaSDashboard = lazyNamed(() => import('./pages/saas/SaaSDashboard'), 'SaaSDashboard')
@@ -143,11 +153,13 @@ const SaaSMetaDashboard = lazyNamed(() => import('./pages/saas/SaaSMetaDashboard
 const SaaSGoogleAdsDashboard = lazyNamed(() => import('./pages/saas/SaaSGoogleAdsDashboard'), 'SaaSGoogleAdsDashboard')
 const SaaSSyncDashboard = lazyNamed(() => import('./pages/saas/SaaSSyncDashboard'), 'SaaSSyncDashboard')
 const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboard'), 'SaaSUsageDashboard')
-const SaaSUnifiedSettings = lazyNamed(() => import('./pages/saas/SaaSUnifiedSettings'), 'SaaSUnifiedSettings')
+// SaaSUnifiedSettings retired — /saas/settings now mounts the unified Settings
+// component from src/pages/Settings.tsx (URL-driven tab state + legacy ?tab= remap).
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
 const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
+const SaaSBillerQueue = lazyNamed(() => import('./pages/saas/biller/SaaSBillerQueue'), 'SaaSBillerQueue')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
@@ -240,7 +252,8 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 // to /saas/salesforce-mapping. If a `sf_oauth_return` flag is set in localStorage
 // (e.g. registration step 2), bounce the user back there with `?salesforce=connected`
 // so the mapping setup happens later from settings, not blocking the connect flow.
-// Without the flag, fall through to the settings → mappings tab as before.
+// Without the flag, fall through to the settings → mappings tab with the
+// `?salesforce=connected` query param so the page can surface a welcome banner.
 const SalesforceMappingLanding = () => {
   let ret: string | null = null
   try {
@@ -251,17 +264,34 @@ const SalesforceMappingLanding = () => {
     const sep = ret.includes('?') ? '&' : '?'
     return <Navigate to={`${ret}${sep}salesforce=connected`} replace />
   }
-  return <Navigate to="/saas/settings?tab=mappings" replace />
+  return <Navigate to="/saas/settings?tab=mappings&salesforce=connected" replace />
 }
 
 function App() {
+  // One-shot legacy-session repair on app boot. If the user is signed in
+  // with a pre-`user_type` cached profile (so the rest of the app falls
+  // back to the legacy `is_saas_user` marker), this transparently
+  // refreshes their cached record from /auth/me. No re-login needed —
+  // it's the "graceful, not destructive" path from ticket 86e1ajkay.
+  useEffect(() => {
+    void authApi.repairLegacySession()
+  }, [])
+
+  // Billers get a stripped-down portal — no global widgets (B.E.N., Clarion,
+  // Phone, Help, Messenger FAB, MiniCallBar). Re-read on every render so a
+  // post-login navigation picks the new role up without a hard refresh.
+  const isBiller = saasApi.getUser()?.role === 'biller'
+
   return (
     <ErrorBoundary>
       <ToastProvider>
         <BrowserRouter>
+          <ActiveCallProvider>
           <AnalystWidgetProvider>
           <BENWidgetProvider>
+          <MessengerWidgetProvider>
           <TourProvider>
+          <PersistentDialerHost />
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
@@ -272,6 +302,10 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/cookie-policy" element={<CookiePolicy />} />
+        {/* Phase 10 Track B2 — public shared-analysis viewer. NO auth wrapper —
+            anyone with the token can read. Token resolution / revocation /
+            expiry enforcement lives in the analysis_share_api backend. */}
+        <Route path="/shared/analysis/:token" element={<SharedAnalysis />} />
 
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
@@ -281,33 +315,39 @@ function App() {
         <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* AI Analyst - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/templates" element={<ProtectedRoute><RepGuard><TemplatesPage /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/templates/:id" element={<ProtectedRoute><RepGuard><TemplateDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/template-runs/:id" element={<ProtectedRoute><RepGuard><TemplateRunDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/blogpost" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><BlogpostJournalist /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/googleads" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><GoogleAdsGenerator /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* CRM - accessible to reps (but still requires auth) */}
         <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRMHome /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/prospects" element={<ProtectedRoute><MediaGeneratorGuard><Prospects /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/prospects/:id" element={<ProtectedRoute><MediaGeneratorGuard><ProspectDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/opportunities" element={<ProtectedRoute><MediaGeneratorGuard><Opportunities /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/prospects" element={<ProtectedRoute><MediaGeneratorGuard><Opportunities /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/prospects/:id" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/my-prospects" element={<ProtectedRoute><MediaGeneratorGuard><MyLeads /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Redirects: old opportunity routes → prospects */}
+        <Route path="/crm/opportunities" element={<Navigate to="/crm/prospects" replace />} />
         <Route path="/crm/opportunities/:id" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/my-opportunities" element={<ProtectedRoute><MediaGeneratorGuard><MyLeads /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/my-opportunities" element={<Navigate to="/crm/my-prospects" replace />} />
         <Route path="/crm/contacts" element={<ProtectedRoute><MediaGeneratorGuard><Contacts /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/contacts/import" element={<ProtectedRoute><MediaGeneratorGuard><ContactImport /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/contacts/:contactId" element={<ProtectedRoute><MediaGeneratorGuard><ContactDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/vob-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><VOBDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/calendar" element={<ProtectedRoute><MediaGeneratorGuard><CRMCalendar /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/settings" element={<ProtectedRoute><MediaGeneratorGuard><CRMSettings /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/recycle-bin" element={<ProtectedRoute><MediaGeneratorGuard><RecycleBin /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/reports" element={<ProtectedRoute><MediaGeneratorGuard><CRMReportBuilder /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/import" element={<ProtectedRoute><MediaGeneratorGuard><DataImportWizard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/activity-insights" element={<ProtectedRoute><MediaGeneratorGuard><ActivityInsights /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/call-notes-analytics" element={<Navigate to="/crm/activity-insights" replace />} />
         <Route path="/crm/meta-leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><MetaLeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        {/* Redirects: old lead routes → opportunities */}
-        <Route path="/crm/leads" element={<Navigate to="/crm/opportunities" replace />} />
+        {/* Redirects: old lead routes → prospects */}
+        <Route path="/crm/leads" element={<Navigate to="/crm/prospects" replace />} />
         <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/leads/:leadId/classic" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/my-leads" element={<Navigate to="/crm/my-opportunities" replace />} />
+        <Route path="/crm/my-leads" element={<Navigate to="/crm/my-prospects" replace />} />
 
         <Route path="/recommendations" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Recommendations /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/outcomes" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><OutcomesDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
@@ -340,14 +380,24 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Auto-Dialer - accessible to reps (but still requires auth).
-            TwilioDeviceProvider is scoped here (not at App root) so only this
-            route registers a Twilio Voice Device. Registering globally meant
-            every tab of the app (BEN, CRM, etc.) registered a Device under
-            the same `rep_{id}` identity — incoming calls could be silently
-            auto-accepted by a non-dialer tab, bridging the rep's mic into a
-            voicemail with no UI to hang up. Scoping to this route fixes it. */}
-        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><TwilioDeviceProvider><AutoDialer /></TwilioDeviceProvider></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Auto-Dialer — actual page is mounted by <PersistentDialerHost/>
+            (App root, lazy: only mounts after first visit) so the rep can
+            navigate elsewhere mid-call without dropping audio. The host
+            uses CSS to show/hide the dialer based on the route, keeping
+            its state, WebSocket, and Twilio Device alive across pages.
+
+            Safety: PersistentDialerHost only mounts AFTER the rep visits
+            /auto-dialer at least once in this tab — so a tab that never
+            opens the dialer never registers a Twilio Device. This
+            preserves the cross-tab safety property that previously came
+            from scoping TwilioDeviceProvider to this Route.
+
+            This Route element renders nothing because the persistent host
+            already has the dialer in the DOM and will reveal it when the
+            URL matches. Auth + media-generator guards still gate access
+            (the host itself checks auth), so visiting /auto-dialer
+            unauthenticated still falls through to the catch-all. */}
+        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><span /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -395,7 +445,10 @@ function App() {
         {/* Redirect /saas/login to unified login - all users login the same way */}
         <Route path="/saas/login" element={<Navigate to="/login" replace />} />
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/settings" element={<SaaSProtectedRoute><SaaSUnifiedSettings /></SaaSProtectedRoute>} />
+        {/* Settings is unified: same component serves internal + SaaS users. The
+         *  tab state is URL-driven (?tab=...) with legacy-id remap so existing
+         *  `/saas/settings?tab=mappings`-style redirects keep working. */}
+        <Route path="/saas/settings" element={<SaaSProtectedRoute><Settings /></SaaSProtectedRoute>} />
         <Route path="/saas/connections" element={<Navigate to="/saas/settings?tab=connections" replace />} />
         <Route path="/saas/ctm-integration" element={<SaaSProtectedRoute><CTMIntegrationPage /></SaaSProtectedRoute>} />
         <Route path="/saas/salesforce-mapping" element={<SalesforceMappingLanding />} />
@@ -407,6 +460,9 @@ function App() {
 
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/templates" element={<SaaSProtectedRoute><TemplatesPage /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/templates/:id" element={<SaaSProtectedRoute><TemplateDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/template-runs/:id" element={<SaaSProtectedRoute><TemplateRunDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics/campaign/:campaignId" element={<SaaSProtectedRoute><GoogleAdsCampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics/campaign/:campaignId/ad-group/:adGroupId" element={<SaaSProtectedRoute><GoogleAdsAdGroupDetail /></SaaSProtectedRoute>} />
@@ -425,28 +481,34 @@ function App() {
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="synth" /></RepGuard></SaaSProtectedRoute>} />
         <Route path="/saas/pulse" element={<SaaSProtectedRoute><RepGuard><SaaSDashboard initialView="pulse" /></RepGuard></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/prospects" element={<SaaSProtectedRoute><Prospects /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/prospects/:id" element={<SaaSProtectedRoute><ProspectDetail /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/opportunities" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/prospects" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/prospects/:id" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/my-prospects" element={<SaaSProtectedRoute><MyLeads /></SaaSProtectedRoute>} />
+        {/* Redirects: old opportunity routes → prospects */}
+        <Route path="/saas/crm/opportunities" element={<Navigate to="/saas/crm/prospects" replace />} />
         <Route path="/saas/crm/opportunities/:id" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/my-opportunities" element={<SaaSProtectedRoute><MyLeads /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/my-opportunities" element={<Navigate to="/saas/crm/my-prospects" replace />} />
         <Route path="/saas/crm/contacts" element={<SaaSProtectedRoute><Contacts /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/import" element={<SaaSProtectedRoute><ContactImport /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/:contactId" element={<SaaSProtectedRoute><ContactDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/vob-dashboard" element={<SaaSProtectedRoute><VOBDashboard /></SaaSProtectedRoute>} />
+        {/* Biller portal — dedicated UI for external billing-company staff */}
+        <Route path="/saas/biller" element={<Navigate to="/saas/biller/queue" replace />} />
+        <Route path="/saas/biller/queue" element={<SaaSProtectedRoute><SaaSBillerQueue /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/calendar" element={<SaaSProtectedRoute><CRMCalendar /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/settings" element={<SaaSProtectedRoute><CRMSettings /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/recycle-bin" element={<SaaSProtectedRoute><RecycleBin /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/reports" element={<SaaSProtectedRoute><CRMReportBuilder /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/import" element={<SaaSProtectedRoute><DataImportWizard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/dashboard" element={<SaaSProtectedRoute><CRMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/activity-insights" element={<SaaSProtectedRoute><ActivityInsights /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/call-notes-analytics" element={<Navigate to="/saas/crm/activity-insights" replace />} />
         <Route path="/saas/crm/meta-leads/:leadId" element={<SaaSProtectedRoute><MetaLeadDetail /></SaaSProtectedRoute>} />
-        {/* Redirects: old lead routes → opportunities */}
-        <Route path="/saas/crm/leads" element={<Navigate to="/saas/crm/opportunities" replace />} />
+        {/* Redirects: old lead routes → prospects */}
+        <Route path="/saas/crm/leads" element={<Navigate to="/saas/crm/prospects" replace />} />
         <Route path="/saas/crm/leads/:leadId" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/leads/:leadId/classic" element={<SaaSProtectedRoute><LeadDetail /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/my-leads" element={<Navigate to="/saas/crm/my-opportunities" replace />} />
+        <Route path="/saas/crm/my-leads" element={<Navigate to="/saas/crm/my-prospects" replace />} />
         <Route path="/saas/team" element={<Navigate to="/saas/settings?tab=team" replace />} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<Navigate to="/saas/settings?tab=organization" replace />} />
@@ -461,16 +523,24 @@ function App() {
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
           </Suspense>
-          <SaaSGlobalBannersMount />
-          <PendingDeletionBannerGlobal />
-          <PhoneWidgetGlobal />
-          <HelpWidgetGlobal />
-          <AnalystWidgetGlobal />
-          <BENWidgetGlobal />
+          {!isBiller && (
+            <>
+              <SaaSGlobalBannersMount />
+              <PendingDeletionBannerGlobal />
+              <PhoneWidgetGlobal />
+              <HelpWidgetGlobal />
+              <AnalystWidgetGlobal />
+              <BENWidgetGlobal />
+              <MessengerWidgetGlobal />
+              <MiniCallBar />
+            </>
+          )}
           <CookieConsentBanner />
           </TourProvider>
+          </MessengerWidgetProvider>
           </BENWidgetProvider>
           </AnalystWidgetProvider>
+          </ActiveCallProvider>
         </BrowserRouter>
       </ToastProvider>
     </ErrorBoundary>

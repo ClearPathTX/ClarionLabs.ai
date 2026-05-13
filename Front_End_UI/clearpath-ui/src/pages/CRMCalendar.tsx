@@ -219,7 +219,7 @@ export const CRMCalendar = () => {
                       return (
                         <li
                           key={t.id}
-                          onClick={() => t.lead_id ? navigate(`${crmBase}/opportunities/${t.lead_id}`) : undefined}
+                          onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}`) : undefined}
                           className={`px-3 py-2.5 rounded-lg border text-xs ${
                             t.status === 'done'
                               ? 'border-(--ok-line) bg-(--ok-soft)'
@@ -266,7 +266,7 @@ export const CRMCalendar = () => {
                     {selectedFollowUps.map((l) => (
                       <li
                         key={l.id}
-                        onClick={() => navigate(`${crmBase}/opportunities/${l.id}`)}
+                        onClick={() => navigate(`${crmBase}/prospects/${l.id}`)}
                         className="px-3 py-2.5 rounded-lg border border-(--accent-line) bg-(--accent-soft) text-xs cursor-pointer hover:bg-(--accent-soft)"
                       >
                         <p className="text-(--ink) font-medium truncate">{l.contact_name || `Prospect ${l.lead_id}`}</p>

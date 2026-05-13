@@ -1,11 +1,10 @@
 """
 CRM Prospect Intake Service.
 
-Single entry point for auto-creating CRMEnhancement prospects from all
+Single entry point for auto-creating CRMEnhancement leads from all
 inbound lead sources (CTM calls, Google Ads, Meta lead forms).
 
-Every lead enters the CRM as status='prospect'. Reps manually convert
-to an opportunity via the /crm/prospects/{id}/convert endpoint.
+Every lead enters the CRM pipeline directly as status='new'.
 """
 
 import uuid
@@ -23,7 +22,26 @@ from app.models.sqlalchemy_models import (
 from app.core.pii_encryption import compute_pii_hash
 from app.services.audit_service import log_audit, ACTION_CREATE
 
-PROSPECT_STATUS = "prospect"
+DEFAULT_PROSPECT_STATUS = "new"
+
+
+def _get_initial_status(db: Session, org_id: str) -> str:
+    """Return the initial lead status based on the org's CRM settings.
+
+    Default: leads land as ``'prospect'`` so Meta/CTM auto-intake feeds the
+    Prospects tab (the inbox). Orgs that opt into ``skip_prospect_stage=True``
+    bypass the prospect stage and land directly in the pipeline as ``'new'``.
+    """
+    from app.models.sqlalchemy_models import Organization
+
+    try:
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        if org:
+            skip = (org.settings or {}).get("crm", {}).get("skip_prospect_stage", False)
+            return "new" if skip else "prospect"
+    except Exception as e:
+        logger.warning(f"[PROSPECT-INTAKE] Failed to read org settings: {e}")
+    return "prospect"
 
 
 def create_prospect_from_source(
@@ -125,11 +143,14 @@ def create_prospect_from_source(
             )
             return (existing, "deduped")
 
+    # ── Determine initial status from org settings ────────────────────────
+    initial_status = _get_initial_status(db, org_id)
+
     # ── Create new prospect ──────────────────────────────────────────────
     lead = CRMEnhancement(
         organization_id=org_id,
         lead_id=f"PROSPECT-{uuid.uuid4().hex[:12].upper()}",
-        status=PROSPECT_STATUS,
+        status=initial_status,
         lead_source=lead_source,
         attribution_channel=attribution_channel,
         match_method=match_method,
@@ -184,7 +205,7 @@ def create_prospect_from_source(
         from app.services.crm_workflow_engine import evaluate_rules
         evaluate_rules(
             db=db, app_db=db, org_id=org_id, lead=lead,
-            changed_fields={"status": PROSPECT_STATUS},
+            changed_fields={"status": initial_status},
             user_id=None,
         )
     except Exception as e:

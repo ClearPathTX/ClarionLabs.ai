@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { ClarionMark } from '../components/brand/ClarionMark'
 import { BENMark } from '../components/brand/BENMark'
-import { TopBar, type Mode } from '../components/ben/TopBar'
-import { useTheme } from '../context/ThemeContext'
+import { GlobalNav } from '../components/navigation/GlobalNav'
+import { BENActionToolbar } from '../components/ben/BENActionToolbar'
 import { Sparkline } from '../components/ben/charts/Sparkline'
 import { BarRow as BenBarRow } from '../components/ben/charts/BarRow'
 import { Donut as BenDonut } from '../components/ben/charts/Donut'
@@ -42,7 +42,7 @@ import {
   Check,
   Calendar,
 } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { API_URL } from '../config'
 import { authApi } from '../services/authApi'
 // recharts removed — dashboard now uses pure-SVG chart components from ben/charts/
@@ -128,6 +128,15 @@ interface EligibilityCheck {
     status_code?: string | null
     service_type_codes?: string[] | null
   }> | null
+  // Payer AAA rejection (X12 271 Loop 2100). When payer_error_code is set the
+  // coverage_status will be 'Payer Rejected' and the agent should re-check the
+  // entered patient/policy details. payer_error_user_message is a short, agent-
+  // facing translation of the AAA code derived server-side.
+  payer_error_code?: string | null
+  payer_error_description?: string | null
+  payer_error_resolution?: string | null
+  payer_error_location?: string | null
+  payer_error_user_message?: string | null
   plan_name?: string
   plan_type?: string
   plan_begin_date?: string
@@ -553,19 +562,25 @@ export const filterBehavioralHealthBenefits = (
   )
 }
 
-// Tri-state coverage status for the UI. Three end-states the agent acts on:
+// Tri/quad-state coverage status for the UI. Four end-states the agent acts on:
 //   ACTIVE          — matcher pinned the entered policy to an Active plan; benefits apply.
 //   INACTIVE        — matcher pinned it to an Inactive plan; no usable coverage.
 //   NEEDS FOLLOW-UP — matcher couldn't confidently attribute the response to the entered
 //                     policy. Covers backend "Mixed" (multiple plans, none matched the
-//                     entered one) and "Unknown" (no usable plan-status data). From the
-//                     agent's perspective these collapse to one actionable state.
-// coverage_status is authoritative for the follow-up cases; is_active otherwise.
+//                     entered one) and "Unknown" (no usable plan-status data).
+//   PAYER REJECTED  — Stedi/payer returned an AAA error (e.g. "Subscriber/Insured Not
+//                     Found"). The agent needs to re-check the entered details, not
+//                     interpret as conservative tooling. Distinct from INACTIVE because
+//                     the lookup itself was rejected — there is no coverage signal.
+// coverage_status is authoritative for the follow-up / rejected cases; is_active otherwise.
 // ClickUp 86e12jq67 + follow-up.
 export const getCoverageStatusUI = (
   check: { is_active?: boolean | null; coverage_status?: string | null },
 ): { label: string; textColor: string } => {
   const cs = (check.coverage_status || '').toLowerCase()
+  if (cs === 'payer rejected') {
+    return { label: 'PAYER REJECTED', textColor: 'text-red-400' }
+  }
   if (cs.startsWith('mixed') || cs === 'unknown') {
     return { label: 'NEEDS FOLLOW-UP', textColor: 'text-amber-400' }
   }
@@ -575,7 +590,7 @@ export const getCoverageStatusUI = (
 }
 
 // True when the matcher couldn't confidently say the 271's benefits belong to the
-// *entered* policy. Three cases qualify:
+// *entered* policy. Four cases qualify:
 //   - Inactive: the entered policy was matched but is terminated — benefits in the
 //     271 belong to a different plan the payer also returned.
 //   - Mixed:    the matcher couldn't pin any planStatus entry to the entered
@@ -583,14 +598,17 @@ export const getCoverageStatusUI = (
 //     fuzzy-match). Benefits could be from any of the returned plans — quoting
 //     them risks treating another plan's benefits as the entered plan's.
 //   - Unknown:  matcher saw no usable plan-status data at all.
-// In all three, callers hide benefit detail panels and rely on the Other Active
-// Coverage alert + status pill to direct the agent to re-verify.
+//   - Payer Rejected: the payer rejected the lookup (AAA error). There are no
+//     benefits returned at all, so no detail panel is meaningful.
+// In all four, callers hide benefit detail panels and rely on the alert/banner
+// + status pill to direct the agent to re-verify.
 // Active and null (legacy/pre-matcher rows) keep the normal benefit-detail view.
 export const shouldSuppressBenefitDetails = (
-  check: { matched_plan_status?: string | null },
+  check: { matched_plan_status?: string | null; coverage_status?: string | null },
 ): boolean => {
   const s = check.matched_plan_status
-  return s === 'Inactive' || s === 'Mixed' || s === 'Unknown'
+  if (s === 'Inactive' || s === 'Mixed' || s === 'Unknown') return true
+  return (check.coverage_status || '').toLowerCase() === 'payer rejected'
 }
 
 // Parse user-entered DOB in a variety of formats → ISO YYYY-MM-DD.
@@ -715,9 +733,6 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<'list' | 'results' | 'dashboard'>('list')
-  const { theme, setTheme } = useTheme()
-  const mode: Mode = theme
-  const setMode = (m: Mode) => setTheme(m)
   const [payerSearch, setPayerSearch] = useState('')
   const [showPayerDropdown, setShowPayerDropdown] = useState(false)
   const [payerAutoMatched, setPayerAutoMatched] = useState(false)
@@ -854,6 +869,31 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
     loadFacilityServices()
     loadFilterOptions()
   }, [])
+
+  // Deep-link from the BEN slideout: if `?check=<id>` is in the URL,
+  // jump straight to that check's detail view once the recent-checks
+  // list has loaded (viewCheck enriches its result with row metadata
+  // from the list, so we need the list available first). Then strip
+  // the param so a hard refresh doesn't keep firing.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const deepLinkAttempted = useRef(false)
+  useEffect(() => {
+    if (deepLinkAttempted.current) return
+    const checkId = searchParams.get('check')
+    if (!checkId) return
+    if (recentChecks.length === 0) return  // wait for the list
+
+    deepLinkAttempted.current = true
+    viewCheck(checkId)
+
+    // Drop the param so navigating away + back to /ben (without the
+    // query) doesn't re-fire. Use replace so the rep's history isn't
+    // polluted with two BEN entries.
+    const next = new URLSearchParams(searchParams)
+    next.delete('check')
+    setSearchParams(next, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recentChecks, searchParams])
 
   // Load filter options
   const loadFilterOptions = async () => {
@@ -1259,7 +1299,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
       c.plan_type || '',
       c.facility_name || '',
       c.status,
-      c.is_active ? 'Active' : 'Inactive',
+      getCoverageStatusUI(c).label,
       c.verified_by_name || '',
       formatDate(c.created_at)
     ])
@@ -2082,7 +2122,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
       <div className="bg-(--canvas) rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-(--hairline)">
         <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-[var(--accent)] to-[#008B82] rounded-lg flex items-center justify-center">
+            <div className="w-10 h-10 ben-gradient rounded-lg flex items-center justify-center">
               <Shield className="w-5 h-5 text-white" />
             </div>
             <h2 className="text-xl font-semibold text-white">New Verification Search</h2>
@@ -2164,7 +2204,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   {/* Dropdown list */}
                   <div
                     className="absolute left-0 right-0 mt-1 border border-(--hairline) rounded-lg shadow-2xl max-h-60 overflow-y-auto"
-                    style={{ zIndex: 1000, backgroundColor: '#0f172a', top: '100%' }}
+                    style={{ zIndex: 1000, backgroundColor: 'var(--canvas)', top: '100%' }}
                   >
                     {payers
                       .slice(0, 20)
@@ -2183,17 +2223,17 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                           }}
                           className="w-full px-4 py-2.5 text-left text-sm transition-colors border-b border-(--hairline) last:border-b-0"
                           style={{
-                            backgroundColor: formData.payer_id === payer.id ? '#064e3b' : '#0f172a',
-                            color: formData.payer_id === payer.id ? '#34d399' : '#ffffff',
+                            backgroundColor: formData.payer_id === payer.id ? 'var(--ok-soft)' : 'var(--canvas)',
+                            color: formData.payer_id === payer.id ? 'var(--ok)' : 'var(--ink)',
                           }}
                           onMouseEnter={(e) => {
                             if (formData.payer_id !== payer.id) {
-                              e.currentTarget.style.backgroundColor = '#1e293b'
+                              e.currentTarget.style.backgroundColor = 'var(--surface-2)'
                             }
                           }}
                           onMouseLeave={(e) => {
                             if (formData.payer_id !== payer.id) {
-                              e.currentTarget.style.backgroundColor = '#0f172a'
+                              e.currentTarget.style.backgroundColor = 'var(--canvas)'
                             }
                           }}
                         >
@@ -2213,13 +2253,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                         </button>
                       ))}
                     {payers.length === 0 && payerSearch.length >= 2 && (
-                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: '#0f172a' }}>No payers found for "{payerSearch}"</div>
+                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: 'var(--canvas)' }}>No payers found for "{payerSearch}"</div>
                     )}
                     {payers.length === 0 && payerSearch.length < 2 && (
-                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: '#0f172a' }}>Type at least 2 characters to search</div>
+                      <div className="px-4 py-3 text-(--ink-soft) text-center text-sm" style={{ backgroundColor: 'var(--canvas)' }}>Type at least 2 characters to search</div>
                     )}
                     {payers.length > 20 && (
-                      <div className="px-4 py-2 text-(--ink-mute) text-xs text-center border-t border-(--hairline) sticky bottom-0" style={{ backgroundColor: '#0f172a' }}>
+                      <div className="px-4 py-2 text-(--ink-mute) text-xs text-center border-t border-(--hairline) sticky bottom-0" style={{ backgroundColor: 'var(--canvas)' }}>
                         Showing top 20 results. Type more to narrow down.
                       </div>
                     )}
@@ -2491,7 +2531,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <button
             onClick={handleSubmit}
             disabled={loading}
-            className="w-full py-4 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
+            className="w-full py-4 ben-gradient hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
           >
             {loading ? (
               <>
@@ -2516,7 +2556,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
       <div className="bg-(--canvas) rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-(--hairline)">
         <div className="flex items-center justify-between p-6 border-b border-(--hairline)">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-[var(--accent)] to-[#008B82] rounded-lg flex items-center justify-center">
+            <div className="w-10 h-10 ben-gradient rounded-lg flex items-center justify-center">
               <Search className="w-5 h-5 text-white" />
             </div>
             <h2 className="text-xl font-semibold text-white">Insurance Discovery</h2>
@@ -2677,7 +2717,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <button
               onClick={handleDiscoverySubmit}
               disabled={discoveryLoading}
-              className="w-full py-4 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
+              className="w-full py-4 ben-gradient hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
             >
               {discoveryLoading ? (
                 <>
@@ -3037,7 +3077,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   Cancel
                 </button>
                 <button onClick={saveHandler} disabled={editLoading}
-                  className="flex-1 py-2.5 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all">
+                  className="flex-1 py-2.5 ben-gradient hover:brightness-110 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all">
                   {editLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Saving...</> : 'Save Changes'}
                 </button>
               </div>
@@ -3592,16 +3632,24 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   const initials = check.patient_name
                     ? check.patient_name.split(/[, ]+/).filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 2)
                     : '??'
-                  const pillCls = check.status === 'success' && check.is_active
-                    ? 'ben-pill-active'
-                    : check.status === 'success' && !check.is_active
-                    ? 'ben-pill-inactive'
-                    : check.status === 'error'
-                    ? 'ben-pill-error'
-                    : 'ben-pill-pending'
-                  const pillLabel = check.status === 'success' && check.is_active ? 'Active'
-                    : check.status === 'success' && !check.is_active ? 'Inactive'
-                    : check.status === 'error' ? 'Error' : 'Pending'
+                  // Coverage pill — use shared getCoverageStatusUI helper so Mixed/Unknown
+                  // surface as amber NEEDS FOLLOW-UP and Payer Rejected as red PAYER REJECTED
+                  // instead of being collapsed into binary Active/Inactive.
+                  let pillCls: string
+                  let pillLabel: string
+                  if (check.status === 'error') {
+                    pillCls = 'ben-pill-error'
+                    pillLabel = 'Error'
+                  } else if (check.status !== 'success') {
+                    pillCls = 'ben-pill-pending'
+                    pillLabel = 'Pending'
+                  } else {
+                    const ui = getCoverageStatusUI(check)
+                    pillLabel = ui.label
+                    pillCls = ui.textColor === 'text-amber-400' ? 'ben-pill-followup'
+                      : ui.textColor === 'text-red-400' ? 'ben-pill-inactive'
+                      : 'ben-pill-active'
+                  }
 
                   return (
                     <tr key={check.id} onClick={() => viewCheck(check.id)}>
@@ -3804,14 +3852,16 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             policy (Inactive/Mixed/Unknown), the network-status headline is gated
             off — those benefits belong to a different plan and labeling them as
             this patient's coverage misleads agents (ClickUp 86e12jq67 follow-up).
-            Three end-states drive the banner: Active (matched + valid → show the
+            Four end-states drive the banner: Active (matched + valid → show the
             in/out-of-network message), Inactive (red + no benefits), Needs
-            Follow-Up (amber, covers Mixed and Unknown). */}
+            Follow-Up (amber, covers Mixed and Unknown), Payer Rejected (red, AAA
+            error — agent must re-check entered details). */}
         {(() => {
           const status = currentCheck.matched_plan_status
+          const isPayerRejected = (currentCheck.coverage_status || '').toLowerCase() === 'payer rejected'
           const isInactive = status === 'Inactive'
           const isNeedsFollowUp = status === 'Mixed' || status === 'Unknown'
-          const isMatchedActive = !isInactive && !isNeedsFollowUp
+          const isMatchedActive = !isInactive && !isNeedsFollowUp && !isPayerRejected
 
           // Default (Active path) keeps existing in/out-of-network logic.
           let bg = 'bg-[var(--accent-soft)] border-[var(--accent-line)]'
@@ -3821,7 +3871,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           let heading = 'YES - Insurance Covers Your Services'
           let body = 'This patient has IN-NETWORK benefits for substance abuse and residential treatment at your facility.'
 
-          if (isInactive) {
+          if (isPayerRejected) {
+            // AAA payer rejection — surface the user message + raw description so the
+            // agent knows exactly what to fix (member ID, name, DOB, provider NPI, etc.)
+            bg = 'bg-red-500/10 border-red-500/30'
+            iconBg = 'bg-red-500/20'
+            textColor = 'text-red-400'
+            Icon = XCircle
+            heading = 'Payer Rejected the Lookup'
+            body = currentCheck.payer_error_user_message
+              || currentCheck.payer_error_description
+              || 'The payer rejected the eligibility lookup. Verify the entered patient and policy details, then re-run.'
+          } else if (isInactive) {
             bg = 'bg-red-500/10 border-red-500/30'
             iconBg = 'bg-red-500/20'
             textColor = 'text-red-400'
@@ -3874,6 +3935,44 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             </div>
           )
         })()}
+
+        {/* Payer Rejected — supplementary details card. Shows the raw AAA code,
+            description, and Stedi's possibleResolutions hint so the agent has the
+            full context for what to fix before re-running. */}
+        {(currentCheck.coverage_status || '').toLowerCase() === 'payer rejected' && (
+          <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-xl">
+            <div className="flex items-start gap-3">
+              <div className="p-1.5 bg-red-500/15 rounded">
+                <AlertCircle className="w-4 h-4 text-red-300" />
+              </div>
+              <div className="flex-1 space-y-2 text-sm">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-300">
+                    AAA {currentCheck.payer_error_code}
+                  </span>
+                  {currentCheck.payer_error_location && (
+                    <span className="text-xs px-2 py-0.5 rounded bg-navy-700 text-gray-400">
+                      Location: {currentCheck.payer_error_location}
+                    </span>
+                  )}
+                  {currentCheck.payer_error_description && (
+                    <span className="text-gray-300">{currentCheck.payer_error_description}</span>
+                  )}
+                </div>
+                {currentCheck.payer_error_resolution && (
+                  <details className="text-xs text-gray-400">
+                    <summary className="cursor-pointer text-gray-300 hover:text-white">
+                      Resolution hint from Stedi
+                    </summary>
+                    <p className="mt-2 whitespace-pre-line pl-2 border-l border-navy-600">
+                      {currentCheck.payer_error_resolution}
+                    </p>
+                  </details>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* NPI Warning/Indicator */}
         {!currentCheck.provider_npi_used ? (
@@ -5935,7 +6034,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <ArrowLeft className="w-5 h-5 text-(--ink-soft)" />
                 </button>
                 <BENMark size={24} contained />
-                <span className="text-sm font-bold text-(--ink-soft) tracking-tight">B<span style={{ color: '#FF4789' }}>.</span>E<span style={{ color: '#FF4789' }}>.</span>N<span style={{ color: '#FF4789' }}>.</span></span>
+                <span className="text-sm font-bold text-(--ink-soft) tracking-tight">B<span style={{ color: 'var(--accent-2)' }}>.</span>E<span style={{ color: 'var(--accent-2)' }}>.</span>N<span style={{ color: 'var(--accent-2)' }}>.</span></span>
               </div>
 
               {/* Action Buttons */}
@@ -5989,7 +6088,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <button
                   onClick={handleReVerify}
                   disabled={reVerifyLoading}
-                  className="ml-2 px-4 py-2 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
+                  className="ml-2 px-4 py-2 ben-gradient hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-[var(--accent-soft)]"
                 >
                   <RefreshCw className={`w-4 h-4 ${reVerifyLoading ? 'animate-spin' : ''}`} />
                   {reVerifyLoading ? 'Verifying...' : 'Re-Verify'}
@@ -6161,28 +6260,45 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
     )
   }
 
+  const benActionHandlers = {
+    onBatch: () => setShowBatchModal(true),
+    onQuickVerify: () => {
+      setSmartVerifyForm({ first_name: '', last_name: '', date_of_birth: '', member_id: '', gender: '', state: '', payer_stedi_id: '', payer_name: '' })
+      setSmartVerifyResult(null)
+      setSmartVerifyError(null)
+      setShowSmartVerifyModal(true)
+    },
+    onDiscover: () => setShowDiscoveryModal(true),
+    onNewSearch: () => setShowModal(true),
+  }
+
   return (
     <div className="ben-app">
-      {/* Single TopBar — shared across list/dashboard views */}
+      {/* Global header — replaces the BEN-private <TopBar/>. Page-level
+          action buttons + view tabs moved into <BENActionToolbar/> in
+          the page body so the header stays consistent across the app. */}
       {view !== 'results' && (
-        <TopBar
-          view={view}
-          setView={(v) => setView(v as 'list' | 'results' | 'dashboard')}
-          mode={mode}
-          setMode={setMode}
-          totalCount={totalCount}
-          saas={saas}
-          onHome={homeAction}
-          onBatch={() => setShowBatchModal(true)}
-          onQuickVerify={() => {
-            setSmartVerifyForm({ first_name: '', last_name: '', date_of_birth: '', member_id: '', gender: '', state: '', payer_stedi_id: '', payer_name: '' })
-            setSmartVerifyResult(null)
-            setSmartVerifyError(null)
-            setShowSmartVerifyModal(true)
-          }}
-          onDiscover={() => setShowDiscoveryModal(true)}
-          onNewSearch={() => setShowModal(true)}
-        />
+        <GlobalNav module={{ title: 'B.E.N.' }} />
+      )}
+      {view === 'list' && (
+        <div className="ben-shell">
+          <BENActionToolbar
+            view={view}
+            setView={(v) => setView(v)}
+            totalCount={totalCount}
+            {...benActionHandlers}
+          />
+        </div>
+      )}
+      {view === 'dashboard' && (
+        <div className="ben-shell">
+          <BENActionToolbar
+            view={view}
+            setView={(v) => setView(v)}
+            totalCount={totalCount}
+            {...benActionHandlers}
+          />
+        </div>
       )}
       {view === 'list' && renderList()}
       {view === 'results' && renderResults()}
@@ -6273,7 +6389,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <button
                   onClick={runSmartVerify}
                   disabled={smartVerifyLoading || !smartVerifyForm.first_name || !smartVerifyForm.last_name || !smartVerifyForm.date_of_birth || !smartVerifyForm.member_id}
-                  className="w-full py-3 bg-gradient-to-r from-[var(--accent)] to-[#008B82] hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg flex items-center justify-center gap-2 transition-all"
+                  className="w-full py-3 ben-gradient hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg flex items-center justify-center gap-2 transition-all"
                 >
                   {smartVerifyLoading ? (
                     <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Identifying payer & verifying...</>
@@ -6292,7 +6408,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <div className="flex items-center gap-3 p-3 bg-[var(--accent-soft)] border border-[var(--accent-line)] rounded-lg">
                       <div className="w-2 h-2 bg-[var(--accent)] rounded-full" />
                       <div>
-                        <p className="text-sm font-medium text-[var(--accent)]">Coverage Verified — {smartVerifyResult.is_active ? 'Active' : 'Inactive'}</p>
+                        <p className="text-sm font-medium text-[var(--accent)]">Coverage Verified — {getCoverageStatusUI(smartVerifyResult).label}</p>
                         <p className="text-xs text-(--ink-soft)">
                           Identified via {smartVerifyResult.identification_method === 'alpha_prefix' ? 'member ID prefix' : smartVerifyResult.identification_method === 'member_id_pattern' ? 'member ID pattern' : 'insurance discovery'}
                           {' '}· Confidence {smartVerifyResult.confidence}%

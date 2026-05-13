@@ -16,6 +16,7 @@ import {
   type StageCard,
   type KpiItem,
 } from '../shared'
+import { ChartHoverActions } from '../shared/ChartHoverActions'
 import {
   synthReportApi,
   type SFFunnelStage,
@@ -552,14 +553,20 @@ export function SFLeadsTab({ startDate, endDate }: SFLeadsTabProps): JSX.Element
         title="STAGE → STAGE FLOW"
         meta="click any stage to see status breakdown"
       >
-        <StageCards
-          stages={funnelStages}
-          nonFunnelStages={standaloneStages.length > 0 ? standaloneStages : undefined}
-          onStageClick={(key) => {
-            const s = summary.funnel.find((x) => x.stage === key)
-            if (s) setDrawerStage(s)
-          }}
-        />
+        <ChartHoverActions
+          reportType="Salesforce leads weekly synth report"
+          chartLabel="lead funnel stage-to-stage flow"
+          window={`${startDate} → ${endDate}`}
+        >
+          <StageCards
+            stages={funnelStages}
+            nonFunnelStages={standaloneStages.length > 0 ? standaloneStages : undefined}
+            onStageClick={(key) => {
+              const s = summary.funnel.find((x) => x.stage === key)
+              if (s) setDrawerStage(s)
+            }}
+          />
+        </ChartHoverActions>
       </Slab>
 
       {/* Stage→Stage rates */}

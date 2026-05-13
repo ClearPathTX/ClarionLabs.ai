@@ -1,0 +1,152 @@
+[
+  {
+    "id": "comparison-01",
+    "message": "Compare Google Ads vs Meta CPL last 14 days",
+    "expected_intent": "comparison",
+    "notes": "Canonical comparison phrasing — 'vs' + two named platforms + explicit 'compare' verb."
+  },
+  {
+    "id": "comparison-02",
+    "message": "Google Ads versus Meta — which is driving more admits this month?",
+    "expected_intent": "comparison",
+    "notes": "Canonical 'versus' between two platforms; second clause is the implicit comparison ask."
+  },
+  {
+    "id": "comparison-03",
+    "message": "How does our Houston detox campaign compare to Dallas residential on cost per admit?",
+    "expected_intent": "comparison",
+    "notes": "Canonical 'compare to' between two named campaigns — multi-facility manager language."
+  },
+  {
+    "id": "comparison-04",
+    "message": "Which one of my campaigns has the lowest CPL right now?",
+    "expected_intent": "comparison",
+    "notes": "Ambiguous — no 'vs', but 'which one of' is implicit comparison across campaigns."
+  },
+  {
+    "id": "comparison-05",
+    "message": "Compare CPL trends across our top 3 campaigns",
+    "expected_intent": "comparison",
+    "notes": "Tricky — 'trends' is a trend signal, but 'compare' makes this fundamentally comparison; priority rule applies."
+  },
+  {
+    "id": "trend-01",
+    "message": "Show me the conversion rate trend over the last 30 days",
+    "expected_intent": "trend",
+    "notes": "Canonical trend phrasing — 'trend' keyword plus 'over the last 30 days' window."
+  },
+  {
+    "id": "trend-02",
+    "message": "Week-over-week lead volume for Meta Ads",
+    "expected_intent": "trend",
+    "notes": "Canonical period-over-period phrasing — exactly the WoW shorthand analysts use in standups."
+  },
+  {
+    "id": "trend-03",
+    "message": "How has Google Ads spend trended over time?",
+    "expected_intent": "trend",
+    "notes": "Canonical — 'trended' verb plus 'over time' window phrase."
+  },
+  {
+    "id": "trend-04",
+    "message": "What does spend look like over the last few weeks?",
+    "expected_intent": "trend",
+    "notes": "Ambiguous — no explicit 'trend' word, but 'over the last few weeks' is a soft trend window signal."
+  },
+  {
+    "id": "trend-05",
+    "message": "Show me the trend in qualified leads since the new landing page launched",
+    "expected_intent": "trend",
+    "notes": "Negative-style — 'show me' would normally land in kpi_check, but explicit 'trend' wins by priority."
+  },
+  {
+    "id": "diagnostic-01",
+    "message": "Why did our CPL spike yesterday?",
+    "expected_intent": "diagnostic",
+    "notes": "Canonical — 'why' plus 'spike' is the textbook diagnostic question."
+  },
+  {
+    "id": "diagnostic-02",
+    "message": "What caused the drop in admit volume last week?",
+    "expected_intent": "diagnostic",
+    "notes": "Canonical — 'what caused' + 'drop' is causal-investigation phrasing."
+  },
+  {
+    "id": "diagnostic-03",
+    "message": "Reason for the cost surge on the Phoenix detox campaign?",
+    "expected_intent": "diagnostic",
+    "notes": "Canonical — 'reason for' is an explicit causal-attribution prompt with 'surge' reinforcing."
+  },
+  {
+    "id": "diagnostic-04",
+    "message": "Something feels wrong with Meta this week — admits are down hard",
+    "expected_intent": "diagnostic",
+    "notes": "Ambiguous — no explicit 'why', but 'wrong' triggers a soft diagnostic signal; the manager wants causation."
+  },
+  {
+    "id": "diagnostic-05",
+    "message": "Why is Meta CPL higher than Google CPL right now?",
+    "expected_intent": "diagnostic",
+    "notes": "Tricky — 'higher than' has comparison undertones, but the leading 'why' makes the user-intent diagnostic; only 'why' matches a pattern, so diagnostic wins."
+  },
+  {
+    "id": "kpi_check-01",
+    "message": "What was Google Ads spend yesterday?",
+    "expected_intent": "kpi_check",
+    "notes": "Canonical — 'what was' + 'yesterday' is a single-metric snapshot ask."
+  },
+  {
+    "id": "kpi_check-02",
+    "message": "How many qualified leads did we book today?",
+    "expected_intent": "kpi_check",
+    "notes": "Canonical — 'how many' + 'today' is a counting snapshot."
+  },
+  {
+    "id": "kpi_check-03",
+    "message": "Current Salesforce funnel — where are we sitting?",
+    "expected_intent": "kpi_check",
+    "notes": "Ambiguous — 'current' is a soft kpi_check signal, no comparison or trend keywords."
+  },
+  {
+    "id": "kpi_check-04",
+    "message": "Show me Meta CPL for this week",
+    "expected_intent": "kpi_check",
+    "notes": "Negative-style — 'show me' is a single-metric snapshot trigger; 'this week' reinforces the snapshot framing."
+  },
+  {
+    "id": "kpi_check-05",
+    "message": "Give me today's admit count by facility",
+    "expected_intent": "kpi_check",
+    "notes": "Canonical — 'give me' + 'today' is a snapshot probe across a dimension."
+  },
+  {
+    "id": "how_to-01",
+    "message": "How do I read the Salesforce funnel report?",
+    "expected_intent": "how_to",
+    "notes": "Canonical — 'how do I' is the textbook instructional opener."
+  },
+  {
+    "id": "how_to-02",
+    "message": "How to set up a new Meta lead form for the Tucson facility?",
+    "expected_intent": "how_to",
+    "notes": "Canonical — 'how to' is the most common task-oriented phrasing."
+  },
+  {
+    "id": "how_to-03",
+    "message": "Can you teach me how the attribution model works?",
+    "expected_intent": "how_to",
+    "notes": "Canonical — 'teach me' is an explicit instructional ask."
+  },
+  {
+    "id": "how_to-04",
+    "message": "Guide me through Meta attribution settings",
+    "expected_intent": "how_to",
+    "notes": "Ambiguous — soft 'guide' signal, no 'how do I' verb; user wants a walkthrough."
+  },
+  {
+    "id": "how_to-05",
+    "message": "Steps to add a new facility to our campaign rotation",
+    "expected_intent": "how_to",
+    "notes": "Negative-style — no 'how' word, but 'steps to' is a strong procedural signal."
+  }
+]

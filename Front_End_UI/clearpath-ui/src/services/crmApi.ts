@@ -40,6 +40,10 @@ export interface LeadListItem {
   labels?: string[] | null
   activity_bucket?: string | null  // My Leads dashboard derived field
   lead_owner_user_id?: number | null
+  // Soft-delete metadata (populated by /leads/deleted endpoint only)
+  is_deleted?: boolean
+  deleted_at?: string | null
+  deleted_by_user_id?: number | null
 }
 
 export interface CRMListView {
@@ -97,6 +101,7 @@ export interface OpportunityItem {
   salesforce_id: string | null
   source_crm: string | null
   custom_fields: Record<string, unknown>
+  lead_data?: Record<string, unknown>
   owner_user_id: number | null
   created_by_user_id: number | null
   is_deleted: boolean
@@ -762,6 +767,13 @@ export interface RunVobCheckResponse {
   coinsurance_oon_percent?: number
   prior_auth_required?: boolean
   error_message?: string
+  // Payer AAA rejection (set when coverage_status === 'Payer Rejected'). The
+  // user_message is a short agent-facing string derived from the AAA code.
+  payer_error_code?: string | null
+  payer_error_description?: string | null
+  payer_error_resolution?: string | null
+  payer_error_location?: string | null
+  payer_error_user_message?: string | null
   vob_record_id?: string
 }
 
@@ -1342,6 +1354,25 @@ class CRMApiService {
   }
 
   /**
+   * Get soft-deleted leads (admin-only). Backs the Recycle Bin page.
+   */
+  async getDeletedLeads(params: { page?: number; page_size?: number } = {}): Promise<LeadsListResponse> {
+    const qs = new URLSearchParams()
+    if (params.page) qs.append('page', params.page.toString())
+    if (params.page_size) qs.append('page_size', params.page_size.toString())
+
+    const response = await apiFetch(`${this.baseUrl}/leads/deleted?${qs.toString()}`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch deleted prospects')
+    }
+
+    return response.json()
+  }
+
+  /**
    * Restore a soft-deleted lead (Feature 1.3)
    */
   async restoreLead(leadId: number): Promise<LeadDetail> {
@@ -1807,7 +1838,7 @@ class CRMApiService {
     return r.json()
   }
 
-  async updatePicklistValue(id: string, data: Partial<{ value: string; label: string; display_order: number; color: string; is_default: boolean; is_active: boolean }>): Promise<PicklistValue> {
+  async updatePicklistValue(id: string, data: Partial<{ value: string; label: string; display_order: number; color: string; is_default: boolean; is_active: boolean; metadata_json: Record<string, any> }>): Promise<PicklistValue> {
     const r = await apiFetch(`${this.baseUrl}/picklists/${id}`, { method: 'PATCH', headers: this.getHeaders(), body: JSON.stringify(data) })
     if (!r.ok) throw new Error('Failed to update picklist value')
     return r.json()
@@ -1979,6 +2010,62 @@ class CRMApiService {
 
     return response.json()
   }
+  // =========================================================================
+  // ORG CRM CONFIG
+  // =========================================================================
+
+  async getCrmConfig(): Promise<CrmOrgConfig> {
+    try {
+      const response = await apiFetch(`${this.baseUrl}/config`, {
+        headers: this.getHeaders(),
+      })
+      if (!response.ok) return { skip_prospect_stage: false, disable_lead_delete: false, quarterly_admit_target: 18, user_role: 'member' }
+      return response.json()
+    } catch {
+      return { skip_prospect_stage: false, disable_lead_delete: false, quarterly_admit_target: 18, user_role: 'member' }
+    }
+  }
+
+  // =========================================================================
+  // SELLER HUB — Signals, Quota, Narration
+  // =========================================================================
+
+  async getSignals(): Promise<SignalsResponse> {
+    try {
+      const response = await apiFetch(`${this.baseUrl}/signals`, { headers: this.getHeaders() })
+      if (!response.ok) return { signals: [] }
+      return response.json()
+    } catch {
+      return { signals: [] }
+    }
+  }
+
+  async getQuota(): Promise<QuotaResponse> {
+    const qMonth = Math.floor(new Date().getMonth() / 3) * 3
+    const qStart = new Date(new Date().getFullYear(), qMonth, 1)
+    const qEnd = new Date(new Date().getFullYear(), qMonth + 3, 1)
+    const defaultQLen = Math.round((qEnd.getTime() - qStart.getTime()) / 86400000)
+    const defaultQ = `Q${Math.floor(new Date().getMonth() / 3) + 1}`
+    const fallback: QuotaResponse = { target: 18, current: 0, days_left: 0, quarter_length: defaultQLen, quarter: defaultQ, progress_pct: 0, pace_delta: 0, weekly: [] }
+    try {
+      const response = await apiFetch(`${this.baseUrl}/quota`, { headers: this.getHeaders() })
+      if (!response.ok) return fallback
+      return response.json()
+    } catch {
+      return fallback
+    }
+  }
+
+  async getNarration(): Promise<NarrationResponse> {
+    try {
+      const response = await apiFetch(`${this.baseUrl}/narration`, { headers: this.getHeaders() })
+      if (!response.ok) return { narration: '', source: 'error' }
+      return response.json()
+    } catch {
+      return { narration: '', source: 'error' }
+    }
+  }
+
   // =========================================================================
   // TEAM MEMBERS
   // =========================================================================
@@ -2288,6 +2375,70 @@ class CRMApiService {
       headers: this.getHeaders(),
     })
     if (!response.ok) throw new Error('Failed to fetch VOB detail')
+    return response.json()
+  }
+
+  async downloadVobPdf(vobId: string): Promise<Blob> {
+    const response = await apiFetch(`${this.baseUrl}/vob-queue/${vobId}/pdf`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to generate VOB PDF')
+    return response.blob()
+  }
+
+  async parseVobPdf(leadId: number, vobId: string, file: File): Promise<VOBParsePDFResponse> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const token = localStorage.getItem('token') || localStorage.getItem('saas_token')
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}/parse-pdf`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: formData,
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to parse VOB PDF')
+    }
+    return response.json()
+  }
+
+  async applyParsedVobPdf(leadId: number, vobId: string, data: ApplyParsedPDFRequest): Promise<VOBRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}/apply-parsed`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to apply parsed VOB data')
+    }
+    return response.json()
+  }
+
+  async referOutLead(leadId: number, data: {
+    referral_org: string
+    representative?: string
+    note?: string
+    reason?: string
+    recipient_email?: string
+  }): Promise<{ lead_id: number; is_refer_out: boolean; outbound_referral_org: string }> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/refer-out`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to refer out lead')
+    }
+    return response.json()
+  }
+
+  async getRecentPitchNotes(limit = 5): Promise<{ notes: PitchNoteSummary[]; total: number }> {
+    const response = await apiFetch(`${this.baseUrl}/pitch-notes/recent?limit=${limit}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return { notes: [], total: 0 }
     return response.json()
   }
 
@@ -2639,6 +2790,134 @@ class CRMApiService {
     if (!response.ok) throw new Error('Failed to fetch call notes timeseries')
     return response.json()
   }
+
+  // =========================================================================
+  // SETTINGS — Notification Prefs, Org Config, Email Templates
+  // =========================================================================
+
+  async getNotificationPrefs(): Promise<NotificationPrefItem[]> {
+    const r = await apiFetch(`${this.baseUrl}/settings/notification-prefs`, { headers: this.getHeaders() })
+    if (!r.ok) return []
+    return r.json()
+  }
+
+  async updateNotificationPrefs(prefs: { event_type: string; in_app_enabled?: boolean; email_enabled?: boolean }[]): Promise<NotificationPrefItem[]> {
+    const r = await apiFetch(`${this.baseUrl}/settings/notification-prefs`, {
+      method: 'PATCH', headers: this.getHeaders(), body: JSON.stringify({ prefs }),
+    })
+    if (!r.ok) throw new Error('Failed to update notification preferences')
+    return r.json()
+  }
+
+  async updateOrgConfig(config: {
+    skip_prospect_stage?: boolean
+    disable_lead_delete?: boolean
+    facility_contact_email?: string | null
+    quarterly_admit_target?: number
+  }): Promise<Record<string, unknown>> {
+    const r = await apiFetch(`${this.baseUrl}/settings/org-config`, {
+      method: 'PATCH', headers: this.getHeaders(), body: JSON.stringify(config),
+    })
+    if (!r.ok) throw new Error('Failed to update org config')
+    return r.json()
+  }
+
+  async getEmailTemplates(type?: string): Promise<EmailTemplateItem[]> {
+    const params = type ? `?type=${type}` : ''
+    const r = await apiFetch(`${this.baseUrl}/settings/email-templates${params}`, { headers: this.getHeaders() })
+    if (!r.ok) return []
+    return r.json()
+  }
+
+  async createEmailTemplate(data: { template_type: string; facility_name?: string; subject: string; body_html: string }): Promise<EmailTemplateItem> {
+    const r = await apiFetch(`${this.baseUrl}/settings/email-templates`, {
+      method: 'POST', headers: this.getHeaders(), body: JSON.stringify(data),
+    })
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || 'Failed to create template') }
+    return r.json()
+  }
+
+  async updateEmailTemplate(id: number, data: { subject?: string; body_html?: string; facility_name?: string | null; is_active?: boolean }): Promise<EmailTemplateItem> {
+    const r = await apiFetch(`${this.baseUrl}/settings/email-templates/${id}`, {
+      method: 'PATCH', headers: this.getHeaders(), body: JSON.stringify(data),
+    })
+    if (!r.ok) throw new Error('Failed to update template')
+    return r.json()
+  }
+
+  async deleteEmailTemplate(id: number): Promise<void> {
+    await apiFetch(`${this.baseUrl}/settings/email-templates/${id}`, { method: 'DELETE', headers: this.getHeaders() })
+  }
+
+  async seedEmailTemplates(): Promise<{ seeded: number }> {
+    const r = await apiFetch(`${this.baseUrl}/settings/email-templates/seed`, { method: 'POST', headers: this.getHeaders() })
+    if (!r.ok) throw new Error('Failed to seed templates')
+    return r.json()
+  }
+
+  async previewEmailTemplate(templateId: number, leadId: number): Promise<{ subject: string; body_html: string }> {
+    const r = await apiFetch(`${this.baseUrl}/settings/email-templates/${templateId}/preview`, {
+      method: 'POST', headers: this.getHeaders(), body: JSON.stringify({ lead_id: leadId }),
+    })
+    if (!r.ok) throw new Error('Failed to preview template')
+    return r.json()
+  }
+}
+
+// Types for CRM Org Config
+export interface CrmOrgConfig {
+  skip_prospect_stage: boolean
+  disable_lead_delete: boolean
+  quarterly_admit_target: number
+  user_role: string  // owner | admin | member | biller | viewer
+}
+
+// Seller Hub — Signals
+export interface Signal {
+  kind: 'alert' | 'heads-up' | 'win'
+  text: string
+  action: string | null
+  action_path: string | null
+  priority: number
+}
+
+export interface SignalsResponse {
+  signals: Signal[]
+}
+
+// Seller Hub — Quota
+export interface QuotaWeek {
+  week: string
+  count: number
+}
+
+export interface QuotaResponse {
+  target: number
+  current: number
+  days_left: number
+  quarter_length: number
+  quarter: string
+  progress_pct: number
+  pace_delta: number
+  weekly: QuotaWeek[]
+}
+
+// Seller Hub — Narration
+export interface NarrationResponse {
+  narration: string
+  source: 'claude' | 'template' | 'error'
+}
+
+// Pitch Notes
+export interface PitchNoteSummary {
+  id: string
+  lead_id: number | null
+  lead_name: string | null
+  pitcher_name: string | null
+  pitch_outcome: string | null
+  content: string
+  created_at: string
+  user_name: string | null
 }
 
 // Types for Team
@@ -2785,7 +3064,7 @@ export interface VOBRecord {
   insurance_provider: string | null
   member_id: string | null
   plan_type: string | null
-  status: 'working' | 'complete' | 'denied' | 'pending_approval' | 'expired'
+  status: 'sent' | 'in_progress' | 'pending_approval' | 'approved' | 'approved_with_funds' | 'denied' | 'expired'
   priority: string | null
   deductible: number | null
   deductible_met: number | null
@@ -2822,7 +3101,7 @@ export interface VOBCreateRequest {
   insurance_provider?: string
   member_id?: string
   plan_type?: string
-  status?: 'working' | 'complete' | 'denied' | 'pending_approval' | 'expired'
+  status?: 'sent' | 'in_progress' | 'pending_approval' | 'approved' | 'approved_with_funds' | 'denied' | 'expired'
   priority?: string
   deductible?: number
   deductible_met?: number
@@ -2955,6 +3234,26 @@ export interface VOBDetailResponse extends VOBRecord {
   lead_status: string | null
   lead_context: LeadInsuranceContext | null
   ben_eligibility: BenEligibilitySummary | null
+}
+
+// VOB PDF Auto-Parse types
+export interface VOBParsePDFResponse {
+  parse_quality: 'full' | 'partial' | 'low' | 'error'
+  fields_extracted: number
+  fields_total: number
+  sections: Record<string, Record<string, string>>
+  field_map: Record<string, string>
+  coverage_services: Record<string, { covered: string; hcpcs_code: string }>
+  accreditations: Record<string, string>
+  vob_updates: Record<string, any>
+  lead_updates: Record<string, any>
+  error?: string
+}
+
+export interface ApplyParsedPDFRequest {
+  vob_updates: Record<string, any>
+  lead_updates: Record<string, any>
+  save_full_parsed?: boolean
 }
 
 // Pre-Screen types
@@ -3501,6 +3800,36 @@ export interface ContactStats {
   upcoming: number
 }
 
+export interface ReferralLeadItem {
+  lead_id: number
+  lead_name: string | null
+  direction: 'out' | 'in'
+  referral_org: string | null
+  date: string | null
+}
+
+export interface ReferralActivityResponse {
+  referred_out_count: number
+  referred_in_count: number
+  leads: ReferralLeadItem[]
+}
+
+export interface LinkedProspectItem {
+  role_id: string
+  lead_id: number
+  lead_name: string | null
+  relationship_type: string
+  is_primary: boolean
+  notes: string | null
+  lead_status: string | null
+  lead_facility: string | null
+}
+
+export interface LinkedProspectsResponse {
+  linked_prospects: LinkedProspectItem[]
+  total: number
+}
+
 export interface ConvertToLeadResponse {
   lead_id: number
   contact_id: string
@@ -3647,6 +3976,18 @@ export const contactApi = {
     return r.json()
   },
 
+  async getReferralActivity(contactId: string): Promise<ReferralActivityResponse> {
+    const r = await apiFetch(`${_contactBase}/contacts/${contactId}/referral-activity`, { headers: _authHeaders() })
+    if (!r.ok) return { referred_out_count: 0, referred_in_count: 0, leads: [] }
+    return r.json()
+  },
+
+  async getLinkedProspects(contactId: string): Promise<LinkedProspectsResponse> {
+    const r = await apiFetch(`${_contactBase}/contacts/${contactId}/linked-prospects`, { headers: _authHeaders() })
+    if (!r.ok) return { linked_prospects: [], total: 0 }
+    return r.json()
+  },
+
   async bulkAssignLabel(contact_ids: string[], tag: string): Promise<{ updated_count: number }> {
     const r = await apiFetch(`${_contactBase}/contacts/bulk/assign-label`, {
       method: 'POST',
@@ -3697,9 +4038,10 @@ export const contactApi = {
     return r.json()
   },
 
-  async listAccounts(search?: string): Promise<CRMAccount[]> {
+  async listAccounts(search?: string, accountType?: string): Promise<CRMAccount[]> {
     const params = new URLSearchParams()
     if (search) params.append('search', search)
+    if (accountType) params.append('account_type', accountType)
     const r = await apiFetch(`${_contactBase}/accounts?${params.toString()}`, { headers: _authHeaders() })
     if (!r.ok) throw new Error('Failed to fetch accounts')
     return r.json()
@@ -4019,6 +4361,25 @@ export const importWizardApi = {
       headers: _authHeaders(),
     })
   },
+}
+
+// Types for settings
+export interface NotificationPrefItem {
+  event_type: string
+  in_app_enabled: boolean
+  email_enabled: boolean
+  is_default: boolean
+}
+
+export interface EmailTemplateItem {
+  id: number
+  template_type: string
+  facility_name: string | null
+  subject: string
+  body_html: string
+  is_active: boolean
+  created_at: string | null
+  updated_at: string | null
 }
 
 // Export singleton instance

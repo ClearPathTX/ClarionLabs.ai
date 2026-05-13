@@ -126,10 +126,9 @@ export function ProfileDropdown({
       navigate('/saas/settings')
       return
     }
-    // Staff: respect the legacy dual-mode flag — staff users who
-    // dual-belong to a tenant should land in their saas settings.
-    const isSaaS = localStorage.getItem('is_saas_user') === 'true'
-    navigate(isSaaS ? '/saas/settings' : '/settings')
+    // Staff: respect the dual-mode signal — staff users who dual-belong to
+    // a tenant should land in their saas settings.
+    navigate(authApi.isSaaS() ? '/saas/settings' : '/settings')
   }
 
   const goToAudit = () => {
@@ -149,18 +148,22 @@ export function ProfileDropdown({
       navigate('/saas/login')
       return
     }
-    // Staff variant: the same dual-mode flag controls which API to call.
-    const isSaaS = localStorage.getItem('is_saas_user') === 'true'
-    if (isSaaS) {
+    // Staff variant: dual-mode signal controls which API to call.
+    if (authApi.isSaaS()) {
       await saasApi.logout()
     } else {
       authApi.logout()
     }
+    // Clear the legacy marker on logout so the next login lands clean.
     localStorage.removeItem('is_saas_user')
     navigate('/login')
   }
 
   const isAdmin = variant === 'saas' && (user.role === 'owner' || user.role === 'admin')
+  // Billers are external billing-company staff — Logout is the only menu item
+  // that makes sense for them. Settings would bounce off the route guard and
+  // Take-a-Tour walks through features they can't use.
+  const isBiller = variant === 'saas' && user.role === 'biller'
 
   /* ── Menu (portal-mounted) ───────────────────────────────── */
 
@@ -186,18 +189,20 @@ export function ProfileDropdown({
       </div>
 
       <div className="clarion-pf-list">
-        <button
-          type="button"
-          className="clarion-pf-item"
-          data-tone="accent"
-          onClick={goToSettings}
-          role="menuitem"
-        >
-          <span className="clarion-pf-item-icon">
-            <Settings />
-          </span>
-          <span>Settings</span>
-        </button>
+        {!isBiller && (
+          <button
+            type="button"
+            className="clarion-pf-item"
+            data-tone="accent"
+            onClick={goToSettings}
+            role="menuitem"
+          >
+            <span className="clarion-pf-item-icon">
+              <Settings />
+            </span>
+            <span>Settings</span>
+          </button>
+        )}
 
         {isAdmin && (
           <button
@@ -214,7 +219,7 @@ export function ProfileDropdown({
           </button>
         )}
 
-        {variant === 'saas' && (
+        {variant === 'saas' && !isBiller && (
           <button
             type="button"
             className="clarion-pf-item"
@@ -229,7 +234,7 @@ export function ProfileDropdown({
           </button>
         )}
 
-        <div className="clarion-pf-divider" role="separator" />
+        {!isBiller && <div className="clarion-pf-divider" role="separator" />}
 
         <button
           type="button"

@@ -291,6 +291,26 @@ def _train_fatigue_model(db, lookback_days, account_ids) -> Dict:
             "error": metrics['error']
         }
 
+    # Skip persistence when training produced a degenerate single-class model.
+    # Why: register_version writes metrics to JSONB; NaN AUC from a 0-positive
+    # label distribution makes the row useless and can break JSON serialization.
+    fatigued_count = int(metrics.get('fatigued_count') or 0)
+    healthy_count = int(metrics.get('healthy_count') or 0)
+    if fatigued_count == 0 or healthy_count == 0:
+        logger.warning(
+            f"Skipping fatigue model persistence: degenerate label distribution "
+            f"(fatigued={fatigued_count}, healthy={healthy_count}). "
+            f"FATIGUE_RULES may need re-tuning for current account data."
+        )
+        return {
+            "model": "fatigue",
+            "status": "skipped",
+            "reason": "degenerate_labels",
+            "samples": len(df),
+            "fatigued_count": fatigued_count,
+            "healthy_count": healthy_count,
+        }
+
     detector.save()
 
     # Register in DB-backed version registry
@@ -310,8 +330,8 @@ def _train_fatigue_model(db, lookback_days, account_ids) -> Dict:
             training_data_info={
                 "samples": len(df),
                 "lookback_days": lookback_days,
-                "fatigued_count": metrics.get('fatigued_count'),
-                "healthy_count": metrics.get('healthy_count'),
+                "fatigued_count": fatigued_count,
+                "healthy_count": healthy_count,
             },
             training_started_at=training_started_at,
             set_as_active=True,
@@ -532,72 +552,6 @@ def retrain_all_meta_models(
         "results": results,
         "timestamp": datetime.now().isoformat()
     }
-
-
-@shared_task(name='check_meta_anomalies_daily')
-def check_meta_anomalies_daily() -> Dict:
-    """
-    Daily task to check for anomalies across all accounts.
-
-    Sends alerts if critical anomalies are detected.
-    """
-    logger.info("Running daily Meta anomaly check...")
-
-    db = get_db_session()
-
-    try:
-        from app.ml.meta_anomaly_detection import (
-            MetaAnomalyDetector,
-            MetaAnomalyAnalyzer
-        )
-        from app.ml.meta_lead_prediction import MetaLeadFeatureEngineer
-
-        # Load detector
-        detector = MetaAnomalyDetector(model_dir="./models/meta_anomaly_detection")
-        try:
-            detector.load()
-        except FileNotFoundError:
-            logger.warning("Anomaly detection model not trained - skipping daily check")
-            return {"status": "skipped", "reason": "model_not_trained"}
-
-        analyzer = MetaAnomalyAnalyzer(db, detector)
-
-        # Get all accounts
-        lead_engineer = MetaLeadFeatureEngineer(db)
-        accounts = lead_engineer.get_account_list()
-
-        anomaly_alerts = []
-
-        for account in accounts:
-            account_id = account['account_id']
-            result = analyzer.check_today(account_id)
-
-            if result.get('is_anomaly'):
-                anomaly_alerts.append({
-                    'account_id': account_id,
-                    'account_name': account.get('account_name'),
-                    'severity': result.get('severity'),
-                    'anomalous_metrics': result.get('anomalous_metrics'),
-                    'recommendation': result.get('recommendation')
-                })
-
-        if anomaly_alerts:
-            logger.warning(f"Detected anomalies in {len(anomaly_alerts)} accounts!")
-            # TODO: Send alerts/notifications
-
-        return {
-            "status": "complete",
-            "accounts_checked": len(accounts),
-            "anomalies_found": len(anomaly_alerts),
-            "alerts": anomaly_alerts,
-            "timestamp": datetime.now().isoformat()
-        }
-
-    except Exception as e:
-        logger.error(f"Error in daily anomaly check: {e}")
-        return {"status": "error", "error": str(e)}
-    finally:
-        db.close()
 
 
 @shared_task(name='backfill_ml_prediction_actuals')

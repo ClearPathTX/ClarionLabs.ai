@@ -37,7 +37,7 @@ import { usePicklists } from '../hooks/usePicklists'
 // Opportunities use stage_name directly (no status mapping needed).
 // ---------------------------------------------------------------------------
 
-const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Transport', 'Closed Won', 'Closed']
+const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit', 'Rebook', 'Pending Admit', 'Admitted', 'Long Term Follow Up']
 
 function buildStageMaps(pipelineValues: PicklistValue[]) {
   if (!pipelineValues.length) {
@@ -65,8 +65,8 @@ function buildStageMaps(pipelineValues: PicklistValue[]) {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const opportunityName = (opp: OpportunityItem) => {
-  return opp.name || opp.contact_name || `Opp ${opp.id.slice(0, 8)}`
+const prospectName = (opp: OpportunityItem) => {
+  return opp.name || opp.contact_name || `Prospect ${opp.id.slice(0, 8)}`
 }
 
 const closeDate = (opp: OpportunityItem) => {
@@ -259,7 +259,7 @@ const KanbanCard = ({
   nextStageName: string | null
 }) => {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: opp.id })
-  const name = opportunityName(opp)
+  const name = prospectName(opp)
   const amount = formatAmount(opp.amount)
 
   return (
@@ -461,7 +461,7 @@ export const Opportunities = () => {
     const q = search.toLowerCase()
     return quickFiltered.filter(
       (o) =>
-        opportunityName(o).toLowerCase().includes(q) ||
+        prospectName(o).toLowerCase().includes(q) ||
         (o.facility_name || '').toLowerCase().includes(q) ||
         (o.contact_email || '').toLowerCase().includes(q),
     )
@@ -602,7 +602,7 @@ export const Opportunities = () => {
                 <Trophy className="w-4.5 h-4.5 text-(--ok)" />
               </div>
               <div>
-                <p className="text-xs text-(--ok) font-medium uppercase tracking-wider">Opportunities</p>
+                <p className="text-xs text-(--ok) font-medium uppercase tracking-wider">Prospects</p>
                 <button className="flex items-center gap-1.5 text-(--ink) font-medium text-sm hover:text-(--accent) transition-colors">
                   {viewName}
                   <ChevronDown className="w-4 h-4" />
@@ -635,7 +635,7 @@ export const Opportunities = () => {
             <span className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium mr-1">Quick Filters</span>
             {([
               { key: 'all' as QuickFilter, label: 'All', icon: LayoutGrid, count: filterCounts.all },
-              { key: 'mine' as QuickFilter, label: 'My Opps', icon: Users, count: filterCounts.mine },
+              { key: 'mine' as QuickFilter, label: 'Mine', icon: Users, count: filterCounts.mine },
               { key: 'overdue' as QuickFilter, label: 'Overdue', icon: Clock, count: filterCounts.overdue },
               { key: 'hotlist' as QuickFilter, label: 'Hotlist', icon: Flame, count: filterCounts.hotlist },
               { key: 'no_activity' as QuickFilter, label: 'No Activity', icon: Moon, count: filterCounts.no_activity },
@@ -722,7 +722,7 @@ export const Opportunities = () => {
                       />
                     </th>
                     <th className="px-3 py-2.5 w-12 text-left font-medium">#</th>
-                    <th className="px-4 py-2.5 text-left font-medium">Opportunity Name</th>
+                    <th className="px-4 py-2.5 text-left font-medium">Prospect Name</th>
                     <th className="px-4 py-2.5 text-left font-medium">Account</th>
                     <th className="px-4 py-2.5 text-left font-medium">Stage</th>
                     <th className="px-4 py-2.5 text-left font-medium">Amount</th>
@@ -736,14 +736,14 @@ export const Opportunities = () => {
                   {loading && (
                     <tr>
                       <td colSpan={10} className="px-4 py-12 text-center text-(--accent) animate-pulse">
-                        Loading opportunities...
+                        Loading prospects...
                       </td>
                     </tr>
                   )}
                   {!loading && filtered.length === 0 && (
                     <tr>
                       <td colSpan={10} className="px-4 py-12 text-center text-(--ink-mute)">
-                        No opportunities match your search.
+                        No prospects match your search.
                       </td>
                     </tr>
                   )}
@@ -783,10 +783,10 @@ export const Opportunities = () => {
                             <div className="flex items-center gap-2">
                               <div className={`w-2 h-2 rounded-full shrink-0 ${opp.is_won ? 'bg-(--ok)' : opp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
                               <button
-                                onClick={() => navigate(`${crmBase}/opportunities/${opp.id}`)}
+                                onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
                                 className="text-(--accent) hover:text-(--accent) hover:underline font-medium text-left truncate"
                               >
-                                {opportunityName(opp)}
+                                {prospectName(opp)}
                               </button>
                               {opp.is_won && <Trophy className="w-3 h-3 text-(--ok) shrink-0" />}
                             </div>
@@ -837,7 +837,7 @@ export const Opportunities = () => {
                           </td>
                           <td className="px-3 py-2.5 text-center">
                             <button
-                              onClick={() => navigate(`${crmBase}/opportunities/${opp.id}`)}
+                              onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
                               className="text-(--ink-soft) hover:text-(--ink)"
                             >
                               <ChevronDown className="w-4 h-4" />
@@ -885,7 +885,7 @@ export const Opportunities = () => {
                                 ownerName={ownerNameFn(opp)}
                                 daysInStage={daysInStage}
                                 nextStageName={nextStage}
-                                onClick={() => navigate(`${crmBase}/opportunities/${opp.id}`)}
+                                onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
                                 onCall={() => handleQuickCall(opp)}
                                 onAdvance={() => handleAdvanceStage(opp)}
                                 onAssign={() => {
@@ -906,7 +906,7 @@ export const Opportunities = () => {
                       <div className="rounded-md border border-(--accent-line) bg-(--surface-2) p-2.5 shadow-xl shadow-cyan-500/15 w-[240px]">
                         <div className="flex items-center gap-2">
                           <div className={`w-2 h-2 rounded-full shrink-0 ${draggedOpp.is_won ? 'bg-(--ok)' : draggedOpp.is_closed ? 'bg-gray-500' : 'bg-(--accent)'}`} />
-                          <p className="text-xs font-medium text-(--accent) truncate">{opportunityName(draggedOpp)}</p>
+                          <p className="text-xs font-medium text-(--accent) truncate">{prospectName(draggedOpp)}</p>
                         </div>
                         {draggedOpp.facility_name && <p className="text-[10px] text-(--ink-soft) truncate mt-0.5 ml-4">{draggedOpp.facility_name}</p>}
                       </div>
@@ -929,13 +929,13 @@ export const Opportunities = () => {
         />
       )}
 
-      {/* New Opportunity modal */}
+      {/* New Prospect modal */}
       <CreateLeadModal
         isOpen={showCreate}
         onClose={() => setShowCreate(false)}
         onSuccess={(lead) => {
           setShowCreate(false)
-          navigate(`${crmBase}/opportunities/${lead.id}`)
+          navigate(`${crmBase}/prospects/${lead.id}`)
         }}
       />
     </CRMLayout>

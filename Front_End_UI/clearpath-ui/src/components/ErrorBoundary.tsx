@@ -12,6 +12,23 @@ interface State {
   error: Error | null
 }
 
+// Dynamic-import failures after a deploy: the cached index.html references
+// chunk hashes that were just rotated out of S3. A single hard reload fetches
+// the new index.html and recovers. Guard against reload loops with sessionStorage.
+const CHUNK_RELOAD_KEY = 'clarion:chunkReloadAt'
+const CHUNK_RELOAD_COOLDOWN_MS = 10_000
+
+function isChunkLoadError(error: Error | null): boolean {
+  if (!error) return false
+  const msg = `${error.name} ${error.message}`
+  return (
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('ChunkLoadError')
+  )
+}
+
 class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
@@ -23,6 +40,14 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    if (isChunkLoadError(error)) {
+      const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
+      if (Date.now() - last > CHUNK_RELOAD_COOLDOWN_MS) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+        window.location.reload()
+        return
+      }
+    }
     Sentry.captureException(error, {
       extra: { componentStack: errorInfo.componentStack },
     })

@@ -112,7 +112,7 @@ export const CampaignDetail = () => {
     )
   }
 
-  const dashboardPath = localStorage.getItem('is_saas_user') === 'true' ? '/saas/analytics' : '/dashboard'
+  const dashboardPath = authApi.isSaaS() ? '/saas/analytics' : '/dashboard'
 
   if (error || !data) {
     return (

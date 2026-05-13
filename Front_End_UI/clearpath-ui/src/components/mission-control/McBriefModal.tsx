@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { ClarionMark } from '../brand/ClarionMark'
 import { McIcon } from './McIcon'
+import { AskClarionButton } from '../clarion/AskClarionButton'
 import type { ModuleBrief } from '../../services/commandCenterApi'
 
 /* ============================================================
@@ -28,13 +29,13 @@ export interface McBriefModalProps {
   brief: ModuleBrief
   source: 'META' | 'GOOGLE' | 'CALLS'
   onClose: () => void
-  /** Seeds the analyst with a question grounded in this brief.
-   *  briefId is the row id from clarion_briefs — backend uses it to
-   *  prepend the original brief to the system prompt. */
-  onAsk: (q: string, ctx: { briefId: number }) => void
+  /** Where the analyst lives — `/analyst` for the internal mission-control
+   *  surface, `/saas/analyst` for the SaaS surface. Forwarded to the
+   *  shared <AskClarionButton> so deep-links land on the right route. */
+  analystPath: string
 }
 
-export function McBriefModal({ brief, source, onClose, onAsk }: McBriefModalProps) {
+export function McBriefModal({ brief, source, onClose, analystPath }: McBriefModalProps) {
   // ESC closes. Mount-only effect so we don't re-bind on every render.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -115,17 +116,23 @@ export function McBriefModal({ brief, source, onClose, onAsk }: McBriefModalProp
         )}
 
         <footer className="brief-modal-foot">
-          <button
-            type="button"
-            className="brief-modal-ask"
-            onClick={() =>
-              onAsk(brief.seed_question, { briefId: brief.id })
-            }
-          >
-            <McIcon name="sparkles" size={12} />
-            Ask Clarion to expand on this
-            <McIcon name="arrow-right" size={12} />
-          </button>
+          {/* Migrated to the shared AskClarionButton (Phase 6 Track A2).
+              The component owns URL assembly + navigation; we keep the
+              original copy via `label` so the modal CTA reads identically
+              to its hand-rolled predecessor. `onAfterClick` closes the
+              modal once navigation has fired so the user lands on the
+              analyst with a clean view. */}
+          <AskClarionButton
+            variant="primary"
+            context={{
+              kind: 'brief',
+              briefId: brief.id,
+              seed: brief.seed_question,
+            }}
+            analystPath={analystPath}
+            label="Ask Clarion to expand on this"
+            onAfterClick={onClose}
+          />
         </footer>
       </div>
     </div>

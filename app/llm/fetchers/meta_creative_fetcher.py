@@ -73,14 +73,21 @@ class MetaCreativeFetcherMixin:
                 MetaAdsVideo.title,
                 MetaAdsVideo.length_seconds,
                 MetaAdsVideo.s3_thumbnail_path,
-            ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
+            )
 
+            # Apply org/account/campaign filters BEFORE order_by + limit —
+            # SQLAlchemy rejects .filter() after a query already has
+            # LIMIT/OFFSET applied.
             if getattr(self, 'organization_id', None):
                 query = query.filter(MetaAdsCreative.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsCreative.account_id.in_(account_ids))
             if campaign_ids:
                 query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
+
+            query = query.order_by(
+                desc(func.sum(MetaAdsInsightsDaily.spend))
+            ).limit(limit)
 
             rows = query.all()
 

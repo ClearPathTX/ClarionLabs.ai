@@ -11,6 +11,7 @@ import { Button } from '../components/ui/Button'
 import { GlobalNav } from '../components/navigation/GlobalNav'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal, InternalMessenger } from '../components/crm'
 import { crmApi } from '../services/crmApi'
+import { authApi } from '../services/authApi'
 import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest, PreScreenRecord } from '../services/crmApi'
 
 // Facility list for VOB and Admit Alert checkboxes
@@ -123,7 +124,7 @@ const cleanPII = (val: string | null | undefined): string | null => {
 
 export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: string; embedded?: boolean } = {}) => {
   const navigate = useNavigate()
-  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
+  const crmBase = authApi.isSaaS() ? '/saas/crm' : '/crm'
   const params = useParams<{ leadId: string }>()
   const leadId = leadIdProp || params.leadId
   const [lead, setLead] = useState<LeadDetail | null>(null)
@@ -745,7 +746,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 <EditableField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" onSave={handleFieldSave} type="date" />
                 <EditableField label="Policy Number" value={lead.policy_number} fieldKey="policy_number" onSave={handleFieldSave} />
                 <EditableField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={handleFieldSave} />
-                <EditableField label="Group ID" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
+                <EditableField label="Group #" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
                 <EditableField label="Rate" value={lead.rate} fieldKey="rate" onSave={handleFieldSave} type="currency" />
               </div>
             </CollapsibleSection>

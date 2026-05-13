@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
-from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
-    Index, UniqueConstraint, Numeric, func, JSON
-from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from sqlalchemy import Column, Integer, String, Float, DateTime, Date, Time, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
+    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
 
 # Optional pgvector support (for RAG/embeddings)
 try:
@@ -87,6 +87,13 @@ class User(Base):
 
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
+    # Phase 7 — owned templates and per-message notes (cascade-on-user-delete).
+    templates = relationship("Template", back_populates="owner", cascade="all, delete-orphan", foreign_keys="Template.owner_user_id")
+    message_notes = relationship("MessageNote", back_populates="author", cascade="all, delete-orphan", foreign_keys="MessageNote.author_user_id")
+    # Phase 8 — chart annotations the user authored. CASCADE on user delete
+    # so an offboarded user's annotations are removed (operational events
+    # tied to a deleted user have no audit value).
+    chart_annotations = relationship("ChartAnnotation", back_populates="author", cascade="all, delete-orphan", foreign_keys="ChartAnnotation.author_user_id")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
     custom_columns = relationship("ProspectorCustomColumn", back_populates="user", cascade="all, delete-orphan")
     prospector_folders = relationship("ProspectorFolder", back_populates="user", cascade="all, delete-orphan")
@@ -192,6 +199,7 @@ class CRMEnhancement(Base):
     lead_created_at = Column(DateTime)
     vob_verified = Column(Boolean)
     admitted = Column(Boolean)
+    admitted_at = Column(DateTime, nullable=True)  # When admitted was set to True (separate from updated_at)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
     rate = Column(Float)
@@ -428,6 +436,12 @@ class CRMEnhancement(Base):
     outbound_referral_org = Column(String(255))
     outbound_representative = Column(String(255))
     outbound_referral_contact = Column(String(255))
+    referred_to_contact_id = Column(
+        String(36),
+        ForeignKey('crm_contacts.id', ondelete='SET NULL'),
+        nullable=True,
+        index=True,
+    )
     step_down_referral_status = Column(String(50))
     discharge_date = Column(DateTime)
     discharge_location = Column(String(255))
@@ -728,6 +742,17 @@ class Project(Base):
 
     conversations = relationship("Conversation", back_populates="project")
     pinned_artifacts = relationship("PinnedArtifact", back_populates="project", cascade="all, delete-orphan")
+    # Phase 4 Track B — rolling project memory + recurring topics. One-to-one,
+    # CASCADE-deleted with the project. Worker writes; chat reads.
+    memory = relationship(
+        "ProjectMemory",
+        back_populates="project",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    # Phase 7 — templates scoped to this project. Project deletion sets
+    # template.project_id to NULL (template survives, becomes user-global).
+    templates = relationship("Template", back_populates="project")
 
     __table_args__ = (
         Index('ix_project_org_user_archived', 'organization_id', 'user_id', 'is_archived'),
@@ -753,6 +778,9 @@ class Conversation(Base):
     user = relationship("User", back_populates="conversations")
     project = relationship("Project", back_populates="conversations")
     messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan")
+    # Phase 10 — token-based public share links for messages in this thread.
+    # Cascade-deleted with the conversation.
+    share_links = relationship("AnalysisShareLink", back_populates="conversation", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_conversation_user_created', 'user_id', 'created_at'),
@@ -788,6 +816,63 @@ class PinnedArtifact(Base):
     )
 
 
+class ProjectMemory(Base):
+    """Phase 4 Track B — rolling per-project memory.
+
+    One row per project (UNIQUE(project_id)). The
+    ``refresh_project_memory`` worker (``app.workers.project_memory_tasks``)
+    runs nightly per project that has new activity since
+    ``last_summarized_at`` and updates:
+
+      - ``rolling_summary``      Sonnet 4.6 paragraph distilling the
+                                 project's recent activity.
+      - ``recurring_topics``     JSONB list — one entry per cluster
+                                 surfaced by ``find_semantic_clusters``
+                                 over ``messages.embedding`` for this
+                                 project's threads. Each entry carries
+                                 ``{topic, last_seen, mention_count,
+                                 thread_ids, days_active}``.
+      - ``last_summarized_at`` / ``last_summarized_message_id``
+                                 watermark used by the worker for
+                                 idempotency (skip when no new activity).
+
+    Read by:
+      - ``analyst_api._build_project_memory_section`` (system-prompt
+        addendum — top of every chat turn in a project's threads).
+      - Track C's ``/projects/{id}/knowledge-panel`` endpoint (frontend
+        right rail).
+    """
+    __tablename__ = "project_memory"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    project_id = Column(
+        Integer,
+        ForeignKey('projects.id', ondelete='CASCADE'),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    organization_id = Column(String(36), nullable=False)
+    rolling_summary = Column(Text, nullable=True)
+    # JSONB array of {topic, last_seen, mention_count, thread_ids, days_active}.
+    # Default at the column level so SQLite tests get an empty list back too.
+    recurring_topics = Column(JSONB, nullable=True, default=list)
+    last_summarized_at = Column(DateTime(timezone=True), nullable=True)
+    last_summarized_message_id = Column(
+        Integer,
+        ForeignKey('messages.id', ondelete='SET NULL'),
+        nullable=True,
+    )
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    project = relationship("Project", back_populates="memory")
+
+
 class Message(Base):
     """Stores individual messages within conversations"""
     __tablename__ = "messages"
@@ -799,11 +884,39 @@ class Message(Base):
     content = Column(Text, nullable=False)
     data_summary = Column(JSONB, nullable=True)  # Stores the data_summary from AI responses
     recommendations = Column(JSONB, nullable=True)  # Stores recommendations given in this message
+    # Phase 1 trust metadata — written by Track C (time_window from the
+    # resolved date range echo) and Track B (methodology_callouts from the
+    # rules engine). Both nullable; frontend tolerates missing values.
+    time_window = Column(JSONB, nullable=True)  # {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
+    methodology_callouts = Column(JSONB, nullable=True)  # list of MethodologyCallout dicts
+    confidence_reasoning = Column(JSONB, nullable=True)  # per-block-id reasoning strings
+    # Phase 3 — full-text search vector maintained by Postgres trigger
+    # `messages_search_vector_trigger`. Indexed via GIN; backed by
+    # alembic 180_add_message_search_index.
+    search_vector = Column(TSVECTOR, nullable=True)
+    # Phase 4 Track A — thread-memory substrate. One embedding per Q-A
+    # pair (user message + assistant summary, concatenated) so semantic
+    # recall across project threads works without per-message vectors.
+    # `summary` is the Haiku-generated ~1-sentence distillation of the
+    # assistant turn, used as fallback content when conversation_budget
+    # replaces older messages with their summary. All three are nullable;
+    # the thread_memory_tasks worker backfills async on a debounced
+    # schedule (5min after the last message in a thread).
+    embedding = Column(Vector(1536), nullable=True)
+    summary = Column(Text, nullable=True)
+    summary_generated_at = Column(DateTime(timezone=True), nullable=True)
     error = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
     # Relationship to conversation
     conversation = relationship("Conversation", back_populates="messages")
+    # Phase 7 — per-user durable commentary. Cascade so a deleted message takes
+    # its notes with it.
+    notes = relationship("MessageNote", back_populates="message", cascade="all, delete-orphan")
+    # Phase 10 — token-based public share links for THIS assistant message.
+    # Cascade so a deleted message takes its share links with it (the public
+    # route would 404 anyway; clean up the rows for hygiene).
+    share_links = relationship("AnalysisShareLink", back_populates="message", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_message_conversation_created', 'conversation_id', 'created_at'),
@@ -954,7 +1067,8 @@ class UserPreferences(Base):
     Phase-2 fields (locale, reduced_motion, default_date_range, auto_refresh,
     export_format) are wired to UI today. Phase-3 fields (digest_frequency,
     quiet_hours, muted_notification_types) are stored write-only here and
-    consumed by the Notifications work in Phase 3.
+    consumed by the Notifications work in Phase 3. Phase-6 fields
+    (anomaly_*) gate the proactive anomaly detector's per-user volume.
     """
     __tablename__ = "user_preferences"
 
@@ -975,6 +1089,14 @@ class UserPreferences(Base):
     digest_frequency = Column(String(10), nullable=False, server_default='weekly')
     quiet_hours = Column(JSONB, nullable=True)
     muted_notification_types = Column(JSONB, nullable=False, server_default='[]')
+
+    # Phase 6 — anomaly notification gating (migration 161).
+    # sensitivity maps to z-score threshold inside the detector
+    # (low=3.0 / medium=2.5 / high=2.0). min_confidence is the floor on
+    # `min(z/3.0, 1.0) * band_severity_weight`. enabled is the master switch.
+    anomaly_sensitivity = Column(String(10), nullable=False, server_default='medium')
+    anomaly_min_confidence = Column(Float, nullable=False, server_default=sa.text('0.6'))
+    anomaly_notifications_enabled = Column(Boolean, nullable=False, server_default=sa.text('true'))
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow,
@@ -1025,6 +1147,329 @@ class Notification(Base):
     __table_args__ = (
         Index('ix_notification_user_read', 'user_id', 'is_read', 'created_at'),
         Index('ix_notification_type_created', 'notification_type', 'created_at'),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 7 — Workflow multipliers (templates, schedules, runs, notes)
+# ---------------------------------------------------------------------------
+# Four tables back the proactive analyst workflow surface:
+#   - Template          → reusable saved analysis (parameterized seed prompt)
+#   - TemplateSchedule  → per-template cron firing in the user's TZ
+#   - TemplateRun       → durable history of every firing (scheduled or run-now)
+#   - MessageNote       → per-user durable commentary on assistant messages
+#
+# Backed by alembic 185_phase7_workflow_multipliers. Notification.notification_type
+# gains a new value 'template_run_complete' (no schema change — column is
+# String(50) and free-form, by convention).
+
+
+# Phase 7 Template cadence values; mirror VARCHAR(20) cadence column.
+TEMPLATE_SCHEDULE_CADENCES = ('daily', 'weekly', 'monthly', 'custom')
+
+# Phase 7 TemplateRun status values; mirror VARCHAR(20) status column.
+TEMPLATE_RUN_STATUSES = ('queued', 'running', 'succeeded', 'failed', 'empty')
+
+
+class Template(Base):
+    """A saved analyst thread that can be re-run on demand against fresh data.
+
+    Templates are reusable PROMPTS, not frozen RESPONSES — replay re-invokes the
+    analyst with current tools so the numbers are always fresh. The `seed_message`
+    is the user's original question with placeholders substituted at run time
+    (see `app/llm/template_substitution.py` whitelist: `{{date_range}}`,
+    `{{previous_period}}`, `{{project_name}}`, `{{user_first_name}}`).
+
+    Owner-scoped in v1 (no org-wide sharing). The optional `frozen_block_kinds`
+    list is woven into the system prompt to softly enforce "this template
+    always emits KPI + Trend + Recommendations."
+    """
+    __tablename__ = "templates"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    owner_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    project_id = Column(Integer, ForeignKey('projects.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    seed_message = Column(Text, nullable=False)
+    system_prompt_addendum = Column(Text, nullable=True)
+    default_params = Column(JSONB, nullable=False, server_default=sa.text("'{}'::jsonb"))
+    frozen_block_kinds = Column(JSONB, nullable=True)  # list[str] | null
+
+    # Provenance — the conversation/message this template was saved from.
+    source_conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='SET NULL'), nullable=True)
+    source_message_id = Column(Integer, ForeignKey('messages.id', ondelete='SET NULL'), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    archived_at = Column(DateTime(timezone=True), nullable=True)
+
+    owner = relationship('User', back_populates='templates')
+    project = relationship('Project', back_populates='templates')
+    schedules = relationship('TemplateSchedule', back_populates='template', cascade='all, delete-orphan')
+    runs = relationship('TemplateRun', back_populates='template', cascade='all, delete-orphan')
+
+    __table_args__ = (
+        Index('ix_templates_owner_active', 'owner_user_id', 'archived_at',
+              postgresql_where=sa.text('archived_at IS NULL')),
+        Index('ix_templates_project_active', 'project_id', 'archived_at',
+              postgresql_where=sa.text('archived_at IS NULL AND project_id IS NOT NULL')),
+    )
+
+
+class TemplateSchedule(Base):
+    """Per-template cron firing owned by the user.
+
+    The minute-tick worker (`app.workers.template_scheduler_tasks.tick_template_schedules`)
+    selects rows with `enabled=true AND next_run_at <= now()` (UTC, partial-
+    index-backed), enqueues per-row `run_template`, and advances `next_run_at`
+    using the user's TZ. Quiet-hours suppression reuses the Phase 6 anomaly
+    worker's `_is_in_quiet_hours` and `_next_business_hour` helpers.
+
+    `delivery_channels` JSONB is `["app"]` (default) or `["app","email"]`.
+    Email is stubbed in v1 — the schedule editor renders it disabled.
+    """
+    __tablename__ = "template_schedules"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    template_id = Column(BigInteger, ForeignKey('templates.id', ondelete='CASCADE'), nullable=False, index=True)
+    owner_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    cadence = Column(String(20), nullable=False)  # daily | weekly | monthly | custom
+    at_local_time = Column(Time, nullable=False)
+    weekday = Column(SmallInteger, nullable=True)        # weekly only — 0=Mon..6=Sun
+    day_of_month = Column(SmallInteger, nullable=True)   # monthly only — 1..28 (29-31 collapse)
+    cron_expr = Column(Text, nullable=True)              # custom only — 5-field cron
+    delivery_channels = Column(JSONB, nullable=False, server_default=sa.text("'[\"app\"]'::jsonb"))
+
+    enabled = Column(Boolean, nullable=False, server_default=sa.text('true'))
+    next_run_at = Column(DateTime(timezone=True), nullable=False)
+    last_run_at = Column(DateTime(timezone=True), nullable=True)
+    last_run_status = Column(String(20), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+
+    template = relationship('Template', back_populates='schedules')
+    runs = relationship('TemplateRun', back_populates='schedule')
+
+    __table_args__ = (
+        Index('ix_template_schedules_due', 'next_run_at',
+              postgresql_where=sa.text('enabled = true')),
+    )
+
+
+class TemplateRun(Base):
+    """Durable history of every template firing (scheduled OR run-now).
+
+    `result_blocks` stores the structured block array the analyst emitted as
+    JSON, so the run-detail UI can re-render without re-invoking tools. The
+    follow-up grounding flow reads this row via `_build_template_run_grounding_section`
+    when a new analyst chat carries `context_template_run_id=N`.
+
+    `tool_call_log` makes "the run failed at 8 AM" debuggable from the admin
+    UI without rerunning the analyst.
+
+    A `Notification` row with `notification_type='template_run_complete'` and
+    `extra_data={'template_run_id': id, ...}` references this row.
+    """
+    __tablename__ = "template_runs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    template_id = Column(BigInteger, ForeignKey('templates.id', ondelete='CASCADE'), nullable=False, index=True)
+    owner_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    schedule_id = Column(BigInteger, ForeignKey('template_schedules.id', ondelete='SET NULL'), nullable=True)
+
+    scheduled_at = Column(DateTime(timezone=True), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+    seed_question = Column(Text, nullable=False)
+    result_blocks = Column(JSONB, nullable=True)
+    result_text = Column(Text, nullable=True)
+    tool_call_log = Column(JSONB, nullable=True)
+    error_message = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, server_default='queued')
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+
+    template = relationship('Template', back_populates='runs')
+    schedule = relationship('TemplateSchedule', back_populates='runs')
+
+    __table_args__ = (
+        Index('ix_template_runs_owner_scheduled', 'owner_user_id', 'scheduled_at'),
+        Index('ix_template_runs_in_flight', 'status', 'scheduled_at',
+              postgresql_where=sa.text("status IN ('queued','running')")),
+        Index('ix_template_runs_template', 'template_id', 'scheduled_at'),
+    )
+
+
+class MessageNote(Base):
+    """Per-user, durable commentary attached to a specific assistant message.
+
+    Notes are 1:N per message, per-user — multiple users on a shared
+    conversation each annotate independently. Soft-deleted via `deleted_at`
+    so undo is a single timestamp clear.
+
+    Has its own `search_vector` TSVECTOR + GIN index — kept separate from
+    `Message.search_vector` to avoid touching the existing
+    `messages_search_vector_trigger` and to allow per-user filtering on FTS
+    hits cleanly. The `message_notes_search_vector_trigger` is created in
+    migration 163.
+
+    Read by `app.workers.project_memory_tasks._recent_turn_summaries` when
+    composing the rolling-summary prompt — user-flagged notes boost project
+    memory recall on what the user found important.
+    """
+    __tablename__ = "message_notes"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'), nullable=False, index=True)
+    author_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    note_text = Column(Text, nullable=False)
+    # Trigger-maintained — see migration 163. Untyped on the Python side; we
+    # read TSVECTOR via raw SQL in the FTS query path.
+    search_vector = Column(TSVECTOR, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    message = relationship('Message', back_populates='notes')
+    author = relationship('User', back_populates='message_notes')
+
+    __table_args__ = (
+        Index('ix_message_notes_message_author', 'message_id', 'author_user_id',
+              postgresql_where=sa.text('deleted_at IS NULL')),
+        Index('ix_message_notes_author_created', 'author_user_id', 'created_at',
+              postgresql_where=sa.text('deleted_at IS NULL')),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 8 — Chart annotations + Phase 10 — Analysis share links
+# ---------------------------------------------------------------------------
+# ChartAnnotation        → per-org event log surfaced on charts ("budget paused")
+# AnalysisShareLink      → token-based public share for a single assistant message
+# Backed by migration 186_phase8_10_annotations_share.
+
+
+# Phase 8 ChartAnnotation category enum — mirrors the VARCHAR(20) column.
+CHART_ANNOTATION_CATEGORIES = (
+    'campaign_launch',
+    'budget_change',
+    'pause',
+    'site_event',
+    'client_change',
+    'other',
+)
+
+
+class ChartAnnotation(Base):
+    """Per-org timestamped event surfaced on analyst charts.
+
+    Operators mark events ("Phoenix Search budget paused 5/15", "Site outage
+    6/2-6/4") and the analyst's grounding pipeline reads them when explaining
+    trends — so it stops speculating about audience saturation when the answer
+    is operational.
+
+    Time window:
+      - ``starts_at`` is required.
+      - ``ends_at`` is nullable. NULL = single-point ("changed at 3pm");
+        set for ranges ("outage 6/2-6/4").
+
+    Scope (all nullable; NULL = cross-scope):
+      - ``platform``  — 'meta' | 'google' | 'ctm' | NULL
+      - ``entity_type`` + ``entity_id`` — 'campaign' | 'account' | 'org' + id
+
+    A "Phoenix Search budget pause" annotation (entity_type='campaign',
+    entity_id='12345') only surfaces on charts of that specific campaign;
+    a cross-org "site outage" (all NULL) surfaces on every chart whose
+    window overlaps.
+
+    Soft-deleted via ``deleted_at`` so undo is a single timestamp clear.
+    Per-org, not per-user — operational context is shared (one team member
+    flags an event; everyone sees it on their charts).
+    """
+    __tablename__ = "chart_annotations"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    author_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    label = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    starts_at = Column(DateTime(timezone=True), nullable=False)
+    ends_at = Column(DateTime(timezone=True), nullable=True)
+
+    platform = Column(String(20), nullable=True)
+    entity_type = Column(String(50), nullable=True)
+    entity_id = Column(String(100), nullable=True)
+    category = Column(String(20), nullable=False, server_default='other')
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    author = relationship('User', back_populates='chart_annotations')
+
+    __table_args__ = (
+        Index('ix_chart_annotations_org_window', 'organization_id', 'starts_at', 'ends_at',
+              postgresql_where=sa.text('deleted_at IS NULL')),
+        Index('ix_chart_annotations_entity', 'entity_type', 'entity_id', 'starts_at',
+              postgresql_where=sa.text('deleted_at IS NULL AND entity_type IS NOT NULL')),
+    )
+
+
+class AnalysisShareLink(Base):
+    """Token-based public share for a single assistant message.
+
+    The user clicks "Share" on an assistant response → a token is generated
+    (``secrets.token_urlsafe(32)``, ~256 bits of entropy) → anyone with the
+    URL can open ``/shared/analysis/<token>`` and view the message + blocks
+    read-only (no follow-up composer, no sidebar, no auth required).
+
+    Distinct from ``ConversationShare`` (which is share-with-a-specific-user
+    and requires the recipient to log in). Token-based shares need their own
+    audit trail (``view_count``, ``last_viewed_at``) and revoke semantics
+    (``revoked_at``).
+
+    The public route returns 404 on:
+      - revoked_at IS NOT NULL
+      - expires_at < now()
+      - the underlying message was deleted (CASCADE handles this)
+    """
+    __tablename__ = "analysis_share_links"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    share_token = Column(String(64), nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=sa.text('now()'))
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    view_count = Column(Integer, nullable=False, server_default=sa.text('0'))
+    last_viewed_at = Column(DateTime(timezone=True), nullable=True)
+
+    message = relationship('Message', back_populates='share_links')
+    conversation = relationship('Conversation', back_populates='share_links')
+
+    __table_args__ = (
+        Index('ix_analysis_share_links_token', 'share_token', unique=True),
+        Index('ix_analysis_share_links_message', 'message_id',
+              postgresql_where=sa.text('revoked_at IS NULL')),
     )
 
 
@@ -1294,7 +1739,9 @@ class SearchTermKeywordRecommendation(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    campaign_id = Column(Integer, nullable=False, index=True)
+    # BigInteger: Google Ads campaign IDs are 11+ digits and overflow int32.
+    # Migration 190 widens the DB column from integer → bigint.
+    campaign_id = Column(BigInteger, nullable=False, index=True)
     campaign_name = Column(String(255), nullable=False)
     search_term = Column(String(500), nullable=False, index=True)
 
@@ -1336,7 +1783,8 @@ class SearchTermNegativeKeywordRecommendation(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    campaign_id = Column(Integer, nullable=False, index=True)
+    # BigInteger: see comment in SearchTermKeywordRecommendation above.
+    campaign_id = Column(BigInteger, nullable=False, index=True)
     campaign_name = Column(String(255), nullable=False)
     search_term = Column(String(500), nullable=False, index=True)
 
@@ -2178,8 +2626,12 @@ class MetaAdsImage(Base):
 class MetaAdsVideo(Base):
     """Meta Ads - videos downloaded from Meta and stored in S3.
 
-    Table is owned/populated by the Meta Ads Pipeline codebase.
-    ORM model here for read-only queries from this repo.
+    Table is owned/populated by the Meta Ads Pipeline codebase. ORM model
+    here is read-only. The Meta Pipeline's schema uses different column
+    names than the original ORM expected, so we keep the Python attribute
+    names this codebase relies on (length_seconds, s3_thumbnail_path,
+    s3_video_path) and map them to the real columns via `name=...`.
+
     Thumbnails stored at: thumbnails/{account_id}/{video_id}_thumb.jpg
     """
     __tablename__ = "meta_ads_videos"
@@ -2195,14 +2647,15 @@ class MetaAdsVideo(Base):
     video_id = Column(String(50), primary_key=True, index=True)
     account_id = Column(String(50), nullable=False, index=True)
     title = Column(String(500), nullable=True)
-    description = Column(Text, nullable=True)
-    length_seconds = Column(Float, nullable=True)
-    format = Column(String(50), nullable=True)
-    width = Column(Integer, nullable=True)
-    height = Column(Integer, nullable=True)
-    s3_thumbnail_path = Column(Text, nullable=True)
-    s3_video_path = Column(Text, nullable=True)
-    thumbnail_url = Column(Text, nullable=True)
+    # Pipeline-owned table uses `duration_seconds`; keep `length_seconds`
+    # as the Python attribute so all readers in this repo stay stable.
+    length_seconds = Column("duration_seconds", Float, nullable=True)
+    # Pipeline-owned table uses `thumbnail_s3_path` / `s3_path`. Same name
+    # remap so consumers don't need to know about the schema drift.
+    s3_thumbnail_path = Column("thumbnail_s3_path", Text, nullable=True)
+    s3_video_path = Column("s3_path", Text, nullable=True)
+    thumbnail_url = Column("thumbnail_original_url", Text, nullable=True)
+    original_url = Column(Text, nullable=True)
     download_status = Column(String(20), nullable=True, index=True)  # 'success', 'failed', 'pending'
     meta_created_time = Column(DateTime, nullable=True)
     downloaded_at = Column(DateTime, nullable=True)
@@ -3174,6 +3627,15 @@ class BenEligibilityCheck(Base):
     matched_plan_status = Column(String(20), nullable=True)  # Active, Inactive, Mixed, Unknown
     matched_plan_details = Column(String(255), nullable=True)  # planDetails string of the matched entry
     other_active_plans = Column(JSONB, nullable=True)  # list of {plan_details, status, status_code, service_type_codes} for other Actives
+
+    # Payer AAA rejection surfacing — when Stedi/payer returns an AAA error
+    # (e.g. code 75 "Subscriber/Insured Not Found"), the agent needs to know the
+    # lookup was rejected and what to fix. Null on Active/Inactive/Mixed/Unknown rows.
+    payer_error_code = Column(String(20), nullable=True)  # AAA code: 71/72/73/75/42/80/43/51/65/...
+    payer_error_description = Column(Text, nullable=True)  # Raw AAA description from Stedi
+    payer_error_resolution = Column(Text, nullable=True)  # Stedi's possibleResolutions text
+    payer_error_location = Column(String(20), nullable=True)  # 'top' | 'subscriber' | 'payer'
+
     plan_name = Column(String(255), nullable=True)  # Plan name from response
     plan_type = Column(String(50), nullable=True)  # PPO, HMO, etc.
     plan_begin_date = Column(Date, nullable=True)
@@ -5832,7 +6294,7 @@ class CRMVOBRecord(Base):
     member_id = Column(String(100), nullable=True)
     plan_type = Column(String(100), nullable=True)
 
-    status = Column(String(50), default='working', nullable=False)
+    status = Column(String(50), default='sent', nullable=False)
     priority = Column(String(20), nullable=True)
 
     deductible = Column(Numeric(12, 2), nullable=True)
@@ -5859,6 +6321,9 @@ class CRMVOBRecord(Base):
     file_priority = Column(String(20), nullable=True)  # low, medium, high, urgent
     loss_qa = Column(Boolean, nullable=True)
     loss_review_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    # Full parsed output from uploaded billing company VOB PDFs (Salesforce print-to-PDF)
+    parsed_pdf_data = Column(JSON, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -6188,6 +6653,26 @@ class CRMPicklistValue(Base):
         Index('ix_picklist_org_name', 'organization_id', 'picklist_name'),
         Index('ix_picklist_org_name_active', 'organization_id', 'picklist_name', 'is_active'),
     )
+
+
+class CRMEmailTemplate(Base):
+    """Per-org, per-facility email templates for welcome letters, admin alerts, and referrals.
+
+    template_type: 'welcome_letter', 'admin_alert', 'refer_out'
+    facility_name: NULL = org default, otherwise facility-specific override.
+    body_html: HTML with {{placeholder}} variables replaced at render time.
+    """
+    __tablename__ = "crm_email_templates"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    template_type = Column(String(50), nullable=False)
+    facility_name = Column(String(255), nullable=True)
+    subject = Column(String(500), nullable=False)
+    body_html = Column(Text, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
 
 
 class CRMWorkflowRule(Base):
@@ -6717,3 +7202,154 @@ class CTMLeadRoutingRule(Base):
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+# =============================================================================
+# RBAC — Capability catalog + role defaults + per-user-group overrides
+# =============================================================================
+
+class Capability(Base):
+    """
+    The capability catalog. Rows here mirror `app/core/capability_catalog.py`
+    and are seeded by migration. The DB copy lets the matrix endpoint return
+    metadata without coupling routes to the Python catalog at request time.
+
+    This table is GLOBAL — same rows for every org. Per-org / per-group
+    overrides live in `RoleCapability` and `UserGroupCapabilityOverride`.
+    """
+    __tablename__ = "capabilities"
+
+    key = Column(String(80), primary_key=True)
+    category = Column(String(40), nullable=False, index=True)
+    label = Column(String(160), nullable=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class RoleCapability(Base):
+    """
+    Per-org default for `role x capability`. Editing a cell here changes
+    what every member with that role can do, organization-wide.
+
+    Only `owner` can mutate rows in this table (privilege-escalation guard
+    enforced at the route layer). Rows for `owner` are not stored — owner
+    is treated as "all true" implicitly.
+    """
+    __tablename__ = "role_capabilities"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    role = Column(String(20), nullable=False)  # admin | editor | viewer
+    capability_key = Column(
+        String(80), ForeignKey("capabilities.key", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    allowed = Column(Boolean, nullable=False, default=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'role', 'capability_key', name='uq_role_capability'),
+    )
+
+
+class BAADocument(Base):
+    """
+    Versioned BAA documents per organization. The is_current flag marks
+    the active document; older versions are kept for the audit trail.
+    PDFs live in S3 (bucket configured via env); only the key is stored.
+    """
+    __tablename__ = "baa_documents"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    version = Column(String(40), nullable=False)
+    s3_key = Column(String(500), nullable=False)
+    issued_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    effective_at = Column(DateTime, nullable=True)
+    next_review_at = Column(DateTime, nullable=True)
+    is_current = Column(Boolean, nullable=False, default=False, index=True)
+    uploaded_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class BAASignatory(Base):
+    """A signer entry on a BAA document. Tracks audit info for the signature."""
+    __tablename__ = "baa_signatories"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    baa_document_id = Column(
+        String(36), ForeignKey("baa_documents.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    signer_name = Column(String(200), nullable=False)
+    signer_email = Column(String(255), nullable=False)
+    signer_role = Column(String(120), nullable=True)  # e.g. "Workspace Owner" / "Clarion Counsel"
+    signed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    ip_address = Column(String(64), nullable=True)
+    kind = Column(String(40), nullable=False, default='sign')  # sign | issue | addendum | review
+
+
+class SubProcessor(Base):
+    """
+    Global sub-processor registry (same list for every org). Tracked as a
+    DB table rather than a config constant so legal/compliance can update
+    without a code deploy.
+    """
+    __tablename__ = "baa_sub_processors"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    name = Column(String(160), nullable=False, unique=True)
+    purpose = Column(String(400), nullable=False)
+    region = Column(String(40), nullable=True)
+    baa_signed = Column(Boolean, nullable=False, default=False)
+    last_reviewed_at = Column(DateTime, nullable=True)
+    display_order = Column(Integer, nullable=False, default=100)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class UserGroupCapabilityOverride(Base):
+    """
+    Per-user-group override on top of the role defaults.
+
+    When a user is in a group with an override for capability X, the
+    override wins regardless of their role's default. If multiple groups
+    apply and they disagree, ALLOW wins (deny-then-allow semantics) so
+    adding groups never removes a capability.
+
+    Absent row = no override (inherit from role default).
+    """
+    __tablename__ = "user_group_capability_overrides"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    user_group_id = Column(
+        String(36), ForeignKey("organization_user_groups.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    capability_key = Column(
+        String(80), ForeignKey("capabilities.key", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    allowed = Column(Boolean, nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            'organization_id', 'user_group_id', 'capability_key',
+            name='uq_user_group_capability_override',
+        ),
+    )

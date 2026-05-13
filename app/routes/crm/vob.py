@@ -186,7 +186,7 @@ async def run_vob_check_from_lead(
         HTTPException 400: If the date_of_birth format is invalid
         HTTPException 500: If there's an error running the VOB check
     """
-    from app.services.stedi_service import stedi_service
+    from app.services.stedi_service import stedi_service, aaa_user_message
 
     try:
         org_id = get_org_id_for_user(user, app_db)
@@ -215,7 +215,7 @@ async def run_vob_check_from_lead(
             patient_id = str(uuid.uuid4())
             patient = BenPatient(
                 id=patient_id,
-                lead_id=str(lead.id),  # Integer PK → string (ben_patients.lead_id is String(36))
+                lead_id=str(lead.id),  # Integer PK → string. Column is varchar(36) (migration 179) so both integer PKs and UUIDs fit.
                 first_name=request.first_name,
                 last_name=request.last_name,
                 date_of_birth=dob,
@@ -310,9 +310,33 @@ async def run_vob_check_from_lead(
                 provider_taxonomy=provider_taxonomy,
             )
 
+            # Empty response short-circuit — record as error rather than silently
+            # storing a stub with status='success' / coverage_status='Unknown'.
+            if not response_payload:
+                logger.warning(f"VOB check {check_id}: Stedi returned empty response_payload — marking status=error")
+                db_check.request_payload = request_payload
+                db_check.response_payload = response_payload or {}
+                db_check.status = "error"
+                db_check.coverage_status = None
+                db_check.is_active = None
+                db_check.response_received_at = datetime.utcnow()
+                db.commit()
+                db.refresh(db_check)
+                return RunVobCheckResponse(
+                    success=False,
+                    patient_id=patient.id,
+                    check_id=check_id,
+                    is_active=None,
+                    coverage_status=None,
+                    error_message="Eligibility check returned no data from the payer. Please retry.",
+                )
+
             # Parse response. Thread policy_context so the matcher can resolve
             # the entered policy's honest status when Stedi returns multiple
             # planStatus[] entries. ClickUp 86e12jq67.
+            # `requested_service_type_codes=None` — RunVobCheckRequest carries
+            # no STC field, so CRM-VOB opts out of the matcher's STC pre-filter.
+            # Refinements 2 (ditto-strip) and 3 (lone-Active fallback) still apply.
             parsed = stedi_service.parse_response(
                 response_payload,
                 policy_context={
@@ -320,6 +344,7 @@ async def run_vob_check_from_lead(
                     "plan_name": policy.plan_name,
                     "payer_name": policy.payer_name,
                 },
+                requested_service_type_codes=None,
             )
 
             # Update check record with results — mirror the field set written by
@@ -342,6 +367,10 @@ async def run_vob_check_from_lead(
             db_check.matched_plan_status = parsed.get("matched_plan_status")
             db_check.matched_plan_details = parsed.get("matched_plan_details")
             db_check.other_active_plans = parsed.get("other_active_plans")
+            db_check.payer_error_code = parsed.get("payer_error_code")
+            db_check.payer_error_description = parsed.get("payer_error_description")
+            db_check.payer_error_resolution = parsed.get("payer_error_resolution")
+            db_check.payer_error_location = parsed.get("payer_error_location")
             db_check.plan_name = parsed.get("plan_name")
             db_check.plan_type = parsed.get("plan_type")
             db_check.plan_begin_date = parsed.get("plan_begin_date")
@@ -525,17 +554,23 @@ async def run_vob_check_from_lead(
             ).first()
             if not existing_vob:
                 vob_record_id = str(uuid.uuid4())
+                # Auto-created VOBs land unclaimed (pulled_by_user_id=None) so the
+                # org's billing-company staff can pick them up via the biller portal.
+                # Internal CRM users still see them (the biller-scope filter only
+                # applies to role='biller' users). If an internal user wants to
+                # handle it themselves, they can claim it from the internal VOB
+                # drawer just like a biller would.
                 vob_record = CRMVOBRecord(
                     id=vob_record_id,
                     organization_id=lead.organization_id,
                     lead_id=lead_id,
                     ben_eligibility_check_id=check_id,
-                    pulled_by_user_id=user.id if user else None,
-                    pulled_at=datetime.utcnow(),
+                    pulled_by_user_id=None,
+                    pulled_at=None,
                     insurance_provider=db_check.payer_name_from_response or request.payer_name,
                     member_id=request.member_id,
                     plan_type=db_check.plan_type,
-                    status="working",
+                    status="sent",
                     deductible=float(db_check.ind_deductible_total) if db_check.ind_deductible_total else None,
                     deductible_met=float(db_check.ind_deductible_met) if db_check.ind_deductible_met else None,
                     out_of_pocket_max=float(db_check.ind_oop_max) if db_check.ind_oop_max else None,
@@ -573,6 +608,13 @@ async def run_vob_check_from_lead(
                 copay_oon_amount=float(db_check.copay_oon_amount) if db_check.copay_oon_amount else None,
                 coinsurance_oon_percent=float(db_check.coinsurance_oon_percent) if db_check.coinsurance_oon_percent else None,
                 prior_auth_required=db_check.prior_auth_required,
+                payer_error_code=db_check.payer_error_code,
+                payer_error_description=db_check.payer_error_description,
+                payer_error_resolution=db_check.payer_error_resolution,
+                payer_error_location=db_check.payer_error_location,
+                payer_error_user_message=aaa_user_message(
+                    db_check.payer_error_code, db_check.payer_error_description
+                ) if db_check.payer_error_code else None,
                 vob_record_id=vob_record_id,
             )
 

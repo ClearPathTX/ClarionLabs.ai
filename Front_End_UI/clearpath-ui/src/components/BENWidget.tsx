@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
-import { X, Shield, Search, ChevronRight, ArrowLeft, CheckCircle, XCircle, AlertTriangle, Clock, Phone, Brain, Pill, Building2, Calendar, Users, History, RefreshCw } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { X, Shield, Search, ChevronRight, ArrowLeft, CheckCircle, XCircle, AlertTriangle, Clock, Phone, Brain, Pill, Building2, Calendar, Users, History, RefreshCw, Maximize2 } from 'lucide-react'
 import { BENMark } from './brand/BENMark'
 import { useBENWidget, type BENFormData } from '../contexts/BENWidgetContext'
 import { apiFetch } from '../services/apiFetch'
@@ -16,6 +17,8 @@ function formatCurrency(n: number) {
 // ─── Widget ───────────────────────────────────────────────────────────────────
 
 export function BENWidget() {
+  const navigate = useNavigate()
+  const location = useLocation()
   const {
     isOpen,
     setIsOpen,
@@ -29,6 +32,21 @@ export function BENWidget() {
     setSelectedCheck,
     resetForm,
   } = useBENWidget()
+
+  // Pick the right BEN page route depending on whether the rep is in the
+  // SaaS surface or the internal staff one. The widget itself is rendered
+  // globally on both, so we can't hard-code either.
+  const fullBenPath = location.pathname.startsWith('/saas/') ? '/saas/ben' : '/ben'
+
+  /** Navigate to the full B.E.N. page. Optionally deep-links to a
+   *  specific check_id so the page can scroll/highlight the row. The
+   *  widget closes itself after navigating so the rep lands cleanly on
+   *  the full module. */
+  const openFullBen = (checkId?: string | number) => {
+    const url = checkId ? `${fullBenPath}?check=${encodeURIComponent(String(checkId))}` : fullBenPath
+    setIsOpen(false)
+    navigate(url)
+  }
 
   // Push page content right when drawer is open (LEFT side panel)
   useEffect(() => {
@@ -55,7 +73,7 @@ export function BENWidget() {
 
   return (
     <div
-      className={`ben-widget fixed top-0 left-0 h-screen z-50 transition-transform duration-300 ease-in-out ${
+      className={`ben-widget fixed top-0 left-0 h-screen z-70 transition-transform duration-300 ease-in-out ${
         isOpen ? 'translate-x-0' : '-translate-x-[460px]'
       }`}
       style={{ fontFamily: "'Inter', system-ui, -apple-system, sans-serif" }}
@@ -98,6 +116,17 @@ export function BENWidget() {
             >
               <History className="w-3.5 h-3.5" />
             </button>
+            {/* Quick link to the full B.E.N. module — same module, more
+                room and access to dashboard, batch, smart verify, etc.
+                Closes the slideout after navigating so the rep lands on
+                a clean page. */}
+            <button
+              onClick={() => openFullBen()}
+              title="Open full B.E.N. tool"
+              className="clarion-icon-btn"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
             <button
               onClick={() => setIsOpen(false)}
               title="Close"
@@ -125,12 +154,14 @@ export function BENWidget() {
               check={selectedCheck}
               onBack={() => { setCurrentResult(null); setSelectedCheck(null); setView('form') }}
               onNewCheck={resetForm}
+              onOpenInFullTool={openFullBen}
             />
           )}
           {view === 'history' && (
             <HistoryView
               onBack={() => setView('form')}
               onViewCheck={(c) => { setSelectedCheck(c); setView('results') }}
+              onOpenInFullTool={openFullBen}
             />
           )}
         </div>
@@ -451,17 +482,22 @@ function FormView({ formData, setFormData, onResult, onViewCheck, onOpenHistory 
 
 // ─── Results View ──────────────────────────────────────────────────────────
 
-function ResultsView({ result, check, onBack, onNewCheck }: {
+function ResultsView({ result, check, onBack, onNewCheck, onOpenInFullTool }: {
   result: SmartVerifyResponse | null
   check: EligibilityCheck | null
   onBack: () => void
   onNewCheck: () => void
+  onOpenInFullTool: (checkId?: string | number) => void
 }) {
   const data = result ?? check
   if (!data) return null
 
   const isActive = data.is_active
   const payerName = result?.payer_name ?? check?.payer_name_from_response
+
+  // Either a freshly-verified result (SmartVerifyResponse.check_id) or a
+  // historical row (EligibilityCheck.id). Both deep-link the same way.
+  const fullToolCheckId = result?.check_id ?? check?.id ?? undefined
 
   return (
     <div className="flex flex-col gap-3">
@@ -562,19 +598,32 @@ function ResultsView({ result, check, onBack, onNewCheck }: {
         </div>
       )}
 
-      {/* New check */}
-      <button onClick={onNewCheck} className="w-full py-2 rounded-lg text-[12px] font-semibold bg-[var(--accent)] text-[var(--accent-ink)] hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5">
-        <RefreshCw size={13} /> New Check
-      </button>
+      {/* Footer actions — open the full B.E.N. module for this check
+          (deep-links if we have an ID), or kick off a fresh verify. */}
+      <div className="flex flex-col gap-1.5">
+        {fullToolCheckId && (
+          <button
+            onClick={() => onOpenInFullTool(fullToolCheckId)}
+            className="w-full py-2 rounded-lg text-[12px] font-semibold bg-[var(--surface-2)] text-[var(--ink)] border border-[var(--hairline)] hover:bg-[var(--surface-3)] hover:border-[var(--accent)] active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
+            title="Open this check in the full B.E.N. tool"
+          >
+            <Maximize2 size={12} /> View in full B.E.N.
+          </button>
+        )}
+        <button onClick={onNewCheck} className="w-full py-2 rounded-lg text-[12px] font-semibold bg-[var(--accent)] text-[var(--accent-ink)] hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5">
+          <RefreshCw size={13} /> New Check
+        </button>
+      </div>
     </div>
   )
 }
 
 // ─── History View ──────────────────────────────────────────────────────────
 
-function HistoryView({ onBack, onViewCheck }: {
+function HistoryView({ onBack, onViewCheck, onOpenInFullTool }: {
   onBack: () => void
   onViewCheck: (c: EligibilityCheck) => void
+  onOpenInFullTool: (checkId?: string | number) => void
 }) {
   const [checks, setChecks] = useState<EligibilityCheck[]>([])
   const [loading, setLoading] = useState(true)
@@ -612,15 +661,34 @@ function HistoryView({ onBack, onViewCheck }: {
         {loading && <div className="flex justify-center py-8"><div className="animate-spin h-5 w-5 border-2 border-[var(--accent)] border-t-transparent rounded-full" /></div>}
         {!loading && filtered.length === 0 && <p className="text-[11px] text-[var(--ink-mute)] text-center py-8">{search ? 'No matching checks' : 'No checks yet'}</p>}
         {filtered.map(c => (
-          <button key={c.id} onClick={() => onViewCheck(c)} className="w-full text-left px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--hairline)] hover:border-[var(--accent-line)] transition-all">
-            <div className="flex items-center justify-between">
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium text-[var(--ink)] truncate">{c.patient_first_name} {c.patient_last_name}</p>
-                <p className="text-[10px] text-[var(--ink-mute)]">{c.payer_name_from_response || 'Unknown'} · {new Date(c.created_at).toLocaleString()}</p>
+          <div
+            key={c.id}
+            className="group flex items-stretch gap-1 rounded-lg bg-[var(--surface)] border border-[var(--hairline)] hover:border-[var(--accent-line)] transition-all overflow-hidden"
+          >
+            {/* Main row — opens the check in the slideout results view */}
+            <button
+              onClick={() => onViewCheck(c)}
+              className="flex-1 min-w-0 text-left px-3 py-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-medium text-[var(--ink)] truncate">{c.patient_first_name} {c.patient_last_name}</p>
+                  <p className="text-[10px] text-[var(--ink-mute)]">{c.payer_name_from_response || 'Unknown'} · {new Date(c.created_at).toLocaleString()}</p>
+                </div>
+                <StatusBadge isActive={c.is_active} small />
               </div>
-              <StatusBadge isActive={c.is_active} small />
-            </div>
-          </button>
+            </button>
+            {/* Side action — jump straight to this check in the full
+                B.E.N. tool (closes the slideout, deep-links by check id) */}
+            <button
+              onClick={(e) => { e.stopPropagation(); onOpenInFullTool(c.id) }}
+              title="Open in full B.E.N. tool"
+              aria-label="Open in full B.E.N. tool"
+              className="px-2 flex items-center justify-center text-[var(--ink-mute)] hover:text-[var(--accent)] hover:bg-[var(--surface-2)] border-l border-[var(--hairline)] transition-colors"
+            >
+              <Maximize2 size={12} />
+            </button>
+          </div>
         ))}
       </div>
     </div>

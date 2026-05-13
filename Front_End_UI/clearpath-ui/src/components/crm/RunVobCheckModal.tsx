@@ -3,6 +3,7 @@ import { X, Shield, Search, CheckCircle, XCircle, AlertCircle, Loader2 } from 'l
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
 import type { LeadDetail, RunVobCheckRequest, RunVobCheckResponse } from '../../services/crmApi'
+import { getCoverageStatusUI } from '../../pages/BEN'
 
 interface Payer {
   id: string
@@ -520,28 +521,76 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
             <div className="space-y-6">
               {result?.success ? (
                 <>
-                  {/* Success Banner */}
-                  <div className={`rounded-xl p-4 border-2 ${
-                    result.is_active
+                  {/* Result Banner. Uses the shared getCoverageStatusUI helper so
+                      Mixed/Unknown render as amber NEEDS FOLLOW-UP and Payer
+                      Rejected (AAA error) renders as red PAYER REJECTED — instead
+                      of being collapsed into the binary Active/Inactive that the
+                      old inline ternary would produce. */}
+                  {(() => {
+                    const { label, textColor } = getCoverageStatusUI(result)
+                    const isActive = label === 'ACTIVE'
+                    const isAmber = textColor === 'text-amber-400'
+                    const bg = isActive
                       ? 'bg-gradient-to-r from-green-500/20 to-emerald-500/10 border-(--ok-line)'
+                      : isAmber
+                      ? 'bg-gradient-to-r from-amber-500/20 to-yellow-500/10 border-(--warn-line)'
                       : 'bg-gradient-to-r from-red-500/20 to-orange-500/10 border-(--crit-line)'
-                  }`}>
-                    <div className="flex items-center gap-3">
-                      {result.is_active ? (
-                        <CheckCircle className="w-8 h-8 text-(--ok)" />
-                      ) : (
-                        <XCircle className="w-8 h-8 text-(--crit)" />
-                      )}
-                      <div>
-                        <p className={`text-xl font-bold ${result.is_active ? 'text-(--ok)' : 'text-(--crit)'}`}>
-                          {result.is_active ? 'Active Coverage' : 'Inactive Coverage'}
-                        </p>
-                        <p className="text-sm text-(--ink-soft)">
-                          {result.payer_name} • {result.plan_name || 'Plan'}
-                        </p>
+                    const tokenColor = isActive ? 'text-(--ok)' : isAmber ? 'text-(--warn)' : 'text-(--crit)'
+                    const Icon = isActive ? CheckCircle : isAmber ? AlertCircle : XCircle
+                    return (
+                      <div className={`rounded-xl p-4 border-2 ${bg}`}>
+                        <div className="flex items-center gap-3">
+                          <Icon className={`w-8 h-8 ${tokenColor}`} />
+                          <div>
+                            <p className={`text-xl font-bold ${tokenColor}`}>{label}</p>
+                            <p className="text-sm text-(--ink-soft)">
+                              {result.payer_name} • {result.plan_name || 'Plan'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
+                  {/* Payer Rejected — supplementary details. Shows the AAA code
+                      and Stedi's resolution hint so the agent knows exactly what
+                      to fix (member ID, name, DOB, NPI, etc.) before re-running. */}
+                  {(result.coverage_status || '').toLowerCase() === 'payer rejected' && (
+                    <div className="p-4 bg-(--crit-soft) border border-(--crit-line) rounded-xl">
+                      <div className="flex items-start gap-3">
+                        <AlertCircle className="w-4 h-4 text-(--crit) mt-0.5 flex-shrink-0" />
+                        <div className="flex-1 space-y-2 text-sm">
+                          <p className="text-(--crit) font-medium">
+                            {result.payer_error_user_message
+                              || result.payer_error_description
+                              || 'The payer rejected the eligibility lookup. Verify the entered patient and policy details, then re-run.'}
+                          </p>
+                          <div className="flex items-center gap-2 flex-wrap text-xs">
+                            {result.payer_error_code && (
+                              <span className="font-mono px-2 py-0.5 rounded bg-(--crit-soft) text-(--crit)">
+                                AAA {result.payer_error_code}
+                              </span>
+                            )}
+                            {result.payer_error_location && (
+                              <span className="px-2 py-0.5 rounded bg-navy-700 text-(--ink-soft)">
+                                Location: {result.payer_error_location}
+                              </span>
+                            )}
+                          </div>
+                          {result.payer_error_resolution && (
+                            <details className="text-xs text-(--ink-soft)">
+                              <summary className="cursor-pointer text-(--ink-soft) hover:text-(--ink)">
+                                Resolution hint from Stedi
+                              </summary>
+                              <p className="mt-2 whitespace-pre-line pl-2 border-l border-navy-600">
+                                {result.payer_error_resolution}
+                              </p>
+                            </details>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  )}
 
                   {/*
                     Subscriber-vs-patient mismatch banner. When the 271's

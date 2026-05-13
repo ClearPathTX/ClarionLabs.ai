@@ -11,6 +11,7 @@ from app.models.ben_schemas import (
     EligibilitySummary,
     BenefitDetail,
 )
+from app.services.stedi_service import aaa_user_message
 
 
 def build_check_response(check: BenEligibilityCheck, db: Session) -> EligibilityCheckResponse:
@@ -61,6 +62,13 @@ def build_check_response(check: BenEligibilityCheck, db: Session) -> Eligibility
         matched_plan_status=check.matched_plan_status,
         matched_plan_details=check.matched_plan_details,
         other_active_plans=check.other_active_plans,
+        payer_error_code=check.payer_error_code,
+        payer_error_description=check.payer_error_description,
+        payer_error_resolution=check.payer_error_resolution,
+        payer_error_location=check.payer_error_location,
+        payer_error_user_message=aaa_user_message(
+            check.payer_error_code, check.payer_error_description
+        ) if check.payer_error_code else None,
         plan_name=check.plan_name,
         plan_type=check.plan_type,
         plan_begin_date=check.plan_begin_date,

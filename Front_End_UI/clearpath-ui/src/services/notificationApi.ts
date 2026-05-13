@@ -51,6 +51,14 @@ interface NotificationStats {
   by_type: Record<string, number>;
 }
 
+// Phase 6 — sidebar inbox badge payload. Mirrors AnomalyUnreadSummary
+// in app/routes/notification_api.py.
+interface AnomalyUnreadSummary {
+  count: number;
+  latest_severity?: string | null;
+  oldest_unread_at?: string | null;
+}
+
 interface CampaignOption {
   campaign_id: number;
   campaign_name: string;
@@ -278,7 +286,21 @@ const notificationApi = {
       headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error('Failed to delete notification');
-  }
+  },
+
+  // Phase 6 — proactive anomaly inbox helpers.
+  async listAnomalies(limit: number = 20): Promise<Notification[]> {
+    return this.getNotifications(limit, false, 'anomaly_detected');
+  },
+
+  async getAnomalyUnreadSummary(): Promise<AnomalyUnreadSummary> {
+    const response = await apiFetch(
+      `${API_BASE}/notifications/anomalies/unread-summary`,
+      { headers: getAuthHeaders() }
+    );
+    if (!response.ok) throw new Error('Failed to fetch anomaly summary');
+    return response.json();
+  },
 };
 
 export default notificationApi;
@@ -289,5 +311,6 @@ export {
   type NotificationStats,
   type CampaignOption,
   type CampaignMetrics,
-  type CampaignDetail
+  type CampaignDetail,
+  type AnomalyUnreadSummary
 };
