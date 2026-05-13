@@ -103,6 +103,14 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
     # the previous build's chunk hashes must still be able to load those chunks
     # for ~15 minutes after deploy, otherwise lazy route imports break.
     #
+    # Old chunks left behind by Pass 1 are cleaned up by an S3 lifecycle rule
+    # that expires anything under assets/ after 7 days. The rule is defined in
+    # scripts/frontend-lifecycle.json and applied to both clearpath-frontend-prod
+    # and clarionlabs-frontend-staging. Reapply with:
+    #   aws s3api put-bucket-lifecycle-configuration \
+    #     --bucket <bucket> --lifecycle-configuration \
+    #     file://scripts/frontend-lifecycle.json --region us-east-1
+    #
     # Pass 1: upload hashed assets (long-cache, immutable) WITHOUT --delete so
     # the prior build's chunks remain reachable for in-flight sessions.
     echo "--- Pass 1: upload hashed assets (no --delete, long cache) ---"
