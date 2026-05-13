@@ -44,7 +44,7 @@ export interface SaaSUser {
   first_name?: string
   last_name?: string
   full_name?: string
-  role?: 'owner' | 'admin' | 'member' | 'viewer' | 'rep'
+  role?: 'owner' | 'admin' | 'member' | 'viewer' | 'rep' | 'biller'
   is_email_verified?: boolean
   timezone?: string
   /** Server-persisted UI theme preference. ``null`` (or absent) means the

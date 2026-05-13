@@ -4,6 +4,14 @@ import { Eye, Users } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import { DemoModeBanner } from './DemoModeBanner'
 
+// Biller (external billing-company staff) is locked to the biller portal
+// and their own profile (needed for logout). Everything else — including
+// /saas/messages — snaps back to /saas/biller/queue.
+const BILLER_ALLOWED_PREFIXES = [
+  '/saas/biller',
+  '/saas/settings/profile',
+]
+
 /* HelpWidget mounts globally via App.tsx (HelpWidgetGlobal) and gates
  * itself to the dashboard route(s) only — keeps it from getting in the
  * way on inner pages. Don't re-mount it here. */
@@ -64,6 +72,19 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
   const user = saasApi.getUser()
   const isViewer = user?.role === 'viewer'
   const isRep = user?.role === 'rep'
+  const isBiller = user?.role === 'biller'
+
+  // Biller role: locked to the biller portal + messenger + profile.
+  // Any other SaaS path snaps back to /saas/biller/queue.
+  if (isBiller) {
+    const path = location.pathname
+    const isAllowed = BILLER_ALLOWED_PREFIXES.some(
+      (prefix) => path === prefix || path.startsWith(prefix + '/')
+    )
+    if (!isAllowed) {
+      return <Navigate to="/saas/biller/queue" replace />
+    }
+  }
 
   // Rep role: restrict navigation to CRM, B.E.N., and Messages only
   if (isRep) {

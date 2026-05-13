@@ -843,6 +843,11 @@ class BenEligibilityData(BaseModel):
     patient_id: Optional[str] = None
     patient_name: Optional[str] = None
     latest_check_id: Optional[str] = None
+
+    @field_validator("patient_id", "latest_check_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     latest_check_date: Optional[datetime] = None
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
@@ -902,6 +907,11 @@ class RunVobCheckResponse(BaseModel):
     success: bool
     patient_id: str
     check_id: str
+
+    @field_validator("patient_id", "check_id", "vob_record_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
     payer_name: Optional[str] = None

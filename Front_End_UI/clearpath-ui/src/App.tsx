@@ -116,9 +116,11 @@ import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
 import { BENWidgetProvider } from './contexts/BENWidgetContext'
+import { MessengerWidgetProvider } from './contexts/MessengerWidgetContext'
 import { TourProvider } from './contexts/TourContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { BENWidgetGlobal } from './components/BENWidgetGlobal'
+import { MessengerWidgetGlobal } from './components/MessengerWidgetGlobal'
 import { ActiveCallProvider } from './contexts/ActiveCallContext'
 import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
 import { MiniCallBar } from './components/calls/MiniCallBar'
@@ -140,6 +142,7 @@ import { SharedAnalysis } from './pages/SharedAnalysis'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
 import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
 import { SaaSGlobalBanners } from './components/saas/SaaSGlobalBanners'
+import { saasApi } from './services/saasApi'
 
 const SaaSRegister = lazyNamed(() => import('./pages/saas/SaaSRegister'), 'SaaSRegister')
 const SaaSDashboard = lazyNamed(() => import('./pages/saas/SaaSDashboard'), 'SaaSDashboard')
@@ -156,6 +159,7 @@ const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'S
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
 const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
+const SaaSBillerQueue = lazyNamed(() => import('./pages/saas/biller/SaaSBillerQueue'), 'SaaSBillerQueue')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
@@ -273,6 +277,11 @@ function App() {
     void authApi.repairLegacySession()
   }, [])
 
+  // Billers get a stripped-down portal — no global widgets (B.E.N., Clarion,
+  // Phone, Help, Messenger FAB, MiniCallBar). Re-read on every render so a
+  // post-login navigation picks the new role up without a hard refresh.
+  const isBiller = saasApi.getUser()?.role === 'biller'
+
   return (
     <ErrorBoundary>
       <ToastProvider>
@@ -280,6 +289,7 @@ function App() {
           <ActiveCallProvider>
           <AnalystWidgetProvider>
           <BENWidgetProvider>
+          <MessengerWidgetProvider>
           <TourProvider>
           <PersistentDialerHost />
           <Suspense fallback={<RouteLoadingFallback />}>
@@ -482,6 +492,9 @@ function App() {
         <Route path="/saas/crm/contacts/import" element={<SaaSProtectedRoute><ContactImport /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/:contactId" element={<SaaSProtectedRoute><ContactDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/vob-dashboard" element={<SaaSProtectedRoute><VOBDashboard /></SaaSProtectedRoute>} />
+        {/* Biller portal — dedicated UI for external billing-company staff */}
+        <Route path="/saas/biller" element={<Navigate to="/saas/biller/queue" replace />} />
+        <Route path="/saas/biller/queue" element={<SaaSProtectedRoute><SaaSBillerQueue /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/calendar" element={<SaaSProtectedRoute><CRMCalendar /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/settings" element={<SaaSProtectedRoute><CRMSettings /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/recycle-bin" element={<SaaSProtectedRoute><RecycleBin /></SaaSProtectedRoute>} />
@@ -510,15 +523,21 @@ function App() {
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
           </Suspense>
-          <SaaSGlobalBannersMount />
-          <PendingDeletionBannerGlobal />
-          <PhoneWidgetGlobal />
-          <HelpWidgetGlobal />
-          <AnalystWidgetGlobal />
-          <BENWidgetGlobal />
-          <MiniCallBar />
+          {!isBiller && (
+            <>
+              <SaaSGlobalBannersMount />
+              <PendingDeletionBannerGlobal />
+              <PhoneWidgetGlobal />
+              <HelpWidgetGlobal />
+              <AnalystWidgetGlobal />
+              <BENWidgetGlobal />
+              <MessengerWidgetGlobal />
+              <MiniCallBar />
+            </>
+          )}
           <CookieConsentBanner />
           </TourProvider>
+          </MessengerWidgetProvider>
           </BENWidgetProvider>
           </AnalystWidgetProvider>
           </ActiveCallProvider>

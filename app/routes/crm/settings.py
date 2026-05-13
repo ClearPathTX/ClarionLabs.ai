@@ -12,6 +12,9 @@ Endpoints:
   POST   /settings/email-templates/seed            — seed default templates (admin)
   POST   /settings/email-templates/admin-seed      — seed defaults for any org (X-Admin-API-Key)
   POST   /settings/email-templates/{template_id}/preview — render a template with lead data
+  GET    /settings/admin/membership                — inspect a user's org/role (X-Admin-API-Key)
+  POST   /settings/admin/membership                — set a user's org/role (X-Admin-API-Key)
+  POST   /settings/admin/unclaim-org-vobs          — bulk-null pulled_by_user_id (X-Admin-API-Key)
 """
 
 from datetime import datetime
@@ -32,7 +35,7 @@ from app.models.sqlalchemy_models import (
     OrganizationMember,
     User,
 )
-from app.models.crm_models import CRMNotificationPref
+from app.models.crm_models import CRMNotificationPref, CRMVOBRecord
 from app.services.crm_notification_service import CRM_EVENT_TYPES, DEFAULT_PREFS
 
 
@@ -531,3 +534,229 @@ async def preview_email_template(
         subject=rendered_subject,
         body_html=rendered_html,
     )
+
+
+# =============================================================================
+# Admin membership ops — locked behind X-Admin-API-Key for ops/seed workflows
+# (creating biller users, repairing role assignments without ECS exec, etc.)
+# =============================================================================
+
+
+class AdminMembershipQuery(BaseModel):
+    email: str = Field(..., max_length=254)
+
+
+class AdminMembershipSet(BaseModel):
+    email: str = Field(..., max_length=254)
+    organization_id: str = Field(..., max_length=36)
+    role: str = Field(..., pattern="^(owner|admin|member|viewer|rep|biller)$")
+    create_if_missing: bool = False
+    password: Optional[str] = Field(None, min_length=8, max_length=128)
+    full_name: Optional[str] = Field(None, max_length=255)
+
+
+def _require_admin_key(x_admin_api_key: Optional[str]):
+    if not x_admin_api_key or x_admin_api_key != app_settings.API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid admin API key")
+
+
+@router.get("/settings/admin/membership")
+async def admin_inspect_membership(
+    email: str = Query(..., max_length=254),
+    x_admin_api_key: Optional[str] = Header(None, alias="X-Admin-API-Key"),
+    db: Session = Depends(get_db),
+):
+    """Inspect a user's account + organization memberships. Read-only."""
+    _require_admin_key(x_admin_api_key)
+
+    user = db.query(User).filter(User.email == email.strip().lower()).first()
+    if not user:
+        return {"found": False, "email": email}
+
+    memberships = (
+        db.query(OrganizationMember, Organization.name)
+        .join(Organization, Organization.id == OrganizationMember.organization_id)
+        .filter(OrganizationMember.user_id == user.id)
+        .all()
+    )
+
+    return {
+        "found": True,
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "user_type": user.user_type,
+            "is_active": user.is_active,
+            "is_email_verified": user.is_email_verified,
+        },
+        "memberships": [
+            {
+                "organization_id": m.organization_id,
+                "organization_name": name,
+                "role": m.role,
+                "status": m.status,
+            }
+            for m, name in memberships
+        ],
+    }
+
+
+@router.post("/settings/admin/membership")
+async def admin_set_membership(
+    body: AdminMembershipSet,
+    x_admin_api_key: Optional[str] = Header(None, alias="X-Admin-API-Key"),
+    db: Session = Depends(get_db),
+):
+    """
+    Upsert a SaaS user and their role on the given organization.
+
+    - If the user doesn't exist and ``create_if_missing`` is True, creates them
+      with ``user_type='saas'``, email-verified, active, hashing the provided
+      password.
+    - Upserts a row in ``organization_members`` with the given role and
+      status='active'.
+
+    Idempotent. Used to onboard external billing-company staff (role='biller')
+    without needing ECS exec or psql.
+    """
+    _require_admin_key(x_admin_api_key)
+
+    email_l = body.email.strip().lower()
+    user = db.query(User).filter(User.email == email_l).first()
+
+    org = db.query(Organization).filter(Organization.id == body.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail=f"Organization {body.organization_id} not found")
+
+    created_user = False
+    if not user:
+        if not body.create_if_missing:
+            raise HTTPException(status_code=404, detail=f"User {email_l} not found and create_if_missing=False")
+        if not body.password:
+            raise HTTPException(status_code=400, detail="password required when create_if_missing=True")
+        from app.core.saas_security import get_password_hash
+        name_parts = (body.full_name or "").strip().split(" ", 1)
+        first = name_parts[0] if name_parts and name_parts[0] else "User"
+        last = name_parts[1] if len(name_parts) > 1 else ""
+        user = User(
+            email=email_l,
+            hashed_password=get_password_hash(body.password),
+            full_name=(body.full_name or email_l),
+            first_name=first,
+            last_name=last,
+            company_name=org.name,
+            user_type='saas',
+            is_email_verified=True,
+            is_active=True,
+        )
+        db.add(user)
+        db.flush()  # populate user.id
+        created_user = True
+
+    # Upsert membership row
+    member = (
+        db.query(OrganizationMember)
+        .filter(
+            OrganizationMember.user_id == user.id,
+            OrganizationMember.organization_id == body.organization_id,
+        )
+        .first()
+    )
+    role_before = member.role if member else None
+    if member:
+        member.role = body.role
+        member.status = 'active'
+    else:
+        import uuid as _uuid
+        member = OrganizationMember(
+            id=str(_uuid.uuid4()),
+            user_id=user.id,
+            organization_id=body.organization_id,
+            role=body.role,
+            status='active',
+        )
+        db.add(member)
+
+    db.commit()
+    db.refresh(user)
+    db.refresh(member)
+
+    logger.info(
+        f"admin_set_membership: email={email_l} org={body.organization_id} "
+        f"role {role_before!r} -> {body.role!r} created_user={created_user}"
+    )
+
+    return {
+        "ok": True,
+        "created_user": created_user,
+        "user_id": user.id,
+        "email": user.email,
+        "organization_id": member.organization_id,
+        "organization_name": org.name,
+        "role_before": role_before,
+        "role_after": member.role,
+    }
+
+
+class AdminUnclaimOrgVOBs(BaseModel):
+    organization_id: str = Field(..., max_length=36)
+    statuses: Optional[List[str]] = Field(default=None, description="Limit to these statuses; default: sent, in_progress")
+    dry_run: bool = False
+
+
+@router.post("/settings/admin/unclaim-org-vobs")
+async def admin_unclaim_org_vobs(
+    body: AdminUnclaimOrgVOBs,
+    x_admin_api_key: Optional[str] = Header(None, alias="X-Admin-API-Key"),
+    db: Session = Depends(get_db),
+):
+    """
+    Bulk-null ``pulled_by_user_id`` on an org's open VOBs so the org's biller
+    can pick them up via the biller portal. One-shot helper for orgs that have
+    existing VOBs created BEFORE the auto-unclaim change shipped.
+
+    Only touches in-flight VOBs (default statuses: sent, in_progress). Never
+    touches approved/denied/expired records.
+    """
+    _require_admin_key(x_admin_api_key)
+
+    org = db.query(Organization).filter(Organization.id == body.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail=f"Organization {body.organization_id} not found")
+
+    statuses = body.statuses or ["sent", "in_progress"]
+
+    q = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.organization_id == body.organization_id,
+        CRMVOBRecord.status.in_(statuses),
+        CRMVOBRecord.pulled_by_user_id.isnot(None),
+    )
+
+    affected = q.all()
+    summary = [
+        {
+            "vob_id": v.id,
+            "status": v.status,
+            "previous_pulled_by_user_id": v.pulled_by_user_id,
+        }
+        for v in affected
+    ]
+
+    if not body.dry_run:
+        for v in affected:
+            v.pulled_by_user_id = None
+            v.pulled_at = None
+        db.commit()
+        logger.info(
+            f"admin_unclaim_org_vobs: org={body.organization_id} statuses={statuses} unclaimed={len(affected)}"
+        )
+
+    return {
+        "ok": True,
+        "org_id": body.organization_id,
+        "org_name": org.name,
+        "statuses": statuses,
+        "dry_run": body.dry_run,
+        "unclaimed_count": len(affected),
+        "vobs": summary,
+    }

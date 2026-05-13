@@ -2019,10 +2019,10 @@ class CRMApiService {
       const response = await apiFetch(`${this.baseUrl}/config`, {
         headers: this.getHeaders(),
       })
-      if (!response.ok) return { skip_prospect_stage: true, disable_lead_delete: false, quarterly_admit_target: 18, user_role: 'member' }
+      if (!response.ok) return { skip_prospect_stage: false, disable_lead_delete: false, quarterly_admit_target: 18, user_role: 'member' }
       return response.json()
     } catch {
-      return { skip_prospect_stage: true, disable_lead_delete: false, quarterly_admit_target: 18, user_role: 'member' }
+      return { skip_prospect_stage: false, disable_lead_delete: false, quarterly_admit_target: 18, user_role: 'member' }
     }
   }
 
