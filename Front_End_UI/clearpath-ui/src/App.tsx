@@ -153,6 +153,7 @@ const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'S
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
 const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
+const SaaSBillerQueue = lazyNamed(() => import('./pages/saas/biller/SaaSBillerQueue'), 'SaaSBillerQueue')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
@@ -457,6 +458,9 @@ function App() {
         <Route path="/saas/crm/contacts/import" element={<SaaSProtectedRoute><ContactImport /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/:contactId" element={<SaaSProtectedRoute><ContactDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/vob-dashboard" element={<SaaSProtectedRoute><VOBDashboard /></SaaSProtectedRoute>} />
+        {/* Biller portal — dedicated UI for external billing-company staff */}
+        <Route path="/saas/biller" element={<Navigate to="/saas/biller/queue" replace />} />
+        <Route path="/saas/biller/queue" element={<SaaSProtectedRoute><SaaSBillerQueue /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/calendar" element={<SaaSProtectedRoute><CRMCalendar /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/settings" element={<SaaSProtectedRoute><CRMSettings /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/recycle-bin" element={<SaaSProtectedRoute><RecycleBin /></SaaSProtectedRoute>} />
