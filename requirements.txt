@@ -7,6 +7,10 @@ pydantic[email]==2.11.3
 python-dotenv==1.1.0
 pydantic-settings==2.9.1
 celery==5.3.0
+# Phase 7 Track A1 — only used by template_scheduler_tasks for the
+# `cadence='custom'` path. The 3 enum cadences (daily/weekly/monthly)
+# are computed by hand to avoid the dep on the hot path.
+croniter==2.0.5
 redis==4.6.0
 loguru==0.7.3
 pandas==2.2.0
@@ -49,6 +53,7 @@ google-analytics-data>=0.18.0
 elevenlabs==1.50.0
 pgvector>=0.2.0
 tenacity>=8.2.0
+PyYAML>=6.0
 cachetools>=5.3
 paramiko>=3.4.0
 # Load testing

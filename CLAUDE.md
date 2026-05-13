@@ -209,6 +209,171 @@ celery -A app.workers.celery_app worker --loglevel=info
 celery -A app.workers.celery_app beat --loglevel=info
 ```
 
+---
+
+## Multi-Phase Epic Workflow
+
+Pattern proven across Epic 01 (AI Analyst Polish — Phases 0-4). Use when an
+epic has multiple parallelizable phases that share a codebase area, especially
+when each phase decomposes into a substrate + parallel feature tracks.
+
+### Branch model
+
+```
+main
+ └── feature/<epic>-integration   ← all phases land here for staging tests
+      ├── feature/<epic>-phase1
+      │    ├── (track A — substrate, sequential first)
+      │    ├── (track B — feature, parallel)
+      │    └── (track C — feature, parallel)
+      ├── feature/<epic>-phase2
+      └── feature/<epic>-phase3
+```
+
+- Each phase gets its own branch off the integration branch's HEAD baseline
+- Each track within a phase runs in an **isolated git worktree** so the
+  user's main checkout HEAD never moves
+- Substrate track lands first; feature tracks run in parallel agents off
+  the substrate's commit
+- Per-phase merges into integration are usually fast-forward or trivial
+  "keep both" conflicts when tracks are properly scoped
+
+### Track decomposition
+
+A typical phase decomposes into 2-3 tracks:
+
+- **Substrate track (A)** — backend lib, schema migration, the typed API
+  that other tracks consume. Lands first. Owned by the orchestrator (me),
+  not delegated to a sub-agent, because it's the integration contract.
+- **Feature track(s) (B, C)** — depend on A's API but are independent of
+  each other. Can run in parallel via spawned sub-agents.
+
+Run a Plan agent before fanning out to validate the decomposition. The
+Plan agent catches unrealistic parallelism (e.g. "this isn't really two
+tracks, it's one track in a trench coat") before you spend the dispatch
+cost.
+
+### Spawning track agents
+
+When dispatching a track agent in a worktree:
+
+- Set `isolation: "worktree"` on the Agent tool call
+- The agent's prompt **must** include:
+  - Files YOU OWN (write list)
+  - Files DO NOT TOUCH (no-write list — wider than feels necessary)
+  - The substrate API contract (function signatures the agent codes against)
+  - "Operational notes" explaining the worktree base + commit instructions
+
+**Worktree-base bug** (recurring): `isolation: "worktree"` sometimes spawns
+the agent off a stale master-ish commit instead of the spawning branch's
+HEAD. Verify in the agent's first action with `git log -1 --oneline` and
+have it `git reset --hard <expected-commit>` if wrong. Cost two real merge
+disasters in Phase 1 and Phase 4.
+
+### Merge order within a phase
+
+Substrate (A) merges into the phase branch first. Then feature tracks
+(B, C, ...) merge in. Per-track conflicts are usually small "keep both"
+splices on:
+
+- `block_schemas.py` (BlockType enum, payload classes, Block union)
+- `block_adapters.py` (different functions in the same file)
+- `analyst_api.py` system prompt assembly (use the `_assemble_system_prompt`
+  orchestrator pattern so tracks splice via single-line additions)
+- `conversation_api.py` Pydantic schemas (additive fields)
+- `analyst-v3.css` (per-phase sections, never overlapping selectors)
+- TS type files mirroring the Python schemas
+
+### Per-phase verification gate
+
+Before merging a phase into the integration branch, run inside the worktree:
+
+```bash
+# Backend — phase tests + regression on prior phases
+docker exec -w /app clearpath-backend python -m pytest \
+  tests/test_<phase>_*.py tests/test_<prior_phase>_*.py --no-header -q
+
+# Frontend — both checks; npm run build (tsc -b) catches strict
+# exhaustiveness issues that npx tsc --noEmit misses
+cd Front_End_UI/clearpath-ui && npx tsc --noEmit
+cd Front_End_UI/clearpath-ui && npm run build
+
+# Migration chain — verify the new revision chains off the previous head
+docker exec -w /app clearpath-backend python -c \
+  "import importlib.util; ..."
+```
+
+### Migration coordination
+
+- Idempotent migrations only — `ADD COLUMN IF NOT EXISTS`, `CREATE TABLE
+  IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`. CPTS Backend shares the DB
+  and can replay revisions.
+- HNSW / CONCURRENTLY index creation runs OUTSIDE the Alembic transaction:
+  call `op.execute("COMMIT")` first, then the `CREATE INDEX CONCURRENTLY`.
+  Match the `m=16, ef_construction=64` parameters used by migration 028
+  for cross-source recall consistency.
+- Chain new migrations off the most recent revision in the integration
+  branch's history, not off main. Two parallel phases adding migrations
+  must coordinate revision numbers — pick non-colliding integers and
+  document the chain order.
+
+### Common gotchas (real ones we hit)
+
+- **Conftest fixture gaps**: when a new model has FK to a table not in
+  `tests/conftest.py`'s `_TEST_TABLES`, INSERTs fail under SQLite even
+  if the FK is nullable. Add the referenced table to `_TEST_TABLES`
+  preserving FK ordering. Phase 1 / Phase 3 both hit this on `Project`,
+  `PinnedArtifact`, `ProjectMemory`.
+- **pgvector under SQLite**: add a `compiles(_PgVector, "sqlite")` shim
+  in conftest that returns `"TEXT"`. The same pattern works for TSVECTOR.
+- **`tsc --noEmit` vs `tsc -b`**: the latter (used by `npm run build`)
+  is stricter. It catches `Record<BlockType, T>` exhaustiveness gaps when
+  a new BlockType is added but the map isn't extended. Always run both.
+- **Encoding mojibake when manipulating files via PowerShell**: the
+  default encoding round-trips UTF-8 em-dashes/bullets through CP-1252,
+  producing `â€"` byte sequences. Use Python with explicit
+  `encoding='utf-8', newline='\n'` for any file slice/concat work.
+- **`docker cp` from a worktree**: the local backend container bind-mounts
+  the parent repo's `app/` directory, not the worktree's. Sync with
+  `docker cp .claude/worktrees/<name>/app/<file> clearpath-backend:/app/app/<file>`
+  before running tests in the container.
+- **Pre-existing test failures on parent commits**: 3 tests in
+  `tests/test_analyst_api.py::TestAgenticSystemPrompt` plus
+  `TestToolIntegration::test_tool_definitions_accessible` and 13 in
+  `tests/test_analyst_tools.py` were already failing on `a8e646d` before
+  any phase work. Don't let them masquerade as new regressions — verify
+  on the parent commit first when something looks broken.
+- **Agent scope drift**: agents tend to make defensible-but-wider edits
+  than the prompt allows (e.g. adding optional kwargs to functions
+  outside the YOU-OWN list). Always read the agent's "things to know"
+  report carefully — the surprises hide there.
+
+### Documenting deferred scope
+
+When a phase defers an item to a future phase, **post a comment to the
+future phase's ClickUp ticket** before merging the current phase. The
+comment should describe the deferred work, the reuse hooks already
+wired, and a rough effort estimate. Ticket comments survive the chat
+session and travel with the work.
+
+### Pattern B (post-split parent restore)
+
+If multiple phases were initially built commingled on a single branch
+and need to be split into separate branches:
+
+1. Snapshot the full pre-split state as a recovery branch
+   (`wip/pre-split-snapshot-YYYY-MM-DD`)
+2. Build per-phase branches off the same baseline using
+   `git checkout <snapshot> -- <files>` for each phase's files
+3. For shared multi-phase files, hand-write per-phase versions starting
+   from the HEAD baseline plus only that phase's hunks
+4. Bring non-phase work back to the parent via Pattern B: `git checkout
+   <snapshot> -- .`, then `git restore --source=<head> --staged --worktree
+   -- <phase-file>` to wipe each phase file back to baseline, leaving
+   only unrelated work as a single commit
+
+---
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

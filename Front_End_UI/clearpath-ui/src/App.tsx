@@ -1,8 +1,9 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
 import { ProtectedRoute } from './components/ProtectedRoute'
+import { authApi } from './services/authApi'
 
 /* Eagerly imported: auth + landing routes the user hits on first paint.
  * Everything else is lazy-loaded so the initial JS bundle stops dragging
@@ -46,6 +47,9 @@ const ClientDashboard = lazyNamed(() => import('./pages/ClientDashboard'), 'Clie
 const CampaignDetail = lazyNamed(() => import('./pages/CampaignDetail'), 'CampaignDetail')
 const Analyst = lazyNamed(() => import('./pages/Analyst'), 'Analyst')
 const AnalystV3 = lazy(() => import('./pages/analyst/AnalystV3'))
+const TemplatesPage = lazy(() => import('./pages/analyst/TemplatesPage'))
+const TemplateDetail = lazy(() => import('./pages/analyst/TemplateDetail'))
+const TemplateRunDetail = lazy(() => import('./pages/analyst/TemplateRunDetail'))
 const Settings = lazyNamed(() => import('./pages/Settings'), 'Settings')
 
 // Feature flag: V3 is the default Analyst experience. Set
@@ -122,7 +126,6 @@ import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
 import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
-import { authApi } from './services/authApi'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
@@ -135,6 +138,7 @@ import { SSOCallback } from './pages/saas/SSOCallback'
 import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
+import { SharedAnalysis } from './pages/SharedAnalysis'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
 import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
 import { SaaSGlobalBanners } from './components/saas/SaaSGlobalBanners'
@@ -149,7 +153,8 @@ const SaaSMetaDashboard = lazyNamed(() => import('./pages/saas/SaaSMetaDashboard
 const SaaSGoogleAdsDashboard = lazyNamed(() => import('./pages/saas/SaaSGoogleAdsDashboard'), 'SaaSGoogleAdsDashboard')
 const SaaSSyncDashboard = lazyNamed(() => import('./pages/saas/SaaSSyncDashboard'), 'SaaSSyncDashboard')
 const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboard'), 'SaaSUsageDashboard')
-const SaaSUnifiedSettings = lazyNamed(() => import('./pages/saas/SaaSUnifiedSettings'), 'SaaSUnifiedSettings')
+// SaaSUnifiedSettings retired — /saas/settings now mounts the unified Settings
+// component from src/pages/Settings.tsx (URL-driven tab state + legacy ?tab= remap).
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
@@ -247,7 +252,8 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 // to /saas/salesforce-mapping. If a `sf_oauth_return` flag is set in localStorage
 // (e.g. registration step 2), bounce the user back there with `?salesforce=connected`
 // so the mapping setup happens later from settings, not blocking the connect flow.
-// Without the flag, fall through to the settings → mappings tab as before.
+// Without the flag, fall through to the settings → mappings tab with the
+// `?salesforce=connected` query param so the page can surface a welcome banner.
 const SalesforceMappingLanding = () => {
   let ret: string | null = null
   try {
@@ -258,14 +264,24 @@ const SalesforceMappingLanding = () => {
     const sep = ret.includes('?') ? '&' : '?'
     return <Navigate to={`${ret}${sep}salesforce=connected`} replace />
   }
-  return <Navigate to="/saas/settings?tab=mappings" replace />
+  return <Navigate to="/saas/settings?tab=mappings&salesforce=connected" replace />
 }
 
 function App() {
+  // One-shot legacy-session repair on app boot. If the user is signed in
+  // with a pre-`user_type` cached profile (so the rest of the app falls
+  // back to the legacy `is_saas_user` marker), this transparently
+  // refreshes their cached record from /auth/me. No re-login needed —
+  // it's the "graceful, not destructive" path from ticket 86e1ajkay.
+  useEffect(() => {
+    void authApi.repairLegacySession()
+  }, [])
+
   // Billers get a stripped-down portal — no global widgets (B.E.N., Clarion,
   // Phone, Help, Messenger FAB, MiniCallBar). Re-read on every render so a
   // post-login navigation picks the new role up without a hard refresh.
   const isBiller = saasApi.getUser()?.role === 'biller'
+
   return (
     <ErrorBoundary>
       <ToastProvider>
@@ -286,6 +302,10 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/cookie-policy" element={<CookiePolicy />} />
+        {/* Phase 10 Track B2 — public shared-analysis viewer. NO auth wrapper —
+            anyone with the token can read. Token resolution / revocation /
+            expiry enforcement lives in the analysis_share_api backend. */}
+        <Route path="/shared/analysis/:token" element={<SharedAnalysis />} />
 
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
@@ -295,6 +315,9 @@ function App() {
         <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* AI Analyst - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/templates" element={<ProtectedRoute><RepGuard><TemplatesPage /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/templates/:id" element={<ProtectedRoute><RepGuard><TemplateDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst/template-runs/:id" element={<ProtectedRoute><RepGuard><TemplateRunDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/blogpost" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><BlogpostJournalist /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/googleads" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><GoogleAdsGenerator /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -422,7 +445,10 @@ function App() {
         {/* Redirect /saas/login to unified login - all users login the same way */}
         <Route path="/saas/login" element={<Navigate to="/login" replace />} />
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/settings" element={<SaaSProtectedRoute><SaaSUnifiedSettings /></SaaSProtectedRoute>} />
+        {/* Settings is unified: same component serves internal + SaaS users. The
+         *  tab state is URL-driven (?tab=...) with legacy-id remap so existing
+         *  `/saas/settings?tab=mappings`-style redirects keep working. */}
+        <Route path="/saas/settings" element={<SaaSProtectedRoute><Settings /></SaaSProtectedRoute>} />
         <Route path="/saas/connections" element={<Navigate to="/saas/settings?tab=connections" replace />} />
         <Route path="/saas/ctm-integration" element={<SaaSProtectedRoute><CTMIntegrationPage /></SaaSProtectedRoute>} />
         <Route path="/saas/salesforce-mapping" element={<SalesforceMappingLanding />} />
@@ -434,6 +460,9 @@ function App() {
 
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/templates" element={<SaaSProtectedRoute><TemplatesPage /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/templates/:id" element={<SaaSProtectedRoute><TemplateDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst/template-runs/:id" element={<SaaSProtectedRoute><TemplateRunDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics/campaign/:campaignId" element={<SaaSProtectedRoute><GoogleAdsCampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics/campaign/:campaignId/ad-group/:adGroupId" element={<SaaSProtectedRoute><GoogleAdsAdGroupDetail /></SaaSProtectedRoute>} />

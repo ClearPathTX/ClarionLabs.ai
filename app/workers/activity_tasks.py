@@ -4,7 +4,7 @@ Celery tasks for activity monitoring
 Tasks:
 - batch_insert_activities: Bulk insert queued activity logs
 - cleanup_old_activities: Archive/delete old activity data
-- generate_daily_report: Generate daily activity summary
+- cleanup_old_security_events: Archive/delete old security event data
 """
 import json
 import os
@@ -229,89 +229,3 @@ def cleanup_old_security_events(retention_days: int = 365) -> Dict[str, Any]:
         db.close()
 
 
-@celery_app.task(name='app.workers.activity_tasks.generate_daily_report')
-def generate_daily_report() -> Dict[str, Any]:
-    """
-    Generate daily activity and security report.
-
-    This task runs daily at 1 AM to:
-    1. Summarize previous day's activity
-    2. Count security events
-    3. Log the report (can be extended to send emails)
-
-    Returns:
-        Daily report dict
-    """
-    logger.info("Generating daily activity report")
-
-    db = get_unscoped_session()
-
-    try:
-        yesterday = datetime.utcnow() - timedelta(days=1)
-        yesterday_start = yesterday.replace(hour=0, minute=0, second=0, microsecond=0)
-        yesterday_end = yesterday_start + timedelta(days=1)
-
-        # Activity stats
-        total_requests = (
-            db.query(UserActivity)
-            .filter(
-                UserActivity.created_at >= yesterday_start,
-                UserActivity.created_at < yesterday_end,
-            )
-            .count()
-        )
-
-        unique_users = (
-            db.query(UserActivity.user_id)
-            .filter(
-                UserActivity.created_at >= yesterday_start,
-                UserActivity.created_at < yesterday_end,
-                UserActivity.user_id.isnot(None),
-            )
-            .distinct()
-            .count()
-        )
-
-        # Security stats
-        security_events = (
-            db.query(SecurityEvent)
-            .filter(
-                SecurityEvent.created_at >= yesterday_start,
-                SecurityEvent.created_at < yesterday_end,
-            )
-            .count()
-        )
-
-        high_severity_events = (
-            db.query(SecurityEvent)
-            .filter(
-                SecurityEvent.created_at >= yesterday_start,
-                SecurityEvent.created_at < yesterday_end,
-                SecurityEvent.severity.in_(['high', 'critical']),
-            )
-            .count()
-        )
-
-        report = {
-            "date": yesterday_start.strftime("%Y-%m-%d"),
-            "activity": {
-                "total_requests": total_requests,
-                "unique_users": unique_users,
-            },
-            "security": {
-                "total_events": security_events,
-                "high_severity": high_severity_events,
-            },
-            "generated_at": datetime.utcnow().isoformat(),
-        }
-
-        logger.info(f"Daily report for {report['date']}: {total_requests} requests, {unique_users} users, {security_events} security events")
-
-        return report
-
-    except Exception as e:
-        logger.error(f"Daily report generation failed: {e}")
-        return {"status": "error", "error": str(e)}
-
-    finally:
-        db.close()

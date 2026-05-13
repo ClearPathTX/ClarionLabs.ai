@@ -4,21 +4,35 @@ import { cn } from '../../lib/utils'
 
 type ToastType = 'success' | 'error' | 'warning' | 'info'
 
+/** Optional action button rendered inline in the toast. Used by the analyst
+ *  pin flow ("Pinned to {project} · View") — kept generic so any toast caller
+ *  can attach a single primary action. */
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
+export interface ToastOptions {
+  duration?: number
+  action?: ToastAction
+}
+
 interface Toast {
   id: string
   message: string
   type: ToastType
   duration?: number
+  action?: ToastAction
 }
 
 interface ToastContextType {
   toasts: Toast[]
-  addToast: (message: string, type?: ToastType, duration?: number) => void
+  addToast: (message: string, type?: ToastType, options?: ToastOptions) => void
   removeToast: (id: string) => void
-  success: (message: string, duration?: number) => void
-  error: (message: string, duration?: number) => void
-  warning: (message: string, duration?: number) => void
-  info: (message: string, duration?: number) => void
+  success: (message: string, options?: ToastOptions) => void
+  error: (message: string, options?: ToastOptions) => void
+  warning: (message: string, options?: ToastOptions) => void
+  info: (message: string, options?: ToastOptions) => void
 }
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined)
@@ -31,11 +45,44 @@ export const useToast = () => {
   return context
 }
 
-const toastStyles: Record<ToastType, string> = {
-  success: 'bg-green-500/20 border-green-500/50 text-green-400',
-  error: 'bg-red-500/20 border-red-500/50 text-red-400',
-  warning: 'bg-yellow-500/20 border-yellow-500/50 text-yellow-400',
-  info: 'bg-blue-500/20 border-blue-500/50 text-blue-400',
+// Per-variant Clarion design tokens. We render via inline `style` rather than
+// classes so the tokens resolve at paint against the current mode (.mode-dark
+// or .mode-light) — Tailwind status colors don't pick up the user's theme
+// switch. All values reference CSS custom properties from
+// styles/clarion-tokens.css; never hardcode hex (especially never #ffffff —
+// see the Logo Polarity memory rule).
+type ToastTokens = {
+  background: string
+  border: string
+  ink: string
+  iconColor: string
+}
+
+const toastTokens: Record<ToastType, ToastTokens> = {
+  success: {
+    background: 'var(--ok-soft)',
+    border: 'var(--ok-line)',
+    ink: 'var(--ink)',
+    iconColor: 'var(--ok)',
+  },
+  error: {
+    background: 'var(--crit-soft)',
+    border: 'var(--crit-line)',
+    ink: 'var(--ink)',
+    iconColor: 'var(--crit)',
+  },
+  warning: {
+    background: 'var(--warn-soft)',
+    border: 'var(--warn-line)',
+    ink: 'var(--ink)',
+    iconColor: 'var(--warn)',
+  },
+  info: {
+    background: 'var(--accent-soft)',
+    border: 'var(--accent-line)',
+    ink: 'var(--ink)',
+    iconColor: 'var(--accent)',
+  },
 }
 
 const toastIcons: Record<ToastType, React.ReactNode> = {
@@ -59,19 +106,60 @@ const ToastItem: React.FC<ToastItemProps> = ({ toast, onRemove }) => {
     return () => clearTimeout(timer)
   }, [toast.id, toast.duration, onRemove])
 
+  const tokens = toastTokens[toast.type]
+
   return (
     <div
+      role="status"
       className={cn(
-        'flex items-center gap-3 px-4 py-3 rounded-lg border backdrop-blur-sm shadow-lg',
-        'animate-in slide-in-from-right-full duration-300',
-        toastStyles[toast.type]
+        'flex items-center gap-3 px-4 py-3 rounded-lg border backdrop-blur-sm',
+        'animate-in slide-in-from-right-full duration-300'
       )}
+      style={{
+        background: tokens.background,
+        borderColor: tokens.border,
+        color: tokens.ink,
+        boxShadow: 'var(--shadow-md)',
+      }}
     >
-      {toastIcons[toast.type]}
-      <span className="flex-1 text-sm font-medium">{toast.message}</span>
+      <span style={{ color: tokens.iconColor, display: 'inline-flex' }}>
+        {toastIcons[toast.type]}
+      </span>
+      <span
+        className="flex-1 text-sm font-medium"
+        style={{ color: tokens.ink }}
+      >
+        {toast.message}
+      </span>
+      {toast.action ? (
+        <button
+          type="button"
+          onClick={() => {
+            try {
+              toast.action?.onClick()
+            } finally {
+              onRemove(toast.id)
+            }
+          }}
+          className="text-sm font-semibold rounded-md px-2 py-1 transition-colors"
+          style={{
+            color: tokens.iconColor,
+            background: 'transparent',
+            border: `1px solid ${tokens.border}`,
+          }}
+        >
+          {toast.action.label}
+        </button>
+      ) : null}
       <button
+        type="button"
         onClick={() => onRemove(toast.id)}
-        className="p-1 hover:bg-white/10 rounded transition-colors"
+        className="p-1 rounded transition-colors"
+        style={{
+          color: 'var(--ink-soft)',
+          background: 'transparent',
+        }}
+        aria-label="Dismiss notification"
       >
         <X className="w-4 h-4" />
       </button>
@@ -90,29 +178,55 @@ export const ToastProvider: React.FC<ToastProviderProps> = ({ children }) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id))
   }, [])
 
-  const addToast = useCallback((message: string, type: ToastType = 'info', duration = 4000) => {
-    const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
-    setToasts((prev) => [...prev, { id, message, type, duration }])
-  }, [])
+  const addToast = useCallback(
+    (message: string, type: ToastType = 'info', options?: ToastOptions) => {
+      const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+      setToasts((prev) => [
+        ...prev,
+        {
+          id,
+          message,
+          type,
+          duration: options?.duration ?? 4000,
+          action: options?.action,
+        },
+      ])
+    },
+    []
+  )
 
-  const success = useCallback((message: string, duration?: number) => {
-    addToast(message, 'success', duration)
-  }, [addToast])
+  const success = useCallback(
+    (message: string, options?: ToastOptions) => {
+      addToast(message, 'success', options)
+    },
+    [addToast]
+  )
 
-  const error = useCallback((message: string, duration?: number) => {
-    addToast(message, 'error', duration)
-  }, [addToast])
+  const error = useCallback(
+    (message: string, options?: ToastOptions) => {
+      addToast(message, 'error', options)
+    },
+    [addToast]
+  )
 
-  const warning = useCallback((message: string, duration?: number) => {
-    addToast(message, 'warning', duration)
-  }, [addToast])
+  const warning = useCallback(
+    (message: string, options?: ToastOptions) => {
+      addToast(message, 'warning', options)
+    },
+    [addToast]
+  )
 
-  const info = useCallback((message: string, duration?: number) => {
-    addToast(message, 'info', duration)
-  }, [addToast])
+  const info = useCallback(
+    (message: string, options?: ToastOptions) => {
+      addToast(message, 'info', options)
+    },
+    [addToast]
+  )
 
   return (
-    <ToastContext.Provider value={{ toasts, addToast, removeToast, success, error, warning, info }}>
+    <ToastContext.Provider
+      value={{ toasts, addToast, removeToast, success, error, warning, info }}
+    >
       {children}
       {/* Toast container - fixed position bottom right */}
       <div className="fixed bottom-4 right-4 z-[200] flex flex-col gap-2 max-w-sm">

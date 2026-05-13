@@ -93,3 +93,6 @@ locust = "^2.29"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "fts: tests requiring real Postgres FTS (skipped unless TEST_PG_URL is set)",
+]

@@ -156,14 +156,30 @@ cd clearpath-ml-analytics
 cp .env.example .env
 # Edit .env with your credentials
 
-# 3. Start all services
+# 3. Pre-create the ML model subdirs (see "ML model dir" below for why).
+mkdir -p models/call_prediction models/lead_prediction models/metadata
+
+# 4. Start all services
 docker-compose up -d
 
-# 4. Access the application
+# 5. Access the application
 # Frontend: http://localhost:3001
 # Backend API: http://localhost:8000
 # API Docs: http://localhost:8000/docs
 ```
+
+#### ML model dir (`./models/`) — required for Celery worker to boot
+
+`docker-compose.yml` bind-mounts `./models` into the container at
+`/app/models`. The Celery worker writes ML model artifacts here. If the
+host dir (or its `call_prediction`, `lead_prediction`, `metadata`
+subdirs) doesn't exist before the first `docker-compose up`, Docker
+creates them as `root` and the container's non-root `appuser` (uid 1000)
+can't write to them. `app/ml/model_versioning.py` will log a warning but
+keep the worker alive (a regression-tested behaviour — it used to crash
+the whole worker on import). To avoid the warning entirely, pre-create
+the dirs with `mkdir -p models/{call_prediction,lead_prediction,metadata}`
+as shown above.
 
 ### Local Development
 

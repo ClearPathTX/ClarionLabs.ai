@@ -59,7 +59,7 @@ export const PendingDeletionBannerGlobal = () => {
   const [state, setState] = useState<DeletionState | null>(() => readCache()?.state ?? null)
 
   const fetchStatus = useCallback(async () => {
-    const isSaaS = localStorage.getItem('is_saas_user') === 'true'
+    const isSaaS = authApi.isSaaS()
     try {
       if (isSaaS) {
         if (!localStorage.getItem('saas_token')) return

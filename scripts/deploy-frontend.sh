@@ -58,13 +58,29 @@ npm ci
 echo "--- Building React app ---"
 VITE_API_URL=$VITE_API_URL VITE_API_KEY=$VITE_API_KEY VITE_STRIPE_PUBLISHABLE_KEY=$VITE_STRIPE_PUBLISHABLE_KEY npm run build
 
-echo "--- Syncing to S3 ---"
-aws s3 sync dist/ "s3://$S3_BUCKET" --delete --region us-east-1
+# Two-pass deploy to avoid the "Failed to fetch dynamically imported module"
+# error during deploys. A user holding a cached index.html that references
+# the previous build's chunk hashes must still be able to load those chunks
+# for ~15 minutes after deploy, otherwise lazy route imports break.
+#
+# Old chunks left behind by Pass 1 are cleaned up by an S3 lifecycle rule
+# (scripts/frontend-lifecycle.json) that expires assets/ after 7 days.
 
-echo "--- Invalidating CloudFront cache ---"
+echo "--- Pass 1: upload hashed assets (no --delete, long cache) ---"
+aws s3 sync dist/assets/ "s3://$S3_BUCKET/assets/" \
+  --cache-control "public,max-age=31536000,immutable" \
+  --region us-east-1
+
+echo "--- Pass 2: sync html shell with --delete (excludes assets/) ---"
+aws s3 sync dist/ "s3://$S3_BUCKET" \
+  --delete --exclude "assets/*" \
+  --cache-control "public,max-age=0,must-revalidate" \
+  --region us-east-1
+
+echo "--- Invalidating CloudFront cache (html shell only) ---"
 aws cloudfront create-invalidation \
   --distribution-id "$CF_DISTRIBUTION" \
-  --paths "/*" \
+  --paths "/" "/index.html" \
   --region us-east-1
 
 cd ../..

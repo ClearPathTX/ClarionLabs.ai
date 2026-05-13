@@ -126,10 +126,9 @@ export function ProfileDropdown({
       navigate('/saas/settings')
       return
     }
-    // Staff: respect the legacy dual-mode flag — staff users who
-    // dual-belong to a tenant should land in their saas settings.
-    const isSaaS = localStorage.getItem('is_saas_user') === 'true'
-    navigate(isSaaS ? '/saas/settings' : '/settings')
+    // Staff: respect the dual-mode signal — staff users who dual-belong to
+    // a tenant should land in their saas settings.
+    navigate(authApi.isSaaS() ? '/saas/settings' : '/settings')
   }
 
   const goToAudit = () => {
@@ -149,13 +148,13 @@ export function ProfileDropdown({
       navigate('/saas/login')
       return
     }
-    // Staff variant: the same dual-mode flag controls which API to call.
-    const isSaaS = localStorage.getItem('is_saas_user') === 'true'
-    if (isSaaS) {
+    // Staff variant: dual-mode signal controls which API to call.
+    if (authApi.isSaaS()) {
       await saasApi.logout()
     } else {
       authApi.logout()
     }
+    // Clear the legacy marker on logout so the next login lands clean.
     localStorage.removeItem('is_saas_user')
     navigate('/login')
   }

@@ -1,13 +1,16 @@
 import { useState } from 'react'
-import { Copy, Check, RotateCcw } from 'lucide-react'
+import { Copy, Check, RotateCcw, Share2 } from 'lucide-react'
 import { PinButton } from './PinButton'
 import type { AnalystBlock } from '../../types/analystBlocks'
 
 /**
- * Per-assistant-message action row: Copy, Regenerate, Pin.
+ * Per-assistant-message action row: Copy, Regenerate, Pin, Share.
  *
  * Visibility is hover-driven on the parent `.cla-msg` (group-hover style).
  * Touch devices fall back to a persistent always-on row via `@media (hover: none)`.
+ *
+ * Phase 10 Track B2 — adds the Share button at the END of the row (after
+ * the primary actions). Share is deliberate, not primary, so it sits last.
  */
 interface MessageActionRowProps {
   messageText: string
@@ -19,6 +22,10 @@ interface MessageActionRowProps {
   pinProjectId?: number | null
   pinSourceMessageId?: number
   pinSourceConversationId?: number
+  /** Phase 10 Track B2 — opens the Share-this-analysis modal. Hidden when
+   *  the message has no DB id yet (still streaming) — share links can't
+   *  be issued for a transient message. */
+  onShare?: () => void
 }
 
 export function MessageActionRow({
@@ -29,6 +36,7 @@ export function MessageActionRow({
   pinProjectId,
   pinSourceMessageId,
   pinSourceConversationId,
+  onShare,
 }: MessageActionRowProps) {
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle')
 
@@ -96,6 +104,18 @@ export function MessageActionRow({
           sourceMessageId={pinSourceMessageId}
           sourceConversationId={pinSourceConversationId}
         />
+      ) : null}
+      {onShare ? (
+        <button
+          type="button"
+          className="cla-iconbtn"
+          title="Share this analysis"
+          aria-label="Share this analysis"
+          onClick={onShare}
+          data-testid="message-share-btn"
+        >
+          <Share2 size={13} />
+        </button>
       ) : null}
     </div>
   )

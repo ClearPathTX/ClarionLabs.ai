@@ -15,11 +15,11 @@ import {
 } from 'lucide-react'
 import { GlobalNav } from '../navigation/GlobalNav'
 import { CRMProvider, useCRM } from '../../contexts/CRMContext'
+import { authApi } from '../../services/authApi'
 
 /* ── helpers ─────────────────────────────────────────────────────── */
 
-const isSaaS = () => localStorage.getItem('is_saas_user') === 'true'
-export const getCrmBase = () => (isSaaS() ? '/saas/crm' : '/crm')
+export const getCrmBase = () => (authApi.isSaaS() ? '/saas/crm' : '/crm')
 
 /* ── nav definition ──────────────────────────────────────────────── */
 

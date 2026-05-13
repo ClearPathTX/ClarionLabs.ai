@@ -79,13 +79,17 @@ function freshnessIsStale(entry: FreshnessEntry): boolean {
 export function DataSummaryBlockView({
   block,
   projectId,
+  projectName,
   sourceMessageId,
   sourceConversationId,
+  onViewPinned,
 }: {
   block: DataSummaryBlock
   projectId: number | null
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
+  onViewPinned?: () => void
 }) {
   const freshness = (block.freshness ?? {}) as Record<string, FreshnessEntry>
   const warnings = block.warnings ?? []
@@ -115,8 +119,10 @@ export function DataSummaryBlockView({
           <PinButton
             block={block}
             projectId={projectId}
+            projectName={projectName}
             sourceMessageId={sourceMessageId}
             sourceConversationId={sourceConversationId}
+            onViewPinned={onViewPinned}
           />
         }
       />

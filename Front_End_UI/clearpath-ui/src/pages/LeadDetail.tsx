@@ -7,6 +7,7 @@ import { Badge } from '../components/ui/Badge'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { GlobalNav } from '../components/navigation/GlobalNav'
 import { crmApi } from '../services/crmApi'
+import { authApi } from '../services/authApi'
 import { formatNumber } from '../lib/utils'
 import type { LeadDetail as LeadDetailType, CallRecord, LeadListItem, LeadUpdateRequest } from '../services/crmApi'
 
@@ -403,7 +404,7 @@ const CallCard = ({ call }: { call: CallRecord }) => {
 
 export const LeadDetail = () => {
   const navigate = useNavigate()
-  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
+  const crmBase = authApi.isSaaS() ? '/saas/crm' : '/crm'
   const { leadId } = useParams<{ leadId: string }>()
   const [lead, setLead] = useState<LeadDetailType | null>(null)
   const [calls, setCalls] = useState<CallRecord[]>([])

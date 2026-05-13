@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { Folder, Share2, Pin } from 'lucide-react'
+import { Folder, Share2, Pin, BookmarkPlus } from 'lucide-react'
 import type { Project } from '../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../services/conversationApi'
-import type { AnalystBlock, HeadlineBlock, MessagePart } from '../../types/analystBlocks'
+import type { FollowUpChip } from '../../types/analystBlocks'
 import { LensMark } from '../../components/auth/LensMark'
 import { MessageBubble, type AnalystMessage } from './MessageBubble'
-import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { Composer } from './Composer'
 import { ShareConversationModal } from '../../components/messaging/ShareConversationModal'
+import { SaveAsTemplateModal } from '../../components/templates/SaveAsTemplateModal'
+import { RecurringPromptBanner } from './RecurringPromptBanner'
+import { useToast } from '../../components/ui/Toast'
 
 interface ChatStreamProps {
   project: Project | null
@@ -23,45 +25,34 @@ interface ChatStreamProps {
   isStreaming: boolean
   suggestionChips: string[]
   onChipClick: (chip: string) => void
+  /** Phase 5 Track C1 — handler for backend-emitted typed chips. Forwarded
+   *  to MessageBubble; AnalystV3 wires it to handleTypedChipClick. */
+  onTypedChipClick?: (chip: FollowUpChip) => void
   /** Per-message regenerate callback wired up by AnalystV3. */
   onRegenerate?: (messageId: string | number) => void
+  /** Phase 1 Track C — time-window adjustment on a previous user
+   *  message. Replays the turn with the new range. */
+  onChangeTimeWindow?: (
+    messageId: string | number,
+    start: string,
+    end: string
+  ) => void
   /** Banner / notice rendered immediately above the composer (e.g. error retry). */
   composerBanner?: React.ReactNode
   /** Fired after a successful conversation patch so the parent can refresh sidebar lists. */
   onConversationUpdated?: () => void
+  /**
+   * Phase 3 (FE-C) deep-link target. When set (typically by a search-result
+   * click), ChatStream scrolls the matching `[data-message-id]` node into
+   * view, flashes it, and clears the ref. One-shot.
+   */
+  pendingScrollMessageIdRef?: React.MutableRefObject<number | null>
+  /** Phase 4 Track C — forwarded to PinButton via BlockDispatcher.
+   *  AnalystV3 wires it to uncollapse the KnowledgeCanvas and scroll to
+   *  the new pin. */
+  onViewPinned?: () => void
 }
 
-function findHeroHeadline(messages: AnalystMessage[]): {
-  block: HeadlineBlock
-  messageId: string | number
-} | null {
-  // Walk most-recent → oldest, skipping the message currently being streamed
-  // until it has a headline.
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]
-    if (msg.role !== 'assistant') continue
-    for (const part of msg.parts) {
-      if (part.kind !== 'block') continue
-      const block = part.block as AnalystBlock
-      if (block.block_type === 'headline') {
-        return { block: block as HeadlineBlock, messageId: msg.id }
-      }
-    }
-  }
-  return null
-}
-
-function extractPartsExcludingHero(
-  msg: AnalystMessage,
-  heroBlockId?: string
-): MessagePart[] {
-  if (!heroBlockId) return msg.parts
-  // Only the first headline block of the latest assistant message is lifted
-  // to the hero slot; subsequent headline blocks render inline.
-  return msg.parts.filter(
-    (p) => p.kind !== 'block' || (p.block as AnalystBlock).block_id !== heroBlockId
-  )
-}
 
 export function ChatStream({
   project,
@@ -76,23 +67,94 @@ export function ChatStream({
   isStreaming,
   suggestionChips,
   onChipClick,
+  onTypedChipClick,
   onRegenerate,
+  onChangeTimeWindow,
   composerBanner,
   onConversationUpdated,
+  pendingScrollMessageIdRef,
+  onViewPinned,
 }: ChatStreamProps) {
   const streamRef = useRef<HTMLDivElement>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [pinBusy, setPinBusy] = useState(false)
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false)
+  // Set when the user clicks "Save as template" on a recurring-prompt
+  // banner. Causes the modal to skip the per-conversation draft fetch
+  // and use this string as the seed. Cleared on modal close.
+  const [recurringSeed, setRecurringSeed] = useState<string | null>(null)
+  // Whether the user is "stuck to the bottom" — auto-scroll respects this.
+  // Flipped false when the user scrolls up while content is streaming.
+  const [stuckToBottom, setStuckToBottom] = useState(true)
+  const toast = useToast()
 
-  // Auto-scroll to the bottom as new content streams in.
+  // Track whether the user is near the bottom (within ~120px). Only then do
+  // we auto-scroll on new content. Otherwise leave them anchored where they
+  // are and show a "↓ jump to latest" pill they can click to catch up.
   useEffect(() => {
     const el = streamRef.current
     if (!el) return
-    el.scrollTop = el.scrollHeight
-  }, [messages])
+    const onScroll = () => {
+      const distanceFromBottom =
+        el.scrollHeight - el.scrollTop - el.clientHeight
+      setStuckToBottom(distanceFromBottom < 120)
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
 
-  const hero = findHeroHeadline(messages)
-  const heroBlockId = hero?.block.block_id
+  // Auto-scroll to the bottom as new content streams in — only if the user
+  // is already near the bottom. Suppressed when a deep-link message scroll
+  // is pending so the user lands on the matched message instead of getting
+  // yanked to the bottom.
+  useEffect(() => {
+    const el = streamRef.current
+    if (!el) return
+    if (pendingScrollMessageIdRef?.current != null) return
+    if (!stuckToBottom) return
+    el.scrollTop = el.scrollHeight
+  }, [messages, pendingScrollMessageIdRef, stuckToBottom])
+
+  const jumpToLatest = () => {
+    const el = streamRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    setStuckToBottom(true)
+  }
+
+  // ── Deep-link scroll-to-message (FE-C) ──────────────────────────────
+  // After messages render for the active conversation, if a target id was
+  // stashed by AnalystV3, find the matching `[data-message-id]` node,
+  // scroll it into view, and flash it briefly. The ref is cleared after
+  // consumption so subsequent renders don't re-trigger the scroll. The
+  // small setTimeout gives the DOM a beat to lay out blocks/markdown
+  // before we measure positions.
+  useEffect(() => {
+    const target = pendingScrollMessageIdRef?.current
+    if (target == null) return
+    if (messages.length === 0) return
+    // Only consume when the target message is actually present in the
+    // current message list — otherwise the conversation might still be
+    // loading and we should wait one more render.
+    const exists = messages.some((m) => m.id === target)
+    if (!exists) return
+    const handle = window.setTimeout(() => {
+      const node = streamRef.current?.querySelector<HTMLElement>(
+        `[data-message-id="${target}"]`
+      )
+      if (!node) return
+      node.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      node.classList.add('cla-msg-flash')
+      window.setTimeout(() => {
+        node.classList.remove('cla-msg-flash')
+      }, 1500)
+    }, 100)
+    if (pendingScrollMessageIdRef) {
+      pendingScrollMessageIdRef.current = null
+    }
+    return () => window.clearTimeout(handle)
+  }, [messages, pendingScrollMessageIdRef])
+
   const isPinned = currentConversation?.is_pinned ?? false
 
   const handleTogglePin = async () => {
@@ -161,8 +223,43 @@ export function ChatStream({
           >
             <Share2 size={14} />
           </button>
+          {/* Promoted from the overflow menu — templates' main growth
+              lever is discovery, so the action lives next to Pin/Share
+              where new users will see it. Still requires an existing
+              conversationId (can't template a fresh empty thread). */}
+          <button
+            type="button"
+            className="cla-iconbtn"
+            title="Save as template — re-run this analysis later, manually or on a schedule"
+            disabled={!conversationId}
+            onClick={() => {
+              if (conversationId == null) return
+              setSaveTemplateOpen(true)
+            }}
+            data-testid="conversation-save-as-template-btn"
+            aria-label="Save as template"
+          >
+            <BookmarkPlus size={14} />
+          </button>
+          {/* Conversation overflow menu currently has no actions —
+              Save as Template was promoted out to a visible iconbtn
+              above so first-time users discover the feature. Wrapper
+              kept (commented out) so future actions can re-add a menu
+              without re-wiring the click-outside handler. */}
         </div>
       </div>
+
+      {/* Phase 7 Track A3 — recurring-prompts banner. Mounts only when
+          the backend detects a candidate prompt the user hasn't already
+          templated or dismissed this session. Quietly unmounts when
+          there's nothing to suggest. Click → opens the SaveAsTemplate
+          modal with the detected prompt pre-filled as the seed. */}
+      <RecurringPromptBanner
+        onSavePrompt={(p) => {
+          setRecurringSeed(p.representative_text)
+          setSaveTemplateOpen(true)
+        }}
+      />
 
       <div ref={streamRef} className="cla-chat-stream">
         {messages.length === 0 && !isStreaming ? (
@@ -181,35 +278,54 @@ export function ChatStream({
           </div>
         ) : null}
 
-        {hero ? (
-          <div style={{ marginBottom: 22 }}>
-            <BlockDispatcher
-              block={hero.block}
-              projectId={project?.id ?? null}
-              sourceMessageId={
-                typeof hero.messageId === 'number' ? hero.messageId : undefined
-              }
-              sourceConversationId={conversationId ?? undefined}
-            />
-          </div>
-        ) : null}
-
         {messages.map((msg) => {
-          const partsToRender = extractPartsExcludingHero(msg, heroBlockId)
-          if (partsToRender.length === 0 && !msg.toolsStatus) return null
+          // Keep the bubble visible during the wait state even when no
+          // parts have rendered yet — the intent line, tool-progress
+          // chips, and analyzing/synthesis pill all live above the
+          // parts and are meaningful on their own. Without this guard
+          // an assistant message can return null between the time
+          // toolsStatus is cleared and the first part lands.
+          const hasWaitContext =
+            !!msg.toolsStatus ||
+            !!msg.intentLine ||
+            (msg.toolPhases && msg.toolPhases.length > 0) ||
+            msg.analyzing === true ||
+            (msg.revealQueue && msg.revealQueue.length > 0)
+          if (msg.parts.length === 0 && !hasWaitContext) return null
           return (
             <MessageBubble
               key={msg.id}
-              message={{ ...msg, parts: partsToRender }}
+              message={msg}
+              messageId={typeof msg.id === 'number' ? msg.id : undefined}
               projectId={project?.id ?? null}
+              projectName={project?.name ?? null}
               conversationId={conversationId}
+              conversationTitle={conversationTitle}
               onRegenerate={onRegenerate}
               regenerateDisabled={isStreaming}
               onChipClick={onChipClick}
+              onTypedChipClick={onTypedChipClick}
+              onChangeTimeWindow={onChangeTimeWindow}
+              timeWindowDisabled={isStreaming}
+              onViewPinned={onViewPinned}
             />
           )
         })}
       </div>
+
+      {/* Jump-to-latest pill — only shown when the user is scrolled up while
+          new content is streaming in. Clicking smooth-scrolls them back to
+          the bottom and re-engages the auto-scroll. */}
+      {!stuckToBottom && isStreaming ? (
+        <button
+          type="button"
+          className="cla-jump-to-latest"
+          onClick={jumpToLatest}
+          aria-label="Jump to latest"
+        >
+          ↓ New content
+        </button>
+      ) : null}
 
       {composerBanner}
 
@@ -234,6 +350,56 @@ export function ChatStream({
           onClose={() => setShareOpen(false)}
           conversationId={conversationId}
           conversationTitle={conversationTitle ?? ''}
+          conversationSubtitle={
+            messages.length > 0
+              ? `${messages.filter((m) => m.role === 'assistant').length} response${
+                  messages.filter((m) => m.role === 'assistant').length === 1
+                    ? ''
+                    : 's'
+                } · ${messages.length} message${messages.length === 1 ? '' : 's'}`
+              : null
+          }
+          anchorMessageId={(() => {
+            // Public share-link rows require a message_id today (the
+            // schema is per-message). Anchor to the LATEST assistant
+            // message that has a persisted DB id (numeric). The public
+            // page renders the whole conversation, not just this one
+            // message — the anchor is only the row's FK.
+            for (let i = messages.length - 1; i >= 0; i--) {
+              const m = messages[i]
+              if (m.role === 'assistant' && typeof m.id === 'number') {
+                return m.id
+              }
+            }
+            return null
+          })()}
+          messages={messages
+            .filter((m) => m.role === 'assistant')
+            .map((m) => ({
+              conversationTitle: conversationTitle ?? '',
+              projectName: project?.name ?? null,
+              createdAt: m.timestamp,
+              parts: m.parts,
+            }))}
+        />
+      ) : null}
+
+      {/* The modal renders for either path: a normal conversation-scoped
+          save, or the recurring-prompts-banner override path (where
+          conversationId may be null but recurringSeed is set). */}
+      {(conversationId != null || recurringSeed != null) ? (
+        <SaveAsTemplateModal
+          isOpen={saveTemplateOpen}
+          onClose={() => {
+            setSaveTemplateOpen(false)
+            setRecurringSeed(null)
+          }}
+          conversationId={conversationId}
+          seedOverride={recurringSeed ?? undefined}
+          onSaved={() => {
+            toast.success('Saved as template — visible in the sidebar.')
+            onConversationUpdated?.()
+          }}
         />
       ) : null}
     </main>

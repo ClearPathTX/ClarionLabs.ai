@@ -66,6 +66,7 @@ class MemberResponse(BaseModel):
     role: str
     status: str
     joined_at: Optional[str] = None
+    last_login: Optional[str] = None
 
 
 class MemberRoleUpdateRequest(BaseModel):
@@ -299,6 +300,12 @@ async def list_members(
     results = []
     for member in members:
         user = db.query(User).filter(User.id == member.user_id).first()
+        last_login_iso = None
+        if user and getattr(user, 'last_login', None):
+            try:
+                last_login_iso = user.last_login.isoformat()
+            except Exception:
+                last_login_iso = None
         results.append(MemberResponse(
             id=member.id,
             user_id=member.user_id,
@@ -307,6 +314,7 @@ async def list_members(
             role=member.role,
             status=member.status,
             joined_at=member.created_at.isoformat() if member.created_at else None,
+            last_login=last_login_iso,
         ))
     return results
 

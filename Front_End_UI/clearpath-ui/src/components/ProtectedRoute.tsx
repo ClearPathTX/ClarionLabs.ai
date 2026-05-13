@@ -59,9 +59,10 @@ export const ProtectedRoute = ({ children }: ProtectedRouteProps) => {
     return <Navigate to="/saas/dashboard" replace />
   }
 
-  // Also check the localStorage marker as a fallback
-  const isSaaSUserMarker = localStorage.getItem('is_saas_user') === 'true'
-  if (isSaaSUserMarker) {
+  // Also fall back to the cached user record (handles sessions where the
+  // token check above didn't trip — e.g. SSO-issued tokens without the
+  // SaaS-token claim shape).
+  if (authApi.isSaaS()) {
     return <Navigate to="/saas/dashboard" replace />
   }
 

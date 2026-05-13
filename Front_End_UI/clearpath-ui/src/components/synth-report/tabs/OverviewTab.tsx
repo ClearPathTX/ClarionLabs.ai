@@ -38,6 +38,7 @@ import {
   type StageCard,
   type DualLinePoint,
 } from '../shared';
+import { ChartHoverActions } from '../shared/ChartHoverActions';
 
 // ---------------------------------------------------------------------------
 // Local helpers
@@ -371,16 +372,22 @@ export function OverviewTab({ startDate, endDate }: OverviewTabProps): React.JSX
       {/* Daily ad spend */}
       {hasAds && spend_summary.daily_spend.length > 0 && (
         <Slab eyebrow="DAILY TREND" title="AD SPEND" meta="paid channels by day">
-          <DualLineChart
-            data={chartA}
-            aLabel={chartALabel}
-            bLabel={chartBLabel}
-            aColor={chartAColor}
-            bColor={chartBColor}
-            aFormat={fmtCurrencyAxis}
-            bFormat={fmtCurrencyAxis}
-            height={220}
-          />
+          <ChartHoverActions
+            reportType="cross-platform Pulse"
+            chartLabel="daily ad spend trend"
+            window={`${startDate} → ${endDate}`}
+          >
+            <DualLineChart
+              data={chartA}
+              aLabel={chartALabel}
+              bLabel={chartBLabel}
+              aColor={chartAColor}
+              bColor={chartBColor}
+              aFormat={fmtCurrencyAxis}
+              bFormat={fmtCurrencyAxis}
+              height={220}
+            />
+          </ChartHoverActions>
         </Slab>
       )}
       {hasAds && spend_summary.daily_spend.length === 0 && (

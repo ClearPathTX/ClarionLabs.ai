@@ -33,15 +33,19 @@ def recalculate_daily_stats_for_date(self, stat_date_str: str = None):
     """
     Recalculate daily stats from raw call attempts for accuracy.
 
-    Runs nightly (2 AM) to ensure stats are accurate in case of
-    any missed updates during the day.
+    Runs nightly at 02:15 UTC. Defaults to the PREVIOUS day rather than the
+    current calendar day: at 02:15 UTC most reps haven't started their shift,
+    so "today" has near-zero call attempts and rebuilding it produces empty
+    rows. The whole point of the nightly recalculation is to absorb the day
+    that just finished — that's yesterday in UTC terms.
 
     Args:
-        stat_date_str: ISO format date string (YYYY-MM-DD). If None, uses today's date.
+        stat_date_str: ISO format date string (YYYY-MM-DD). If None, uses
+            yesterday's date (UTC).
     """
     try:
         if stat_date_str is None:
-            stat_date = datetime.utcnow().date()
+            stat_date = (datetime.utcnow() - timedelta(days=1)).date()
         else:
             stat_date = datetime.fromisoformat(stat_date_str).date()
 

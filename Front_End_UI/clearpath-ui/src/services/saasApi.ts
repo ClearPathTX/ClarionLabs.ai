@@ -81,13 +81,29 @@ export interface SaaSTokenResponse {
   user_id: string
   expires_in: number
   refresh_token?: string
+  /** Populated when this response was synthesized from the legacy
+   *  `/auth/login` endpoint (via the saasApi.login fallback). Lets the
+   *  caller decide where to navigate (e.g. `/home` vs `/saas/dashboard`)
+   *  without having to fetch the profile first. */
+  user_type?: 'internal' | 'saas'
 }
 
 export interface ServiceConnection {
   connected: boolean
   healthy: boolean
   connected_at?: string
+  /**
+   * OAuth token refresh timestamp. Updates every ~60 days for Meta and as
+   * needed for Google. Don't surface as "Last sync" — use `last_data_sync_at`.
+   */
   last_refresh?: string
+  /**
+   * Latest successful data-sync completion for this service, sourced from the
+   * shared `data_sync_jobs` table. CPTS Backend (Google/GA4/SF/CTM) and the
+   * Meta Ads Pipeline write completions here. This is the value users mean
+   * when they ask "when was my data last pulled?".
+   */
+  last_data_sync_at?: string
   error_message?: string
 }
 
@@ -288,6 +304,81 @@ export interface BillingEvent {
   currency?: string
   status?: string
   created_at: string
+}
+
+export interface AuditLogItem {
+  id: number
+  user_id: number | null
+  user_email: string | null
+  user_name: string | null
+  action: string
+  resource_type: string
+  resource_id: string | null
+  ip_address: string | null
+  changes: Record<string, unknown> | null
+  created_at: string
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogItem[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface TransferOwnershipResponse {
+  new_owner_id: number
+  new_owner_email: string
+  previous_owner_id: number
+  previous_owner_email: string
+}
+
+export interface CapabilityCatalogItem {
+  key: string
+  category: string
+  label: string
+  description: string | null
+}
+
+export interface CapabilityMatrixResponse {
+  capabilities: CapabilityCatalogItem[]
+  roles: string[]
+  editable_roles: string[]
+  matrix: Record<string, Record<string, boolean>>
+  group_overrides: Record<string, Array<{ capability_key: string; allowed: boolean }>>
+}
+
+export interface BAAPostureItem {
+  label: string
+  value: string
+  icon: string
+}
+
+export interface BAADocumentResponse {
+  version?: string
+  issued_at?: string
+  effective_at?: string
+  next_review_at?: string
+  download_url?: string
+  has_document: boolean
+}
+
+export interface BAASignatoryItem {
+  id: string
+  signer_name: string
+  signer_email: string
+  signer_role: string | null
+  signed_at: string
+  kind: string
+}
+
+export interface SubProcessorItem {
+  id: string
+  name: string
+  purpose: string
+  region: string | null
+  baa_signed: boolean
+  last_reviewed_at: string | null
 }
 
 // Sync Dashboard types
@@ -508,30 +599,80 @@ class SaaSApiService {
   }
 
   /**
-   * Login with email and password
+   * Canonical login entry point for the entire app.
+   *
+   * Hits `/saas/login` first (the SaaS endpoint, which returns the
+   * refresh-token pair). On 401/403 falls back to `/auth/login` for
+   * internal/staff users — that endpoint returns the same shape but
+   * without a refresh token (internal users use the long-expiry
+   * single-token pattern).
+   *
+   * After this lands, no app code should call `authApi.login` directly.
+   * The two paths are funneled through this single method so callers
+   * (Login.tsx, ClientLogin.tsx, SaaSLogin.tsx) don't have to know which
+   * backend their user belongs to.
    */
   async login(email: string, password: string): Promise<SaaSTokenResponse> {
-    const response = await apiFetch(`${SAAS_BASE_URL}/login`, {
+    // Try the SaaS endpoint first.
+    let response = await apiFetch(`${SAAS_BASE_URL}/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password })
     })
 
+    if (response.ok) {
+      const result: SaaSTokenResponse = await response.json()
+      this.setToken(result.access_token)
+      if (result.refresh_token) this.setRefreshToken(result.refresh_token)
+      await this.getProfile().catch(() => {})
+      return { ...result, user_type: 'saas' }
+    }
+
+    // Fall back to the staff/internal endpoint for users who don't have
+    // a SaaS record. We only fall through on 401/403/404 since those mean
+    // "wrong endpoint or no user here"; other errors (rate-limit, lockout)
+    // should surface as-is.
+    if (![401, 403, 404].includes(response.status)) {
+      const error = await response.json().catch(() => ({ detail: 'Login failed' }))
+      throw new Error(error.detail || 'Invalid email or password')
+    }
+
+    response = await apiFetch(`${API_URL}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    })
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Login failed' }))
       throw new Error(error.detail || 'Invalid email or password')
     }
 
-    const result: SaaSTokenResponse = await response.json()
-    this.setToken(result.access_token)
-    if (result.refresh_token) {
-      this.setRefreshToken(result.refresh_token)
+    // Internal-endpoint response shape: { access_token, user_type, user{...} }.
+    // Coerce into the SaaSTokenResponse shape this method's contract returns.
+    const internal = await response.json()
+    const isSaaS = internal.user_type === 'saas'
+    if (isSaaS) {
+      // Defensive — /auth/login shouldn't return saas users in the fall-through,
+      // but just in case, store under the saas keys.
+      this.setToken(internal.access_token)
+      await this.getProfile().catch(() => {})
+    } else {
+      // Internal user — store under the staff keys to preserve existing
+      // routing (ProtectedRoute reads auth_token).
+      localStorage.setItem('auth_token', internal.access_token)
+      localStorage.setItem('auth_user', JSON.stringify(internal.user))
+      localStorage.removeItem('is_saas_user')
+      localStorage.removeItem('saas_token')
+      localStorage.removeItem('saas_user')
     }
 
-    // Fetch and cache user profile (including role) immediately after login
-    await this.getProfile().catch(() => {})
-
-    return result
+    return {
+      access_token: internal.access_token,
+      token_type: 'bearer',
+      user_id: String(internal.user?.id ?? ''),
+      expires_in: 0,
+      user_type: isSaaS ? 'saas' : 'internal',
+    } as SaaSTokenResponse
   }
 
   /**
@@ -556,7 +697,11 @@ class SaaSApiService {
    * the server-side preference back to "not set" (client falls back to
    * localStorage / its default).
    */
-  async updateProfile(updates: { theme?: 'light' | 'dark' | null }): Promise<SaaSUser> {
+  async updateProfile(updates: {
+    theme?: 'light' | 'dark' | null
+    full_name?: string | null
+    timezone?: string | null
+  }): Promise<SaaSUser> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/profile`, {
       method: 'PATCH',
       body: JSON.stringify(updates),
@@ -1652,6 +1797,100 @@ class SaaSApiService {
   }
 
   // ===========================================================================
+  // BAA — document, signatories, posture, sub-processors
+  // ===========================================================================
+
+  async getBaaDocument(): Promise<BAADocumentResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/document`)
+    if (!response.ok) throw new Error('Failed to load BAA document')
+    return response.json()
+  }
+
+  async getBaaSignatories(): Promise<BAASignatoryItem[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/signatories`)
+    if (!response.ok) throw new Error('Failed to load BAA signatories')
+    return response.json()
+  }
+
+  async getBaaPosture(): Promise<BAAPostureItem[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/posture`)
+    if (!response.ok) throw new Error('Failed to load BAA posture')
+    return response.json()
+  }
+
+  async getBaaSubProcessors(): Promise<SubProcessorItem[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/sub-processors`)
+    if (!response.ok) throw new Error('Failed to load sub-processors')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // RBAC — capability matrix
+  // ===========================================================================
+
+  async getCapabilityMatrix(): Promise<CapabilityMatrixResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/user-groups/capabilities/matrix`)
+    if (!response.ok) {
+      throw new Error('Failed to load capability matrix')
+    }
+    return response.json()
+  }
+
+  async toggleRoleCapability(
+    role: string,
+    capabilityKey: string,
+    allowed: boolean,
+  ): Promise<{ role: string; capability_key: string; allowed: boolean }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/user-groups/capabilities/role/${encodeURIComponent(role)}/${encodeURIComponent(capabilityKey)}`,
+      { method: 'PUT', body: JSON.stringify({ allowed }) },
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update role capability' }))
+      throw new Error(error.detail || 'Failed to update role capability')
+    }
+    return response.json()
+  }
+
+  async setGroupCapabilityOverride(
+    groupId: string,
+    capabilityKey: string,
+    allowed: boolean | null,
+  ): Promise<{ group_id: string; capability_key: string; allowed: boolean | null }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/user-groups/${encodeURIComponent(groupId)}/capabilities/${encodeURIComponent(capabilityKey)}`,
+      { method: 'PUT', body: JSON.stringify({ allowed }) },
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to set group override' }))
+      throw new Error(error.detail || 'Failed to set group override')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Organization ownership transfer (O.4 Danger Zone)
+  // ===========================================================================
+
+  async transferOrganizationOwnership(
+    newOwnerEmail: string,
+    confirmEmail: string,
+  ): Promise<TransferOwnershipResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/org/transfer-ownership`, {
+      method: 'POST',
+      body: JSON.stringify({
+        new_owner_email: newOwnerEmail,
+        confirm_email: confirmEmail,
+      }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to transfer ownership' }))
+      throw new Error(error.detail || 'Failed to transfer ownership')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
   // Audit Trail (HIPAA)
   // ===========================================================================
 
@@ -1659,7 +1898,7 @@ class SaaSApiService {
     date_from: string; date_to: string;
     action?: string; resource_type?: string; user_id?: number;
     page?: number; page_size?: number;
-  }): Promise<any> {
+  }): Promise<AuditLogListResponse> {
     const qs = new URLSearchParams()
     qs.set('date_from', params.date_from)
     qs.set('date_to', params.date_to)

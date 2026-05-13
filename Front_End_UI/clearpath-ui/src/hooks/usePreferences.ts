@@ -21,6 +21,8 @@ export interface QuietHours {
   timezone: string
 }
 
+export type AnomalySensitivity = 'low' | 'medium' | 'high'
+
 export interface UserPreferences {
   locale: string
   reduced_motion: boolean
@@ -30,6 +32,9 @@ export interface UserPreferences {
   digest_frequency: 'off' | 'daily' | 'weekly'
   quiet_hours: QuietHours | null
   muted_notification_types: string[]
+  anomaly_notifications_enabled: boolean
+  anomaly_sensitivity: AnomalySensitivity
+  anomaly_min_confidence: number
   updated_at?: string
 }
 
@@ -54,9 +59,11 @@ function isCacheValid(): boolean {
 }
 
 function getActiveToken(): string | null {
-  if (localStorage.getItem('is_saas_user') === 'true') {
-    return localStorage.getItem('saas_token')
-  }
+  // Prefer the SaaS token when present; falling back to the staff token
+  // mirrors ThemeContext.detectAuthMode and avoids depending on the
+  // legacy `is_saas_user` marker which is being retired.
+  const saasToken = localStorage.getItem('saas_token')
+  if (saasToken) return saasToken
   return localStorage.getItem('auth_token')
 }
 

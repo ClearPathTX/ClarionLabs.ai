@@ -27,6 +27,7 @@ import {
   type KpiItem,
   type StatusPillTone,
 } from '../shared';
+import { ChartHoverActions } from '../shared/ChartHoverActions';
 import { ActualizedAdmitsView } from './shared-sf/ActualizedAdmitsView';
 import { SourceGroupDetailOpps } from './sf-opps/SourceGroupDetailOpps';
 
@@ -522,14 +523,20 @@ export function SFOppsTab(props: SFOppsTabProps): React.JSX.Element {
         title="OPPS BY STAGE"
         meta="click any stage to see status breakdown"
       >
-        <StageCards
-          stages={funnelStages}
-          nonFunnelStages={standaloneStages.length > 0 ? standaloneStages : undefined}
-          onStageClick={(key) => {
-            const found = summary.funnel.find((s) => s.stage === key);
-            if (found) setDrawerStage(found);
-          }}
-        />
+        <ChartHoverActions
+          reportType="Salesforce opportunities weekly synth report"
+          chartLabel="pipeline funnel by stage"
+          window={`${startDate} → ${endDate}`}
+        >
+          <StageCards
+            stages={funnelStages}
+            nonFunnelStages={standaloneStages.length > 0 ? standaloneStages : undefined}
+            onStageClick={(key) => {
+              const found = summary.funnel.find((s) => s.stage === key);
+              if (found) setDrawerStage(found);
+            }}
+          />
+        </ChartHoverActions>
       </Slab>
 
       {/* Won-by-Source attribution */}

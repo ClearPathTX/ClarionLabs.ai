@@ -197,6 +197,20 @@ async def register(
         db.commit()
         db.refresh(new_user)
 
+        # Auto-enroll in the ClearPath sentinel org. Without this, the new user
+        # has no OrganizationMember row and any /saas/* endpoint (which all
+        # depend on get_tenant_context resolving an org) returns 403. Mirrors
+        # the backfill done in migrations 036 + 165.
+        CLEARPATH_ORG_ID = '00000000-0000-4000-a000-000000000001'
+        member_role = 'admin' if getattr(new_user, 'role', None) in ('admin', 'owner', 'clearpath_employee') else 'member'
+        db.add(OrganizationMember(
+            organization_id=CLEARPATH_ORG_ID,
+            user_id=new_user.id,
+            role=member_role,
+            status='active',
+        ))
+        db.commit()
+
         from app.core.pii_masking import mask_email
         logger.info(f"New user registered: {mask_email(new_user.email)} (ID: {new_user.id})")
 
