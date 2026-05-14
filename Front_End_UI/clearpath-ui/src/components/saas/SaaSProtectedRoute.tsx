@@ -73,9 +73,13 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
   }
 
   const user = saasApi.getUser()
-  const isViewer = user?.role === 'viewer'
-  const isRep = user?.role === 'rep'
-  const isBiller = user?.role === 'biller'
+  // PR 3 RBAC refactor: prefer org-membership role (the new canonical axis);
+  // fall back to legacy `user.role` so pre-PR-1 sessions still route correctly
+  // until they re-fetch /saas/profile.
+  const effectiveRole = user?.membership?.role ?? user?.role
+  const isViewer = effectiveRole === 'viewer'
+  const isRep = effectiveRole === 'rep'
+  const isBiller = effectiveRole === 'biller'
 
   // Biller role: locked to the biller portal + messenger + profile.
   // Any other SaaS path snaps back to /saas/biller/queue.

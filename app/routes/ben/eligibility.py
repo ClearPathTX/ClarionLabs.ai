@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.core.security import require_rep_admin
+from app.core.capability_gate import require_capability
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_VIEW, ACTION_DELETE
 from app.models.sqlalchemy_models import (
     BenPatient,
@@ -289,7 +290,7 @@ async def check_eligibility(
     request: EligibilityCheckRequest,
     http_request: Request,
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_capability("ben.vob.run")),
 ):
     """
     Perform an insurance eligibility check via Stedi.
@@ -1160,7 +1161,7 @@ async def delete_eligibility_check(
 async def submit_batch_eligibility(
     request: BatchEligibilityRequest,
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_capability("ben.vob.run")),
 ):
     """
     Submit a batch of eligibility checks for async processing.
@@ -1361,7 +1362,7 @@ DEFAULT_BH_SERVICE_CODES = ["30", "MH", "A4", "A5", "A7", "A8", "AI", "AJ", "AK"
 async def smart_verify(
     request: SmartVerifyRequest,
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_capability("ben.vob.run")),
 ):
     """
     Universal one-call insurance verification.
@@ -1991,7 +1992,7 @@ async def refresh_eligibility(
     patient_id: str,
     http_request: Request,
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_capability("ben.vob.run")),
 ):
     """
     Refresh eligibility for a patient using their primary policy.

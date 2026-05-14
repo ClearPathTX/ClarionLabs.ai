@@ -180,61 +180,41 @@ async def get_tenant_context(
             except Exception:
                 pass
 
-    # --- Viewer read-only enforcement ---
-    if (
-        membership.role == 'viewer'
-        and request
-        and request.method in ('POST', 'PUT', 'PATCH', 'DELETE')
-    ):
-        path = request.url.path
-        # Allow viewers to perform harmless actions (profile, logout, onboarding, invite acceptance)
-        viewer_writable = (
-            "/profile", "/logout", "/refresh",
-            "/onboarding/dismiss", "/onboarding/dismiss-dashboard",
-            "/onboarding/tour-completed", "/invitations/accept",
-        )
-        # Allow viewers to use the messenger (sending messages to leads is a core operational task)
-        viewer_writable_prefixes = ("/messenger/",)
-        if not any(path.endswith(p) for p in viewer_writable) and not any(
-            path.startswith(p) for p in viewer_writable_prefixes
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="Your account has view-only permissions. Contact your admin for write access.",
-            )
-
-    # --- Rep role route restriction ---
-    # Reps can only access CRM, B.E.N., and Messages features.
+    # --- Rep route observability ---
+    # Reps historically had a hard prefix gate (CRM / B.E.N. / Messages only)
+    # enforced here. With capabilities now authoritative, a rep granted
+    # `synth_report.view` via a user-group override should be able to reach
+    # `/analytics/*` and similar without bouncing here. Per-endpoint
+    # capability deps are the gate; this block only logs off-surface access
+    # so we can spot suspicious patterns. The legacy `viewer` block was
+    # removed in PR 5; the role no longer exists after migration 194.
     if membership.role == 'rep' and request:
         path = request.url.path
-        # Prefix segments: path must start with one of these (with or without trailing slash)
-        rep_allowed_segments = (
-            # CRM
-            "/crm", "/saas/crm",
-            # B.E.N. (insurance eligibility)
-            "/ben", "/saas/ben",
-            # Messages — SMS/Messenger to leads + team DMs
+        rep_default_segments = (
+            "/crm", "/saas/crm", "/ben", "/saas/ben",
             "/messages", "/messenger", "/sms", "/messaging",
             "/saas/messages", "/saas/messenger", "/saas/sms",
         )
-        rep_allowed_suffixes = (
-            # Auth, profile, onboarding, invitation basics
+        rep_default_suffixes = (
             "/profile", "/logout", "/refresh", "/me",
             "/invitations/accept",
             "/onboarding/dismiss", "/onboarding/dismiss-dashboard",
             "/onboarding/tour-completed",
-            # Allow landing on dashboard (frontend redirects to CRM)
             "/dashboard",
         )
-        is_allowed = (
-            any(path == seg or path.startswith(seg + "/") for seg in rep_allowed_segments)
-            or any(path.endswith(p) for p in rep_allowed_suffixes)
+        is_default_surface = (
+            any(path == seg or path.startswith(seg + "/") for seg in rep_default_segments)
+            or any(path.endswith(p) for p in rep_default_suffixes)
         )
-        if not is_allowed:
-            raise HTTPException(
-                status_code=403,
-                detail="Your account has Rep access — limited to CRM, B.E.N., and Messages.",
-            )
+        if not is_default_surface:
+            try:
+                from loguru import logger as _tenant_log
+                _tenant_log.info(
+                    "rep off-surface access user_id={} org_id={} path={}",
+                    current_user.id, effective_org_id, path,
+                )
+            except Exception:
+                pass
 
     return TenantContext(
         organization=org,

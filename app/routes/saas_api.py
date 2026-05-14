@@ -215,6 +215,17 @@ class SaaSTokenResponse(BaseModel):
     refresh_token: Optional[str] = None
 
 
+class SaaSMembershipInfo(BaseModel):
+    """Active org-membership snapshot. Mirrors `MembershipInfo` in auth_api.
+
+    Returned alongside the SaaS profile so the frontend `useCapability`
+    hook can read `membership.role` instead of the legacy `User.role`.
+    """
+    organization_id: str
+    role: str
+    status: str
+
+
 class SaaSProfileResponse(BaseModel):
     """User profile response schema"""
     user_id: str
@@ -242,6 +253,9 @@ class SaaSProfileResponse(BaseModel):
     days_until_next_deadline: Optional[int] = None
     next_deadline_at: Optional[datetime] = None
     created_at: datetime
+    # Active org-membership for this user. Drives the frontend capability
+    # gate. NULL if no active membership exists (rare; orphaned account).
+    membership: Optional[SaaSMembershipInfo] = None
 
 
 class SaaSProfileUpdateRequest(BaseModel):
@@ -895,6 +909,14 @@ async def get_profile(
     if access_summary["next_deadline_at"]:
         next_deadline_at_dt = datetime.fromisoformat(access_summary["next_deadline_at"])
 
+    membership_info = None
+    if membership:
+        membership_info = SaaSMembershipInfo(
+            organization_id=membership.organization_id,
+            role=membership.role,
+            status=membership.status,
+        )
+
     return SaaSProfileResponse(
         user_id=str(current_user.id),
         email=current_user.email,
@@ -916,7 +938,8 @@ async def get_profile(
         access_level=access_summary["level"],
         days_until_next_deadline=access_summary["days_until_next_deadline"],
         next_deadline_at=next_deadline_at_dt,
-        created_at=current_user.created_at
+        created_at=current_user.created_at,
+        membership=membership_info,
     )
 
 
@@ -2388,22 +2411,47 @@ async def get_connection_status(
     for c in all_connections:
         service_groups.setdefault(c.service, []).append(c)
 
-    # Latest completed-data-sync timestamp per platform — sourced from data_sync_jobs,
-    # which is the shared table that CPTS Backend + Meta Ads Pipeline write to as
-    # they finish backfills / incremental syncs. This is the value users actually
-    # care about ("when was my Meta data last pulled?"), as opposed to OAuth token
-    # refresh time (which only updates every ~60 days for Meta).
-    last_sync_rows = db.query(
-        DataSyncJob.platform,
-        sa_func.max(DataSyncJob.completed_at).label("last_completed_at"),
-    ).filter(
+    # Latest data-sync timestamp per platform — sourced from each platform's
+    # per-account table (`last_sync_at`), which sync workers update on every
+    # successful pull. This is more accurate than `data_sync_jobs.completed_at`,
+    # which only records explicit job rows (backfills, manual triggers) and
+    # misses the daily incremental syncs that actually refresh the data.
+    last_sync_by_platform: dict[str, datetime] = {}
+
+    def _max_sync(model, scope=None) -> datetime | None:
+        q = db.query(sa_func.max(model.last_sync_at)).filter(
+            model.organization_id == org_id
+        )
+        if scope is not None:
+            q = q.filter(scope)
+        return q.scalar()
+
+    gads_last = _max_sync(OrganizationGoogleAdsAccount, OrganizationGoogleAdsAccount.is_active == True)
+    if gads_last is not None:
+        last_sync_by_platform["google_ads"] = gads_last
+
+    meta_last = _max_sync(OrganizationMetaAdsAccount, OrganizationMetaAdsAccount.is_active == True)
+    if meta_last is not None:
+        last_sync_by_platform["meta_ads"] = meta_last
+
+    ga4_last = _max_sync(OrganizationGA4Account, OrganizationGA4Account.is_active == True)
+    if ga4_last is not None:
+        last_sync_by_platform["ga4"] = ga4_last
+
+    sf_last = _max_sync(OrganizationSalesforceObject, OrganizationSalesforceObject.sync_enabled == True)
+    if sf_last is not None:
+        last_sync_by_platform["salesforce"] = sf_last
+
+    # CTM has no per-account sync timestamp on a dedicated model — fall back to
+    # the most recent completed DataSyncJob for ctm only.
+    ctm_last = db.query(sa_func.max(DataSyncJob.completed_at)).filter(
         DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == "ctm",
         DataSyncJob.status == "completed",
         DataSyncJob.completed_at.isnot(None),
-    ).group_by(DataSyncJob.platform).all()
-    last_sync_by_platform: dict[str, datetime] = {
-        row.platform: row.last_completed_at for row in last_sync_rows
-    }
+    ).scalar()
+    if ctm_last is not None:
+        last_sync_by_platform["ctm"] = ctm_last
 
     def get_status(service: str) -> ServiceConnectionStatus:
         conns = service_groups.get(service, [])

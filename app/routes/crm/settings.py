@@ -230,7 +230,7 @@ async def update_org_config(
     if not org_id:
         raise HTTPException(status_code=404, detail="No organization found")
 
-    require_role(user, org_id, db, min_role="admin")
+    require_role(user, org_id, db, min_role="admin", capability="crm.settings.edit")
 
     org = db.query(Organization).filter(Organization.id == org_id).first()
     if not org:
@@ -314,7 +314,7 @@ async def create_email_template(
     if not org_id:
         raise HTTPException(status_code=404, detail="No organization found")
 
-    require_role(user, org_id, db, min_role="admin")
+    require_role(user, org_id, db, min_role="admin", capability="crm.settings.edit")
 
     template = CRMEmailTemplate(
         organization_id=org_id,
@@ -347,7 +347,7 @@ async def update_email_template(
     if not org_id:
         raise HTTPException(status_code=404, detail="No organization found")
 
-    require_role(user, org_id, db, min_role="admin")
+    require_role(user, org_id, db, min_role="admin", capability="crm.settings.edit")
 
     template = db.query(CRMEmailTemplate).filter(
         CRMEmailTemplate.id == template_id,
@@ -385,7 +385,7 @@ async def delete_email_template(
     if not org_id:
         raise HTTPException(status_code=404, detail="No organization found")
 
-    require_role(user, org_id, db, min_role="admin")
+    require_role(user, org_id, db, min_role="admin", capability="crm.settings.edit")
 
     template = db.query(CRMEmailTemplate).filter(
         CRMEmailTemplate.id == template_id,
@@ -414,7 +414,7 @@ async def seed_email_templates(
     if not org_id:
         raise HTTPException(status_code=404, detail="No organization found")
 
-    require_role(user, org_id, db, min_role="admin")
+    require_role(user, org_id, db, min_role="admin", capability="crm.settings.edit")
 
     from app.services.crm_email_template_service import seed_default_templates
     inserted = seed_default_templates(db, org_id)

@@ -5,16 +5,21 @@ import { CRMLayout, TeamGroupManager, getCrmBase } from '../components/crm'
 import { useCRM } from '../contexts/CRMContext'
 import { crmApi } from '../services/crmApi'
 import { saasApi } from '../services/saasApi'
+import { useCapability } from '../hooks/useCapability'
 import type { PicklistValue, CustomFieldDef, WorkflowRule, NotificationPrefItem, EmailTemplateItem } from '../services/crmApi'
 
 // Roles assignable via the role-update endpoint. 'owner' is intentionally
-// omitted — the backend rejects it (transfer-ownership is a separate flow).
+// omitted — the backend rejects role-edit attempts on the last owner and
+// transfer-ownership is a separate flow.
+//
+// Canonical roles after the PR 4 RBAC backfill: owner|admin|manager|rep|biller.
+// `member`/`viewer` were retired by migration 194 and no longer appear on
+// `organization_members.role`.
 const ASSIGNABLE_ROLES = [
-  { value: 'admin', label: 'Admin' },
-  { value: 'member', label: 'Member' },
-  { value: 'rep', label: 'Rep' },
-  { value: 'biller', label: 'Biller (VOB only)' },
-  { value: 'viewer', label: 'Viewer' },
+  { value: 'admin',   label: 'Admin' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'rep',     label: 'Rep' },
+  { value: 'biller',  label: 'Biller (VOB only)' },
 ]
 
 interface OrgMember {
@@ -809,7 +814,12 @@ const OrgConfigManager = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
   const { orgCrmConfig } = useCRM()
-  const isAdmin = orgCrmConfig?.user_role === 'admin'
+  // PR 3 RBAC refactor: org CRM config edit is now gated by capability.
+  // `orgCrmConfig.user_role === 'admin'` is the legacy axis (the backend
+  // returns the org-membership role here). Both paths grant access during
+  // dual-gating; PR 5 removes the role-string branch.
+  const { allowed: canEditCrmSettings } = useCapability('crm.settings.edit')
+  const isAdmin = canEditCrmSettings || orgCrmConfig?.user_role === 'admin'
   const [config, setConfig] = useState({
     skip_prospect_stage: false,
     disable_lead_delete: false,

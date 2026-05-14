@@ -61,6 +61,7 @@ import { API_BASE_URL } from '../config'
 import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
 import { useActiveCall } from '../contexts/ActiveCallContext'
 import { useTheme } from '../context/ThemeContext'
+import { useCapability } from '../hooks/useCapability'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 import { FACILITY_NAMES } from '../data/facilityData'
@@ -3524,7 +3525,15 @@ export const AutoDialer = () => {
   const detailCall = selectedCallId ? activeCalls.find(c => c.id === selectedCallId) : null
   const detailLead = detailCall ? queue.find(l => l.id === detailCall.lead_id) : null
 
-  const isAdmin = currentUserRole === 'rep_admin' || currentUserRole === 'admin'
+  // PR 3 RBAC refactor: dual-gated. Legacy `User.role` covers Clarion-internal
+  // rep_admin / admin accounts; the `dialer.admin` capability covers SaaS
+  // managers/admins via the new org-membership axis. Either path grants the
+  // admin / facilities / reports tabs. PR 5 drops the legacy half.
+  const { allowed: canAdministerDialer } = useCapability('dialer.admin')
+  const isAdmin =
+    currentUserRole === 'rep_admin' ||
+    currentUserRole === 'admin' ||
+    canAdministerDialer
   const dialerStatus = dialerState?.status || 'stopped'
   // DialerState.status is 'running' | 'paused' | 'stopped'. There's no
   // 'error' state from the backend; the frontend surfaces failures via
@@ -5367,7 +5376,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             ADMIN TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'admin' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'admin' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
             {/* System Statistics */}
             <div className="dialer-kpi-grid">
@@ -5667,7 +5676,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             FACILITIES TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'facilities' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'facilities' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
             {/* Header Section */}
             <div className="dialer-toolbar" style={{ gridTemplateColumns: '1fr auto', alignItems: 'center', padding: 0 }}>
@@ -6692,7 +6701,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             REPORTS TAB CONTENT (rep_admin only)
         ========================================================================= */}
-        {activeTab === 'reports' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'reports' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 8 }}>
             {/* Header + Date Range */}
             <div className="dialer-section-head" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>

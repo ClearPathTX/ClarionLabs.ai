@@ -755,7 +755,14 @@ async def analyst_chat_stream(
     _user_id = current_user.id
     _org_id = ctx.org_id
     _user_type = current_user.user_type
-    _is_rep_admin = current_user.role in ("admin", "rep_admin")
+    # `is_rep_admin` controls access to internal Power Dialer KPI tools.
+    # Capability-first (SaaS-org `dialer.kpi.view`), with a Clarion-internal
+    # `User.role` fallback for staff accounts that pre-date org backfill.
+    from app.core.security import user_has_capability
+    _is_rep_admin = user_has_capability(current_user, "dialer.kpi.view", db) or (
+        getattr(current_user, "user_type", "internal") == "internal"
+        and current_user.role in ("admin", "rep_admin")
+    )
     _org_timezone = (ctx.organization.settings or {}).get("timezone") or "America/New_York"
 
     # Get accessible Meta accounts for org-scoping

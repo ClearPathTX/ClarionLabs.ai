@@ -27,11 +27,26 @@ export interface LoginResponse {
   user_type: 'internal' | 'saas'
 }
 
+/** Org-membership snapshot returned by `/auth/me` and `/saas/profile`.
+ *
+ *  Drives the capability gate. `role` here is the org-membership role
+ *  (`owner|admin|manager|rep|biller`) — distinct from `User.role`, which is
+ *  the legacy Clarion-internal axis (`clearpath_employee|rep|rep_admin|...`).
+ *  All capability checks should read `user.membership?.role`. */
+export interface UserMembership {
+  organization_id: string
+  role: string
+  status: string
+}
+
 export interface User {
   id: number | string
   email: string
   full_name: string
   is_active: boolean
+  /** Legacy Clarion-internal role axis. For RBAC capability gating use
+   *  `membership.role` instead. Kept here for the staff/dialer surfaces
+   *  that still distinguish `rep` vs `rep_admin` vs `clearpath_employee`. */
   role?: string
   company_name?: string
   subscription_tier?: string
@@ -48,6 +63,10 @@ export interface User {
    *  Postgres `users.last_login` column). Returned by `/auth/me`. The
    *  Phase 7 "What changed" CTA reads this to compute its window. */
   last_login?: string | null
+  /** Active org-membership for this user. Populated by the backend join in
+   *  `/auth/me`. May be null for users with no active membership (rare;
+   *  Clarion-internal accounts not backfilled into an org). */
+  membership?: UserMembership | null
 }
 
 class AuthApiService {

@@ -470,36 +470,106 @@ async def get_current_clearpath_employee(
 
 
 async def block_reps(
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
 ) -> User:
-    """403 if the current user has `role == 'rep'`. Allows rep_admin through.
+    """403 if the current user lacks `synth_report.view` capability.
 
-    Used to gate features that aren't part of the rep surface (Auto-Dialer
-    only): SynthReport, Pulse, and the State-of-Business / Insights widgets
-    in the Command Center.
+    Gates SynthReport, Pulse, and State-of-Business / Insights widgets.
+    Resolves entirely through the org-membership capability axis; the
+    Clarion-internal `User.role == 'rep_admin'` legacy path is preserved
+    as a fallback for internal staff who don't have an org membership
+    (covers the standalone Auto-Dialer rep_admin accounts).
     """
-    if getattr(current_user, 'role', None) == 'rep':
-        raise HTTPException(
-            status_code=403,
-            detail="Not available for rep accounts"
-        )
-    return current_user
+    if user_has_capability(current_user, "synth_report.view", db):
+        return current_user
+
+    # Clarion-internal fallback: rep_admin / admin staff without an org
+    # membership still need access. SaaS tenants without the capability
+    # bounce here.
+    if (
+        getattr(current_user, "user_type", "internal") == "internal"
+        and getattr(current_user, "role", None) in ("admin", "rep_admin", "clearpath_employee")
+    ):
+        return current_user
+
+    raise HTTPException(
+        status_code=403,
+        detail="Not available for rep accounts"
+    )
 
 
 async def require_rep_admin(
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
 ) -> User:
-    """Strictly require role == 'rep_admin'. Admin and platform_admin are NOT allowed.
+    """Require `dialer.admin` capability OR Clarion-internal staff role.
 
-    Use for features the user has explicitly scoped to rep_admin only — e.g.,
-    setting B.E.N. policy rankings on verifications.
+    Capability-first: SaaS-tenant managers/admins resolve via their
+    org-membership role. The legacy `User.role == 'rep_admin'` path
+    remains for Clarion-internal staff that pre-date the org-membership
+    backfill. New routes should `Depends(require_capability("dialer.admin"))`
+    directly rather than using this dep.
     """
-    if getattr(current_user, 'role', None) != 'rep_admin':
-        raise HTTPException(
-            status_code=403,
-            detail="rep_admin role required"
+    if user_has_capability(current_user, "dialer.admin", db):
+        return current_user
+
+    if (
+        getattr(current_user, "user_type", "internal") == "internal"
+        and getattr(current_user, "role", None) in ("admin", "rep_admin")
+    ):
+        return current_user
+
+    raise HTTPException(
+        status_code=403,
+        detail="rep_admin role required"
+    )
+
+
+def user_has_capability(user: User, capability_key: str, db: Session) -> bool:
+    """Resolve a capability for a user via their active org membership.
+
+    Returns False if the user has no active membership or if the capability
+    resolves to deny. Used by:
+      - FastAPI deps that need to fold legacy `User.role` Clarion-internal
+        fallbacks alongside the new org-membership capability axis.
+      - Workers and non-request contexts that need a capability check
+        without a request-scoped `TenantContext` (e.g. scheduled template
+        runs, WebSocket auth helpers).
+
+    Routes that have a tenant context should prefer
+    `Depends(require_capability(...))` from `app.core.capability_gate` — it
+    handles per-request caching and audit logging on deny.
+    """
+    # Local import — avoids a circular dependency with capability_gate, which
+    # imports from app.core.tenant which transitively depends on this module.
+    from app.core.capability_gate import effective_capability
+    from app.models.sqlalchemy_models import OrganizationMember
+
+    membership = (
+        db.query(OrganizationMember)
+        .filter(
+            OrganizationMember.user_id == user.id,
+            OrganizationMember.status == "active",
         )
-    return current_user
+        .order_by(OrganizationMember.created_at.asc())
+        .first()
+    )
+    if not membership:
+        return False
+
+    try:
+        return effective_capability(
+            user_id=user.id,
+            org_id=membership.organization_id,
+            role=membership.role,
+            capability_key=capability_key,
+            db=db,
+        )
+    except Exception as e:
+        # Capability resolution failure should never *grant* access.
+        logger.warning(f"Capability lookup failed for {capability_key}: {e}")
+        return False
 
 
 async def get_current_clearpath_admin(

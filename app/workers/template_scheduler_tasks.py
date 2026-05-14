@@ -571,13 +571,21 @@ async def _drive_analyst(
 
     accessible_meta = _get_accessible_meta_accounts(user, db)
 
+    # `is_rep_admin` unlocks internal Power Dialer KPI tools for the
+    # scheduled-template run. Capability-first (SaaS-org `dialer.kpi.view`)
+    # with a Clarion-internal `User.role` fallback for legacy staff accounts.
+    from app.core.security import user_has_capability
+    _is_rep_admin = user_has_capability(user, "dialer.kpi.view", db) or (
+        getattr(user, "user_type", "internal") == "internal"
+        and getattr(user, "role", None) in ("admin", "rep_admin")
+    )
     executor = AnalystToolExecutor(
         db=db,
         organization_id=organization_id,
         user_id=owner_user_id,
         accessible_meta_accounts=accessible_meta,
         user_type=getattr(user, "user_type", "saas") or "saas",
-        is_rep_admin=getattr(user, "role", None) in ("admin", "rep_admin"),
+        is_rep_admin=_is_rep_admin,
         conversation_id=None,
     )
     tools = get_analyst_tool_definitions()
