@@ -435,6 +435,43 @@ VOB_COLUMN_MAP: dict[str, tuple[str, str]] = {
     "verified_by": ("vob", "verified_by"),
     "verified_date_time": ("vob", "verified_date_time"),
 
+    # ── Remaining parser fields (added in migration 195) ────────────────
+    # Subscriber identity (PII — biller-visible, not a manager-only field
+    # like the demographics that route to the lead record).
+    "subscriber_ssn": ("vob", "subscriber_ssn"),
+    "subscriber_relationship": ("vob", "subscriber_relationship"),
+    "subscriber_address": ("vob", "subscriber_address"),
+    # Pharmacy
+    "pharmacy_vendor": ("vob", "pharmacy_vendor"),
+    "pharmacy_vendor_phone": ("vob", "pharmacy_vendor_phone"),
+    # Coordination of benefits
+    "date_of_last_cob": ("vob", "date_of_last_cob"),
+    # Policy flags
+    "aob_ptp": ("vob", "aob_ptp"),
+    "is_primary_policy": ("vob", "is_primary_policy"),
+    "cobra": ("vob", "cobra"),
+    "plan_through_employer": ("vob", "plan_through_employer"),
+    "month_to_month_plan": ("vob", "month_to_month_plan"),
+    "aca_plan": ("vob", "aca_plan"),
+    "vob_complete": ("vob", "vob_complete"),
+    "ded_applies_to_oop": ("vob", "ded_applies_to_oop"),
+    "coins_apply_to_oop": ("vob", "coins_apply_to_oop"),
+    "ua_covered": ("vob", "ua_covered"),
+    "freestanding_facility_covered": ("vob", "freestanding_facility_covered"),
+    # Plan attributes
+    "plan_year_calendar_year": ("vob", "plan_year_calendar_year"),
+    "individual_family_plan": ("vob", "individual_family_plan"),
+    # Cost-share rules
+    "oon_fee_schedule": ("vob", "oon_fee_schedule"),
+    "preexisting_exclusions": ("vob", "preexisting_exclusions"),
+    "third_party_pricing": ("vob", "third_party_pricing"),
+    # UA / drug screen
+    "dollar_limits": ("vob", "dollar_limits"),
+    "ua_limits_restrictions": ("vob", "ua_limits_restrictions"),
+    "ua_code_80305": ("vob", "ua_code_80305"),
+    # Misc
+    "state_restrictions": ("vob", "state_restrictions"),
+
     # ── Lead-side fields (closer-owned demographics) ────────────────────
     # Billers cannot apply these — handled in apply_parsed_pdf. They live
     # on CRMEnhancement because reps consume them outside the VOB flow too.
@@ -456,7 +493,7 @@ CURRENCY_FIELDS = {
 PERCENT_FIELDS = {"coinsurance"}
 
 # Fields that should be parsed as dates ("MM/DD/YYYY" → date)
-DATE_FIELDS = {"effective_date", "term_date"}
+DATE_FIELDS = {"effective_date", "term_date", "date_of_last_cob"}
 
 
 _CURRENCY_TOKEN_RE = re.compile(r"-?\$?\s*([\d,]+(?:\.\d+)?)")
