@@ -349,6 +349,18 @@ class AuthApiService {
       // and returns a user record carrying user_type.
       const fresh = await this.getCurrentUser()
       this.setUser(fresh)
+      // Bust per-session feature probes so they re-evaluate against the
+      // refreshed user shape. The BEN widget caches a `denied` result when
+      // its probe 403s; if the session refresh just changed who we are
+      // (e.g. user_type became known, membership populated), the old probe
+      // result is stale.
+      try {
+        sessionStorage.removeItem('ben_access_v1')
+        sessionStorage.removeItem('ben_access_v2')
+        sessionStorage.removeItem('ben_access_v3')
+      } catch {
+        // ignore
+      }
     } catch {
       // Token may be stale; let the next authenticated request handle it.
     }

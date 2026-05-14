@@ -35,13 +35,13 @@ const EXCLUDED_PREFIXES = [
 ]
 
 // Cached BEN-access probe result so we don't repeatedly call a 403
-// endpoint on every navigation. Cleared on logout (see authApi.logout).
+// endpoint on every navigation. Cleared on logout (see authApi.logout)
+// and on session repair (see authApi.repairLegacySession).
 //
-// Cache key bumped to v2: v1 was poisoned for many SaaS users by the
-// `isClient()` regression — sessions cached `denied` before the fix
-// landed and would otherwise keep hiding the widget until they cleared
-// sessionStorage manually.
-const BEN_ACCESS_KEY = 'ben_access_v2'
+// Cache key bumped to v2 once already; bumped to v3 here when the probe
+// loop changed to skip caching for internal users — old `denied` rows
+// from internal sessions would otherwise leak into the new behavior.
+const BEN_ACCESS_KEY = 'ben_access_v3'
 
 type BenAccessState = 'unknown' | 'allowed' | 'denied'
 
@@ -59,12 +59,27 @@ export function BENWidgetGlobal() {
   const location = useLocation()
   const [access, setAccess] = useState<BenAccessState>(readCachedAccess)
 
-  // Probe the BEN endpoint exactly once per session. If it 403s, the
-  // org's plan doesn't include BEN — hide the widget globally instead of
-  // letting it spam the console on every page.
+  // Probe the BEN endpoint exactly once per session — only for SaaS tenants
+  // whose plan might not include BEN. Internal Clarion users always have
+  // access, so we short-circuit them to `'allowed'` without hitting the
+  // endpoint at all. This avoids the cache-poisoning failure mode where
+  // a transient 403 (e.g. during a deploy or capability-gate change) gets
+  // stuck as `denied` for the rest of the session.
   useEffect(() => {
     if (access !== 'unknown') return
     if (!authApi.isAuthenticated() || authApi.isClient()) return
+
+    // Internal users: skip the probe, always allow.
+    if (authApi.isInternal()) {
+      setAccess('allowed')
+      try {
+        sessionStorage.setItem(BEN_ACCESS_KEY, 'allowed')
+      } catch {
+        // ignore
+      }
+      return
+    }
+
     let cancelled = false
     apiFetch(`${API_URL}/ben/eligibility/checks?page_size=1&page=1`)
       .then((r) => {
