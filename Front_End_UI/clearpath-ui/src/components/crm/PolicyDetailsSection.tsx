@@ -183,13 +183,18 @@ export function PolicyDetailsBlocks({ detail }: PolicyDetailsSectionProps) {
 export function PolicyDetailsSection({ detail }: PolicyDetailsSectionProps) {
   if (!hasPolicyData(detail)) return null
 
+  // Theme-aware chrome — uses the same CSS vars as the rest of the app
+  // (resolved via body.mode-light / body.mode-dark in ThemeContext) so the
+  // card switches color in light mode instead of staying dark-slate. The
+  // previous hardcoded slate-200/slate-900 left dark-on-dark text in light
+  // mode after a VOB PDF was applied.
   return (
-    <section className="rounded-lg border border-slate-800 bg-slate-900/40 p-4">
+    <section className="rounded-lg border border-(--hairline) bg-(--surface-2) p-4">
       <div className="mb-3 flex items-start gap-2">
-        <FileText className="mt-0.5 h-4 w-4 text-teal-300" />
+        <FileText className="mt-0.5 h-4 w-4 text-(--accent)" />
         <div>
-          <h3 className="text-sm font-semibold text-slate-200">Policy &amp; Coverage Details</h3>
-          <p className="text-xs text-slate-500">Auto-populated from the uploaded billing-company PDF</p>
+          <h3 className="text-sm font-semibold text-(--ink)">Policy &amp; Coverage Details</h3>
+          <p className="text-xs text-(--ink-mute)">Auto-populated from the uploaded billing-company PDF</p>
         </div>
       </div>
       <PolicyDetailsBlocks detail={detail} />
