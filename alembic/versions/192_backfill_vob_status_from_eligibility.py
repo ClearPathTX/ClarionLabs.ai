@@ -57,7 +57,9 @@ WITH derived AS (
             ELSE NULL
         END AS new_vob_verified
     FROM crm_vob_records v
-    JOIN ben_eligibility_checks c ON c.id = v.ben_eligibility_check_id
+    -- `ben_eligibility_checks.id` is uuid in prod; `crm_vob_records.ben_eligibility_check_id`
+    -- is varchar(36). Postgres refuses the implicit cast — apply ::text.
+    JOIN ben_eligibility_checks c ON c.id::text = v.ben_eligibility_check_id
     WHERE v.status = 'sent'
       AND v.ben_eligibility_check_id IS NOT NULL
       -- Skip mid-flight checks: only backfill when we actually have a verdict.
