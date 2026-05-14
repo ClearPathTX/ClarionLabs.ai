@@ -94,6 +94,39 @@ class VOBUpdate(BaseModel):
     file_priority: Optional[str] = None
     loss_qa: Optional[bool] = None
     loss_review_by_user_id: Optional[int] = None
+    # ── Expanded policy + coverage fields (migration 193) ─────────────
+    group_number: Optional[str] = None
+    payer_id: Optional[str] = None
+    funding_type: Optional[str] = None
+    insurance_phone: Optional[str] = None
+    claims_address: Optional[str] = None
+    effective_date: Optional[str] = None  # ISO date string
+    term_date: Optional[str] = None
+    policy_comments: Optional[str] = None
+    remaining_deductible: Optional[float] = None
+    remaining_oop: Optional[float] = None
+    total_remaining_pr: Optional[float] = None
+    pr_comments: Optional[str] = None
+    auth_required: Optional[str] = None
+    auth_phone_number: Optional[str] = None
+    authorization_dept: Optional[str] = None
+    day_limits: Optional[str] = None
+    pre_cert_penalty: Optional[str] = None
+    coverage_detox: Optional[str] = None
+    coverage_detox_details: Optional[str] = None
+    coverage_residential: Optional[str] = None
+    coverage_residential_details: Optional[str] = None
+    coverage_php: Optional[str] = None
+    coverage_php_details: Optional[str] = None
+    coverage_iop: Optional[str] = None
+    coverage_iop_details: Optional[str] = None
+    coverage_op: Optional[str] = None
+    coverage_op_details: Optional[str] = None
+    coverage_comments: Optional[str] = None
+    insurance_rep: Optional[str] = None
+    reference_number: Optional[str] = None
+    verified_by: Optional[str] = None
+    verified_date_time: Optional[str] = None
 
 
 class VOBResponse(BaseModel):
@@ -134,6 +167,62 @@ class VOBResponse(BaseModel):
     file_priority: Optional[str] = None
     loss_qa: Optional[bool] = None
     loss_review_by_user_id: Optional[int] = None
+    # ── Expanded policy + coverage fields (migration 193) ─────────────
+    group_number: Optional[str] = None
+    payer_id: Optional[str] = None
+    funding_type: Optional[str] = None
+    insurance_phone: Optional[str] = None
+    claims_address: Optional[str] = None
+    effective_date: Optional[str] = None  # ISO date string
+    term_date: Optional[str] = None
+    policy_comments: Optional[str] = None
+    remaining_deductible: Optional[float] = None
+    remaining_oop: Optional[float] = None
+    total_remaining_pr: Optional[float] = None
+    pr_comments: Optional[str] = None
+    auth_required: Optional[str] = None
+    auth_phone_number: Optional[str] = None
+    authorization_dept: Optional[str] = None
+    day_limits: Optional[str] = None
+    pre_cert_penalty: Optional[str] = None
+    coverage_detox: Optional[str] = None
+    coverage_detox_details: Optional[str] = None
+    coverage_residential: Optional[str] = None
+    coverage_residential_details: Optional[str] = None
+    coverage_php: Optional[str] = None
+    coverage_php_details: Optional[str] = None
+    coverage_iop: Optional[str] = None
+    coverage_iop_details: Optional[str] = None
+    coverage_op: Optional[str] = None
+    coverage_op_details: Optional[str] = None
+    coverage_comments: Optional[str] = None
+    insurance_rep: Optional[str] = None
+    reference_number: Optional[str] = None
+    verified_by: Optional[str] = None
+    verified_date_time: Optional[str] = None
+
+    @field_validator(
+        "effective_date", "term_date",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_date_to_iso(cls, v):
+        if v is None:
+            return v
+        if hasattr(v, "isoformat"):
+            return v.isoformat()
+        return str(v)
+
+    @field_validator(
+        "remaining_deductible", "remaining_oop", "total_remaining_pr",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_decimal_to_float(cls, v):
+        if v is None:
+            return v
+        return float(v)
+
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -289,6 +378,11 @@ def _to_response(v: CRMVOBRecord) -> VOBResponse:
     def _num(x):
         return float(x) if isinstance(x, Decimal) else x
 
+    def _date_str(x):
+        # Date columns come back as datetime.date; serialize to ISO so the
+        # JSON response is consistent. None passes through.
+        return x.isoformat() if x is not None and hasattr(x, "isoformat") else x
+
     return VOBResponse(
         id=v.id,
         lead_id=v.lead_id,
@@ -321,6 +415,41 @@ def _to_response(v: CRMVOBRecord) -> VOBResponse:
         file_priority=v.file_priority,
         loss_qa=v.loss_qa,
         loss_review_by_user_id=v.loss_review_by_user_id,
+        # ── Migration 193 columns ──────────────────────────────────────
+        # Listed explicitly (not from_attributes) so a model rename can't
+        # silently drop one from the wire response.
+        group_number=v.group_number,
+        payer_id=v.payer_id,
+        funding_type=v.funding_type,
+        insurance_phone=v.insurance_phone,
+        claims_address=v.claims_address,
+        effective_date=_date_str(v.effective_date),
+        term_date=_date_str(v.term_date),
+        policy_comments=v.policy_comments,
+        remaining_deductible=_num(v.remaining_deductible),
+        remaining_oop=_num(v.remaining_oop),
+        total_remaining_pr=_num(v.total_remaining_pr),
+        pr_comments=v.pr_comments,
+        auth_required=v.auth_required,
+        auth_phone_number=v.auth_phone_number,
+        authorization_dept=v.authorization_dept,
+        day_limits=v.day_limits,
+        pre_cert_penalty=v.pre_cert_penalty,
+        coverage_detox=v.coverage_detox,
+        coverage_detox_details=v.coverage_detox_details,
+        coverage_residential=v.coverage_residential,
+        coverage_residential_details=v.coverage_residential_details,
+        coverage_php=v.coverage_php,
+        coverage_php_details=v.coverage_php_details,
+        coverage_iop=v.coverage_iop,
+        coverage_iop_details=v.coverage_iop_details,
+        coverage_op=v.coverage_op,
+        coverage_op_details=v.coverage_op_details,
+        coverage_comments=v.coverage_comments,
+        insurance_rep=v.insurance_rep,
+        reference_number=v.reference_number,
+        verified_by=v.verified_by,
+        verified_date_time=v.verified_date_time,
         created_at=v.created_at,
         updated_at=v.updated_at,
     )
@@ -455,7 +584,26 @@ async def update_vob(
 
     old_status = vob.status
 
+    # Coerce ISO date strings to date() for the new Date columns. The drawer
+    # sends 'YYYY-MM-DD' strings (HTML <input type="date">); SQLAlchemy's
+    # default behavior on Postgres Date columns is permissive but ambiguous
+    # — coercing here keeps the column type honest.
+    #
+    # Edge cases:
+    #   * value == ""        → write NULL (user cleared the field)
+    #   * value == "YYYY-MM-DD" → parse to date
+    #   * unparseable string → skip (don't 500 on a bad date input — frontend
+    #                          handles validation, this is defense-in-depth)
+    _PATCH_DATE_COLS = {'effective_date', 'term_date'}
     for key, value in payload.items():
+        if key in _PATCH_DATE_COLS and isinstance(value, str):
+            if value == "":
+                value = None
+            else:
+                try:
+                    value = datetime.fromisoformat(value).date()
+                except (ValueError, TypeError):
+                    continue
         setattr(vob, key, value)
 
     new_status = vob.status
@@ -981,10 +1129,25 @@ class VOBParsePDFResponse(BaseModel):
 
 
 class ApplyParsedPDFRequest(BaseModel):
-    """User-confirmed fields to apply from a parsed VOB PDF."""
+    """User-confirmed fields to apply from a parsed VOB PDF.
+
+    ``vob_updates`` / ``lead_updates`` are the typed column writes (filtered
+    against ``ALLOWED_VOB_COLS`` / ``ALLOWED_LEAD_COLS``). ``field_map`` and
+    ``sections`` are the FULL parser output — they include everything the
+    parser found, even fields with no DB column today. We persist them to
+    ``parsed_pdf_data`` JSONB so the historical record is complete and the
+    drawer can render unmapped fields read-only.
+    """
     vob_updates: Dict[str, Any] = {}
     lead_updates: Dict[str, Any] = {}
-    save_full_parsed: bool = True  # Store full parsed_pdf_data on VOB record
+    save_full_parsed: bool = True
+    # Full parser output — passed back from the parse-pdf response. Optional
+    # so older clients continue to work; new clients should always forward.
+    field_map: Optional[Dict[str, Any]] = None
+    sections: Optional[Dict[str, Dict[str, Any]]] = None
+    coverage_services: Optional[Dict[str, Dict[str, Any]]] = None
+    accreditations: Optional[Dict[str, Any]] = None
+    parse_quality: Optional[str] = None
 
 
 _MAX_VOB_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -1127,14 +1290,45 @@ async def apply_parsed_pdf(
         )
 
     # ── Apply VOB record updates ───────────────────────────────────────
+    # Allowlist kept in sync with the columns on CRMVOBRecord that the PDF
+    # parser populates (see VOB_COLUMN_MAP in vob_pdf_parser.py). Adding a
+    # new parser-driven column requires updating BOTH here and the map.
     ALLOWED_VOB_COLS = {
+        # Benefit summary
         'insurance_provider', 'member_id', 'plan_type', 'priority',
         'deductible', 'deductible_met', 'out_of_pocket_max', 'oop_met',
         'coinsurance_percent', 'copay', 'notes',
+        # Policy info (migration 193)
+        'group_number', 'payer_id', 'funding_type', 'insurance_phone',
+        'claims_address', 'effective_date', 'term_date', 'policy_comments',
+        # Patient responsibility (migration 193)
+        'remaining_deductible', 'remaining_oop', 'total_remaining_pr',
+        'pr_comments',
+        # Authorization (migration 193)
+        'auth_required', 'auth_phone_number', 'authorization_dept',
+        'day_limits', 'pre_cert_penalty',
+        # Level-of-care coverage (migration 193)
+        'coverage_detox', 'coverage_detox_details',
+        'coverage_residential', 'coverage_residential_details',
+        'coverage_php', 'coverage_php_details',
+        'coverage_iop', 'coverage_iop_details',
+        'coverage_op', 'coverage_op_details',
+        'coverage_comments',
+        # Reference / audit (migration 193)
+        'insurance_rep', 'reference_number', 'verified_by', 'verified_date_time',
     }
+    # Date columns need ISO-string → date coercion. The parser emits dates
+    # as isoformat strings (clean_date) so this layer handles the round-trip.
+    _DATE_COLS = {'effective_date', 'term_date'}
+
     applied_vob_cols: list[str] = []
     for col, value in data.vob_updates.items():
         if col in ALLOWED_VOB_COLS and value is not None:
+            if col in _DATE_COLS and isinstance(value, str):
+                try:
+                    value = datetime.fromisoformat(value).date()
+                except (ValueError, TypeError):
+                    continue  # skip silently — parsed_pdf_data still has it
             setattr(vob, col, value)
             applied_vob_cols.append(col)
 
@@ -1161,9 +1355,26 @@ async def apply_parsed_pdf(
                 setattr(lead, col, value)
                 applied_lead_cols.append(col)
 
+        # Back-compat: pre-migration-193, the parser mapped ``group_number`` to
+        # ``lead.group_id``. After 193 it routes to ``vob.group_number``
+        # primarily. To preserve the rep's downstream workflow (claim filing
+        # reads lead.group_id), managers also get the value mirrored to the
+        # lead unless it's already set there. Billers are unaffected — they
+        # still can't touch the lead at all.
+        vob_group_number = data.vob_updates.get('group_number')
+        if vob_group_number and not lead.group_id:
+            lead.group_id = vob_group_number
+            applied_lead_cols.append('group_id')
+
     # ── Store full parsed output as JSONB ──────────────────────────────
+    # Before this change ``parsed_pdf_data`` only recorded the FILTERED writes
+    # (vob_updates_applied / lead_updates_applied), so any extracted field
+    # without a target column was silently lost — see the audit on the test
+    # PDF where 63 of 80 parsed fields had nowhere to go. Now we also stash
+    # the full ``field_map`` and ``sections`` from the parser so a manager
+    # can review (or a future migration can backfill) anything the column
+    # allowlists currently drop.
     if data.save_full_parsed:
-        # Merge with existing parsed data (in case of re-parse)
         existing = vob.parsed_pdf_data or {}
         existing.update({
             "vob_updates_applied": data.vob_updates,
@@ -1172,6 +1383,16 @@ async def apply_parsed_pdf(
             "applied_by_user_id": user.id,
             "applied_at": datetime.utcnow().isoformat(),
         })
+        if data.field_map is not None:
+            existing["field_map"] = data.field_map
+        if data.sections is not None:
+            existing["sections"] = data.sections
+        if data.coverage_services is not None:
+            existing["coverage_services"] = data.coverage_services
+        if data.accreditations is not None:
+            existing["accreditations"] = data.accreditations
+        if data.parse_quality is not None:
+            existing["parse_quality"] = data.parse_quality
         vob.parsed_pdf_data = existing
 
     log_audit(

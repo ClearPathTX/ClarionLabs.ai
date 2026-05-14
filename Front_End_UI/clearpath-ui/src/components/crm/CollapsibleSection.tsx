@@ -6,7 +6,7 @@ interface CollapsibleSectionProps {
   defaultOpen?: boolean
   children: React.ReactNode
   icon?: React.ReactNode
-  accentColor?: 'cyan' | 'purple' | 'green' | 'blue' | 'orange'
+  accentColor?: 'cyan' | 'purple' | 'green' | 'blue' | 'orange' | 'teal'
 }
 
 const accentColors = {
@@ -49,6 +49,17 @@ const accentColors = {
     icon: 'text-(--warn)',
     title: 'text-(--warn)',
     bar: 'bg-(--warn-soft)0',
+  },
+  // Teal: distinguishes the auto-parsed VOB Policy Details section from
+  // adjacent sections (cyan/orange/green are already in use for Stedi /
+  // Patient & Insurance / Biller Review on the same drawer).
+  teal: {
+    gradient: '',
+    border: 'border-(--hairline)',
+    glow: '',
+    icon: 'text-teal-400',
+    title: 'text-teal-400',
+    bar: 'bg-teal-400',
   },
 }
 
