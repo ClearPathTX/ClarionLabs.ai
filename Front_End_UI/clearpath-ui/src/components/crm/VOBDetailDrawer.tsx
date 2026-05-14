@@ -596,6 +596,76 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 </CollapsibleSection>
               )}
 
+              {/* ── Section 1d: Additional VOB Fields (editable, migration 195) ─ */}
+              {/* Promoted to inline-editable columns so billers can correct a */}
+              {/* miss-parse without re-uploading. Grouped to mirror the source */}
+              {/* PDF's section structure (Subscriber → Pharmacy → Flags → ...). */}
+              <CollapsibleSection title="Additional VOB Fields" icon={<FileText className="w-4 h-4" />} accentColor="cyan" defaultOpen={false}>
+                <div className="space-y-3">
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Subscriber Details</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="SSN (masked)" value={detail.subscriber_ssn} onSave={v => saveField('subscriber_ssn', v)} disabled={isFinalized} />
+                      <InlineField label="Relationship" value={detail.subscriber_relationship} onSave={v => saveField('subscriber_relationship', v)} disabled={isFinalized} />
+                      <InlineField label="Address" value={detail.subscriber_address} type="textarea" onSave={v => saveField('subscriber_address', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Pharmacy</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Pharmacy Vendor" value={detail.pharmacy_vendor} onSave={v => saveField('pharmacy_vendor', v)} disabled={isFinalized} />
+                      <InlineField label="Pharmacy Phone" value={detail.pharmacy_vendor_phone} onSave={v => saveField('pharmacy_vendor_phone', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Plan Flags</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="VOB Complete" value={detail.vob_complete} onSave={v => saveField('vob_complete', v)} disabled={isFinalized} />
+                      <InlineField label="AOB / PTP" value={detail.aob_ptp} onSave={v => saveField('aob_ptp', v)} disabled={isFinalized} />
+                      <InlineField label="Primary Policy" value={detail.is_primary_policy} onSave={v => saveField('is_primary_policy', v)} disabled={isFinalized} />
+                      <InlineField label="COBRA" value={detail.cobra} onSave={v => saveField('cobra', v)} disabled={isFinalized} />
+                      <InlineField label="Through Employer" value={detail.plan_through_employer} onSave={v => saveField('plan_through_employer', v)} disabled={isFinalized} />
+                      <InlineField label="Month-to-Month" value={detail.month_to_month_plan} onSave={v => saveField('month_to_month_plan', v)} disabled={isFinalized} />
+                      <InlineField label="ACA Plan" value={detail.aca_plan} onSave={v => saveField('aca_plan', v)} disabled={isFinalized} />
+                      <InlineField label="Ded → OOP" value={detail.ded_applies_to_oop} onSave={v => saveField('ded_applies_to_oop', v)} disabled={isFinalized} />
+                      <InlineField label="Coins → OOP" value={detail.coins_apply_to_oop} onSave={v => saveField('coins_apply_to_oop', v)} disabled={isFinalized} />
+                      <InlineField label="UA Covered" value={detail.ua_covered} onSave={v => saveField('ua_covered', v)} disabled={isFinalized} />
+                      <InlineField label="Freestanding OK" value={detail.freestanding_facility_covered} onSave={v => saveField('freestanding_facility_covered', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Plan Attributes</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Plan Year Type" value={detail.plan_year_calendar_year} onSave={v => saveField('plan_year_calendar_year', v)} disabled={isFinalized} />
+                      <InlineField label="Ind/Family" value={detail.individual_family_plan} onSave={v => saveField('individual_family_plan', v)} disabled={isFinalized} />
+                      <InlineField label="Last COB Date" value={detail.date_of_last_cob} onSave={v => saveField('date_of_last_cob', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Cost-Share Rules</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="OON Fee Schedule" value={detail.oon_fee_schedule} onSave={v => saveField('oon_fee_schedule', v)} disabled={isFinalized} />
+                      <InlineField label="Preexisting Excl." value={detail.preexisting_exclusions} type="textarea" onSave={v => saveField('preexisting_exclusions', v)} disabled={isFinalized} />
+                      <InlineField label="3rd-Party Pricing" value={detail.third_party_pricing} onSave={v => saveField('third_party_pricing', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Drug Screen / UA</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Dollar Limits" value={detail.dollar_limits} onSave={v => saveField('dollar_limits', v)} disabled={isFinalized} />
+                      <InlineField label="UA Restrictions" value={detail.ua_limits_restrictions} type="textarea" onSave={v => saveField('ua_limits_restrictions', v)} disabled={isFinalized} />
+                      <InlineField label="Code 80305" value={detail.ua_code_80305} onSave={v => saveField('ua_code_80305', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Other</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="State Restrictions" value={detail.state_restrictions} type="textarea" onSave={v => saveField('state_restrictions', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                </div>
+              </CollapsibleSection>
+
               {/* ── Section 2: Biller Review (editable) ────────── */}
               <CollapsibleSection title="Biller Review" icon={<FileText className="w-4 h-4" />} accentColor="cyan" defaultOpen>
                 <div className="divide-y divide-(--hairline-2)/20">

@@ -127,6 +127,33 @@ class VOBUpdate(BaseModel):
     reference_number: Optional[str] = None
     verified_by: Optional[str] = None
     verified_date_time: Optional[str] = None
+    # ── Remaining parser fields (migration 195) ───────────────────────
+    subscriber_ssn: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    subscriber_address: Optional[str] = None
+    pharmacy_vendor: Optional[str] = None
+    pharmacy_vendor_phone: Optional[str] = None
+    date_of_last_cob: Optional[str] = None  # ISO date string
+    aob_ptp: Optional[str] = None
+    is_primary_policy: Optional[str] = None
+    cobra: Optional[str] = None
+    plan_through_employer: Optional[str] = None
+    month_to_month_plan: Optional[str] = None
+    aca_plan: Optional[str] = None
+    vob_complete: Optional[str] = None
+    ded_applies_to_oop: Optional[str] = None
+    coins_apply_to_oop: Optional[str] = None
+    ua_covered: Optional[str] = None
+    freestanding_facility_covered: Optional[str] = None
+    plan_year_calendar_year: Optional[str] = None
+    individual_family_plan: Optional[str] = None
+    oon_fee_schedule: Optional[str] = None
+    preexisting_exclusions: Optional[str] = None
+    third_party_pricing: Optional[str] = None
+    dollar_limits: Optional[str] = None
+    ua_limits_restrictions: Optional[str] = None
+    ua_code_80305: Optional[str] = None
+    state_restrictions: Optional[str] = None
 
 
 class VOBResponse(BaseModel):
@@ -200,9 +227,36 @@ class VOBResponse(BaseModel):
     reference_number: Optional[str] = None
     verified_by: Optional[str] = None
     verified_date_time: Optional[str] = None
+    # ── Remaining parser fields (migration 195) ───────────────────────
+    subscriber_ssn: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    subscriber_address: Optional[str] = None
+    pharmacy_vendor: Optional[str] = None
+    pharmacy_vendor_phone: Optional[str] = None
+    date_of_last_cob: Optional[str] = None  # ISO date string
+    aob_ptp: Optional[str] = None
+    is_primary_policy: Optional[str] = None
+    cobra: Optional[str] = None
+    plan_through_employer: Optional[str] = None
+    month_to_month_plan: Optional[str] = None
+    aca_plan: Optional[str] = None
+    vob_complete: Optional[str] = None
+    ded_applies_to_oop: Optional[str] = None
+    coins_apply_to_oop: Optional[str] = None
+    ua_covered: Optional[str] = None
+    freestanding_facility_covered: Optional[str] = None
+    plan_year_calendar_year: Optional[str] = None
+    individual_family_plan: Optional[str] = None
+    oon_fee_schedule: Optional[str] = None
+    preexisting_exclusions: Optional[str] = None
+    third_party_pricing: Optional[str] = None
+    dollar_limits: Optional[str] = None
+    ua_limits_restrictions: Optional[str] = None
+    ua_code_80305: Optional[str] = None
+    state_restrictions: Optional[str] = None
 
     @field_validator(
-        "effective_date", "term_date",
+        "effective_date", "term_date", "date_of_last_cob",
         mode="before",
     )
     @classmethod
@@ -450,6 +504,33 @@ def _to_response(v: CRMVOBRecord) -> VOBResponse:
         reference_number=v.reference_number,
         verified_by=v.verified_by,
         verified_date_time=v.verified_date_time,
+        # ── Migration 195 columns ──────────────────────────────────────
+        subscriber_ssn=v.subscriber_ssn,
+        subscriber_relationship=v.subscriber_relationship,
+        subscriber_address=v.subscriber_address,
+        pharmacy_vendor=v.pharmacy_vendor,
+        pharmacy_vendor_phone=v.pharmacy_vendor_phone,
+        date_of_last_cob=_date_str(v.date_of_last_cob),
+        aob_ptp=v.aob_ptp,
+        is_primary_policy=v.is_primary_policy,
+        cobra=v.cobra,
+        plan_through_employer=v.plan_through_employer,
+        month_to_month_plan=v.month_to_month_plan,
+        aca_plan=v.aca_plan,
+        vob_complete=v.vob_complete,
+        ded_applies_to_oop=v.ded_applies_to_oop,
+        coins_apply_to_oop=v.coins_apply_to_oop,
+        ua_covered=v.ua_covered,
+        freestanding_facility_covered=v.freestanding_facility_covered,
+        plan_year_calendar_year=v.plan_year_calendar_year,
+        individual_family_plan=v.individual_family_plan,
+        oon_fee_schedule=v.oon_fee_schedule,
+        preexisting_exclusions=v.preexisting_exclusions,
+        third_party_pricing=v.third_party_pricing,
+        dollar_limits=v.dollar_limits,
+        ua_limits_restrictions=v.ua_limits_restrictions,
+        ua_code_80305=v.ua_code_80305,
+        state_restrictions=v.state_restrictions,
         created_at=v.created_at,
         updated_at=v.updated_at,
     )
@@ -594,7 +675,7 @@ async def update_vob(
     #   * value == "YYYY-MM-DD" → parse to date
     #   * unparseable string → skip (don't 500 on a bad date input — frontend
     #                          handles validation, this is defense-in-depth)
-    _PATCH_DATE_COLS = {'effective_date', 'term_date'}
+    _PATCH_DATE_COLS = {'effective_date', 'term_date', 'date_of_last_cob'}
     for key, value in payload.items():
         if key in _PATCH_DATE_COLS and isinstance(value, str):
             if value == "":
@@ -1316,10 +1397,22 @@ async def apply_parsed_pdf(
         'coverage_comments',
         # Reference / audit (migration 193)
         'insurance_rep', 'reference_number', 'verified_by', 'verified_date_time',
+        # Remaining parser fields (migration 195)
+        'subscriber_ssn', 'subscriber_relationship', 'subscriber_address',
+        'pharmacy_vendor', 'pharmacy_vendor_phone',
+        'date_of_last_cob',
+        'aob_ptp', 'is_primary_policy', 'cobra', 'plan_through_employer',
+        'month_to_month_plan', 'aca_plan', 'vob_complete',
+        'ded_applies_to_oop', 'coins_apply_to_oop',
+        'ua_covered', 'freestanding_facility_covered',
+        'plan_year_calendar_year', 'individual_family_plan',
+        'oon_fee_schedule', 'preexisting_exclusions', 'third_party_pricing',
+        'dollar_limits', 'ua_limits_restrictions', 'ua_code_80305',
+        'state_restrictions',
     }
     # Date columns need ISO-string → date coercion. The parser emits dates
     # as isoformat strings (clean_date) so this layer handles the round-trip.
-    _DATE_COLS = {'effective_date', 'term_date'}
+    _DATE_COLS = {'effective_date', 'term_date', 'date_of_last_cob'}
 
     applied_vob_cols: list[str] = []
     for col, value in data.vob_updates.items():

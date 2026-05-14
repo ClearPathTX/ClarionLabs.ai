@@ -3157,6 +3157,36 @@ export interface VOBRecord {
   reference_number: string | null
   verified_by: string | null
   verified_date_time: string | null
+  // ── Remaining parser fields (migration 195) ───────────────────────
+  // Populated by the VOB PDF parser; promoted to columns so the drawer
+  // can render and edit them like any other VOB field instead of
+  // requiring a parsed_pdf_data JSONB lookup.
+  subscriber_ssn: string | null
+  subscriber_relationship: string | null
+  subscriber_address: string | null
+  pharmacy_vendor: string | null
+  pharmacy_vendor_phone: string | null
+  date_of_last_cob: string | null
+  aob_ptp: string | null
+  is_primary_policy: string | null
+  cobra: string | null
+  plan_through_employer: string | null
+  month_to_month_plan: string | null
+  aca_plan: string | null
+  vob_complete: string | null
+  ded_applies_to_oop: string | null
+  coins_apply_to_oop: string | null
+  ua_covered: string | null
+  freestanding_facility_covered: string | null
+  plan_year_calendar_year: string | null
+  individual_family_plan: string | null
+  oon_fee_schedule: string | null
+  preexisting_exclusions: string | null
+  third_party_pricing: string | null
+  dollar_limits: string | null
+  ua_limits_restrictions: string | null
+  ua_code_80305: string | null
+  state_restrictions: string | null
   created_at: string
   updated_at: string | null
 }
@@ -3197,6 +3227,69 @@ export interface VOBUpdateRequest extends Partial<VOBCreateRequest> {
   pa_reviewed_by_user_id?: number
   loss_qa?: boolean
   loss_review_by_user_id?: number
+  // ── Expanded policy + coverage fields (migration 193) ─────────────
+  // Backend VOBUpdate schema accepts these; the drawer can PATCH any of
+  // them inline. Keep optional/nullable since billers edit one field
+  // at a time and the row may have legacy data.
+  group_number?: string | null
+  payer_id?: string | null
+  funding_type?: string | null
+  insurance_phone?: string | null
+  claims_address?: string | null
+  effective_date?: string | null
+  term_date?: string | null
+  policy_comments?: string | null
+  remaining_deductible?: number | null
+  remaining_oop?: number | null
+  total_remaining_pr?: number | null
+  pr_comments?: string | null
+  auth_required?: string | null
+  auth_phone_number?: string | null
+  authorization_dept?: string | null
+  day_limits?: string | null
+  pre_cert_penalty?: string | null
+  coverage_detox?: string | null
+  coverage_detox_details?: string | null
+  coverage_residential?: string | null
+  coverage_residential_details?: string | null
+  coverage_php?: string | null
+  coverage_php_details?: string | null
+  coverage_iop?: string | null
+  coverage_iop_details?: string | null
+  coverage_op?: string | null
+  coverage_op_details?: string | null
+  coverage_comments?: string | null
+  insurance_rep?: string | null
+  reference_number?: string | null
+  verified_by?: string | null
+  verified_date_time?: string | null
+  // ── Remaining parser fields (migration 195) ───────────────────────
+  subscriber_ssn?: string | null
+  subscriber_relationship?: string | null
+  subscriber_address?: string | null
+  pharmacy_vendor?: string | null
+  pharmacy_vendor_phone?: string | null
+  date_of_last_cob?: string | null
+  aob_ptp?: string | null
+  is_primary_policy?: string | null
+  cobra?: string | null
+  plan_through_employer?: string | null
+  month_to_month_plan?: string | null
+  aca_plan?: string | null
+  vob_complete?: string | null
+  ded_applies_to_oop?: string | null
+  coins_apply_to_oop?: string | null
+  ua_covered?: string | null
+  freestanding_facility_covered?: string | null
+  plan_year_calendar_year?: string | null
+  individual_family_plan?: string | null
+  oon_fee_schedule?: string | null
+  preexisting_exclusions?: string | null
+  third_party_pricing?: string | null
+  dollar_limits?: string | null
+  ua_limits_restrictions?: string | null
+  ua_code_80305?: string | null
+  state_restrictions?: string | null
 }
 
 // VOB Queue Dashboard types
