@@ -262,6 +262,34 @@ def _normalize_phone(phone: str) -> str:
     return digits
 
 
+def compute_crm_phone_hash(phone: Optional[str]) -> Optional[str]:
+    """Strict 10-digit phone hash for CRM lead dedup.
+
+    Returns None unless the input normalizes to exactly 10 digits (US format
+    after stripping a leading "1" if 11 digits). This is the public hashing
+    entry point for every CRM dedup site — leads, contacts, prospects, CTM
+    sync, prospect intake, import service, duplicate sync.
+
+    Why strict: a 7-digit partial like "555-1234" would otherwise produce a
+    hash that could false-collide with another partial that happens to share
+    the same digits, or fail to match the full-number record it should
+    belong to. Messenger / dialer / Meta paths intentionally hash partials
+    via compute_pii_hash() directly — they handle partial-match semantics
+    themselves. CRM dedup must not.
+
+    Returns None for: empty input, < 10 digits after normalization,
+    > 10 digits that aren't an 11-digit "1"+US number.
+    """
+    if not phone:
+        return None
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    if len(digits) != 10:
+        return None
+    return compute_pii_hash(digits, "phone")
+
+
 def compute_pii_hash(value: str, field_type: str = "default") -> Optional[str]:
     """
     Compute deterministic HMAC-SHA256 hash for exact-match search.

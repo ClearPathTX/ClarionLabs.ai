@@ -32,7 +32,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.security import verify_ctm_webhook_hmac
-from app.core.pii_encryption import compute_pii_hash
+from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
 from app.models.sqlalchemy_models import Organization, CTMTrackingNumberMapping
@@ -215,7 +215,7 @@ async def ctm_lead_sync_webhook(
         if len(normalized_phone) < 10:
             return {"status": "ok", "action": "skipped", "reason": "invalid_phone"}
 
-        phone_hash = compute_pii_hash(normalized_phone, "phone")
+        phone_hash = compute_crm_phone_hash(normalized_phone)
 
         # ── Map CTM disposition ─────────────────────────────────────────
         crm_disposition = CTM_DISPOSITION_MAP.get(call_status)
