@@ -610,6 +610,15 @@ async def create_vob(
     db.commit()
     db.refresh(vob)
 
+    # Sync lead.vob_status to the new record's status so the lead detail
+    # reflects "this lead is in the VOB workflow now". Mirrors the PATCH and
+    # from-check paths (auto-create paths historically did this too — manual
+    # create was the outlier). set_checked_at=False because manual create is
+    # agent-entered data, not a fresh eligibility check.
+    from app.services.vob_status_service import sync_lead_from_vob_status
+    sync_lead_from_vob_status(lead, vob.status, set_checked_at=False)
+    db.commit()
+
     log_audit(
         db, org_id, user.id if user else None, ACTION_CREATE, "crm_vob_record",
         resource_id=vob.id, ip_address=get_client_ip(request),
