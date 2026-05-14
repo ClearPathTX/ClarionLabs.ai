@@ -3122,6 +3122,41 @@ export interface VOBRecord {
   file_priority: string | null
   loss_qa: boolean | null
   loss_review_by_user_id: number | null
+  // ── Expanded policy + coverage fields (migration 193) ─────────────
+  // Populated by the VOB PDF parser when a billing-company Salesforce
+  // PDF is uploaded. Editable from the drawer; nullable on legacy rows.
+  group_number: string | null
+  payer_id: string | null
+  funding_type: string | null
+  insurance_phone: string | null
+  claims_address: string | null
+  effective_date: string | null
+  term_date: string | null
+  policy_comments: string | null
+  remaining_deductible: number | null
+  remaining_oop: number | null
+  total_remaining_pr: number | null
+  pr_comments: string | null
+  auth_required: string | null
+  auth_phone_number: string | null
+  authorization_dept: string | null
+  day_limits: string | null
+  pre_cert_penalty: string | null
+  coverage_detox: string | null
+  coverage_detox_details: string | null
+  coverage_residential: string | null
+  coverage_residential_details: string | null
+  coverage_php: string | null
+  coverage_php_details: string | null
+  coverage_iop: string | null
+  coverage_iop_details: string | null
+  coverage_op: string | null
+  coverage_op_details: string | null
+  coverage_comments: string | null
+  insurance_rep: string | null
+  reference_number: string | null
+  verified_by: string | null
+  verified_date_time: string | null
   created_at: string
   updated_at: string | null
 }
@@ -3288,6 +3323,13 @@ export interface ApplyParsedPDFRequest {
   vob_updates: Record<string, any>
   lead_updates: Record<string, any>
   save_full_parsed?: boolean
+  // Full parser output forwarded so the server can persist everything to
+  // parsed_pdf_data JSONB — including fields that have no DB column today.
+  field_map?: Record<string, string>
+  sections?: Record<string, Record<string, string>>
+  coverage_services?: Record<string, { covered: string; hcpcs_code: string }>
+  accreditations?: Record<string, string>
+  parse_quality?: string
 }
 
 // Pre-Screen types

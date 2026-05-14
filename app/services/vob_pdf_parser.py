@@ -133,11 +133,14 @@ _LABEL_LOOKUP: list[tuple[str, str, str]] = sorted(
     reverse=True,
 )
 
-# Section headers in the PDF (used to detect section boundaries)
+# Section headers in the PDF (used to detect section boundaries when walking
+# label-value pairs line-by-line — any line matching one of these terminates
+# the value-collection for the preceding label).
 SECTION_HEADERS = [
     "VOB Approval", "Demographics", "Policy Information",
     "Patient Responsibility", "Financial Details", "Coverage/Codes",
     "Accreditations", "Pharmacy Benefits", "Reference", "Notes",
+    "VOB Metadata",
 ]
 
 # The coverage/codes section has a paired layout: service label on left, code on right
@@ -231,79 +234,78 @@ def parse_vob_pdf(file_bytes: bytes) -> dict[str, Any]:
 
     cleaned_text = "\n".join(cleaned_lines)
 
-    # ── Step 3: Parse label-value pairs ─────────────────────────────────
+    # ── Step 3: Parse label-value pairs line-by-line ────────────────────
+    # Salesforce print-to-PDF puts every label on its own line followed by
+    # the value on the next line(s). Regex-over-normalized-whitespace bled
+    # values from adjacent labels (e.g. coverage_detox='Admit', coverage_op
+    # ='Max') and clipped multi-line values. Line-based walking respects the
+    # form's actual structure.
     field_map: dict[str, str] = {}
     sections: dict[str, dict[str, str]] = {}
 
-    # Build a single searchable string with normalized whitespace
-    search_text = re.sub(r'\s+', ' ', cleaned_text)
+    # Build a normalized-label → (output_key, section) lookup for fast O(1)
+    # check while walking lines. Keep punctuation flexibility: a line is a
+    # label match if its lowercased, ?/:-stripped form is in this map.
+    label_index: dict[str, tuple[str, str]] = {
+        norm_label: (key, section) for norm_label, key, section in _LABEL_LOOKUP
+    }
+    section_header_set = {h.lower() for h in SECTION_HEADERS}
 
-    # Track which character positions have been claimed by a label match
-    claimed_ranges: list[tuple[int, int]] = []
+    def _norm_line(s: str) -> str:
+        return s.strip().rstrip(":?").strip().lower()
 
-    for norm_label, key, section in _LABEL_LOOKUP:
-        # Build a regex that matches the label (case-insensitive) possibly followed
-        # by "?" and then captures the value up to the next known label or section header.
-        # Escape special regex chars in the label
-        escaped = re.escape(norm_label)
-        # Allow optional trailing "?" and optional ":" after label
-        pattern = escaped + r'\??\s*:?\s*'
+    lines = [ln.strip() for ln in cleaned_text.split("\n") if ln.strip()]
 
-        matches = list(re.finditer(pattern, search_text, re.IGNORECASE))
-        for match in matches:
-            start = match.start()
-            end = match.end()
+    def _is_label(line: str) -> bool:
+        return _norm_line(line) in label_index
 
-            # Skip if this range overlaps with an already-claimed label
-            if any(s <= start < e for s, e in claimed_ranges):
-                continue
+    def _is_section_header(line: str) -> bool:
+        return _norm_line(line) in section_header_set
 
-            # Extract value: everything from end of label match to the next known label
-            # or to a reasonable cutoff (200 chars)
-            value_region = search_text[end:end + 300]
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        norm = _norm_line(line)
+        hit = label_index.get(norm)
+        if hit is None:
+            i += 1
+            continue
 
-            # Find where the next label starts in the value region
-            next_label_pos = len(value_region)
-            for other_label, _, _ in _LABEL_LOOKUP:
-                other_escaped = re.escape(other_label)
-                other_match = re.search(other_escaped + r'\??\s*:?\s*', value_region, re.IGNORECASE)
-                if other_match and other_match.start() < next_label_pos:
-                    next_label_pos = other_match.start()
+        key, section = hit
+        # Walk forward collecting value lines until the next label OR section
+        # header OR end of document.
+        value_parts: list[str] = []
+        j = i + 1
+        while j < len(lines):
+            nxt = lines[j]
+            if _is_label(nxt) or _is_section_header(nxt):
+                break
+            value_parts.append(nxt)
+            j += 1
 
-            # Also stop at section headers
-            for header in SECTION_HEADERS:
-                header_match = re.search(re.escape(header), value_region, re.IGNORECASE)
-                if header_match and header_match.start() < next_label_pos:
-                    next_label_pos = header_match.start()
+        value = " ".join(value_parts).strip()
+        # Clean residual Salesforce artifacts that survived line-level cleanup
+        value = re.sub(r"https?://\S+", "", value).strip()
+        value = re.sub(
+            r"\d{1,2}/\d{1,2}/\d{2,4},\s+\d{1,2}:\d{2}\s*(AM|PM).*", "", value
+        ).strip()
+        # Common no-op values from blank form fields
+        if value.lower() in ("n/a", "-", "—", ".", ";", ","):
+            value = ""
+        if len(value) <= 1 and not value.isalnum():
+            value = ""
 
-            value = value_region[:next_label_pos].strip()
+        # First match per key wins. Salesforce sometimes repeats a label as
+        # a column header inside a sub-table; the first occurrence is the
+        # real labeled field.
+        if key not in field_map:
+            field_map[key] = value
+            sections.setdefault(section, {})[key] = value
 
-            # Clean up: remove common artifacts
-            value = re.sub(r'^[:\-–—]\s*', '', value)  # Leading colons/dashes
-            value = value.strip()
-
-            # Strip trailing Salesforce page breaks / URLs that leaked in
-            value = re.sub(r'https?://\S+', '', value).strip()
-            value = re.sub(r'\d{1,2}/\d{1,2}/\d{2,4},\s+\d{1,2}:\d{2}\s*(AM|PM).*', '', value).strip()
-
-            # Skip empty, clearly non-value, or single-punctuation extractions
-            if not value or value.lower() in ('n/a', '-', '—', '.', ';', ','):
-                value = ""
-            # Skip if the "value" is just a single punctuation or whitespace char
-            if len(value) <= 1 and not value.isalnum():
-                value = ""
-            # Skip if value is just another label name that leaked in
-            if value.lower() in ('comments', 'notes', 'phone', 'address', 'name', 'date'):
-                value = ""
-
-            if key not in field_map or (value and not field_map[key]):
-                field_map[key] = value
-                if section not in sections:
-                    sections[section] = {}
-                sections[section][key] = value
-
-            claimed_ranges.append((start, end))
-            break  # Take first match only per label
+        # Advance past the consumed value lines so labels embedded in the
+        # value can't double-match. (Defense in depth — _is_label above
+        # already breaks the inner loop on the next label.)
+        i = j if j > i else i + 1
 
     # ── Step 4: Coverage Services (paired label + HCPCS code) ───────────
     coverage_services: dict[str, dict[str, str]] = {}
@@ -327,7 +329,7 @@ def parse_vob_pdf(file_bytes: bytes) -> dict[str, Any]:
             re.IGNORECASE,
         )
         # Search in the accreditations section area of text
-        accred_section_match = re.search(r'Accreditations(.*?)(?:Pharmacy Benefits|Reference|Notes|$)', search_text, re.IGNORECASE | re.DOTALL)
+        accred_section_match = re.search(r'Accreditations(.*?)(?:Pharmacy Benefits|Reference|Notes|$)', cleaned_text, re.IGNORECASE | re.DOTALL)
         if accred_section_match:
             accred_text = accred_section_match.group(1)
             m = accred_pattern.search(accred_text)
@@ -369,8 +371,14 @@ def parse_vob_pdf(file_bytes: bytes) -> dict[str, Any]:
 
 # Maps parsed field keys to (target_model, column_name)
 # "vob" = CRMVOBRecord, "lead" = CRMEnhancement
+#
+# Pre-193 this map only forwarded 17 of the ~80 parsed fields, dropping the
+# rest after extraction. After 193 the operationally-critical columns exist
+# on CRMVOBRecord and the parser pipes its full output into them. Anything
+# still missing from the map is preserved verbatim in parsed_pdf_data JSONB
+# (see apply_parsed_pdf), so no extracted field is silently lost.
 VOB_COLUMN_MAP: dict[str, tuple[str, str]] = {
-    # → CRMVOBRecord columns
+    # ── Benefit summary (pre-existing CRMVOBRecord columns) ─────────────
     "insurance_provider": ("vob", "insurance_provider"),
     "member_id": ("vob", "member_id"),
     "plan_type": ("vob", "plan_type"),
@@ -383,13 +391,58 @@ VOB_COLUMN_MAP: dict[str, tuple[str, str]] = {
     "copays_admission_fees": ("vob", "copay"),
     "additional_notes": ("vob", "notes"),
 
-    # → CRMEnhancement (lead) columns
+    # ── Policy info (added in migration 193) ────────────────────────────
+    "group_number": ("vob", "group_number"),
+    "payer_id": ("vob", "payer_id"),
+    "funding_type": ("vob", "funding_type"),
+    "insurance_phone": ("vob", "insurance_phone"),
+    "claims_address": ("vob", "claims_address"),
+    "effective_date": ("vob", "effective_date"),
+    "term_date": ("vob", "term_date"),
+    "policy_comments": ("vob", "policy_comments"),
+
+    # ── Patient responsibility (added in migration 193) ─────────────────
+    "remaining_deductible": ("vob", "remaining_deductible"),
+    "remaining_oop": ("vob", "remaining_oop"),
+    "total_remaining_pr": ("vob", "total_remaining_pr"),
+    "pr_comments": ("vob", "pr_comments"),
+
+    # ── Authorization (added in migration 193) ──────────────────────────
+    "auth_required": ("vob", "auth_required"),
+    "auth_phone_number": ("vob", "auth_phone_number"),
+    "authorization_dept": ("vob", "authorization_dept"),
+    "day_limits": ("vob", "day_limits"),
+    "pre_cert_penalty": ("vob", "pre_cert_penalty"),
+
+    # ── Level-of-care coverage (added in migration 193) ─────────────────
+    # *_code keys in FIELD_DEFS hold the human-readable details that appear
+    # next to the HCPCS code in the Salesforce table.
+    "coverage_detox": ("vob", "coverage_detox"),
+    "coverage_detox_code": ("vob", "coverage_detox_details"),
+    "coverage_residential": ("vob", "coverage_residential"),
+    "coverage_residential_code": ("vob", "coverage_residential_details"),
+    "coverage_php": ("vob", "coverage_php"),
+    "coverage_php_code": ("vob", "coverage_php_details"),
+    "coverage_iop": ("vob", "coverage_iop"),
+    "coverage_iop_code": ("vob", "coverage_iop_details"),
+    "coverage_op": ("vob", "coverage_op"),
+    "coverage_op_code": ("vob", "coverage_op_details"),
+    "coverage_comments": ("vob", "coverage_comments"),
+
+    # ── Reference / audit (added in migration 193) ──────────────────────
+    "insurance_rep": ("vob", "insurance_rep"),
+    "reference_number": ("vob", "reference_number"),
+    "verified_by": ("vob", "verified_by"),
+    "verified_date_time": ("vob", "verified_date_time"),
+
+    # ── Lead-side fields (closer-owned demographics) ────────────────────
+    # Billers cannot apply these — handled in apply_parsed_pdf. They live
+    # on CRMEnhancement because reps consume them outside the VOB flow too.
     "patient_name": ("lead", "patient_name"),
     "patient_dob": ("lead", "patient_dob"),
     "subscriber_name": ("lead", "primary_subscriber"),
     "subscriber_dob": ("lead", "subscriber_dob"),
     "subscriber_employer": ("lead", "subscriber_employer"),
-    "group_number": ("lead", "group_id"),
 }
 
 # Fields that should be parsed as currency (strip $, commas → float)
@@ -402,14 +455,36 @@ CURRENCY_FIELDS = {
 # Fields that should be parsed as percentage (strip % → int)
 PERCENT_FIELDS = {"coinsurance"}
 
+# Fields that should be parsed as dates ("MM/DD/YYYY" → date)
+DATE_FIELDS = {"effective_date", "term_date"}
+
+
+_CURRENCY_TOKEN_RE = re.compile(r"-?\$?\s*([\d,]+(?:\.\d+)?)")
+
 
 def clean_currency(value: str) -> Optional[float]:
-    """Parse a currency string like '$1,234.56' → 1234.56."""
+    """Parse the FIRST currency amount out of a string.
+
+    Handles:
+      - "$1,234.56"              -> 1234.56
+      - "$1,750.00 of $3,000.00" -> 1750.00   (Salesforce accumulator format)
+      - "$250 ER, $50 spec"      -> 250.0     (multi-line-item copay strings)
+      - "1234"                   -> 1234.0
+      - ""/None                  -> None
+
+    Previously the function stripped every non-numeric char and ran ``float()``
+    on the result. That corrupted multi-amount strings: "$250 ER, $50 specialist,
+    $20 PCP" became 2505020.0, and "$X of $Y" became invalid (two dots) → None,
+    silently dropping deductible_met / oop_met.
+    """
     if not value:
         return None
-    cleaned = re.sub(r'[^\d.\-]', '', value)
+    match = _CURRENCY_TOKEN_RE.search(value)
+    if not match:
+        return None
+    token = match.group(1).replace(",", "")
     try:
-        return float(cleaned)
+        return float(token)
     except (ValueError, TypeError):
         return None
 
@@ -423,6 +498,27 @@ def clean_percent(value: str) -> Optional[int]:
         return int(cleaned)
     except (ValueError, TypeError):
         return None
+
+
+def clean_date(value: str):
+    """Parse a date string from the Salesforce VOB PDF → ``datetime.date``.
+
+    Salesforce print-to-PDF emits dates as MM/DD/YYYY most of the time but a
+    few clients flip to YYYY-MM-DD or DD/MM/YYYY. Returns None on anything
+    we can't parse rather than raising — keeps apply-parsed atomic when one
+    of dozens of fields is misformatted.
+    """
+    from datetime import datetime as _dt
+
+    if not value:
+        return None
+    cleaned = value.strip()
+    for fmt in ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return _dt.strptime(cleaned, fmt).date()
+        except (ValueError, TypeError):
+            continue
+    return None
 
 
 def map_parsed_to_columns(parsed: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -455,6 +551,12 @@ def map_parsed_to_columns(parsed: dict[str, Any]) -> dict[str, dict[str, Any]]:
             coerced = clean_percent(value)
             if coerced is not None:
                 value = coerced
+            else:
+                continue
+        elif parsed_key in DATE_FIELDS:
+            coerced = clean_date(value)
+            if coerced is not None:
+                value = coerced.isoformat()  # JSON-safe — apply layer parses back
             else:
                 continue
 

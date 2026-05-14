@@ -6322,6 +6322,58 @@ class CRMVOBRecord(Base):
     loss_qa = Column(Boolean, nullable=True)
     loss_review_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
 
+    # ── Expanded policy + coverage fields (migration 193) ─────────────
+    # The VOB PDF parser extracts these from billing-company Salesforce PDFs.
+    # Before 193 they were dropped after parsing because the schema only had
+    # the 11 benefit-summary columns above. Keeping them as concrete columns
+    # (not just JSONB) so they're queryable for reporting and surfaceable in
+    # the drawer UI without a JSON lookup.
+
+    # Policy info
+    group_number = Column(String(100), nullable=True)
+    payer_id = Column(String(50), nullable=True)
+    funding_type = Column(String(50), nullable=True)
+    insurance_phone = Column(String(50), nullable=True)
+    claims_address = Column(Text, nullable=True)
+    effective_date = Column(Date, nullable=True)
+    term_date = Column(Date, nullable=True)
+    policy_comments = Column(Text, nullable=True)
+
+    # Patient responsibility (remaining amounts — different from accumulators)
+    remaining_deductible = Column(Numeric(12, 2), nullable=True)
+    remaining_oop = Column(Numeric(12, 2), nullable=True)
+    total_remaining_pr = Column(Numeric(12, 2), nullable=True)
+    pr_comments = Column(Text, nullable=True)
+
+    # Authorization
+    auth_required = Column(String(255), nullable=True)  # e.g. "Yes for Detox/Res/PHP"
+    auth_phone_number = Column(String(50), nullable=True)
+    authorization_dept = Column(String(255), nullable=True)
+    day_limits = Column(Text, nullable=True)
+    pre_cert_penalty = Column(Text, nullable=True)
+
+    # Level-of-care coverage — five rows in the Salesforce coverage/codes
+    # table. Each has a yes/no/conditional answer plus a free-form details
+    # column. Kept as separate fields so reporting can filter on "covered
+    # for PHP" without parsing free text.
+    coverage_detox = Column(String(50), nullable=True)
+    coverage_detox_details = Column(Text, nullable=True)
+    coverage_residential = Column(String(50), nullable=True)
+    coverage_residential_details = Column(Text, nullable=True)
+    coverage_php = Column(String(50), nullable=True)
+    coverage_php_details = Column(Text, nullable=True)
+    coverage_iop = Column(String(50), nullable=True)
+    coverage_iop_details = Column(Text, nullable=True)
+    coverage_op = Column(String(50), nullable=True)
+    coverage_op_details = Column(Text, nullable=True)
+    coverage_comments = Column(Text, nullable=True)
+
+    # Reference / audit-of-payer-call
+    insurance_rep = Column(String(255), nullable=True)
+    reference_number = Column(String(100), nullable=True)
+    verified_by = Column(String(255), nullable=True)
+    verified_date_time = Column(String(100), nullable=True)  # PDF format varies — kept as text
+
     # Full parsed output from uploaded billing company VOB PDFs (Salesforce print-to-PDF)
     parsed_pdf_data = Column(JSON, nullable=True)
 
@@ -6338,6 +6390,8 @@ class CRMVOBRecord(Base):
         Index("ix_crm_vob_records_org_lead", "organization_id", "lead_id"),
         Index("ix_crm_vob_records_status", "status"),
         Index("ix_crm_vob_records_lead_created", "lead_id", "created_at"),
+        # Reporting: "VOBs expiring in next N days" runs term_date scans
+        Index("ix_crm_vob_records_term_date", "term_date"),
     )
 
 
