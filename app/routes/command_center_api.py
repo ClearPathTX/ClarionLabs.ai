@@ -492,6 +492,100 @@ def _coerce_headline_metric(raw: Any) -> dict | None:
 
 
 # ---------------------------------------------------------------------------
+# Live Anomalies (Pulse "Live Anomalies" band)
+# ---------------------------------------------------------------------------
+#
+# Read-side companion to the anomaly detector (app/workers/anomaly_detection_tasks.py).
+# The detector inserts one notifications row per user per fired anomaly (fan-out
+# for the bell-icon inbox); this endpoint collapses that fan-out back into one
+# row per anomaly using DISTINCT ON the dedupe_key carried in extra_data.
+#
+# Sorted critical → warning → info, then most recent first. Returns at most 10.
+# ---------------------------------------------------------------------------
+
+_ANOMALY_WINDOW_HOURS = 48
+_ANOMALY_MAX_ROWS = 10
+
+
+@router.get("/anomalies")
+async def live_anomalies(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Return deduped anomalies for the current org over the last 48h.
+
+    Response shape:
+      { "anomalies": [ { id, severity, title, message, created_at,
+                         platform, metric, metric_label, entity,
+                         current_value, baseline_mean, z_score, delta_pct,
+                         band_before, band_after, confidence,
+                         suggested_investigation, seed_prompt } ] }
+    """
+    deactivate_rls_for_internal_user(db, current_user)
+    org_id = _resolve_org_id(ctx, current_user)
+    if not org_id:
+        return {"anomalies": []}
+
+    rows = db.execute(text("""
+        SELECT DISTINCT ON (extra_data->>'dedupe_key')
+               id, severity, title, message, created_at, extra_data
+        FROM notifications
+        WHERE organization_id = :org
+          AND notification_type = 'anomaly_detected'
+          AND created_at >= NOW() - make_interval(hours => :hours)
+          AND created_at <= NOW()
+        ORDER BY extra_data->>'dedupe_key', created_at DESC
+    """), {"org": org_id, "hours": _ANOMALY_WINDOW_HOURS}).fetchall()
+
+    severity_rank = {"critical": 0, "warning": 1, "info": 2}
+    items: list[dict] = []
+    for row in rows:
+        extra = _coerce_extra_data(row[5])
+        items.append({
+            "id": row[0],
+            "severity": row[1] or "info",
+            "title": row[2],
+            "message": row[3],
+            "created_at": row[4].isoformat() if row[4] else None,
+            "platform": extra.get("platform"),
+            "metric": extra.get("metric"),
+            "metric_label": extra.get("metric_label"),
+            "entity": extra.get("entity"),
+            "current_value": extra.get("current_value"),
+            "baseline_mean": extra.get("baseline_mean"),
+            "z_score": extra.get("z_score"),
+            "delta_pct": extra.get("delta_pct"),
+            "band_before": extra.get("band_before"),
+            "band_after": extra.get("band_after"),
+            "confidence": extra.get("confidence"),
+            "suggested_investigation": extra.get("suggested_investigation"),
+            "seed_prompt": extra.get("seed_prompt"),
+        })
+
+    items.sort(key=lambda it: (
+        severity_rank.get(it["severity"], 9),
+        -(datetime.fromisoformat(it["created_at"]).timestamp()
+          if it["created_at"] else 0),
+    ))
+    return {"anomalies": items[:_ANOMALY_MAX_ROWS]}
+
+
+def _coerce_extra_data(raw: Any) -> dict:
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+# ---------------------------------------------------------------------------
 # Helpers — org resolution shared across all endpoints
 # ---------------------------------------------------------------------------
 

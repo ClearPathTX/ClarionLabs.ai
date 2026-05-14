@@ -188,6 +188,40 @@ export interface ModuleBrief {
 export type ModuleBriefsResponse = Record<ModuleBriefSlug, ModuleBrief | null>
 
 // ---------------------------------------------------------------------------
+// Types — Live Anomalies (Pulse band)
+// ---------------------------------------------------------------------------
+
+/** Severity ladder shared with the bell-icon notifications row. */
+export type AnomalySeverity = 'critical' | 'warning' | 'info'
+
+/** One deduped anomaly row. Maps to `notifications.extra_data` written by
+ *  app/workers/anomaly_detection_tasks.py. */
+export interface LiveAnomaly {
+  id: number
+  severity: AnomalySeverity
+  title: string
+  message: string
+  created_at: string | null
+  platform: string | null
+  metric: string | null
+  metric_label: string | null
+  entity: { type?: string; id?: string; name?: string | null } | null
+  current_value: number | null
+  baseline_mean: number | null
+  z_score: number | null
+  delta_pct: number | null
+  band_before: string | null
+  band_after: string | null
+  confidence: number | null
+  suggested_investigation: string | null
+  seed_prompt: string | null
+}
+
+export interface LiveAnomaliesResponse {
+  anomalies: LiveAnomaly[]
+}
+
+// ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
 
@@ -221,6 +255,17 @@ class CommandCenterApiService {
     })
     if (!res.ok) {
       throw new Error(`module-briefs failed: ${res.status}`)
+    }
+    return res.json()
+  }
+
+  async liveAnomalies(signal?: AbortSignal): Promise<LiveAnomaliesResponse> {
+    const res = await apiFetch(`${BASE_URL}/anomalies`, {
+      signal,
+      headers: authedHeaders(),
+    })
+    if (!res.ok) {
+      throw new Error(`anomalies failed: ${res.status}`)
     }
     return res.json()
   }

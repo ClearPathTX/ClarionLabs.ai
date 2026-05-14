@@ -4,11 +4,14 @@ import { useNavigate } from 'react-router-dom'
 import { ClarionMark } from '../brand/ClarionMark'
 import { McIcon } from './McIcon'
 import { McBriefModal } from './McBriefModal'
+import { LiveAnomaliesBand } from './LiveAnomaliesBand'
+import { AnomalyDetailModal } from './AnomalyDetailModal'
 import { AskClarionButton } from '../clarion/AskClarionButton'
 import {
   commandCenterApi,
   type ModuleBriefsResponse,
   type ModuleBrief,
+  type LiveAnomaly,
 } from '../../services/commandCenterApi'
 import {
   synthReportApi,
@@ -81,6 +84,9 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const [briefs, setBriefs] = useState<ModuleBriefsResponse | null>(
     () => readCached<ModuleBriefsResponse>('briefs')
   )
+  const [anomalies, setAnomalies] = useState<LiveAnomaly[]>(
+    () => readCached<LiveAnomaly[]>('anomalies') ?? []
+  )
 
   // Brief modal — opened when the user clicks a daily-briefing card body.
   // Holds the (brief, source) pair so the modal can render the source pill
@@ -88,6 +94,7 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const [briefModal, setBriefModal] = useState<
     { brief: ModuleBrief; source: 'META' | 'GOOGLE' | 'CALLS' } | null
   >(null)
+  const [anomalyModal, setAnomalyModal] = useState<LiveAnomaly | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -100,6 +107,15 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
         writeCached('briefs', r)
       })
       .catch((e) => console.warn('module-briefs fetch failed', e))
+
+    commandCenterApi
+      .liveAnomalies()
+      .then((r) => {
+        if (cancelled) return
+        setAnomalies(r.anomalies)
+        writeCached('anomalies', r.anomalies)
+      })
+      .catch((e) => console.warn('anomalies fetch failed', e))
 
     for (const w of ['30d', '7d'] as const) {
       Promise.all(
@@ -263,8 +279,19 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
         />
       </section>
 
-      {/* ── 3. Daily briefings band ──────────────────────────── */}
-      <section className="pulse-briefs" aria-labelledby="pulse-briefs-title">
+      {/* ── 2b/3. Right rail (anomalies on top + daily briefings) ──
+       * Wraps both into a single grid-column 2 child so the anomalies
+       * card stays above the briefings stack regardless of how tall the
+       * synth hero grows. The wrapper takes the sticky position so both
+       * the band and the briefs ride together on scroll.
+       * ─────────────────────────────────────────────────────── */}
+      <div className="pulse-rail">
+        <LiveAnomaliesBand
+          anomalies={anomalies}
+          onSelect={setAnomalyModal}
+        />
+
+        <section className="pulse-briefs" aria-labelledby="pulse-briefs-title">
         <div className="pulse-briefs-head">
           <div className="pulse-briefs-head-l">
             <span className="pulse-section-eyebrow" style={{ marginBottom: 0 }}>
@@ -291,7 +318,8 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
             )
           })}
         </div>
-      </section>
+        </section>
+      </div>
 
       </div>
 
@@ -306,6 +334,14 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
           source={briefModal.source}
           analystPath={analystPath}
           onClose={() => setBriefModal(null)}
+        />
+      )}
+
+      {anomalyModal && (
+        <AnomalyDetailModal
+          anomaly={anomalyModal}
+          analystPath={analystPath}
+          onClose={() => setAnomalyModal(null)}
         />
       )}
     </section>
