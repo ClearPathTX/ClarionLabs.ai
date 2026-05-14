@@ -113,6 +113,10 @@ function postClientEvent(payload: Record<string, unknown>): void {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        // CSRF middleware (csrf_protection.py:85) blocks any POST without
+        // this header — without it the breadcrumb 403s and shows console
+        // noise on every Twilio lifecycle event.
+        'X-Requested-With': 'xmlhttprequest',
         Authorization: `Bearer ${authToken}`,
       },
       body: JSON.stringify(enriched),

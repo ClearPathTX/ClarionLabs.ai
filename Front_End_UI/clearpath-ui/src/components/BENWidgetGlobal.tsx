@@ -36,7 +36,12 @@ const EXCLUDED_PREFIXES = [
 
 // Cached BEN-access probe result so we don't repeatedly call a 403
 // endpoint on every navigation. Cleared on logout (see authApi.logout).
-const BEN_ACCESS_KEY = 'ben_access_v1'
+//
+// Cache key bumped to v2: v1 was poisoned for many SaaS users by the
+// `isClient()` regression — sessions cached `denied` before the fix
+// landed and would otherwise keep hiding the widget until they cleared
+// sessionStorage manually.
+const BEN_ACCESS_KEY = 'ben_access_v2'
 
 type BenAccessState = 'unknown' | 'allowed' | 'denied'
 

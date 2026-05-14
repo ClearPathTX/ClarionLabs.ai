@@ -302,6 +302,46 @@ async def list_all_facilities(
     return [_build_facility_response(f, db, include_stats=True, organization_id=ctx.org_id) for f in facilities]
 
 
+@router.get("/facilities/my-assigned", response_model=List[FacilityResponse])
+async def list_my_assigned_facilities(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Return the facilities the current user is assigned to.
+
+    Rep-readable counterpart to `/facilities/all` (which is admin-only). The
+    Live Call Coach / standalone-mode warm-transfer panel needs each
+    facility's `transfer_number` + `external_transfer_number` to populate
+    its transfer dropdown — these values are not on the legacy
+    `FacilityRepAssignmentDB` table, so the panel previously hit the
+    admin endpoint and 403'd for every non-admin user.
+
+    Same `FacilityResponse` shape as `/facilities/all` but omits stats
+    (lead counts, cross-rep assignment lists). Includes only facilities
+    the rep is *actively* assigned to (FacilityRep.is_active == True).
+    """
+    rows = (
+        db.query(FacilityDB)
+        .join(FacilityRepDB, FacilityRepDB.facility_id == FacilityDB.id)
+        .filter(
+            FacilityDB.organization_id == ctx.org_id,
+            FacilityDB.is_active == True,
+            FacilityRepDB.rep_id == current_user.id,
+            FacilityRepDB.is_active == True,
+            FacilityRepDB.organization_id == ctx.org_id,
+        )
+        .order_by(FacilityDB.name)
+        .all()
+    )
+
+    return [
+        _build_facility_response(f, db, include_stats=False, organization_id=ctx.org_id)
+        for f in rows
+    ]
+
+
 @router.post("/facilities/create", response_model=FacilityResponse)
 async def create_facility(
     request: FacilityCreateRequest,

@@ -2794,12 +2794,21 @@ export const AutoDialer = () => {
   // Facilities Tab Functions
   // =========================================================================
 
-  // Fetch extended facility data for Facilities tab
-  const fetchFacilitiesData = async () => {
+  // Fetch facility data with transfer-number metadata.
+  //
+  // `scope='admin'` (default) hits `/facilities/all`, which is gated on
+  // `dialer.admin` and returns full stats — used by the Facilities admin tab.
+  //
+  // `scope='my'` hits `/facilities/my-assigned`, the rep-readable endpoint
+  // that returns just the facilities the current user is assigned to with
+  // their transfer numbers. Used by the standalone-mode warm-transfer panel
+  // so a non-admin rep doesn't 403 on the admin endpoint just to populate
+  // their transfer dropdown.
+  const fetchFacilitiesData = async (scope: 'admin' | 'my' = 'admin') => {
     setFacilitiesLoading(true)
     try {
-      // Use the admin facilities endpoint which returns facilities with real UUIDs
-      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/facilities/all`, { headers: getAuthHeaders() })
+      const path = scope === 'my' ? '/auto-dialer/facilities/my-assigned' : '/auto-dialer/facilities/all'
+      const res = await apiFetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders() })
       if (res.ok) {
         const data = await res.json()
         // Map FacilityResponse to FacilityDetail format
@@ -2826,7 +2835,11 @@ export const AutoDialer = () => {
       }
     } catch (err: any) {
       console.error('Error fetching facilities data:', err)
-      toast.error(err.message || 'Failed to load facilities')
+      // Standalone scope is a passive hydrate — never toast it. A rep with
+      // no assigned facilities will get an empty list, which is fine.
+      if (scope === 'admin') {
+        toast.error(err.message || 'Failed to load facilities')
+      }
     } finally {
       setFacilitiesLoading(false)
     }
@@ -2875,11 +2888,13 @@ export const AutoDialer = () => {
     }
   }, [activeTab])
 
-  // Also load facilities data on mount (standalone mode) so transfer panel
-  // has facility transfer numbers available without requiring a facilities tab visit
+  // Also load facilities data on mount (standalone mode) so the warm-transfer
+  // panel has transfer numbers available without requiring a Facilities tab
+  // visit. Use the rep-scoped endpoint so non-admin reps don't 403 on the
+  // admin endpoint just to hydrate their transfer dropdown.
   useEffect(() => {
     if (isStandaloneMode && facilitiesData.length === 0) {
-      fetchFacilitiesData()
+      fetchFacilitiesData('my')
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStandaloneMode])
@@ -5735,10 +5750,10 @@ export const AutoDialer = () => {
                   </button>
                 </div>
 
-                {/* Refresh Button */}
+                {/* Refresh Button — admin tab, always uses the admin endpoint. */}
                 <button
                   type="button"
-                  onClick={fetchFacilitiesData}
+                  onClick={() => fetchFacilitiesData('admin')}
                   className="dialer-btn dialer-btn-secondary"
                 >
                   <RefreshCw className="w-4 h-4" />
