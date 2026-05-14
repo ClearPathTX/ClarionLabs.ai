@@ -6,6 +6,7 @@ import {
 import { crmApi } from '../../../services/crmApi'
 import type { VOBDetailResponse, LeadNote, VOBParsePDFResponse } from '../../../services/crmApi'
 import { ParsedFieldsReviewPanel } from '../../crm/ParsedFieldsReviewPanel'
+import { PolicyDetailsSection } from '../../crm/PolicyDetailsSection'
 
 interface BillerVOBDrawerProps {
   vobId: string | null
@@ -254,9 +255,17 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
     setSaving('apply')
     setError(null)
     try {
+      // Forward the FULL parser output so the server can stash it in
+      // parsed_pdf_data JSONB — preserves any field the column allowlists
+      // currently drop (subscriber_address, accreditations, etc.).
       await crmApi.applyParsedVobPdf(detail.lead_id, detail.id, {
         vob_updates: parsedResult.vob_updates,
         lead_updates: parsedResult.lead_updates || {},
+        field_map: parsedResult.field_map,
+        sections: parsedResult.sections,
+        coverage_services: parsedResult.coverage_services,
+        accreditations: parsedResult.accreditations,
+        parse_quality: parsedResult.parse_quality,
       })
       setParsedResult(null)
       await refetch(detail.id)
@@ -384,6 +393,9 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
                   </div>
                 )}
               </Section>
+
+              {/* Section 2.5 — Policy & Coverage Details (auto-filled from PDF) */}
+              <PolicyDetailsSection detail={detail} />
 
               {/* Section 3 — Documents */}
               <Section icon={FileText} title="Documents" subtitle="Upload billing-company PDF to auto-fill benefits; download a branded VOB summary">

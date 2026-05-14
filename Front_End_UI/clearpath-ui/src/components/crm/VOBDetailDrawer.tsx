@@ -7,6 +7,7 @@ import { crmApi } from '../../services/crmApi'
 import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, VOBParsePDFResponse } from '../../services/crmApi'
 import { CollapsibleSection } from './CollapsibleSection'
 import { ParsedFieldsReviewPanel } from './ParsedFieldsReviewPanel'
+import { PolicyDetailsBlocks, hasPolicyData } from './PolicyDetailsSection'
 import { useCRM } from '../../contexts/CRMContext'
 
 /* ------------------------------------------------------------------ */
@@ -438,10 +439,18 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
     if (!detail || !parsedResult) return
     setApplyingParsed(true)
     try {
+      // Forward the FULL parser output (not just filtered updates) so the
+      // server can stash field_map + sections in parsed_pdf_data JSONB.
+      // Without this, any parsed field outside the column allowlist is lost.
       await crmApi.applyParsedVobPdf(detail.lead_id, detail.id, {
         vob_updates: parsedResult.vob_updates,
         lead_updates: parsedResult.lead_updates,
         save_full_parsed: true,
+        field_map: parsedResult.field_map,
+        sections: parsedResult.sections,
+        coverage_services: parsedResult.coverage_services,
+        accreditations: parsedResult.accreditations,
+        parse_quality: parsedResult.parse_quality,
       })
       setShowParseReview(false)
       setParsedResult(null)
@@ -573,6 +582,17 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                       </>
                     )}
                   </div>
+                </CollapsibleSection>
+              )}
+
+              {/* ── Section 1c: Policy & Coverage Details (auto-filled from PDF) ─ */}
+              {/* Renders inside CollapsibleSection so the chrome matches the */}
+              {/* surrounding sections. hasPolicyData() short-circuits the */}
+              {/* whole section for legacy rows so the drawer doesn't grow an */}
+              {/* empty "PDF data" stub when none has been parsed yet. */}
+              {hasPolicyData(detail) && (
+                <CollapsibleSection title="Policy & Coverage Details" icon={<FileText className="w-4 h-4" />} accentColor="teal" defaultOpen>
+                  <PolicyDetailsBlocks detail={detail} />
                 </CollapsibleSection>
               )}
 
