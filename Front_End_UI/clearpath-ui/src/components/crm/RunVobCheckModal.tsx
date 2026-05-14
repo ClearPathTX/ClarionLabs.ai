@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { X, Shield, Search, CheckCircle, XCircle, AlertCircle, Loader2 } from 'lucide-react'
+import { X, Shield, Search, CheckCircle, XCircle, AlertCircle, Loader2, RefreshCw } from 'lucide-react'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
 import type { LeadDetail, RunVobCheckRequest, RunVobCheckResponse } from '../../services/crmApi'
@@ -153,7 +153,10 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
         lead
       })
     }
-  }, [isOpen, lead])
+    // Dep on lead?.id (not the full lead object) so a parent-triggered
+    // lead refetch after a successful VOB check doesn't reset the modal
+    // back to the form and eat the result/error view the user is reading.
+  }, [isOpen, lead?.id])
 
   // Search payers
   useEffect(() => {
@@ -262,6 +265,17 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  // Soft-reset for "Try Again" — clears the result view but preserves form
+  // inputs so the user can tweak and re-submit without retyping. The full
+  // useEffect reset only fires on isOpen / lead.id changes.
+  const handleTryAgain = () => {
+    setStep('form')
+    setResult(null)
+    setError(null)
+    setAddedVobId(null)
+    setAddQueueError(null)
   }
 
   // "Add to VOB Queue" — promote the saved eligibility check into a CRMVOBRecord
@@ -781,10 +795,13 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
 
                   {/* Add-to-queue action — no VOB record is created until the
                       user explicitly clicks. Replaces the previous behavior
-                      where every check auto-routed to the biller queue. */}
+                      where every check auto-routed to the biller queue.
+                      Non-Active responses (AAA rejected, Mixed, Unknown,
+                      Inactive) also get a "Re-run" affordance — the agent
+                      can correct inputs and try again without reopening. */}
                   <div className="space-y-2 pt-2 border-t border-(--hairline-2)">
                     <p className="text-xs text-(--ink-mute) text-center">
-                      Eligibility data has been saved to this prospect. To send this VOB to the biller queue for follow-up, click below.
+                      Eligibility data has been saved to this prospect. Send this VOB to the biller queue, or re-run with corrections.
                     </p>
                     {addedVobId ? (
                       <div className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-(--ok-soft) border border-(--ok-line) text-(--ok) text-sm">
@@ -792,23 +809,34 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                         Added to VOB Queue
                       </div>
                     ) : (
-                      <button
-                        onClick={handleAddToQueue}
-                        disabled={isAddingToQueue}
-                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) font-semibold rounded-xl shadow-lg shadow-green-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                      >
-                        {isAddingToQueue ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            Adding…
-                          </>
-                        ) : (
-                          <>
-                            <Shield className="w-4 h-4" />
-                            Add to VOB Queue
-                          </>
+                      <div className="flex gap-2">
+                        {result?.is_active !== true && (
+                          <button
+                            onClick={handleTryAgain}
+                            className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/70 text-(--ink-soft) hover:text-(--ink) font-medium rounded-xl border border-(--hairline-2) transition-colors"
+                          >
+                            <RefreshCw className="w-4 h-4" />
+                            Re-run
+                          </button>
                         )}
-                      </button>
+                        <button
+                          onClick={handleAddToQueue}
+                          disabled={isAddingToQueue}
+                          className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) font-semibold rounded-xl shadow-lg shadow-green-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                        >
+                          {isAddingToQueue ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              Adding…
+                            </>
+                          ) : (
+                            <>
+                              <Shield className="w-4 h-4" />
+                              Add to VOB Queue
+                            </>
+                          )}
+                        </button>
+                      </div>
                     )}
                     {addQueueError && (
                       <div className="px-3 py-2 bg-(--crit-soft) border border-(--crit-line) rounded-xl flex items-center gap-2 text-(--crit) text-xs">
@@ -819,17 +847,86 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                   </div>
                 </>
               ) : (
-                /* Error Result */
-                <div className="text-center py-8">
-                  <XCircle className="w-16 h-16 text-(--crit) mx-auto mb-4" />
-                  <h3 className="text-xl font-bold text-(--crit) mb-2">VOB Check Failed</h3>
-                  <p className="text-(--ink-soft) mb-4">{result?.error_message || 'An error occurred while running the VOB check'}</p>
-                  <button
-                    onClick={() => setStep('form')}
-                    className="px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/50 text-(--ink-soft) rounded-xl transition-colors"
-                  >
-                    Try Again
-                  </button>
+                /* Error result — Stedi exception or empty payer response.
+                   Stays visible (no auto-dismiss) and shows what was
+                   submitted so the agent can spot data entry issues
+                   without retyping the whole form. */
+                <div className="space-y-4">
+                  <div className="rounded-xl p-4 border-2 bg-gradient-to-r from-red-500/20 to-orange-500/10 border-(--crit-line)">
+                    <div className="flex items-start gap-3">
+                      <XCircle className="w-8 h-8 text-(--crit) shrink-0 mt-0.5" />
+                      <div className="flex-1">
+                        <p className="text-xl font-bold text-(--crit)">VOB Check Failed</p>
+                        <p className="text-sm text-(--ink-soft) mt-1">
+                          {result?.error_message
+                            || 'The eligibility lookup couldn\'t complete. The payer may be temporarily unavailable, or the submitted details may need correction.'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline-2)/30">
+                    <p className="text-xs text-(--ink-mute) uppercase tracking-wider font-semibold mb-2">What you submitted</p>
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                      <div>
+                        <dt className="text-xs text-(--ink-mute)">Patient</dt>
+                        <dd className="text-(--ink)">{firstName} {lastName}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-(--ink-mute)">Date of Birth</dt>
+                        <dd className="text-(--ink)">{dateOfBirth || '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-(--ink-mute)">Payer</dt>
+                        <dd className="text-(--ink)">{selectedPayer?.name || '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-(--ink-mute)">Member ID</dt>
+                        <dd className="text-(--ink) font-mono">{memberId || '—'}</dd>
+                      </div>
+                      {groupNumber && (
+                        <div>
+                          <dt className="text-xs text-(--ink-mute)">Group #</dt>
+                          <dd className="text-(--ink) font-mono">{groupNumber}</dd>
+                        </div>
+                      )}
+                      {!isSubscriber && (
+                        <div className="col-span-2">
+                          <dt className="text-xs text-(--ink-mute)">Subscriber ({relationship})</dt>
+                          <dd className="text-(--ink)">{subscriberFirstName} {subscriberLastName}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  </div>
+
+                  <details className="bg-(--surface-2) rounded-xl border border-(--hairline-2)/30">
+                    <summary className="cursor-pointer px-4 py-3 text-sm text-(--ink-soft) hover:text-(--ink) select-none">
+                      Common causes
+                    </summary>
+                    <ul className="px-4 pb-4 text-xs text-(--ink-soft) space-y-1.5 list-disc list-inside">
+                      <li>Payer endpoint timed out — wait a minute and try again</li>
+                      <li>Member ID format mismatch (some payers require a leading prefix)</li>
+                      <li>Patient DOB or name doesn't match what the payer has on file</li>
+                      <li>Wrong payer selected — confirm the carrier (Aetna vs. Aetna Better Health, etc.)</li>
+                      <li>Payer's eligibility service is temporarily down</li>
+                    </ul>
+                  </details>
+
+                  <div className="flex gap-3 pt-2 border-t border-(--hairline-2)">
+                    <button
+                      onClick={onClose}
+                      className="flex-1 px-4 py-2 bg-(--surface-3) hover:bg-(--surface-3)/70 text-(--ink-soft) hover:text-(--ink) font-medium rounded-xl transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={handleTryAgain}
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) font-semibold rounded-xl shadow-lg shadow-green-500/25 transition-all"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      Try Again
+                    </button>
+                  </div>
                 </div>
               )}
 
