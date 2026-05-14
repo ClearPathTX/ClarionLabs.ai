@@ -19,7 +19,7 @@ from app.models.sqlalchemy_models import (
     CRMEnhancement,
     CRMLeadNote as CRMNote,
 )
-from app.core.pii_encryption import compute_pii_hash
+from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 from app.services.audit_service import log_audit, ACTION_CREATE
 
 DEFAULT_PROSPECT_STATUS = "new"
@@ -80,7 +80,7 @@ def create_prospect_from_source(
     """
 
     # ── Compute PII hashes ───────────────────────────────────────────────
-    phone_hash = compute_pii_hash(contact_phone, "phone") if contact_phone else None
+    phone_hash = compute_crm_phone_hash(contact_phone)
     email_hash = compute_pii_hash(contact_email, "email") if contact_email else None
     name_hash = compute_pii_hash(contact_name, "name") if contact_name else None
 

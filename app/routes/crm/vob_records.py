@@ -467,91 +467,19 @@ async def update_vob(
     )
 
     # ── Status-transition side-effects ────────────────────────────────
+    # sync_lead_from_vob_status + dispatch_vob_status_change_notifications
+    # live in app/services/vob_status_service.py and are shared with the
+    # auto-create path in vob.py so both writes use identical vocabulary
+    # and notifications.
     if new_status != old_status:
-        lead_name = (lead.contact_name or f"Prospect #{lead_id}") if lead else f"Prospect #{lead_id}"
-        facility_suffix = f" — {vob.facility_name}" if vob.facility_name else ""
-
-        # Sync VOB status to the lead record for all transitions
-        if lead:
-            lead.vob_status = new_status
-            if new_status in ("approved", "approved_with_funds"):
-                lead.vob_verified = True
-            elif new_status == "denied":
-                lead.vob_verified = False
-
-        # Fire notifications per stage
-        try:
-            from app.services.crm_notification_service import notify_crm_event
-
-            if new_status == "sent":
-                # Notify the biller (pulled_by user)
-                if vob.pulled_by_user_id:
-                    notify_crm_event(
-                        db, org_id, "vob_sent", vob.pulled_by_user_id,
-                        title=f"VOB Request Assigned: {lead_name}",
-                        message=f"New VOB request for {lead_name}{facility_suffix}",
-                        extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
-                    )
-
-            elif new_status == "in_progress":
-                # Notify managers that biller started working
-                from app.services.crm_notification_service import notify_managers
-                notify_managers(
-                    db, org_id, "vob_in_progress",
-                    title=f"VOB In Progress: {lead_name}",
-                    message=f"Biller has started working on VOB for {lead_name}{facility_suffix}",
-                    extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
-                )
-
-            elif new_status == "pending_approval":
-                # Notify managers — VOB ready for manager review
-                from app.services.crm_notification_service import notify_managers
-                from app.models.sqlalchemy_models import OrganizationMember
-                notify_managers(
-                    db, org_id, "vob_pending_approval",
-                    title=f"VOB Ready for Approval: {lead_name}",
-                    message=f"VOB for {lead_name}{facility_suffix} is ready for manager review",
-                    extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
-                )
-                # Also notify assigned rep if they're not already a manager (avoid duplicate)
-                if lead and lead.assigned_to_user_id:
-                    manager_ids = {
-                        m.user_id for m in db.query(OrganizationMember.user_id).filter(
-                            OrganizationMember.organization_id == org_id,
-                            OrganizationMember.status == "active",
-                            OrganizationMember.role.in_(["admin", "owner"]),
-                        ).all()
-                    }
-                    if lead.assigned_to_user_id not in manager_ids:
-                        notify_crm_event(
-                            db, org_id, "vob_pending_approval", lead.assigned_to_user_id,
-                            title=f"VOB Ready for Approval: {lead_name}",
-                            message=f"VOB for {lead_name}{facility_suffix} is ready for manager review",
-                            extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
-                        )
-
-            elif new_status in ("approved", "approved_with_funds"):
-                target_user = lead.assigned_to_user_id if lead else None
-                if target_user:
-                    label = "Approved with Funds" if new_status == "approved_with_funds" else "Approved"
-                    notify_crm_event(
-                        db, org_id, "vob_approved", target_user,
-                        title=f"VOB {label}: {lead_name}",
-                        message=f"VOB for {lead_name}{facility_suffix} has been {label.lower()}",
-                        extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
-                    )
-
-            elif new_status == "denied":
-                target_user = lead.assigned_to_user_id if lead else None
-                if target_user:
-                    notify_crm_event(
-                        db, org_id, "vob_denied", target_user,
-                        title=f"VOB Denied: {lead_name}",
-                        message=f"VOB for {lead_name}{facility_suffix} has been denied",
-                        extra_data={"lead_id": lead_id, "vob_id": vob.id, "vob_status": new_status},
-                    )
-        except Exception as e:
-            logger.warning(f"VOB notification failed: {e}")
+        from app.services.vob_status_service import (
+            sync_lead_from_vob_status,
+            dispatch_vob_status_change_notifications,
+        )
+        sync_lead_from_vob_status(lead, new_status)
+        dispatch_vob_status_change_notifications(
+            db, vob, lead, old_status=old_status, new_status=new_status, org_id=org_id,
+        )
 
     db.commit()
     db.refresh(vob)

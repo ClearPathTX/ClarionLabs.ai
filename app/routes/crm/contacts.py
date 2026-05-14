@@ -37,7 +37,7 @@ from .helpers import get_user_or_api_key, get_org_id_for_user, get_contact_or_40
 from app.db.session import get_db
 from app.models.crm_models import CRMContact, CRMAccount, CRMLead
 from app.models.sqlalchemy_models import User
-from app.core.pii_encryption import compute_pii_hash
+from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_EXPORT,
@@ -460,8 +460,10 @@ async def list_contacts(
             CRMContact.email.ilike(like),
             CRMContact.title.ilike(like),
         ]
-        # Hash-based exact match for PII
-        phone_hash = compute_pii_hash(search, "phone")
+        # Hash-based exact match for PII. compute_crm_phone_hash returns None
+        # unless `search` has exactly 10 digits, so partial-digit searches
+        # don't add a phone filter (would never match a strict hash anyway).
+        phone_hash = compute_crm_phone_hash(search)
         email_hash = compute_pii_hash(search, "email")
         if phone_hash:
             conditions.append(CRMContact.phone_hash == phone_hash)
@@ -541,7 +543,7 @@ async def create_contact(
         owner_user_id=data.owner_user_id or (user.id if user else None),
         created_by_user_id=user.id if user else None,
         email_hash=compute_pii_hash(data.email, "email") if data.email else None,
-        phone_hash=compute_pii_hash(data.phone, "phone") if data.phone else None,
+        phone_hash=compute_crm_phone_hash(data.phone),
     )
     db.add(contact)
     db.commit()
@@ -589,7 +591,7 @@ async def update_contact(
     if 'email' in payload:
         contact.email_hash = compute_pii_hash(payload['email'], "email") if payload['email'] else None
     if 'phone' in payload:
-        contact.phone_hash = compute_pii_hash(payload['phone'], "phone") if payload['phone'] else None
+        contact.phone_hash = compute_crm_phone_hash(payload['phone'])
 
     for key, value in payload.items():
         setattr(contact, key, value)
@@ -891,7 +893,7 @@ async def import_contacts(
             email = _h(row, 'email')
             phone = _h(row, 'phone')
             email_hash = compute_pii_hash(email, "email") if email else None
-            phone_hash = compute_pii_hash(phone, "phone") if phone else None
+            phone_hash = compute_crm_phone_hash(phone)
 
             # Look up existing match by hash
             existing = None

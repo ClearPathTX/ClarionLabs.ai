@@ -171,9 +171,9 @@ async def list_prospects(
             CRMEnhancement.facility_name.ilike(f"%{search_term}%"),
         ]
         digits_only = re.sub(r"\D", "", search_term)
-        if len(digits_only) >= 7:
-            from app.core.pii_encryption import compute_pii_hash
-            phone_hash = compute_pii_hash(digits_only, "phone")
+        if digits_only:
+            from app.core.pii_encryption import compute_crm_phone_hash
+            phone_hash = compute_crm_phone_hash(digits_only)
             if phone_hash:
                 search_conditions.append(CRMEnhancement.contact_phone_hash == phone_hash)
         if "@" in search_term:
@@ -251,7 +251,7 @@ async def create_prospect(
     if not (body.contact_name or body.contact_phone or body.contact_email):
         raise HTTPException(status_code=400, detail="At least one of name, phone, or email is required")
 
-    from app.core.pii_encryption import compute_pii_hash
+    from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 
     lead = CRMEnhancement(
         organization_id=org_id,
@@ -265,7 +265,7 @@ async def create_prospect(
         contact_city=body.contact_city,
         contact_state=body.contact_state,
         contact_zip=body.contact_zip,
-        contact_phone_hash=compute_pii_hash(body.contact_phone, "phone") if body.contact_phone else None,
+        contact_phone_hash=compute_crm_phone_hash(body.contact_phone),
         contact_email_hash=compute_pii_hash(body.contact_email, "email") if body.contact_email else None,
         contact_name_hash=compute_pii_hash(body.contact_name, "name") if body.contact_name else None,
         notes=body.notes,
@@ -368,8 +368,8 @@ async def update_prospect(
         changed_fields.append("contact_name")
     if "contact_phone" in changes:
         lead.contact_phone = changes.pop("contact_phone")
-        from app.core.pii_encryption import compute_pii_hash
-        lead.contact_phone_hash = compute_pii_hash(lead.contact_phone, "phone")
+        from app.core.pii_encryption import compute_crm_phone_hash
+        lead.contact_phone_hash = compute_crm_phone_hash(lead.contact_phone)
         changed_fields.append("contact_phone")
     if "contact_email" in changes:
         lead.contact_email = changes.pop("contact_email")

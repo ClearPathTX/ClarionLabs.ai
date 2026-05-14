@@ -25,6 +25,11 @@ from app.models.sqlalchemy_models import (
     BenBenefit,
 )
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.vob_status_service import (
+    derive_vob_status_from_eligibility,
+    sync_lead_from_vob_status,
+    dispatch_vob_status_change_notifications,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -530,10 +535,16 @@ async def run_vob_check_from_lead(
                     f"VOB check {check_id}: benefit extraction failed (check still saved): {benefit_err}"
                 )
 
-            # Sync to CRM lead
-            lead.vob_verified = db_check.is_active or False
-            lead.vob_status = db_check.coverage_status or "checked"
-            lead.vob_checked_at = datetime.utcnow()
+            # Derive the canonical VOB status from the eligibility result.
+            # See app/services/vob_status_service.py for the mapping rationale.
+            derived_status, derived_vob_verified = derive_vob_status_from_eligibility(db_check)
+
+            # Sync B.E.N. fields to the lead. lead.vob_status / vob_verified
+            # are written via sync_lead_from_vob_status so they use the
+            # canonical VOB vocabulary, matching what manual PATCH writes.
+            sync_lead_from_vob_status(lead, derived_status, set_checked_at=True)
+            if derived_vob_verified is False:
+                lead.vob_verified = False  # explicit override for denied/error cases
             lead.ben_patient_id = patient.id
             lead.ben_eligibility_check_id = check_id
             lead.ben_payer_name = request.payer_name
@@ -547,19 +558,21 @@ async def run_vob_check_from_lead(
             lead.ben_prior_auth_required = db_check.prior_auth_required
             lead.ben_last_sync_at = datetime.utcnow()
 
-            # ── Auto-create CRMVOBRecord for biller queue ──────────────
+            # ── Auto-create CRMVOBRecord for biller / manager queue ─────
+            # Status comes from derive_vob_status_from_eligibility above so
+            # we don't park records at 'sent' forever when eligibility
+            # already returned a clear Active/Inactive/error verdict.
             vob_record_id = None
             existing_vob = db.query(CRMVOBRecord).filter(
                 CRMVOBRecord.ben_eligibility_check_id == check_id
             ).first()
             if not existing_vob:
                 vob_record_id = str(uuid.uuid4())
-                # Auto-created VOBs land unclaimed (pulled_by_user_id=None) so the
-                # org's billing-company staff can pick them up via the biller portal.
-                # Internal CRM users still see them (the biller-scope filter only
-                # applies to role='biller' users). If an internal user wants to
-                # handle it themselves, they can claim it from the internal VOB
-                # drawer just like a biller would.
+                coverage_label = (
+                    "Active" if db_check.is_active is True
+                    else "Inactive" if db_check.is_active is False
+                    else (db_check.coverage_status or "Unknown")
+                )
                 vob_record = CRMVOBRecord(
                     id=vob_record_id,
                     organization_id=lead.organization_id,
@@ -570,7 +583,7 @@ async def run_vob_check_from_lead(
                     insurance_provider=db_check.payer_name_from_response or request.payer_name,
                     member_id=request.member_id,
                     plan_type=db_check.plan_type,
-                    status="sent",
+                    status=derived_status,
                     deductible=float(db_check.ind_deductible_total) if db_check.ind_deductible_total else None,
                     deductible_met=float(db_check.ind_deductible_met) if db_check.ind_deductible_met else None,
                     out_of_pocket_max=float(db_check.ind_oop_max) if db_check.ind_oop_max else None,
@@ -578,10 +591,21 @@ async def run_vob_check_from_lead(
                     coinsurance_percent=int(db_check.coinsurance_percent) if db_check.coinsurance_percent else None,
                     copay=float(db_check.copay_amount) if db_check.copay_amount else None,
                     facility_name=lead.facility_name,
-                    notes=f"Auto-created from B.E.N. check. Coverage: {'Active' if db_check.is_active else 'Inactive'}.",
+                    notes=f"Auto-created from B.E.N. check. Coverage: {coverage_label}.",
                 )
                 db.add(vob_record)
-                logger.info(f"Auto-created VOB record {vob_record_id} for lead {lead_id} from B.E.N. check {check_id[:8]}")
+                logger.info(
+                    f"Auto-created VOB record {vob_record_id} for lead {lead_id} "
+                    f"from B.E.N. check {check_id[:8]} at status={derived_status}"
+                )
+
+                # Notify the relevant audience based on derived status —
+                # old_status=None signals "newly created", and dispatch
+                # treats it as a transition into new_status.
+                dispatch_vob_status_change_notifications(
+                    db, vob_record, lead, old_status=None,
+                    new_status=derived_status, org_id=lead.organization_id,
+                )
 
             db.commit()
 
