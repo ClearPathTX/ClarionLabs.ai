@@ -1301,6 +1301,52 @@ async def parse_vob_pdf_endpoint(
         f"quality={parsed['parse_quality']}, size={len(file_bytes)}"
     )
 
+    # ── Persist the source PDF to S3 + CRMLeadFile ─────────────────────
+    # Reuses the existing VOB file attachment infrastructure (see crm/files.py
+    # _vob_file_key + uploaded_vob_file endpoint). Auto-saving on parse means
+    # every uploaded VOB PDF is recoverable for audit even if the biller hits
+    # Discard rather than Apply — admins frequently need to re-review the
+    # source document when a payer disputes a benefit summary weeks later.
+    saved_file_id: Optional[str] = None
+    try:
+        from app.routes.crm.files import _s3_client, _vob_file_key, S3_BUCKET
+        from app.models.sqlalchemy_models import CRMLeadFile
+        from botocore.exceptions import ClientError
+
+        saved_file_id = str(uuid.uuid4())
+        safe_name = file.filename or 'vob.pdf'
+        s3_key = _vob_file_key(org_id, lead_id, vob_id, saved_file_id, safe_name)
+        _s3_client().put_object(
+            Bucket=S3_BUCKET,
+            Key=s3_key,
+            Body=file_bytes,
+            ContentType='application/pdf',
+            # SSE-S3 server-side encryption (bucket default may already do this,
+            # but make the intent explicit for HIPAA-adjacent PII in VOBs).
+            ServerSideEncryption='AES256',
+        )
+        db.add(CRMLeadFile(
+            id=saved_file_id,
+            organization_id=org_id,
+            lead_id=lead_id,
+            vob_record_id=vob_id,
+            uploaded_by_user_id=user.id,
+            file_name=safe_name,
+            file_key=s3_key,
+            file_size=len(file_bytes),
+            content_type='application/pdf',
+            description=f'Parsed VOB PDF — quality={parsed["parse_quality"]}',
+        ))
+    except (ClientError, Exception) as e:
+        # Don't fail the parse if S3 is having a moment — the parser already
+        # gave the user a valid response and we shouldn't rollback their work.
+        # The audit row below still records that a parse happened; only the
+        # PDF copy is missing. Surfaced via log + Sentry capture upstream.
+        logger.warning(
+            f"VOB PDF parse succeeded but S3 save failed for vob {vob_id}: {e!r}"
+        )
+        saved_file_id = None
+
     # Audit the parse — no VOB mutation happens here, but PII flows through
     # the PDF and we want a forensic trail of who ran it on which VOB.
     log_audit(
@@ -1313,6 +1359,7 @@ async def parse_vob_pdf_endpoint(
             "fields_extracted": parsed["fields_extracted"],
             "fields_total": parsed["fields_total"],
             "parse_quality": parsed["parse_quality"],
+            "saved_file_id": saved_file_id,
         },
     )
     db.commit()

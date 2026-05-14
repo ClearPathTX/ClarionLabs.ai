@@ -8,6 +8,7 @@ import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, VOBPar
 import { CollapsibleSection } from './CollapsibleSection'
 import { ParsedFieldsReviewPanel } from './ParsedFieldsReviewPanel'
 import { PolicyDetailsBlocks, hasPolicyData } from './PolicyDetailsSection'
+import { VOBFilesList } from './VOBFilesList'
 import { useCRM } from '../../contexts/CRMContext'
 
 /* ------------------------------------------------------------------ */
@@ -271,6 +272,10 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
   const [showParseReview, setShowParseReview] = useState(false)
   const [applyingParsed, setApplyingParsed] = useState(false)
   const parseFileInputRef = useRef<HTMLInputElement>(null)
+  // Bumped after every successful parse so VOBFilesList refetches the
+  // attached-files list and shows the newly auto-saved PDF without
+  // requiring a full drawer remount.
+  const [filesRefreshKey, setFilesRefreshKey] = useState(0)
 
   /* ── Fetch ──────────────────────────────────────────────────────── */
 
@@ -422,6 +427,9 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
     try {
       const result = await crmApi.parseVobPdf(detail.lead_id, detail.id, file)
       setParsedResult(result)
+      // Parse-pdf endpoint auto-saves the source PDF to S3 + CRMLeadFile,
+      // so refresh the attached-files list to surface the new row.
+      setFilesRefreshKey((k) => k + 1)
       if (result.error) {
         console.error('Parse error:', result.error)
       } else {
@@ -584,6 +592,14 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                   </div>
                 </CollapsibleSection>
               )}
+
+              {/* ── Section 1b: VOB Source Documents (auto-saved on parse) ── */}
+              {/* Every PDF the biller uploads + parses is persisted to S3 + */}
+              {/* CRMLeadFile so admins can re-pull the original document */}
+              {/* weeks later (payer disputes, audit reviews, etc.). */}
+              <CollapsibleSection title="VOB Source Documents" icon={<FileText className="w-4 h-4" />} accentColor="blue" defaultOpen>
+                <VOBFilesList leadId={detail.lead_id} vobId={detail.id} refreshKey={filesRefreshKey} />
+              </CollapsibleSection>
 
               {/* ── Section 1c: Policy & Coverage Details (auto-filled from PDF) ─ */}
               {/* Renders inside CollapsibleSection so the chrome matches the */}
