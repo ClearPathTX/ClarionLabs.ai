@@ -42,6 +42,18 @@ export function hasPolicyData(detail: VOBDetailResponse): boolean {
     detail.coverage_op, detail.coverage_op_details, detail.coverage_comments,
     detail.insurance_rep, detail.reference_number, detail.verified_by,
     detail.verified_date_time,
+    // Migration 195 fields — also surface in the gate so legacy rows without
+    // migration-193 data but with parsed 195-era values still render.
+    detail.subscriber_ssn, detail.subscriber_relationship, detail.subscriber_address,
+    detail.pharmacy_vendor, detail.pharmacy_vendor_phone, detail.date_of_last_cob,
+    detail.aob_ptp, detail.is_primary_policy, detail.cobra,
+    detail.plan_through_employer, detail.month_to_month_plan, detail.aca_plan,
+    detail.vob_complete, detail.ded_applies_to_oop, detail.coins_apply_to_oop,
+    detail.ua_covered, detail.freestanding_facility_covered,
+    detail.plan_year_calendar_year, detail.individual_family_plan,
+    detail.oon_fee_schedule, detail.preexisting_exclusions, detail.third_party_pricing,
+    detail.dollar_limits, detail.ua_limits_restrictions, detail.ua_code_80305,
+    detail.state_restrictions,
   ]
   return policyFields.some((v) => v !== null && v !== '' && v !== undefined)
 }
@@ -113,11 +125,56 @@ export function PolicyDetailsBlocks({ detail }: PolicyDetailsSectionProps) {
     ['Verified At',   detail.verified_date_time],
   ]
 
-  const anyPolicy   = policy.some(([, v]) => v) || !!detail.policy_comments
-  const anyAuth     = auth.some(([, v]) => v)
-  const anyResp     = responsibility.some(([, v]) => v) || !!detail.pr_comments
-  const anyCoverage = locRows.length > 0 || !!detail.coverage_comments
-  const anyRef      = reference.some(([, v]) => v)
+  // ── Migration 195 fields — additional parser output ───────────────
+  const subscriber: Array<[string, string | null]> = [
+    ['SSN (masked)',  detail.subscriber_ssn],
+    ['Relationship',  detail.subscriber_relationship],
+    ['Address',       detail.subscriber_address],
+  ]
+  const pharmacy: Array<[string, string | null]> = [
+    ['Vendor',        detail.pharmacy_vendor],
+    ['Phone',         detail.pharmacy_vendor_phone],
+  ]
+  const planFlags: Array<[string, string | null]> = [
+    ['VOB Complete',     detail.vob_complete],
+    ['AOB / PTP',        detail.aob_ptp],
+    ['Primary Policy',   detail.is_primary_policy],
+    ['COBRA',            detail.cobra],
+    ['Through Employer', detail.plan_through_employer],
+    ['Month-to-Month',   detail.month_to_month_plan],
+    ['ACA Plan',         detail.aca_plan],
+    ['Ded → OOP',        detail.ded_applies_to_oop],
+    ['Coins → OOP',      detail.coins_apply_to_oop],
+    ['UA Covered',       detail.ua_covered],
+    ['Freestanding OK',  detail.freestanding_facility_covered],
+  ]
+  const planAttrs: Array<[string, string | null]> = [
+    ['Plan Year Type', detail.plan_year_calendar_year],
+    ['Ind / Family',   detail.individual_family_plan],
+    ['Last COB Date',  fmtDate(detail.date_of_last_cob)],
+  ]
+  const costShare: Array<[string, string | null]> = [
+    ['OON Fee Schedule',  detail.oon_fee_schedule],
+    ['3rd-Party Pricing', detail.third_party_pricing],
+  ]
+  const ua: Array<[string, string | null]> = [
+    ['Dollar Limits', detail.dollar_limits],
+    ['Code 80305',    detail.ua_code_80305],
+  ]
+
+  const anyPolicy     = policy.some(([, v]) => v) || !!detail.policy_comments
+  const anyAuth       = auth.some(([, v]) => v)
+  const anyResp       = responsibility.some(([, v]) => v) || !!detail.pr_comments
+  const anyCoverage   = locRows.length > 0 || !!detail.coverage_comments
+  const anyRef        = reference.some(([, v]) => v)
+  const anySubscriber = subscriber.some(([, v]) => v)
+  const anyPharmacy   = pharmacy.some(([, v]) => v)
+  const anyPlanFlags  = planFlags.some(([, v]) => v)
+  const anyPlanAttrs  = planAttrs.some(([, v]) => v)
+  const anyCostShare  = costShare.some(([, v]) => v)
+    || !!detail.preexisting_exclusions
+  const anyUA         = ua.some(([, v]) => v) || !!detail.ua_limits_restrictions
+  const anyOther      = !!detail.state_restrictions
 
   return (
     <div className="space-y-4 text-sm">
@@ -170,6 +227,56 @@ export function PolicyDetailsBlocks({ detail }: PolicyDetailsSectionProps) {
           <KeyedRows rows={reference} />
         </Block>
       )}
+
+      {/* ── Migration 195 fields ─────────────────────────────────── */}
+
+      {anySubscriber && (
+        <Block title="Subscriber Details">
+          <KeyedRows rows={subscriber} />
+        </Block>
+      )}
+
+      {anyPharmacy && (
+        <Block title="Pharmacy">
+          <KeyedRows rows={pharmacy} />
+        </Block>
+      )}
+
+      {anyPlanFlags && (
+        <Block title="Plan Flags">
+          <KeyedRows rows={planFlags} />
+        </Block>
+      )}
+
+      {anyPlanAttrs && (
+        <Block title="Plan Attributes">
+          <KeyedRows rows={planAttrs} />
+        </Block>
+      )}
+
+      {anyCostShare && (
+        <Block title="Cost-Share Rules">
+          <KeyedRows rows={costShare} />
+          {detail.preexisting_exclusions && (
+            <Comment text={`Preexisting exclusions: ${detail.preexisting_exclusions}`} />
+          )}
+        </Block>
+      )}
+
+      {anyUA && (
+        <Block title="Drug Screen / UA">
+          <KeyedRows rows={ua} />
+          {detail.ua_limits_restrictions && (
+            <Comment text={`UA restrictions: ${detail.ua_limits_restrictions}`} />
+          )}
+        </Block>
+      )}
+
+      {anyOther && detail.state_restrictions && (
+        <Block title="Other">
+          <Comment text={`State restrictions: ${detail.state_restrictions}`} />
+        </Block>
+      )}
     </div>
   )
 }
@@ -183,13 +290,18 @@ export function PolicyDetailsBlocks({ detail }: PolicyDetailsSectionProps) {
 export function PolicyDetailsSection({ detail }: PolicyDetailsSectionProps) {
   if (!hasPolicyData(detail)) return null
 
+  // Theme-aware chrome — uses the same CSS vars as the rest of the app
+  // (resolved via body.mode-light / body.mode-dark in ThemeContext) so the
+  // card switches color in light mode instead of staying dark-slate. The
+  // previous hardcoded slate-200/slate-900 left dark-on-dark text in light
+  // mode after a VOB PDF was applied.
   return (
-    <section className="rounded-lg border border-slate-800 bg-slate-900/40 p-4">
+    <section className="rounded-lg border border-(--hairline) bg-(--surface-2) p-4">
       <div className="mb-3 flex items-start gap-2">
-        <FileText className="mt-0.5 h-4 w-4 text-teal-300" />
+        <FileText className="mt-0.5 h-4 w-4 text-(--accent)" />
         <div>
-          <h3 className="text-sm font-semibold text-slate-200">Policy &amp; Coverage Details</h3>
-          <p className="text-xs text-slate-500">Auto-populated from the uploaded billing-company PDF</p>
+          <h3 className="text-sm font-semibold text-(--ink)">Policy &amp; Coverage Details</h3>
+          <p className="text-xs text-(--ink-mute)">Auto-populated from the uploaded billing-company PDF</p>
         </div>
       </div>
       <PolicyDetailsBlocks detail={detail} />

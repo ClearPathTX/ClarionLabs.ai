@@ -1115,6 +1115,10 @@ const OpportunityDetailInner = () => {
   const [opp, setOpp] = useState<OpportunityItem | null>(null)
   const [notes, setNotes] = useState<LeadNote[]>([])
   const [tasks, setTasks] = useState<CRMTask[]>([])
+  // All files attached to the lead (manual uploads + VOB PDFs auto-saved
+  // by the parse-pdf endpoint). Surfaced as a Documents card so admins can
+  // download the original source PDFs without opening every VOB drawer.
+  const [leadFiles, setLeadFiles] = useState<import('../services/crmApi').LeadFile[]>([])
   const [loading, setLoading] = useState(true)
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
   const [deleting, setDeleting] = useState(false)
@@ -1166,17 +1170,19 @@ const OpportunityDetailInner = () => {
         setContactRoles(roles)
         // Load notes + tasks + pre-screens + follow status if linked to a lead
         if (o.lead_id) {
-          const [n, t, ps, fs] = await Promise.all([
+          const [n, t, ps, fs, files] = await Promise.all([
             crmApi.getLeadNotes(o.lead_id, { pageSize: 50 }).catch(() => ({ notes: [] })),
             crmApi.getLeadTasks(o.lead_id, { pageSize: 50, includeDone: true }).catch(() => ({ tasks: [] })),
             crmApi.getLeadPreScreens(o.lead_id).catch(() => [] as PreScreenRecord[]),
             crmApi.getFollowStatus(o.lead_id).catch(() => ({ is_following: false, follower_count: 0 })),
+            crmApi.getLeadFiles(o.lead_id).catch(() => [] as import('../services/crmApi').LeadFile[]),
           ])
           if (!cancelled) {
             setNotes((n as any).notes || [])
             setTasks((t as any).tasks || [])
             setPreScreens(ps)
             setFollowStatus(fs)
+            setLeadFiles(files)
           }
         }
       } catch (e: any) {
@@ -2520,6 +2526,61 @@ const OpportunityDetailInner = () => {
                     <p className="text-[10px] text-(--ink-mute) px-3 pt-1">{doneTasks.length} completed</p>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Documents — all files attached to this lead, including VOB */}
+            {/* PDFs the biller uploaded (auto-saved on parse) so admins can */}
+            {/* re-pull the source document weeks later when a payer disputes */}
+            {/* a benefit summary. */}
+            {opp.lead_id && leadFiles.length > 0 && (
+              <div className="rounded-xl border border-(--hairline-2) bg-(--surface) overflow-hidden mb-4 border-l-[3px] border-l-(--accent)">
+                <div className="px-4 py-2.5 border-b border-(--hairline) bg-(--accent-soft) flex items-center gap-2">
+                  <FileText className="w-3.5 h-3.5 text-(--accent)" />
+                  <span className="text-xs font-semibold text-(--ink) uppercase tracking-wide">Documents</span>
+                  <span className="text-[10px] text-(--ink-mute)">({leadFiles.length})</span>
+                </div>
+                <ul className="p-3 space-y-1.5">
+                  {leadFiles.map((f) => (
+                    <li
+                      key={f.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-(--hairline) bg-(--surface-2) px-3 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FileText className="h-4 w-4 shrink-0 text-(--accent)" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm text-(--ink)">{f.file_name}</p>
+                          <p className="text-[10px] text-(--ink-mute)">
+                            {f.file_size != null
+                              ? f.file_size < 1024
+                                ? `${f.file_size} B`
+                                : f.file_size < 1024 * 1024
+                                  ? `${(f.file_size / 1024).toFixed(0)} KB`
+                                  : `${(f.file_size / (1024 * 1024)).toFixed(1)} MB`
+                              : ''}
+                            {f.uploaded_by_name ? ` • ${f.uploaded_by_name}` : ''}
+                            {' • '}
+                            {new Date(f.created_at).toLocaleString()}
+                            {f.description ? ` • ${f.description}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      {f.download_url ? (
+                        <a
+                          href={f.download_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md border border-(--hairline) px-2 py-1 text-xs text-(--ink) hover:bg-(--surface-3)/30"
+                          aria-label={`Download ${f.file_name}`}
+                        >
+                          Download
+                        </a>
+                      ) : (
+                        <span className="text-[10px] text-(--ink-mute)">no link</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
 

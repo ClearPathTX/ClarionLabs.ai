@@ -53,8 +53,15 @@ export const SaaSBillerQueue = () => {
   }, [reloadStats])
 
   // ── Queue fetch — re-run whenever filter or sort changes ───────────
+  // Default scope is the biller's active work: sent + in_progress. Once a
+  // VOB moves to pending_approval it belongs to the manager queue and
+  // shouldn't keep cluttering the biller's main view — that's what the
+  // "Awaiting Manager" tile is for if they want to follow up.
+  const DEFAULT_BILLER_STATUSES = ['sent', 'in_progress']
   useEffect(() => {
-    const effectiveStatus = tile ? TILE_TO_STATUS[tile] : statusFilter
+    const effectiveStatus = tile
+      ? TILE_TO_STATUS[tile]
+      : (statusFilter.length > 0 ? statusFilter : DEFAULT_BILLER_STATUSES)
     const params = {
       status: effectiveStatus.length ? effectiveStatus.join(',') : undefined,
       sort_by: sort === 'priority' ? 'file_priority' : 'created_at',

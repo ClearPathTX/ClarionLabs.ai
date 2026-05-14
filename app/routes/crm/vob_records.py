@@ -127,6 +127,33 @@ class VOBUpdate(BaseModel):
     reference_number: Optional[str] = None
     verified_by: Optional[str] = None
     verified_date_time: Optional[str] = None
+    # ── Remaining parser fields (migration 195) ───────────────────────
+    subscriber_ssn: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    subscriber_address: Optional[str] = None
+    pharmacy_vendor: Optional[str] = None
+    pharmacy_vendor_phone: Optional[str] = None
+    date_of_last_cob: Optional[str] = None  # ISO date string
+    aob_ptp: Optional[str] = None
+    is_primary_policy: Optional[str] = None
+    cobra: Optional[str] = None
+    plan_through_employer: Optional[str] = None
+    month_to_month_plan: Optional[str] = None
+    aca_plan: Optional[str] = None
+    vob_complete: Optional[str] = None
+    ded_applies_to_oop: Optional[str] = None
+    coins_apply_to_oop: Optional[str] = None
+    ua_covered: Optional[str] = None
+    freestanding_facility_covered: Optional[str] = None
+    plan_year_calendar_year: Optional[str] = None
+    individual_family_plan: Optional[str] = None
+    oon_fee_schedule: Optional[str] = None
+    preexisting_exclusions: Optional[str] = None
+    third_party_pricing: Optional[str] = None
+    dollar_limits: Optional[str] = None
+    ua_limits_restrictions: Optional[str] = None
+    ua_code_80305: Optional[str] = None
+    state_restrictions: Optional[str] = None
 
 
 class VOBResponse(BaseModel):
@@ -200,9 +227,36 @@ class VOBResponse(BaseModel):
     reference_number: Optional[str] = None
     verified_by: Optional[str] = None
     verified_date_time: Optional[str] = None
+    # ── Remaining parser fields (migration 195) ───────────────────────
+    subscriber_ssn: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    subscriber_address: Optional[str] = None
+    pharmacy_vendor: Optional[str] = None
+    pharmacy_vendor_phone: Optional[str] = None
+    date_of_last_cob: Optional[str] = None  # ISO date string
+    aob_ptp: Optional[str] = None
+    is_primary_policy: Optional[str] = None
+    cobra: Optional[str] = None
+    plan_through_employer: Optional[str] = None
+    month_to_month_plan: Optional[str] = None
+    aca_plan: Optional[str] = None
+    vob_complete: Optional[str] = None
+    ded_applies_to_oop: Optional[str] = None
+    coins_apply_to_oop: Optional[str] = None
+    ua_covered: Optional[str] = None
+    freestanding_facility_covered: Optional[str] = None
+    plan_year_calendar_year: Optional[str] = None
+    individual_family_plan: Optional[str] = None
+    oon_fee_schedule: Optional[str] = None
+    preexisting_exclusions: Optional[str] = None
+    third_party_pricing: Optional[str] = None
+    dollar_limits: Optional[str] = None
+    ua_limits_restrictions: Optional[str] = None
+    ua_code_80305: Optional[str] = None
+    state_restrictions: Optional[str] = None
 
     @field_validator(
-        "effective_date", "term_date",
+        "effective_date", "term_date", "date_of_last_cob",
         mode="before",
     )
     @classmethod
@@ -450,6 +504,33 @@ def _to_response(v: CRMVOBRecord) -> VOBResponse:
         reference_number=v.reference_number,
         verified_by=v.verified_by,
         verified_date_time=v.verified_date_time,
+        # ── Migration 195 columns ──────────────────────────────────────
+        subscriber_ssn=v.subscriber_ssn,
+        subscriber_relationship=v.subscriber_relationship,
+        subscriber_address=v.subscriber_address,
+        pharmacy_vendor=v.pharmacy_vendor,
+        pharmacy_vendor_phone=v.pharmacy_vendor_phone,
+        date_of_last_cob=_date_str(v.date_of_last_cob),
+        aob_ptp=v.aob_ptp,
+        is_primary_policy=v.is_primary_policy,
+        cobra=v.cobra,
+        plan_through_employer=v.plan_through_employer,
+        month_to_month_plan=v.month_to_month_plan,
+        aca_plan=v.aca_plan,
+        vob_complete=v.vob_complete,
+        ded_applies_to_oop=v.ded_applies_to_oop,
+        coins_apply_to_oop=v.coins_apply_to_oop,
+        ua_covered=v.ua_covered,
+        freestanding_facility_covered=v.freestanding_facility_covered,
+        plan_year_calendar_year=v.plan_year_calendar_year,
+        individual_family_plan=v.individual_family_plan,
+        oon_fee_schedule=v.oon_fee_schedule,
+        preexisting_exclusions=v.preexisting_exclusions,
+        third_party_pricing=v.third_party_pricing,
+        dollar_limits=v.dollar_limits,
+        ua_limits_restrictions=v.ua_limits_restrictions,
+        ua_code_80305=v.ua_code_80305,
+        state_restrictions=v.state_restrictions,
         created_at=v.created_at,
         updated_at=v.updated_at,
     )
@@ -529,6 +610,15 @@ async def create_vob(
     db.commit()
     db.refresh(vob)
 
+    # Sync lead.vob_status to the new record's status so the lead detail
+    # reflects "this lead is in the VOB workflow now". Mirrors the PATCH and
+    # from-check paths (auto-create paths historically did this too — manual
+    # create was the outlier). set_checked_at=False because manual create is
+    # agent-entered data, not a fresh eligibility check.
+    from app.services.vob_status_service import sync_lead_from_vob_status
+    sync_lead_from_vob_status(lead, vob.status, set_checked_at=False)
+    db.commit()
+
     log_audit(
         db, org_id, user.id if user else None, ACTION_CREATE, "crm_vob_record",
         resource_id=vob.id, ip_address=get_client_ip(request),
@@ -594,7 +684,7 @@ async def update_vob(
     #   * value == "YYYY-MM-DD" → parse to date
     #   * unparseable string → skip (don't 500 on a bad date input — frontend
     #                          handles validation, this is defense-in-depth)
-    _PATCH_DATE_COLS = {'effective_date', 'term_date'}
+    _PATCH_DATE_COLS = {'effective_date', 'term_date', 'date_of_last_cob'}
     for key, value in payload.items():
         if key in _PATCH_DATE_COLS and isinstance(value, str):
             if value == "":
@@ -1220,6 +1310,52 @@ async def parse_vob_pdf_endpoint(
         f"quality={parsed['parse_quality']}, size={len(file_bytes)}"
     )
 
+    # ── Persist the source PDF to S3 + CRMLeadFile ─────────────────────
+    # Reuses the existing VOB file attachment infrastructure (see crm/files.py
+    # _vob_file_key + uploaded_vob_file endpoint). Auto-saving on parse means
+    # every uploaded VOB PDF is recoverable for audit even if the biller hits
+    # Discard rather than Apply — admins frequently need to re-review the
+    # source document when a payer disputes a benefit summary weeks later.
+    saved_file_id: Optional[str] = None
+    try:
+        from app.routes.crm.files import _s3_client, _vob_file_key, S3_BUCKET
+        from app.models.sqlalchemy_models import CRMLeadFile
+        from botocore.exceptions import ClientError
+
+        saved_file_id = str(uuid.uuid4())
+        safe_name = file.filename or 'vob.pdf'
+        s3_key = _vob_file_key(org_id, lead_id, vob_id, saved_file_id, safe_name)
+        _s3_client().put_object(
+            Bucket=S3_BUCKET,
+            Key=s3_key,
+            Body=file_bytes,
+            ContentType='application/pdf',
+            # SSE-S3 server-side encryption (bucket default may already do this,
+            # but make the intent explicit for HIPAA-adjacent PII in VOBs).
+            ServerSideEncryption='AES256',
+        )
+        db.add(CRMLeadFile(
+            id=saved_file_id,
+            organization_id=org_id,
+            lead_id=lead_id,
+            vob_record_id=vob_id,
+            uploaded_by_user_id=user.id,
+            file_name=safe_name,
+            file_key=s3_key,
+            file_size=len(file_bytes),
+            content_type='application/pdf',
+            description=f'Parsed VOB PDF — quality={parsed["parse_quality"]}',
+        ))
+    except (ClientError, Exception) as e:
+        # Don't fail the parse if S3 is having a moment — the parser already
+        # gave the user a valid response and we shouldn't rollback their work.
+        # The audit row below still records that a parse happened; only the
+        # PDF copy is missing. Surfaced via log + Sentry capture upstream.
+        logger.warning(
+            f"VOB PDF parse succeeded but S3 save failed for vob {vob_id}: {e!r}"
+        )
+        saved_file_id = None
+
     # Audit the parse — no VOB mutation happens here, but PII flows through
     # the PDF and we want a forensic trail of who ran it on which VOB.
     log_audit(
@@ -1232,6 +1368,7 @@ async def parse_vob_pdf_endpoint(
             "fields_extracted": parsed["fields_extracted"],
             "fields_total": parsed["fields_total"],
             "parse_quality": parsed["parse_quality"],
+            "saved_file_id": saved_file_id,
         },
     )
     db.commit()
@@ -1316,10 +1453,22 @@ async def apply_parsed_pdf(
         'coverage_comments',
         # Reference / audit (migration 193)
         'insurance_rep', 'reference_number', 'verified_by', 'verified_date_time',
+        # Remaining parser fields (migration 195)
+        'subscriber_ssn', 'subscriber_relationship', 'subscriber_address',
+        'pharmacy_vendor', 'pharmacy_vendor_phone',
+        'date_of_last_cob',
+        'aob_ptp', 'is_primary_policy', 'cobra', 'plan_through_employer',
+        'month_to_month_plan', 'aca_plan', 'vob_complete',
+        'ded_applies_to_oop', 'coins_apply_to_oop',
+        'ua_covered', 'freestanding_facility_covered',
+        'plan_year_calendar_year', 'individual_family_plan',
+        'oon_fee_schedule', 'preexisting_exclusions', 'third_party_pricing',
+        'dollar_limits', 'ua_limits_restrictions', 'ua_code_80305',
+        'state_restrictions',
     }
     # Date columns need ISO-string → date coercion. The parser emits dates
     # as isoformat strings (clean_date) so this layer handles the round-trip.
-    _DATE_COLS = {'effective_date', 'term_date'}
+    _DATE_COLS = {'effective_date', 'term_date', 'date_of_last_cob'}
 
     applied_vob_cols: list[str] = []
     for col, value in data.vob_updates.items():

@@ -7,6 +7,7 @@ import { crmApi } from '../../../services/crmApi'
 import type { VOBDetailResponse, LeadNote, VOBParsePDFResponse } from '../../../services/crmApi'
 import { ParsedFieldsReviewPanel } from '../../crm/ParsedFieldsReviewPanel'
 import { PolicyDetailsSection } from '../../crm/PolicyDetailsSection'
+import { VOBFilesList } from '../../crm/VOBFilesList'
 
 interface BillerVOBDrawerProps {
   vobId: string | null
@@ -130,6 +131,9 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
   const [saving, setSaving] = useState<null | 'draft' | 'claim' | 'submit' | 'note' | 'pdf' | 'apply'>(null)
   const [error, setError] = useState<string | null>(null)
   const [parsedResult, setParsedResult] = useState<VOBParsePDFResponse | null>(null)
+  // Bumped after every successful parse so VOBFilesList refetches the
+  // attached-files list and surfaces the newly auto-saved PDF.
+  const [filesRefreshKey, setFilesRefreshKey] = useState(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // ── Fetch detail + notes when vobId changes ────────────────────────
@@ -243,6 +247,9 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
     try {
       const parsed = await crmApi.parseVobPdf(detail.lead_id, detail.id, file)
       setParsedResult(parsed)
+      // Parse-pdf endpoint auto-saves the source PDF to S3 + CRMLeadFile —
+      // refresh the attached-files list so the new row appears immediately.
+      setFilesRefreshKey((k) => k + 1)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'PDF parse failed')
     } finally {
@@ -392,6 +399,14 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
                     {ben.ind_oop_max ?? '—'}. Use as a reference — confirm with the rep before submitting.
                   </div>
                 )}
+              </Section>
+
+              {/* Section 2.4 — VOB Source Documents (auto-saved on parse) */}
+              {/* Every parsed PDF is persisted to S3 + CRMLeadFile so an */}
+              {/* admin can re-pull the source document weeks later when a */}
+              {/* payer disputes a benefit summary. */}
+              <Section icon={FileText} title="VOB Source Documents" subtitle="Original uploaded PDFs — saved on parse">
+                <VOBFilesList leadId={detail.lead_id} vobId={detail.id} refreshKey={filesRefreshKey} />
               </Section>
 
               {/* Section 2.5 — Policy & Coverage Details (auto-filled from PDF) */}

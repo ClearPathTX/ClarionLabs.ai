@@ -6374,6 +6374,56 @@ class CRMVOBRecord(Base):
     verified_by = Column(String(255), nullable=True)
     verified_date_time = Column(String(100), nullable=True)  # PDF format varies — kept as text
 
+    # ── Remaining parser fields (migration 195) ───────────────────────
+    # Migration 193 covered the high-priority biller-review fields. 195
+    # promotes the remaining parser output out of parsed_pdf_data JSONB
+    # so the drawer and reporting can read them as ordinary columns.
+    # Y/N flag columns stay VARCHAR (not BOOLEAN) because payers respond
+    # with qualifier strings like "Yes for Detox/Res/PHP" that we want
+    # to keep intact.
+
+    # Subscriber identity
+    subscriber_ssn = Column(String(50), nullable=True)
+    subscriber_relationship = Column(String(50), nullable=True)
+    subscriber_address = Column(Text, nullable=True)
+
+    # Pharmacy
+    pharmacy_vendor = Column(String(255), nullable=True)
+    pharmacy_vendor_phone = Column(String(50), nullable=True)
+
+    # Coordination of benefits
+    date_of_last_cob = Column(Date, nullable=True)
+
+    # Policy flags
+    aob_ptp = Column(String(20), nullable=True)
+    is_primary_policy = Column(String(20), nullable=True)
+    cobra = Column(String(20), nullable=True)
+    plan_through_employer = Column(String(20), nullable=True)
+    month_to_month_plan = Column(String(20), nullable=True)
+    aca_plan = Column(String(20), nullable=True)
+    vob_complete = Column(String(20), nullable=True)
+    ded_applies_to_oop = Column(String(20), nullable=True)
+    coins_apply_to_oop = Column(String(20), nullable=True)
+    ua_covered = Column(String(20), nullable=True)
+    freestanding_facility_covered = Column(String(20), nullable=True)
+
+    # Plan attributes
+    plan_year_calendar_year = Column(String(50), nullable=True)
+    individual_family_plan = Column(String(50), nullable=True)
+
+    # Cost-share rules
+    oon_fee_schedule = Column(String(255), nullable=True)
+    preexisting_exclusions = Column(Text, nullable=True)
+    third_party_pricing = Column(String(255), nullable=True)
+
+    # UA / drug screen
+    dollar_limits = Column(String(255), nullable=True)
+    ua_limits_restrictions = Column(Text, nullable=True)
+    ua_code_80305 = Column(String(255), nullable=True)
+
+    # Misc
+    state_restrictions = Column(Text, nullable=True)
+
     # Full parsed output from uploaded billing company VOB PDFs (Salesforce print-to-PDF)
     parsed_pdf_data = Column(JSON, nullable=True)
 
