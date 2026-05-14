@@ -48,6 +48,14 @@ _EXEMPT_PATH_PREFIXES = (
     "/crm/ctm-lead-sync/webhook",
     # Mac Mini device agents — server-to-server with X-Device-Key auth, not browsers
     "/device/",
+    # Twilio Voice SDK forensic breadcrumb. The browser fetch uses
+    # `keepalive: true` (so the post survives page teardown when a rep
+    # closes the tab mid-call), which strips the X-Requested-With header
+    # in Chromium/WebKit. The endpoint is authenticated by Bearer token
+    # and has no DB writes — only a log line — so CSRF protection isn't
+    # adding value here. Without this exemption every Twilio lifecycle
+    # event posts a 403 in the rep's console.
+    "/auto-dialer/my/client-event",
     # Public website intake — unauthenticated form submissions from external websites
     "/website-intake/",
     # Infrastructure
