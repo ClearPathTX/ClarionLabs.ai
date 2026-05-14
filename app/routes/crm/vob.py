@@ -30,6 +30,8 @@ from app.services.vob_status_service import (
     sync_lead_from_vob_status,
     dispatch_vob_status_change_notifications,
 )
+from app.services.stedi_service import aaa_user_message
+from .vob_records import VOBResponse, _to_response
 
 
 logger = logging.getLogger(__name__)
@@ -96,10 +98,12 @@ async def get_lead_ben_eligibility(
             if not patient:
                 return BenEligibilityData(has_eligibility=False)
 
-        # Get latest eligibility check for this patient
+        # Latest check of ANY status — error/AAA-rejected checks must surface
+        # on the lead detail so the agent can see what just happened instead
+        # of falling through to "No eligibility data available".
         latest_check = db.query(BenEligibilityCheck).filter(
             BenEligibilityCheck.patient_id == patient.id,
-            BenEligibilityCheck.status == "success"
+            BenEligibilityCheck.status != "pending",   # exclude in-flight rows
         ).order_by(BenEligibilityCheck.response_received_at.desc()).first()
 
         if not latest_check:
@@ -108,6 +112,34 @@ async def get_lead_ben_eligibility(
                 patient_id=patient.id,
                 patient_name=f"{patient.first_name} {patient.last_name}",
                 total_checks=0
+            )
+
+        # has_eligibility means "the latest check returned usable coverage
+        # info". Errored/AAA-rejected checks still get surfaced via
+        # latest_check_status + payer_error_* so the panel can render an
+        # error banner without pretending coverage data exists.
+        latest_is_usable = (
+            (latest_check.status or "").lower() == "success"
+            and not latest_check.payer_error_code
+        )
+        if not latest_is_usable:
+            return BenEligibilityData(
+                has_eligibility=False,
+                patient_id=patient.id,
+                patient_name=f"{patient.first_name} {patient.last_name}",
+                latest_check_id=latest_check.id,
+                latest_check_date=latest_check.response_received_at,
+                coverage_status=latest_check.coverage_status,
+                payer_name=latest_check.payer_name_from_response,
+                latest_check_status=latest_check.status,
+                payer_error_code=latest_check.payer_error_code,
+                payer_error_description=latest_check.payer_error_description,
+                payer_error_resolution=latest_check.payer_error_resolution,
+                payer_error_user_message=aaa_user_message(
+                    latest_check.payer_error_code, latest_check.payer_error_description
+                ) if latest_check.payer_error_code else None,
+                total_checks=db.query(BenEligibilityCheck)
+                    .filter(BenEligibilityCheck.patient_id == patient.id).count(),
             )
 
         # Get the policy for member ID
@@ -150,6 +182,7 @@ async def get_lead_ben_eligibility(
             prior_auth_phone=latest_check.prior_auth_phone,
             payer_contact_info=latest_check.payer_contact_info,
             payer_notes=latest_check.payer_notes,
+            latest_check_status=latest_check.status,
             total_checks=total_checks
         )
 
@@ -535,16 +568,11 @@ async def run_vob_check_from_lead(
                     f"VOB check {check_id}: benefit extraction failed (check still saved): {benefit_err}"
                 )
 
-            # Derive the canonical VOB status from the eligibility result.
-            # See app/services/vob_status_service.py for the mapping rationale.
-            derived_status, derived_vob_verified = derive_vob_status_from_eligibility(db_check)
-
-            # Sync B.E.N. fields to the lead. lead.vob_status / vob_verified
-            # are written via sync_lead_from_vob_status so they use the
-            # canonical VOB vocabulary, matching what manual PATCH writes.
-            sync_lead_from_vob_status(lead, derived_status, set_checked_at=True)
-            if derived_vob_verified is False:
-                lead.vob_verified = False  # explicit override for denied/error cases
+            # Sync the lead's B.E.N. eligibility snapshot. lead.vob_status /
+            # vob_verified are NOT touched here — those reflect the workflow
+            # status of a CRMVOBRecord, which is only created when the user
+            # explicitly clicks "Add to VOB Queue" (POST .../vobs/from-check).
+            lead.vob_checked_at = datetime.utcnow()
             lead.ben_patient_id = patient.id
             lead.ben_eligibility_check_id = check_id
             lead.ben_payer_name = request.payer_name
@@ -557,55 +585,6 @@ async def run_vob_check_from_lead(
             lead.ben_coinsurance_percent = db_check.coinsurance_percent
             lead.ben_prior_auth_required = db_check.prior_auth_required
             lead.ben_last_sync_at = datetime.utcnow()
-
-            # ── Auto-create CRMVOBRecord for biller / manager queue ─────
-            # Status comes from derive_vob_status_from_eligibility above so
-            # we don't park records at 'sent' forever when eligibility
-            # already returned a clear Active/Inactive/error verdict.
-            vob_record_id = None
-            existing_vob = db.query(CRMVOBRecord).filter(
-                CRMVOBRecord.ben_eligibility_check_id == check_id
-            ).first()
-            if not existing_vob:
-                vob_record_id = str(uuid.uuid4())
-                coverage_label = (
-                    "Active" if db_check.is_active is True
-                    else "Inactive" if db_check.is_active is False
-                    else (db_check.coverage_status or "Unknown")
-                )
-                vob_record = CRMVOBRecord(
-                    id=vob_record_id,
-                    organization_id=lead.organization_id,
-                    lead_id=lead_id,
-                    ben_eligibility_check_id=check_id,
-                    pulled_by_user_id=None,
-                    pulled_at=None,
-                    insurance_provider=db_check.payer_name_from_response or request.payer_name,
-                    member_id=request.member_id,
-                    plan_type=db_check.plan_type,
-                    status=derived_status,
-                    deductible=float(db_check.ind_deductible_total) if db_check.ind_deductible_total else None,
-                    deductible_met=float(db_check.ind_deductible_met) if db_check.ind_deductible_met else None,
-                    out_of_pocket_max=float(db_check.ind_oop_max) if db_check.ind_oop_max else None,
-                    oop_met=float(db_check.ind_oop_met) if db_check.ind_oop_met else None,
-                    coinsurance_percent=int(db_check.coinsurance_percent) if db_check.coinsurance_percent else None,
-                    copay=float(db_check.copay_amount) if db_check.copay_amount else None,
-                    facility_name=lead.facility_name,
-                    notes=f"Auto-created from B.E.N. check. Coverage: {coverage_label}.",
-                )
-                db.add(vob_record)
-                logger.info(
-                    f"Auto-created VOB record {vob_record_id} for lead {lead_id} "
-                    f"from B.E.N. check {check_id[:8]} at status={derived_status}"
-                )
-
-                # Notify the relevant audience based on derived status —
-                # old_status=None signals "newly created", and dispatch
-                # treats it as a transition into new_status.
-                dispatch_vob_status_change_notifications(
-                    db, vob_record, lead, old_status=None,
-                    new_status=derived_status, org_id=lead.organization_id,
-                )
 
             db.commit()
 
@@ -639,7 +618,7 @@ async def run_vob_check_from_lead(
                 payer_error_user_message=aaa_user_message(
                     db_check.payer_error_code, db_check.payer_error_description
                 ) if db_check.payer_error_code else None,
-                vob_record_id=vob_record_id,
+                vob_record_id=None,
             )
 
         except Exception as stedi_error:
@@ -663,3 +642,102 @@ async def run_vob_check_from_lead(
     except Exception as e:
         logger.error(f"Error running VOB check for lead {lead_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error running VOB check: {str(e)}")
+
+
+@router.post("/leads/{lead_id}/vobs/from-check/{check_id}", response_model=VOBResponse)
+async def create_vob_from_eligibility_check(
+    lead_id: int = Path(..., description="Lead database ID"),
+    check_id: str = Path(..., description="BenEligibilityCheck UUID"),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Promote a saved B.E.N. eligibility check into a CRMVOBRecord in the queue.
+
+    Called from the Run VOB modal's "Add to VOB Queue" button after the user
+    has reviewed the eligibility result. Replaces the previous behavior where
+    every Stedi response auto-created a queue entry (including AAA-rejected
+    and Mixed/Unknown responses that gave billers no actionable info).
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    org_id = get_org_id_for_user(user, app_db)
+
+    lead_q = db.query(CRMLead).filter(CRMLead.id == lead_id)
+    if org_id:
+        lead_q = lead_q.filter(CRMLead.organization_id == org_id)
+    lead = lead_q.first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Prospect not found")
+
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    if not check:
+        raise HTTPException(status_code=404, detail="Eligibility check not found")
+    if org_id and check.organization_id and check.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    # Pre-check + partial unique index (migration 196) protects against the
+    # race when two Add-to-Queue clicks fire simultaneously.
+    existing = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.ben_eligibility_check_id == check_id
+    ).first()
+    if existing:
+        return _to_response(existing)
+
+    derived_status, derived_verified = derive_vob_status_from_eligibility(check)
+
+    policy = db.query(BenInsurancePolicy).filter(
+        BenInsurancePolicy.id == check.policy_id
+    ).first() if check.policy_id else None
+
+    vob_record = CRMVOBRecord(
+        id=str(uuid.uuid4()),
+        organization_id=lead.organization_id,
+        lead_id=lead_id,
+        ben_eligibility_check_id=check_id,
+        pulled_by_user_id=None,
+        pulled_at=None,
+        insurance_provider=check.payer_name_from_response or (policy.payer_name if policy else None),
+        member_id=policy.member_id if policy else None,
+        plan_type=check.plan_type,
+        status=derived_status,
+        deductible=float(check.ind_deductible_total) if check.ind_deductible_total else None,
+        deductible_met=float(check.ind_deductible_met) if check.ind_deductible_met else None,
+        out_of_pocket_max=float(check.ind_oop_max) if check.ind_oop_max else None,
+        oop_met=float(check.ind_oop_met) if check.ind_oop_met else None,
+        coinsurance_percent=int(check.coinsurance_percent) if check.coinsurance_percent else None,
+        copay=float(check.copay_amount) if check.copay_amount else None,
+        facility_name=lead.facility_name,
+        notes=f"Added to queue by user from B.E.N. check {check_id[:8]}.",
+    )
+    db.add(vob_record)
+
+    sync_lead_from_vob_status(lead, derived_status, set_checked_at=True)
+    if derived_verified is False:
+        lead.vob_verified = False
+
+    try:
+        db.commit()
+    except IntegrityError:
+        # Race lost — another request inserted first. Return whichever row won.
+        db.rollback()
+        existing = db.query(CRMVOBRecord).filter(
+            CRMVOBRecord.ben_eligibility_check_id == check_id
+        ).first()
+        if existing:
+            return _to_response(existing)
+        raise
+
+    db.refresh(vob_record)
+
+    dispatch_vob_status_change_notifications(
+        db, vob_record, lead, old_status=None,
+        new_status=derived_status, org_id=lead.organization_id,
+    )
+
+    logger.info(
+        f"User-promoted VOB {vob_record.id} for lead {lead_id} from check "
+        f"{check_id[:8]} at status={derived_status}"
+    )
+
+    return _to_response(vob_record)

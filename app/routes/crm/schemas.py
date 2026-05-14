@@ -879,6 +879,15 @@ class BenEligibilityData(BaseModel):
     # Additional info
     payer_contact_info: Optional[str] = None
     payer_notes: Optional[str] = None
+    # Latest-check status + payer rejection details. Surfaced so the lead detail
+    # B.E.N. panel can render an error banner when the latest check came back
+    # AAA-rejected or errored, instead of silently falling through to the
+    # "No eligibility data available" empty state.
+    latest_check_status: Optional[str] = None
+    payer_error_code: Optional[str] = None
+    payer_error_description: Optional[str] = None
+    payer_error_resolution: Optional[str] = None
+    payer_error_user_message: Optional[str] = None
     # Checks history count
     total_checks: int = 0
 

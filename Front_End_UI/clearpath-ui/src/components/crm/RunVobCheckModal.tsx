@@ -51,6 +51,9 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
   const [result, setResult] = useState<RunVobCheckResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [step, setStep] = useState<'form' | 'result'>('form')
+  const [isAddingToQueue, setIsAddingToQueue] = useState(false)
+  const [addedVobId, setAddedVobId] = useState<string | null>(null)
+  const [addQueueError, setAddQueueError] = useState<string | null>(null)
 
   // Pre-fill from lead data - check multiple sources for each field
   useEffect(() => {
@@ -72,6 +75,9 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
       setResult(null)
       setError(null)
       setSelectedPayer(null)
+      setIsAddingToQueue(false)
+      setAddedVobId(null)
+      setAddQueueError(null)
 
       // Try multiple sources for patient name
       let name = lead.contact_name || lead.patient_name || ''
@@ -255,6 +261,25 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
       setError(err instanceof Error ? err.message : 'Failed to run VOB check')
     } finally {
       setIsSubmitting(false)
+    }
+  }
+
+  // "Add to VOB Queue" — promote the saved eligibility check into a CRMVOBRecord
+  // that billers/managers see in the queue. Allowed for any coverage_status
+  // including 'Payer Rejected' (real payers reject valid members sometimes;
+  // the biller may want to manually verify).
+  const handleAddToQueue = async () => {
+    if (!result?.check_id || isAddingToQueue || addedVobId) return
+    setIsAddingToQueue(true)
+    setAddQueueError(null)
+    try {
+      const vob = await crmApi.addCheckToVobQueue(lead.id, result.check_id)
+      setAddedVobId(vob.id)
+      onSuccess()
+    } catch (err) {
+      setAddQueueError(err instanceof Error ? err.message : 'Failed to add VOB to queue')
+    } finally {
+      setIsAddingToQueue(false)
     }
   }
 
@@ -754,9 +779,44 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                     </div>
                   )}
 
-                  <p className="text-xs text-(--ink-mute) text-center">
-                    VOB data has been synced to this prospect and a VOB record has been created in the biller queue for review.
-                  </p>
+                  {/* Add-to-queue action — no VOB record is created until the
+                      user explicitly clicks. Replaces the previous behavior
+                      where every check auto-routed to the biller queue. */}
+                  <div className="space-y-2 pt-2 border-t border-(--hairline-2)">
+                    <p className="text-xs text-(--ink-mute) text-center">
+                      Eligibility data has been saved to this prospect. To send this VOB to the biller queue for follow-up, click below.
+                    </p>
+                    {addedVobId ? (
+                      <div className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-(--ok-soft) border border-(--ok-line) text-(--ok) text-sm">
+                        <CheckCircle className="w-4 h-4" />
+                        Added to VOB Queue
+                      </div>
+                    ) : (
+                      <button
+                        onClick={handleAddToQueue}
+                        disabled={isAddingToQueue}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) font-semibold rounded-xl shadow-lg shadow-green-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                      >
+                        {isAddingToQueue ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            Adding…
+                          </>
+                        ) : (
+                          <>
+                            <Shield className="w-4 h-4" />
+                            Add to VOB Queue
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {addQueueError && (
+                      <div className="px-3 py-2 bg-(--crit-soft) border border-(--crit-line) rounded-xl flex items-center gap-2 text-(--crit) text-xs">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        {addQueueError}
+                      </div>
+                    )}
+                  </div>
                 </>
               ) : (
                 /* Error Result */

@@ -722,8 +722,40 @@ export interface BenEligibilityData {
   // Additional info
   payer_contact_info: string | null
   payer_notes: string | null
+  // Latest-check status + AAA rejection details. has_eligibility=false plus
+  // a non-null payer_error_code (or latest_check_status !== 'success') means
+  // the latest check failed — render an error banner instead of the empty state.
+  latest_check_status?: string | null
+  payer_error_code?: string | null
+  payer_error_description?: string | null
+  payer_error_resolution?: string | null
+  payer_error_user_message?: string | null
   // Checks history count
   total_checks: number
+}
+
+export interface VobRecord {
+  id: string
+  lead_id: number
+  ben_eligibility_check_id: string | null
+  pulled_by_user_id: number | null
+  pulled_at: string | null
+  insurance_provider: string | null
+  member_id: string | null
+  plan_type: string | null
+  status: string
+  priority: string | null
+  deductible: number | null
+  out_of_pocket_max: number | null
+  copay: number | null
+  coinsurance_percent: number | null
+  facility_name: string | null
+  approved_at: string | null
+  pa_approval_status: string | null
+  program: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string
 }
 
 // Run VOB Check from CRM Lead
@@ -2000,6 +2032,39 @@ class CRMApiService {
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to run VOB check' }))
       throw new Error(error.detail || 'Failed to run VOB check')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Promote a saved eligibility check into a CRMVOBRecord in the biller queue.
+   * Called from the Run VOB modal's "Add to VOB Queue" button.
+   */
+  async addCheckToVobQueue(leadId: number, checkId: string): Promise<VobRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/from-check/${checkId}`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to add VOB to queue' }))
+      throw new Error(error.detail || 'Failed to add VOB to queue')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * List CRMVOBRecord rows for a lead (queue items associated with this prospect).
+   */
+  async listLeadVobs(leadId: number): Promise<{ vobs: VobRecord[]; total: number }> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs?page=1&page_size=50`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to load VOB records')
     }
 
     return response.json()
