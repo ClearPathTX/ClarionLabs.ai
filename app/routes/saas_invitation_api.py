@@ -334,7 +334,11 @@ async def update_member_role(
     Change a member's role. Requires admin or owner role.
     Cannot change your own role or the last owner's role.
     """
-    if request.role not in ('admin', 'member', 'viewer', 'rep', 'biller'):
+    # Canonical role set after the PR 4 backfill is owner|admin|manager|rep|biller.
+    # `member`/`viewer` are retained transitionally so a still-open admin UI
+    # can't 400 on a pre-refactor role string — the backend silently treats
+    # them as `rep`-equivalent legacy aliases until the frontend caches refresh.
+    if request.role not in ('owner', 'admin', 'manager', 'rep', 'biller', 'member', 'viewer'):
         raise HTTPException(status_code=400, detail=f"Invalid role: {request.role}")
 
     member = db.query(OrganizationMember).filter(

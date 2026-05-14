@@ -65,13 +65,15 @@ export function ProfileDropdown({
       }
       return
     }
-    // SaaS variant
+    // SaaS variant.
+    // PR 3 RBAC refactor: prefer the org-membership role for menu gating;
+    // fall back to legacy `role` for pre-PR-1 cached sessions.
     const cached = saasApi.getUser()
     if (cached) {
       setUser({
         name: `${cached.first_name || ''} ${cached.last_name || ''}`.trim() || 'User',
         email: cached.email,
-        role: cached.role,
+        role: (cached.membership?.role as SaaSUser['role']) ?? cached.role,
       })
     }
     saasApi
@@ -80,7 +82,7 @@ export function ProfileDropdown({
         setUser({
           name: `${fresh.first_name || ''} ${fresh.last_name || ''}`.trim() || 'User',
           email: fresh.email,
-          role: fresh.role,
+          role: (fresh.membership?.role as SaaSUser['role']) ?? fresh.role,
         })
       })
       .catch(() => {

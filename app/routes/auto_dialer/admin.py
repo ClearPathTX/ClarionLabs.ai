@@ -52,21 +52,37 @@ router = APIRouter(tags=["Auto-Dialer - Admin"])
 # Authorization Dependencies
 # =============================================================================
 
-async def require_rep_admin(current_user: User = Depends(get_current_user)) -> User:
+async def require_rep_admin(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
     """
-    Dependency to require rep_admin role.
+    Dependency to require `dialer.admin` authority over dialer admin tooling.
 
-    Rep admins can:
+    Capability-first: SaaS-tenant managers/admins resolve via their
+    org-membership role. The Clarion-internal `User.role` legacy axis
+    remains for staff accounts that don't have an org membership
+    (standalone Auto-Dialer rep_admin / admin users).
+
+    Authorized callers can:
     - View all reps' session status
     - Assign leads to reps
     - Control other reps' dialers
     """
-    if current_user.role not in ('admin', 'rep_admin'):
-        raise HTTPException(
-            status_code=403,
-            detail="Rep admin or admin access required"
-        )
-    return current_user
+    from app.core.security import user_has_capability
+    if user_has_capability(current_user, "dialer.admin", db):
+        return current_user
+
+    if (
+        getattr(current_user, "user_type", "internal") == "internal"
+        and current_user.role in ("admin", "rep_admin")
+    ):
+        return current_user
+
+    raise HTTPException(
+        status_code=403,
+        detail="Rep admin or admin access required"
+    )
 
 
 # =============================================================================

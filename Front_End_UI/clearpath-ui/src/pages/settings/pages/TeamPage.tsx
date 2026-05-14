@@ -18,14 +18,31 @@ interface InvitationRow {
   status?: string
 }
 
-type RosterTab = 'all' | 'admins' | 'members' | 'inactive'
+type RosterTab = 'all' | 'leaders' | 'reps' | 'billers' | 'inactive'
 
 const TAB_DEFS: { key: RosterTab; label: string }[] = [
   { key: 'all',      label: 'All' },
-  { key: 'admins',   label: 'Admins' },
-  { key: 'members',  label: 'Members' },
+  { key: 'leaders',  label: 'Owners & Admins & Managers' },
+  { key: 'reps',     label: 'Reps' },
+  { key: 'billers',  label: 'Billers' },
   { key: 'inactive', label: 'Inactive' },
 ]
+
+// Canonical role labels. `member`/`viewer` are legacy aliases retained so
+// stale invitation rows still render rather than blanking — migration 194
+// renamed the underlying `organization_members.role` but pending invitations
+// keep their original role strings until accepted.
+const ROLE_LABELS: Record<string, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  manager: 'Manager',
+  rep: 'Rep',
+  biller: 'Biller',
+  member: 'Member (legacy)',
+  viewer: 'Viewer (legacy)',
+}
+
+const LEADER_ROLES = new Set(['owner', 'admin', 'manager'])
 
 /**
  * Treat any member whose `last_login` is within the trailing 7 days as
@@ -67,16 +84,21 @@ function lastActiveLabel(iso?: string | null): { label: string; online: boolean 
 /**
  * Per-role permission chip set, derived from the capability catalog's
  * ROLE_DEFAULTS shape. We render only the *categories* a role can act in
- * (Billing / BAA / Mapping / Team / Export / Reports) so the roster reads
- * at a glance — full per-capability toggling lives on the User Groups tab.
+ * so the roster reads at a glance — full per-capability toggling lives
+ * on the User Groups tab.
+ *
+ * Keep aligned with `app/core/capability_catalog.py` ROLE_DEFAULTS.
  */
 function permissionChipsFor(role: string): string[] {
-  if (role === 'owner') return ['Billing', 'BAA', 'Mapping', 'Team', 'Export']
-  if (role === 'admin') return ['Mapping', 'Team', 'Export']
-  if (role === 'editor') return ['Reports', 'Export']
-  if (role === 'rep') return ['Reports']
-  if (role === 'viewer') return ['Reports']
-  return ['Reports']
+  if (role === 'owner')   return ['Billing', 'BAA', 'Mapping', 'Team', 'Integrations', 'Export']
+  if (role === 'admin')   return ['Billing', 'BAA', 'Mapping', 'Team', 'Integrations', 'Export']
+  if (role === 'manager') return ['Dialer admin', 'CRM', 'BAA', 'Export', 'Audit']
+  if (role === 'rep')     return ['CRM', 'Dialer', 'B.E.N.', 'Reports']
+  if (role === 'biller')  return ['B.E.N. (VOB only)']
+  // Legacy roles still appearing on pending invites.
+  if (role === 'member' || role === 'editor') return ['CRM', 'Reports']
+  if (role === 'viewer') return ['Reports (read-only)']
+  return []
 }
 
 function initialsOf(m: MemberRow): string {
@@ -132,7 +154,7 @@ export function TeamPage() {
 
   // Invite form state
   const [inviteEmail, setInviteEmail] = useState('')
-  const [inviteRole, setInviteRole] = useState('member')
+  const [inviteRole, setInviteRole] = useState('rep')
   const [inviting, setInviting] = useState(false)
   const [inviteMsg, setInviteMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
@@ -168,10 +190,11 @@ export function TeamPage() {
     return () => { cancelled = true }
   }, [])
 
-  // Stats — same shape as the previous version.
+  // Stats. `leaderCount` counts roles with elevated access (owner / admin /
+  // manager) — replaces the legacy "Admins & Owners" tile.
   const memberCount = members?.length ?? null
-  const adminCount = members
-    ? members.filter((m) => m.role === 'owner' || m.role === 'admin').length
+  const leaderCount = members
+    ? members.filter((m) => LEADER_ROLES.has(m.role)).length
     : null
   const pendingInvites = invitations?.length ?? null
   const active7d = members ? activeInLast7Days(members) : null
@@ -184,8 +207,9 @@ export function TeamPage() {
     if (!members) return []
     const inactiveCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
     return members.filter((m) => {
-      if (tab === 'admins')  return m.role === 'owner' || m.role === 'admin'
-      if (tab === 'members') return m.role !== 'owner' && m.role !== 'admin'
+      if (tab === 'leaders') return LEADER_ROLES.has(m.role)
+      if (tab === 'reps')    return m.role === 'rep' || m.role === 'member' || m.role === 'editor'
+      if (tab === 'billers') return m.role === 'biller'
       if (tab === 'inactive') {
         if (!m.last_login) return true
         const t = new Date(m.last_login).getTime()
@@ -250,11 +274,11 @@ export function TeamPage() {
           <div className="team-stat-sub">Active in the workspace</div>
         </div>
         <div className="team-stat">
-          <div className="team-stat-eye"><Icon name="crown" size={12} />Admins &amp; Owners</div>
-          <div className="team-stat-val">{valueOrDash(adminCount)}</div>
+          <div className="team-stat-eye"><Icon name="crown" size={12} />Owners · Admins · Managers</div>
+          <div className="team-stat-val">{valueOrDash(leaderCount)}</div>
           <div className="team-stat-sub">
-            {memberCount && adminCount !== null
-              ? `${Math.round((adminCount / Math.max(1, memberCount)) * 100)}% of roster`
+            {memberCount && leaderCount !== null
+              ? `${Math.round((leaderCount / Math.max(1, memberCount)) * 100)}% of roster`
               : 'Roles with elevated access'}
           </div>
         </div>
@@ -317,9 +341,10 @@ export function TeamPage() {
               color: 'var(--ink)',
             }}
           >
-            <option value="member">Member</option>
+            <option value="rep">Rep</option>
+            <option value="manager">Manager</option>
             <option value="admin">Admin</option>
-            <option value="viewer">Viewer</option>
+            <option value="biller">Biller (VOB only)</option>
           </select>
         </div>
         <button type="submit" className="btn btn-primary" disabled={inviting}>
@@ -377,8 +402,19 @@ export function TeamPage() {
           ) : (
             filtered.map((m) => {
               const active = lastActiveLabel(m.last_login)
-              const rolePill = m.role === 'owner' ? 'owner' : m.role === 'admin' ? 'admin' : 'member'
+              // Pill style class: known roles map 1:1; anything else (legacy
+              // `member`/`viewer`/`editor` still on a pending invite) falls back
+              // to `rep` since that's what migration 194 renamed them to.
+              const PILL_CLASS_BY_ROLE: Record<string, string> = {
+                owner: 'owner',
+                admin: 'admin',
+                manager: 'manager',
+                rep: 'rep',
+                biller: 'biller',
+              }
+              const rolePill = PILL_CLASS_BY_ROLE[m.role] ?? 'rep'
               const chips = permissionChipsFor(m.role)
+              const roleLabel = ROLE_LABELS[m.role] ?? m.role
               return (
                 <div className="team-roster-row" role="row" key={m.id}>
                   <div className="team-roster-member" role="cell">
@@ -397,8 +433,10 @@ export function TeamPage() {
                     <span className={`team-role-pill ${rolePill}`}>
                       {rolePill === 'owner' && <Icon name="crown" size={10} />}
                       {rolePill === 'admin' && <Icon name="shield" size={10} />}
-                      {rolePill === 'member' && <Icon name="user" size={10} />}
-                      {m.role}
+                      {rolePill === 'manager' && <Icon name="shield" size={10} />}
+                      {rolePill === 'rep' && <Icon name="user" size={10} />}
+                      {rolePill === 'biller' && <Icon name="user" size={10} />}
+                      {roleLabel}
                     </span>
                   </div>
                   <div role="cell" className={`team-roster-last ${active.online ? 'is-online' : ''}`}>

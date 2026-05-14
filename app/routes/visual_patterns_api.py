@@ -5,16 +5,56 @@ API endpoints for accessing winning visual patterns and recommendations
 to improve Media Generator output.
 """
 
-from fastapi import APIRouter, HTTPException, status, Query
+from datetime import date as _date
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from loguru import logger
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
+from app.core.security import get_current_user
+from app.core.tenant import TenantContext, get_tenant_context
+from app.db.session import get_db
+from app.models.sqlalchemy_models import OrganizationMetaAdsAccount, User
 from app.services.visual_patterns_service import visual_patterns_service
 from app.services.prompt_recommendation_service import prompt_recommendation_service
 from app.services.copy_learning_service import copy_learning_service
 
 router = APIRouter(prefix="/visual-patterns", tags=["Visual Patterns"])
+
+
+def _strip_act(account_id: Optional[str]) -> Optional[str]:
+    """Strip the Meta 'act_' prefix to match the form used by ad_grades.account_id.
+
+    Mirrors `app.routes.meta_api._strip_act`. `OrganizationMetaAdsAccount.account_id`
+    stores the prefixed form; the grading/insights tables store the bare numeric form.
+    """
+    if account_id and account_id.startswith("act_"):
+        return account_id[4:]
+    return account_id
+
+
+def _assert_account_in_org(db: Session, ctx: TenantContext, account_id_bare: str) -> None:
+    """Reject requests for a Meta account that does not belong to the user's org.
+
+    Compares the bare numeric `account_id` against the user's
+    `OrganizationMetaAdsAccount` rows (stripping the `act_` prefix as needed).
+    """
+    rows = (
+        db.query(OrganizationMetaAdsAccount.account_id)
+        .filter(
+            OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+            OrganizationMetaAdsAccount.is_active == True,
+        )
+        .all()
+    )
+    allowed = {_strip_act(r[0]) for r in rows}
+    if account_id_bare not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account not accessible to this organization",
+        )
 
 
 class VisualFeatures(BaseModel):
@@ -30,6 +70,11 @@ class VisualFeatures(BaseModel):
     color_temperature: str = Field("", description="Color temperature (warm, neutral, cool)")
     brightness: str = Field("", description="Image brightness (dark, medium, bright)")
     layout_type: str = Field("", description="Composition layout type")
+    # Optional extras read from ml_image_features and surfaced in the grade-detail drawer.
+    dominant_colors: Optional[List[Any]] = Field(None, description="Top dominant colors from Claude Vision")
+    main_subject: Optional[str] = Field(None, description="Main subject of the image")
+    scene_type: Optional[str] = Field(None, description="Scene type / setting")
+    focal_point: Optional[str] = Field(None, description="Compositional focal point")
 
 
 class ValidationResult(BaseModel):
@@ -956,3 +1001,304 @@ async def get_copy_pattern_weights(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
         )
+
+
+# ============================================================================
+# Ad Creative Grading — dashboard surface endpoints
+# ============================================================================
+#
+# Two endpoints power the Meta dashboard's Creative Library grade view:
+#
+#   GET /visual-patterns/account-grades         — list latest grade per ad
+#   GET /visual-patterns/ad-grade-detail/{id}   — composite drawer payload
+#
+# These are descriptive-only (no implement/reject lifecycle). The grading
+# data comes from the daily `daily_visual_analysis_and_grading` Celery task
+# (app/workers/visual_grading_tasks.py).
+
+_VALID_GRADES = {"A", "B", "C", "D", "F"}
+
+
+class AdGradeRow(BaseModel):
+    """One row in the grades list for the Creative Library grid."""
+    ad_id: str
+    account_id: str
+    overall_grade: str
+    overall_score: Optional[float] = None
+    visual_score: Optional[float] = None
+    performance_score: Optional[float] = None
+    current_ctr: Optional[float] = None
+    current_cpl: Optional[float] = None
+    current_spend: Optional[float] = None
+    current_leads: Optional[int] = None
+    current_impressions: Optional[int] = None
+    ctr_vs_avg: Optional[float] = None
+    cpl_vs_avg: Optional[float] = None
+    grade_date: Optional[_date] = None
+
+
+class AccountPatternRow(BaseModel):
+    """One ml_visual_patterns row, shaped for the drawer."""
+    pattern_type: str
+    pattern_name: str
+    lift_percentage: Optional[float] = None
+    confidence_score: Optional[float] = None
+    insight_text: Optional[str] = None
+    recommendation: Optional[str] = None
+    sample_size: Optional[int] = None
+    top_performer_percentage: Optional[float] = None
+    bottom_performer_percentage: Optional[float] = None
+    avg_cpl_with_pattern: Optional[float] = None
+    avg_cpl_without_pattern: Optional[float] = None
+
+
+class AccountPatterns(BaseModel):
+    """Top + bottom patterns for the account, with a sufficient-data flag."""
+    top: List[AccountPatternRow]
+    bottom: List[AccountPatternRow]
+    # `sample >= 10` crosses the producer's sigmoid (confidence >= 0.5).
+    # See app/workers/visual_grading_tasks.py:645.
+    has_sufficient_data: bool
+    sample_size: int
+
+
+class AdGradeDetail(BaseModel):
+    """Composite payload for the Grade Details drawer."""
+    grade: AdGradeRow
+    positive_patterns: List[str] = []
+    negative_patterns: List[str] = []
+    strengths: List[str] = []
+    weaknesses: List[str] = []
+    recommendations: List[str] = []
+    visual_features: Optional[VisualFeatures] = None
+    account_patterns: AccountPatterns
+
+
+def _coerce_str_list(raw: Any) -> List[str]:
+    """JSONB columns on ad_grades can be list[str], list[dict], or None."""
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        # Under SQLite the JSONB shim returns a JSON-encoded string; decode.
+        import json as _json
+        try:
+            raw = _json.loads(raw)
+        except Exception:
+            return []
+    if isinstance(raw, list):
+        out: List[str] = []
+        for item in raw:
+            if isinstance(item, str):
+                out.append(item)
+            elif isinstance(item, dict):
+                # Producer sometimes writes {pattern: ..., reason: ...} shape;
+                # fall back to first string value.
+                for v in item.values():
+                    if isinstance(v, str):
+                        out.append(v)
+                        break
+        return out
+    return []
+
+
+def _coerce_json_value(raw: Any) -> Any:
+    """JSONB scalar/list values may come back as a JSON-encoded string under SQLite."""
+    if isinstance(raw, str):
+        import json as _json
+        try:
+            return _json.loads(raw)
+        except Exception:
+            return None
+    return raw
+
+
+@router.get("/account-grades", response_model=List[AdGradeRow])
+async def list_account_grades(
+    account_id: str = Query(..., description="Meta ad account id (with or without 'act_' prefix)"),
+    min_grade: Optional[str] = Query(None, description="Upper bound: 'C' returns A/B/C only"),
+    days: int = Query(30, ge=1, le=365, description="Reserved for future stale-grade gating"),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """List the latest grade for every ad in this account.
+
+    Returns one row per ad_id, sourced from the most-recent grade_date in
+    ad_grades. The frontend joins these rows to MetaAd.thumbnail_url
+    client-side by ad_id; ads without a grade simply render without a pill.
+    """
+    bare = _strip_act(account_id)
+    if not bare:
+        raise HTTPException(status_code=400, detail="account_id is required")
+    if min_grade is not None and min_grade not in _VALID_GRADES:
+        raise HTTPException(
+            status_code=400, detail="min_grade must be one of A, B, C, D, F"
+        )
+
+    _assert_account_in_org(db, ctx, bare)
+
+    query = text(
+        """
+        SELECT
+            g.ad_id, g.account_id, g.overall_grade, g.overall_score,
+            g.visual_score, g.performance_score,
+            g.current_ctr, g.current_cpl, g.current_spend,
+            g.current_leads, g.current_impressions,
+            g.ctr_vs_avg, g.cpl_vs_avg, g.grade_date
+        FROM ad_grades g
+        WHERE g.account_id = :account_id
+          AND g.grade_date = (
+              SELECT MAX(grade_date) FROM ad_grades WHERE account_id = :account_id
+          )
+          AND (:min_grade IS NULL OR g.overall_grade <= :min_grade)
+        ORDER BY g.overall_score DESC NULLS LAST
+        """
+    )
+
+    try:
+        rows = db.execute(
+            query, {"account_id": bare, "min_grade": min_grade}
+        ).fetchall()
+    except Exception as e:
+        logger.error(f"list_account_grades failed for {bare}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to load account grades")
+
+    return [AdGradeRow(**dict(r._mapping)) for r in rows]
+
+
+@router.get("/ad-grade-detail/{ad_id}", response_model=AdGradeDetail)
+async def get_ad_grade_detail(
+    ad_id: str,
+    account_id: str = Query(..., description="Meta ad account id (with or without 'act_' prefix)"),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Composite payload for the Grade Details drawer.
+
+    Returns the ad's grade row + JSONB pattern/strength/weakness/recommendation
+    arrays + visual_features (left-joined, may be None) + the account's top 5
+    and bottom 5 ml_visual_patterns with a `has_sufficient_data` gate.
+    """
+    bare = _strip_act(account_id)
+    if not bare:
+        raise HTTPException(status_code=400, detail="account_id is required")
+    _assert_account_in_org(db, ctx, bare)
+
+    grade_row = db.execute(
+        text(
+            """
+            SELECT
+                g.ad_id, g.account_id, g.overall_grade, g.overall_score,
+                g.visual_score, g.performance_score,
+                g.current_ctr, g.current_cpl, g.current_spend,
+                g.current_leads, g.current_impressions,
+                g.ctr_vs_avg, g.cpl_vs_avg, g.grade_date,
+                g.image_hash,
+                g.positive_patterns, g.negative_patterns,
+                g.strengths, g.weaknesses, g.recommendations
+            FROM ad_grades g
+            WHERE g.account_id = :account_id AND g.ad_id = :ad_id
+              AND g.grade_date = (
+                  SELECT MAX(grade_date) FROM ad_grades
+                  WHERE account_id = :account_id AND ad_id = :ad_id
+              )
+            LIMIT 1
+            """
+        ),
+        {"account_id": bare, "ad_id": ad_id},
+    ).first()
+
+    if not grade_row:
+        raise HTTPException(status_code=404, detail="No grade found for this ad")
+
+    image_hash = grade_row.image_hash
+    features: Optional[VisualFeatures] = None
+    if image_hash:
+        f = db.execute(
+            text(
+                """
+                SELECT
+                    has_faces, face_count, has_people,
+                    mood, image_quality,
+                    text_amount, text_readability, has_logo,
+                    color_temperature, brightness, layout_type,
+                    dominant_colors, main_subject, scene_type, focal_point
+                FROM ml_image_features
+                WHERE account_id = :account_id AND image_hash = :image_hash
+                LIMIT 1
+                """
+            ),
+            {"account_id": bare, "image_hash": image_hash},
+        ).first()
+        if f:
+            features = VisualFeatures(
+                has_faces=bool(f.has_faces) if f.has_faces is not None else False,
+                face_count=int(f.face_count) if f.face_count is not None else 0,
+                has_people=bool(f.has_people) if f.has_people is not None else False,
+                mood=f.mood or "",
+                image_quality=f.image_quality or "",
+                text_amount=f.text_amount or "",
+                text_readability=f.text_readability or "",
+                has_logo=bool(f.has_logo) if f.has_logo is not None else False,
+                color_temperature=f.color_temperature or "",
+                brightness=f.brightness or "",
+                layout_type=f.layout_type or "",
+                dominant_colors=_coerce_json_value(f.dominant_colors),
+                main_subject=f.main_subject,
+                scene_type=f.scene_type,
+                focal_point=f.focal_point,
+            )
+
+    pattern_rows = db.execute(
+        text(
+            """
+            SELECT pattern_type, pattern_name, lift_percentage, confidence_score,
+                   insight_text, recommendation, sample_size,
+                   top_performer_percentage, bottom_performer_percentage,
+                   avg_cpl_with_pattern, avg_cpl_without_pattern
+            FROM ml_visual_patterns
+            WHERE account_id = :account_id
+            ORDER BY lift_percentage DESC NULLS LAST
+            """
+        ),
+        {"account_id": bare},
+    ).fetchall()
+
+    patterns_all = [AccountPatternRow(**dict(r._mapping)) for r in pattern_rows]
+    top_patterns = patterns_all[:5]
+    bottom_patterns = sorted(
+        patterns_all, key=lambda p: (p.lift_percentage if p.lift_percentage is not None else 0)
+    )[:5]
+    biggest_sample = max((p.sample_size or 0 for p in patterns_all), default=0)
+
+    grade_payload = AdGradeRow(
+        ad_id=grade_row.ad_id,
+        account_id=grade_row.account_id,
+        overall_grade=grade_row.overall_grade,
+        overall_score=grade_row.overall_score,
+        visual_score=grade_row.visual_score,
+        performance_score=grade_row.performance_score,
+        current_ctr=grade_row.current_ctr,
+        current_cpl=grade_row.current_cpl,
+        current_spend=grade_row.current_spend,
+        current_leads=grade_row.current_leads,
+        current_impressions=grade_row.current_impressions,
+        ctr_vs_avg=grade_row.ctr_vs_avg,
+        cpl_vs_avg=grade_row.cpl_vs_avg,
+        grade_date=grade_row.grade_date,
+    )
+
+    return AdGradeDetail(
+        grade=grade_payload,
+        positive_patterns=_coerce_str_list(grade_row.positive_patterns),
+        negative_patterns=_coerce_str_list(grade_row.negative_patterns),
+        strengths=_coerce_str_list(grade_row.strengths),
+        weaknesses=_coerce_str_list(grade_row.weaknesses),
+        recommendations=_coerce_str_list(grade_row.recommendations),
+        visual_features=features,
+        account_patterns=AccountPatterns(
+            top=top_patterns,
+            bottom=bottom_patterns,
+            has_sufficient_data=biggest_sample >= 10,
+            sample_size=biggest_sample,
+        ),
+    )

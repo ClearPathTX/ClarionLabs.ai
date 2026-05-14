@@ -13,8 +13,19 @@ export function UserGroupsPage() {
   const [err, setErr] = useState<string | null>(null)
   const [savingCell, setSavingCell] = useState<string | null>(null) // key = `${role}|${capKey}`
 
-  const currentUser = authApi.getUser() as { role?: string } | null
-  const isOwner = currentUser?.role === 'owner'
+  // PR 3+5 RBAC refactor: read the org-membership role, not the legacy
+  // `User.role` axis. Owners of SaaS workspaces have `User.role === 'client'`
+  // but `membership.role === 'owner'` — the old check returned false for
+  // them, silently locking everyone out of the matrix editor.
+  const saasUser = saasApi.getUser()
+  const authUser = authApi.getUser()
+  const effectiveRole =
+    saasUser?.membership?.role
+    ?? authUser?.membership?.role
+    ?? saasUser?.role
+    ?? authUser?.role
+    ?? null
+  const isOwner = effectiveRole === 'owner'
 
   useEffect(() => {
     let cancelled = false

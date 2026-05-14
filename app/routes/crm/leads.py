@@ -321,7 +321,7 @@ async def get_deleted_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
-        require_role(user, org_id, app_db, 'admin')  # RBAC: viewing deleted leads requires admin
+        require_role(user, org_id, app_db, 'admin', capability='crm.lead.delete')  # RBAC: viewing deleted leads requires admin
 
         query = db.query(CRMLead).filter(CRMLead.is_deleted == True)
 
@@ -1174,7 +1174,7 @@ async def bulk_delete_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
-        require_role(user, org_id, app_db, 'admin')  # RBAC: bulk delete requires admin
+        require_role(user, org_id, app_db, 'admin', capability='crm.lead.delete')  # RBAC: bulk delete requires admin
 
         if _is_delete_disabled(org_id, db):
             raise HTTPException(status_code=403, detail="Deletion disabled for this organization. Use disposition instead.")
@@ -1247,7 +1247,7 @@ async def delete_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
-        require_role(user, org_id, app_db, 'member')  # RBAC: viewers cannot delete
+        require_role(user, org_id, app_db, 'member', capability='crm.lead.delete')  # RBAC: viewers cannot delete
 
         if _is_delete_disabled(org_id, db):
             raise HTTPException(status_code=403, detail="Deletion disabled for this organization. Use disposition instead.")

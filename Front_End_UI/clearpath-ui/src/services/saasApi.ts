@@ -37,6 +37,16 @@ export class SubscriptionInactiveError extends Error {
 // Types
 // =============================================================================
 
+/** Org-membership snapshot returned by `/saas/profile`. Drives the capability
+ *  gate. `role` here is the org-membership role
+ *  (`owner|admin|manager|rep|biller`); the legacy `User.role` on the SaaS
+ *  user shape is preserved separately for backwards-compat. */
+export interface SaaSUserMembership {
+  organization_id: string
+  role: string
+  status: string
+}
+
 export interface SaaSUser {
   user_id: string
   email: string
@@ -44,7 +54,11 @@ export interface SaaSUser {
   first_name?: string
   last_name?: string
   full_name?: string
-  role?: 'owner' | 'admin' | 'member' | 'viewer' | 'rep' | 'biller'
+  role?: 'owner' | 'admin' | 'manager' | 'member' | 'viewer' | 'rep' | 'biller'
+  /** Active org-membership for this user. Populated by `/saas/profile` from
+   *  the join on `organization_members`. Same shape as the internal user's
+   *  `membership`. Frontend RBAC gates should read `membership.role`. */
+  membership?: SaaSUserMembership | null
   is_email_verified?: boolean
   timezone?: string
   /** Server-persisted UI theme preference. ``null`` (or absent) means the

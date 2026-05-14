@@ -581,13 +581,20 @@ async def refresh_artifact(
                 .all()
             ]
 
+        # `is_rep_admin` controls internal Power Dialer KPI tools. Capability-
+        # first (SaaS-org `dialer.kpi.view`), with Clarion-internal fallback.
+        from app.core.security import user_has_capability
+        _is_rep_admin = user_has_capability(current_user, "dialer.kpi.view", db) or (
+            getattr(current_user, "user_type", "internal") == "internal"
+            and current_user.role in ("admin", "rep_admin")
+        )
         executor = AnalystToolExecutor(
             db=db,
             organization_id=ctx.org_id,
             user_id=current_user.id,
             accessible_meta_accounts=accessible_meta,
             user_type=getattr(current_user, "user_type", "saas"),
-            is_rep_admin=current_user.role in ("admin", "rep_admin"),
+            is_rep_admin=_is_rep_admin,
             org_timezone=(ctx.organization.settings or {}).get("timezone") or "America/New_York",
         )
 

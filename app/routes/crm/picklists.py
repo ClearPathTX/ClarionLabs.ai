@@ -375,7 +375,7 @@ async def create_picklist_value(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=403, detail="Organization required")
-    require_role(user, org_id, app_db, 'admin')  # RBAC: picklist changes require admin
+    require_role(user, org_id, app_db, 'admin', capability='crm.picklist.manage')  # RBAC: picklist changes require admin
 
     existing = db.query(CRMPicklistValue).filter(
         CRMPicklistValue.organization_id == org_id,

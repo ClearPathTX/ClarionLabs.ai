@@ -280,7 +280,11 @@ function App() {
   // Billers get a stripped-down portal — no global widgets (B.E.N., Clarion,
   // Phone, Help, Messenger FAB, MiniCallBar). Re-read on every render so a
   // post-login navigation picks the new role up without a hard refresh.
-  const isBiller = saasApi.getUser()?.role === 'biller'
+  // Source of truth is `membership.role`; legacy `role` is a fallback for
+  // pre-PR-1 sessions that haven't been refreshed via /saas/profile yet.
+  const _saasUser = saasApi.getUser()
+  const isBiller =
+    (_saasUser?.membership?.role ?? _saasUser?.role) === 'biller'
 
   return (
     <ErrorBoundary>
