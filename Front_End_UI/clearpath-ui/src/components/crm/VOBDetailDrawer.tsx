@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   X, Shield, CheckCircle2, XCircle, AlertTriangle,
-  Upload, Trash2, FileText, Loader2, User, Download,
+  Upload, Trash2, FileText, Loader2, User, Download, ScanSearch,
 } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
 import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, VOBParsePDFResponse } from '../../services/crmApi'
