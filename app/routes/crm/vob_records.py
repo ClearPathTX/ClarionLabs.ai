@@ -19,11 +19,22 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, desc, func, or_
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, is_biller_role
+from .helpers import (
+    get_user_or_api_key, get_org_id_for_user, get_lead_or_403,
+    is_biller_role, require_org_for_writer,
+)
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMVOBRecord
 from app.models.sqlalchemy_models import User, BenEligibilityCheck, Organization
-from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
+from app.services.audit_service import (
+    log_audit, get_client_ip,
+    ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_PARSE,
+)
+# Hoisted from inside parse_vob_pdf_endpoint: this module is already loaded
+# on app startup, so deferring the PyMuPDF import only delayed the cost to
+# the first parse call without saving anything. Keeping it at the top makes
+# the dependency obvious to code review.
+from app.services.vob_pdf_parser import parse_vob_pdf, map_parsed_to_columns, FIELD_DEFS
 
 
 router = APIRouter(tags=["CRM - VOB Records"])
@@ -813,8 +824,12 @@ async def get_vob_detail(
     if not vob:
         raise HTTPException(status_code=404, detail="VOB record not found")
 
-    # Lead context
-    lead = db.query(CRMLead).filter(CRMLead.id == vob.lead_id).first()
+    # Lead context — re-filter on org_id as defense-in-depth even though the
+    # VOB lookup above is already org-scoped.
+    lead = db.query(CRMLead).filter(
+        CRMLead.id == vob.lead_id,
+        CRMLead.organization_id == org_id,
+    ).first()
 
     # Build base response via helper
     base = _to_response(vob)
@@ -935,7 +950,10 @@ async def download_vob_pdf(
     if not vob:
         raise HTTPException(status_code=404, detail="VOB record not found")
 
-    lead = db.query(CRMLead).filter(CRMLead.id == vob.lead_id).first()
+    lead = db.query(CRMLead).filter(
+        CRMLead.id == vob.lead_id,
+        CRMLead.organization_id == org_id,
+    ).first()
 
     # Resolve user display names for pulled_by and approved_by
     pulled_by_name = None
@@ -1041,8 +1059,12 @@ class ApplyParsedPDFRequest(BaseModel):
     save_full_parsed: bool = True  # Store full parsed_pdf_data on VOB record
 
 
+_MAX_VOB_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
 @router.post("/leads/{lead_id}/vobs/{vob_id}/parse-pdf", response_model=VOBParsePDFResponse)
 async def parse_vob_pdf_endpoint(
+    request: Request,
     lead_id: int = Path(...),
     vob_id: str = Path(...),
     file: UploadFile = File(...),
@@ -1054,9 +1076,10 @@ async def parse_vob_pdf_endpoint(
     Upload and parse a billing company VOB PDF (e.g., Salesforce print-to-PDF).
 
     Returns extracted fields organized by section for user review/confirmation.
-    Does NOT save anything — user must call apply-parsed to commit.
+    Does NOT mutate the VOB — user must call apply-parsed to commit.
     """
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     get_lead_or_403(lead_id, org_id, db)
 
     vob = db.query(CRMVOBRecord).filter(
@@ -1064,20 +1087,27 @@ async def parse_vob_pdf_endpoint(
     ).first()
     if not vob:
         raise HTTPException(status_code=404, detail="VOB record not found")
-    if org_id and vob.organization_id != org_id:
+    if vob.organization_id != org_id:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    # Validate file type
-    if file.content_type and file.content_type != "application/pdf":
+    # Reject oversize uploads before reading them into memory. /crm has no
+    # nginx body cap (the CRM importer needs unlimited), so the cap lives here.
+    declared_len = request.headers.get("content-length")
+    if declared_len and declared_len.isdigit() and int(declared_len) > _MAX_VOB_PDF_BYTES + 8192:
+        raise HTTPException(status_code=413, detail="PDF file too large (max 10 MB)")
+
+    # Content-Type is advisory — browsers can send odd values (or none). We
+    # rely on the %PDF magic byte check below, not the header.
+    if file.content_type and file.content_type not in ("application/pdf", "application/octet-stream"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted")
 
     file_bytes = await file.read()
-    if len(file_bytes) > 10 * 1024 * 1024:  # 10 MB limit
-        raise HTTPException(status_code=400, detail="PDF file too large (max 10 MB)")
+    if len(file_bytes) > _MAX_VOB_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="PDF file too large (max 10 MB)")
     if len(file_bytes) < 100:
         raise HTTPException(status_code=400, detail="PDF file appears empty or corrupt")
-
-    from app.services.vob_pdf_parser import parse_vob_pdf, map_parsed_to_columns, FIELD_DEFS
+    if not file_bytes.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="File is not a PDF (missing %PDF header)")
 
     parsed = parse_vob_pdf(file_bytes)
 
@@ -1094,10 +1124,26 @@ async def parse_vob_pdf_endpoint(
     label_lookup = {key: label for label, key, _ in FIELD_DEFS}
 
     logger.info(
-        f"VOB PDF parsed for lead {lead_id} / vob {vob_id}: "
+        f"VOB PDF parsed by user={user.id} ({user.email}) for lead {lead_id} / vob {vob_id}: "
         f"{parsed['fields_extracted']}/{parsed['fields_total']} fields, "
-        f"quality={parsed['parse_quality']}"
+        f"quality={parsed['parse_quality']}, size={len(file_bytes)}"
     )
+
+    # Audit the parse — no VOB mutation happens here, but PII flows through
+    # the PDF and we want a forensic trail of who ran it on which VOB.
+    log_audit(
+        db, org_id, user.id, ACTION_PARSE, "crm_vob_record",
+        resource_id=vob.id, ip_address=get_client_ip(request),
+        changes={
+            "action": "parse_vob_pdf",
+            "filename": file.filename,
+            "size_bytes": len(file_bytes),
+            "fields_extracted": parsed["fields_extracted"],
+            "fields_total": parsed["fields_total"],
+            "parse_quality": parsed["parse_quality"],
+        },
+    )
+    db.commit()
 
     return VOBParsePDFResponse(
         parse_quality=parsed["parse_quality"],
@@ -1129,6 +1175,7 @@ async def apply_parsed_pdf(
     (or edits) the extracted values.
     """
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     lead = get_lead_or_403(lead_id, org_id, db)
 
     vob = db.query(CRMVOBRecord).filter(
@@ -1136,8 +1183,20 @@ async def apply_parsed_pdf(
     ).first()
     if not vob:
         raise HTTPException(status_code=404, detail="VOB record not found")
-    if org_id and vob.organization_id != org_id:
+    if vob.organization_id != org_id:
         raise HTTPException(status_code=403, detail="Access denied")
+
+    # Claim-lock: a VOB pulled by biller A cannot be overwritten by biller B.
+    # Managers (non-biller roles) bypass this — they need to be able to clean up.
+    if (
+        vob.pulled_by_user_id
+        and vob.pulled_by_user_id != user.id
+        and is_biller_role(user, org_id, app_db)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This VOB is currently claimed by another biller",
+        )
 
     # ── Apply VOB record updates ───────────────────────────────────────
     ALLOWED_VOB_COLS = {
@@ -1145,19 +1204,34 @@ async def apply_parsed_pdf(
         'deductible', 'deductible_met', 'out_of_pocket_max', 'oop_met',
         'coinsurance_percent', 'copay', 'notes',
     }
+    applied_vob_cols: list[str] = []
     for col, value in data.vob_updates.items():
         if col in ALLOWED_VOB_COLS and value is not None:
             setattr(vob, col, value)
+            applied_vob_cols.append(col)
 
     # ── Apply lead updates ─────────────────────────────────────────────
+    # Billers must not mutate the parent lead record: a bad PDF would corrupt
+    # the closer/rep's working data with no review. The parsed lead fields are
+    # still recorded in ``parsed_pdf_data`` below so a manager can review them.
     ALLOWED_LEAD_COLS = {
         'patient_name', 'patient_dob', 'primary_subscriber', 'subscriber_dob',
         'subscriber_employer', 'group_id', 'insurance_name',
     }
-    if lead and data.lead_updates:
+    applied_lead_cols: list[str] = []
+    rejected_lead_cols: list[str] = []
+    if is_biller_role(user, org_id, app_db):
+        if data.lead_updates:
+            rejected_lead_cols = list(data.lead_updates.keys())
+            logger.info(
+                f"Biller user={user.id} attempted lead_updates on lead {lead_id}; "
+                f"deferred to manager review. cols={rejected_lead_cols}"
+            )
+    elif lead and data.lead_updates:
         for col, value in data.lead_updates.items():
             if col in ALLOWED_LEAD_COLS and value is not None:
                 setattr(lead, col, value)
+                applied_lead_cols.append(col)
 
     # ── Store full parsed output as JSONB ──────────────────────────────
     if data.save_full_parsed:
@@ -1166,23 +1240,30 @@ async def apply_parsed_pdf(
         existing.update({
             "vob_updates_applied": data.vob_updates,
             "lead_updates_applied": data.lead_updates,
-            "applied_by_user_id": user.id if user else None,
+            "lead_updates_rejected_for_biller": rejected_lead_cols,
+            "applied_by_user_id": user.id,
             "applied_at": datetime.utcnow().isoformat(),
         })
         vob.parsed_pdf_data = existing
 
     log_audit(
-        db, org_id, user.id if user else None, ACTION_UPDATE, "crm_vob_record",
+        db, org_id, user.id, ACTION_UPDATE, "crm_vob_record",
         resource_id=vob.id, ip_address=get_client_ip(request),
-        details="Applied parsed VOB PDF fields",
+        changes={
+            "action": "apply_parsed_pdf",
+            "vob_cols_applied": applied_vob_cols,
+            "lead_cols_applied": applied_lead_cols,
+            "lead_cols_rejected_biller": rejected_lead_cols,
+        },
     )
 
     db.commit()
     db.refresh(vob)
 
     logger.info(
-        f"Applied parsed VOB PDF to vob {vob_id} / lead {lead_id}: "
-        f"{len(data.vob_updates)} VOB cols, {len(data.lead_updates)} lead cols"
+        f"Applied parsed VOB PDF by user={user.id} ({user.email}) to vob {vob_id} / lead {lead_id}: "
+        f"{len(applied_vob_cols)} VOB cols, {len(applied_lead_cols)} lead cols applied, "
+        f"{len(rejected_lead_cols)} lead cols deferred"
     )
 
     return _to_response(vob)

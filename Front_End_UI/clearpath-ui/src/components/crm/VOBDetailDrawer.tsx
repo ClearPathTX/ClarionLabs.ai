@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   X, Shield, CheckCircle2, XCircle, AlertTriangle,
-  Upload, Trash2, FileText, Loader2, User, Download, ScanSearch, Check,
+  Upload, Trash2, FileText, Loader2, User, Download,
 } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
 import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, VOBParsePDFResponse } from '../../services/crmApi'
 import { CollapsibleSection } from './CollapsibleSection'
+import { ParsedFieldsReviewPanel } from './ParsedFieldsReviewPanel'
 import { useCRM } from '../../contexts/CRMContext'
 
 /* ------------------------------------------------------------------ */
@@ -657,113 +658,14 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 </div>
               </CollapsibleSection>
 
-              {/* ── Parse Review Modal ────────────────────────── */}
+              {/* ── Parse Review Panel ────────────────────────── */}
               {showParseReview && parsedResult && (
-                <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <ScanSearch className="w-4 h-4 text-violet-400" />
-                      <span className="text-sm font-semibold text-(--ink)">Parsed VOB Fields</span>
-                    </div>
-                    <button onClick={() => { setShowParseReview(false); setParsedResult(null) }} className="p-1 text-(--ink-mute) hover:text-(--ink)">
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Quality badge */}
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                      parsedResult.parse_quality === 'full' ? 'bg-emerald-500/10 text-emerald-400' :
-                      parsedResult.parse_quality === 'partial' ? 'bg-amber-500/10 text-amber-400' :
-                      'bg-red-500/10 text-red-400'
-                    }`}>
-                      {parsedResult.parse_quality.toUpperCase()}
-                    </span>
-                    <span className="text-[10px] text-(--ink-mute)">
-                      {parsedResult.fields_extracted} fields with values
-                    </span>
-                  </div>
-
-                  {parsedResult.error && (
-                    <p className="text-xs text-(--crit)">{parsedResult.error}</p>
-                  )}
-
-                  {/* Fields to apply to VOB record */}
-                  {Object.keys(parsedResult.vob_updates).length > 0 && (
-                    <div>
-                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute) mb-1.5">VOB Record Updates</p>
-                      <div className="space-y-1">
-                        {Object.entries(parsedResult.vob_updates).map(([col, val]) => (
-                          <div key={col} className="flex items-center justify-between py-1 px-2 bg-(--surface-2) rounded-lg text-xs">
-                            <span className="text-(--ink-mute) w-32 shrink-0">{col.replace(/_/g, ' ')}</span>
-                            <span className="text-(--ink) text-right truncate">{String(val)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Fields to apply to lead */}
-                  {Object.keys(parsedResult.lead_updates).length > 0 && (
-                    <div>
-                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute) mb-1.5">Lead Updates</p>
-                      <div className="space-y-1">
-                        {Object.entries(parsedResult.lead_updates).map(([col, val]) => (
-                          <div key={col} className="flex items-center justify-between py-1 px-2 bg-(--surface-2) rounded-lg text-xs">
-                            <span className="text-(--ink-mute) w-32 shrink-0">{col.replace(/_/g, ' ')}</span>
-                            <span className="text-(--ink) text-right truncate">{String(val)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Extracted sections (read-only summary) */}
-                  {Object.entries(parsedResult.sections).filter(([, fields]) => Object.values(fields).some(v => v)).length > 0 && (
-                    <details className="text-xs">
-                      <summary className="text-(--ink-mute) cursor-pointer hover:text-(--ink) py-1">
-                        View all extracted fields ({parsedResult.fields_extracted} with values)
-                      </summary>
-                      <div className="mt-2 space-y-2 max-h-60 overflow-y-auto">
-                        {Object.entries(parsedResult.sections).map(([section, fields]) => {
-                          const filledFields = Object.entries(fields).filter(([, v]) => v)
-                          if (filledFields.length === 0) return null
-                          return (
-                            <div key={section}>
-                              <p className="text-[10px] uppercase tracking-wider text-violet-400 mb-1">
-                                {section.replace(/_/g, ' ')}
-                              </p>
-                              {filledFields.map(([key, val]) => (
-                                <div key={key} className="flex items-center justify-between py-0.5 px-2">
-                                  <span className="text-(--ink-mute)">{key.replace(/_/g, ' ')}</span>
-                                  <span className="text-(--ink) text-right truncate max-w-[180px]">{val}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </details>
-                  )}
-
-                  {/* Action buttons */}
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      onClick={handleApplyParsed}
-                      disabled={applyingParsed || (Object.keys(parsedResult.vob_updates).length === 0 && Object.keys(parsedResult.lead_updates).length === 0)}
-                      className="flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-xl bg-violet-500 text-white hover:bg-violet-600 transition-colors disabled:opacity-50"
-                    >
-                      {applyingParsed ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                      {applyingParsed ? 'Applying...' : 'Apply Fields'}
-                    </button>
-                    <button
-                      onClick={() => { setShowParseReview(false); setParsedResult(null) }}
-                      className="px-4 py-2 text-sm font-medium rounded-xl border border-(--hairline-2) text-(--ink-soft) hover:bg-(--surface-3)/30 transition-colors"
-                    >
-                      Discard
-                    </button>
-                  </div>
-                </div>
+                <ParsedFieldsReviewPanel
+                  result={parsedResult}
+                  applying={applyingParsed}
+                  onApply={handleApplyParsed}
+                  onDiscard={() => { setShowParseReview(false); setParsedResult(null) }}
+                />
               )}
 
               {/* ── Finalized info ─────────────────────────────── */}

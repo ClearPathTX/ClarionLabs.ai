@@ -20,6 +20,7 @@ ACTION_CREATE = "create"
 ACTION_UPDATE = "update"
 ACTION_DELETE = "delete"
 ACTION_EXPORT = "export"
+ACTION_PARSE = "parse"  # ephemeral parse (no DB write) — kept for forensics
 ACTION_LOGIN_SUCCESS = "login_success"
 ACTION_LOGIN_FAILURE = "login_failure"
 

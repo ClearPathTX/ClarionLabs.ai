@@ -41,6 +41,9 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
         localStorage.setItem('auth_token', saasToken)
         // Mark this as a SaaS user so internal routes redirect properly
         localStorage.setItem('is_saas_user', 'true')
+        // Clear the legacy 'token' key — older builds wrote it and any
+        // surviving value would override saas_token in multipart endpoints.
+        localStorage.removeItem('token')
       }
 
       // Also bridge user data if available

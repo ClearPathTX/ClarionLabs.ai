@@ -101,6 +101,8 @@ class AuthApiService {
       }))
       // Set marker for SaaS user
       localStorage.setItem('is_saas_user', 'true')
+      // Wipe legacy/internal keys so multipart endpoints don't pick a stale token.
+      localStorage.removeItem('token')
     } else {
       // Store internal user data
       this.setToken(data.access_token)
@@ -156,6 +158,8 @@ class AuthApiService {
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_user')
     localStorage.removeItem('is_saas_user')
+    // Sweep the legacy 'token' key in case anything wrote it.
+    localStorage.removeItem('token')
     // Clear per-session feature probes (e.g. BEN access) so the next
     // user on this browser doesn't inherit them.
     try {

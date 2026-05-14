@@ -207,3 +207,24 @@ def require_role(user: Optional[User], org_id: Optional[str], app_db: Session, m
     role = get_member_role(user, org_id, app_db)
     if ROLE_HIERARCHY.get(role, 0) < ROLE_HIERARCHY.get(min_role, 0):
         raise HTTPException(status_code=403, detail=f"Requires {min_role} role or higher")
+
+
+def require_org_for_writer(user: Optional[User], org_id: Optional[str]):
+    """Refuse mutating requests that aren't bound to a specific org.
+
+    Why: API-key auth resolves to ``user=None`` / ``org_id=None`` and would
+    sail past per-org RLS filters on writer endpoints (parse-pdf, apply-parsed,
+    file upload, etc.). Reader endpoints can be more permissive; writers must
+    not. Also catches a logged-in JWT user whose ``organization_members`` row
+    is missing or inactive.
+    """
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="API-key auth is not allowed on this endpoint — use a user JWT",
+        )
+    if not org_id:
+        raise HTTPException(
+            status_code=403,
+            detail="No active organization membership for this user",
+        )

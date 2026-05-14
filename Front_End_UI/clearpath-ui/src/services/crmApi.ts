@@ -1086,6 +1086,18 @@ class CRMApiService {
     }
   }
 
+  // Multipart uploads: omit Content-Type so the browser can set the
+  // boundary. Throw early when no token — sending a multipart body with no
+  // Authorization just wastes a network round-trip on a 401 the server will
+  // surface as a cryptic "API-key auth is not allowed" message.
+  private getFormDataHeaders(): HeadersInit {
+    const token = authApi.getToken()
+    if (!token) {
+      throw new Error('Authentication required — please sign in again')
+    }
+    return { 'Authorization': `Bearer ${token}` }
+  }
+
   /**
    * Get paginated list of leads with filters
    */
@@ -2387,30 +2399,43 @@ class CRMApiService {
   }
 
   async parseVobPdf(leadId: number, vobId: string, file: File): Promise<VOBParsePDFResponse> {
+    if (!vobId?.trim() || vobId === 'undefined') {
+      throw new Error('VOB record not loaded yet — try again in a moment')
+    }
     const formData = new FormData()
     formData.append('file', file)
-    const token = localStorage.getItem('token') || localStorage.getItem('saas_token')
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}/parse-pdf`, {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}` },
+      headers: this.getFormDataHeaders(),
       body: formData,
+      signal: AbortSignal.timeout(45_000),
     })
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}))
-      throw new Error(error.detail || 'Failed to parse VOB PDF')
+      const ct = response.headers.get('content-type') || ''
+      const body = ct.includes('application/json')
+        ? await response.json().catch(() => ({}))
+        : { detail: (await response.text().catch(() => '')).slice(0, 200) }
+      throw new Error(body.detail || `Failed to parse VOB PDF (HTTP ${response.status})`)
     }
     return response.json()
   }
 
   async applyParsedVobPdf(leadId: number, vobId: string, data: ApplyParsedPDFRequest): Promise<VOBRecord> {
+    if (!vobId?.trim() || vobId === 'undefined') {
+      throw new Error('VOB record not loaded yet — try again in a moment')
+    }
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}/apply-parsed`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(data),
+      signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}))
-      throw new Error(error.detail || 'Failed to apply parsed VOB data')
+      const ct = response.headers.get('content-type') || ''
+      const body = ct.includes('application/json')
+        ? await response.json().catch(() => ({}))
+        : { detail: (await response.text().catch(() => '')).slice(0, 200) }
+      throw new Error(body.detail || `Failed to apply parsed VOB data (HTTP ${response.status})`)
     }
     return response.json()
   }
@@ -2463,17 +2488,26 @@ class CRMApiService {
   }
 
   async uploadVOBFile(leadId: number, vobId: string, file: File, description?: string): Promise<FileRecord> {
+    if (!vobId?.trim() || vobId === 'undefined') {
+      throw new Error('VOB record not loaded yet — try again in a moment')
+    }
     const formData = new FormData()
     formData.append('file', file)
     if (description) formData.append('description', description)
 
-    const token = localStorage.getItem('token') || localStorage.getItem('saas_token')
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vob-records/${vobId}/files`, {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}` },
+      headers: this.getFormDataHeaders(),
       body: formData,
+      signal: AbortSignal.timeout(60_000),
     })
-    if (!response.ok) throw new Error('Failed to upload VOB file')
+    if (!response.ok) {
+      const ct = response.headers.get('content-type') || ''
+      const body = ct.includes('application/json')
+        ? await response.json().catch(() => ({}))
+        : { detail: (await response.text().catch(() => '')).slice(0, 200) }
+      throw new Error(body.detail || `Failed to upload VOB file (HTTP ${response.status})`)
+    }
     return response.json()
   }
 
