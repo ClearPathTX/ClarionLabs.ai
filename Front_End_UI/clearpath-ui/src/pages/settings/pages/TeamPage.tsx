@@ -18,11 +18,13 @@ interface InvitationRow {
   status?: string
 }
 
-type RosterTab = 'all' | 'leaders' | 'reps' | 'billers' | 'inactive'
+type RosterTab = 'all' | 'owners' | 'admins' | 'managers' | 'reps' | 'billers' | 'inactive'
 
 const TAB_DEFS: { key: RosterTab; label: string }[] = [
   { key: 'all',      label: 'All' },
-  { key: 'leaders',  label: 'Owners & Admins & Managers' },
+  { key: 'owners',   label: 'Owners' },
+  { key: 'admins',   label: 'Admins' },
+  { key: 'managers', label: 'Managers' },
   { key: 'reps',     label: 'Reps' },
   { key: 'billers',  label: 'Billers' },
   { key: 'inactive', label: 'Inactive' },
@@ -42,6 +44,9 @@ const ROLE_LABELS: Record<string, string> = {
   viewer: 'Viewer (legacy)',
 }
 
+// "Leader" set used by the stats tile (owner + admin + manager). Each role
+// has its own filter tab in the roster; this set is for the elevated-access
+// roll-up count only.
 const LEADER_ROLES = new Set(['owner', 'admin', 'manager'])
 
 /**
@@ -207,9 +212,14 @@ export function TeamPage() {
     if (!members) return []
     const inactiveCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
     return members.filter((m) => {
-      if (tab === 'leaders') return LEADER_ROLES.has(m.role)
-      if (tab === 'reps')    return m.role === 'rep' || m.role === 'member' || m.role === 'editor'
-      if (tab === 'billers') return m.role === 'biller'
+      if (tab === 'owners')   return m.role === 'owner'
+      if (tab === 'admins')   return m.role === 'admin'
+      if (tab === 'managers') return m.role === 'manager'
+      // Reps absorb the legacy `member`/`editor` invitation strings — they
+      // map to `rep` after migration 194 but pending invites still carry
+      // the old values.
+      if (tab === 'reps')     return m.role === 'rep' || m.role === 'member' || m.role === 'editor'
+      if (tab === 'billers')  return m.role === 'biller'
       if (tab === 'inactive') {
         if (!m.last_login) return true
         const t = new Date(m.last_login).getTime()

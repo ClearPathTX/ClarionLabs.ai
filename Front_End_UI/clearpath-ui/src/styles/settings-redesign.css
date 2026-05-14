@@ -1646,7 +1646,9 @@
   opacity: 0.4; cursor: not-allowed; pointer-events: none;
 }
 
-/* Role pill in roster — three flavors (owner / admin / member). */
+/* Role pill in roster — one per canonical role (owner / admin / manager /
+   rep / biller). `member` retained for legacy invitation rows that still
+   carry the pre-RBAC-refactor role string. */
 .settings-shell .team-role-pill {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 10px;
@@ -1663,6 +1665,27 @@
   background: var(--accent-soft);
   color: var(--accent);
   border: 1px solid var(--accent-line);
+}
+/* Manager — warm tint to distinguish from admin's accent blue. Pulls from
+   `--warn` so it reads as supervisory authority without claiming admin. */
+.settings-shell .team-role-pill.manager {
+  background: color-mix(in oklab, var(--warn) 12%, transparent);
+  color: var(--warn);
+  border: 1px solid color-mix(in oklab, var(--warn) 40%, transparent);
+}
+/* Rep — neutral surface tint, same visual weight as the legacy `member`
+   pill since `rep` is the canonical replacement for it. */
+.settings-shell .team-role-pill.rep {
+  background: var(--surface-3);
+  color: var(--ink-soft);
+  border: 1px solid var(--hairline);
+}
+/* Biller — `--ok` (green) so the external-billing scope reads as "approved
+   for VOB" rather than "blocked" or "limited". */
+.settings-shell .team-role-pill.biller {
+  background: color-mix(in oklab, var(--ok) 12%, transparent);
+  color: var(--ok);
+  border: 1px solid color-mix(in oklab, var(--ok) 40%, transparent);
 }
 .settings-shell .team-role-pill.member {
   background: var(--surface-3);

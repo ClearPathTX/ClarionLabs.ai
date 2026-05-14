@@ -3506,6 +3506,21 @@ export const AutoDialer = () => {
     ? (scheduledCalls[0].next_retry_at || null)
     : null
 
+  // PR 3 RBAC refactor: dual-gated. Legacy `User.role` covers Clarion-internal
+  // rep_admin / admin accounts; the `dialer.admin` capability covers SaaS
+  // managers/admins via the new org-membership axis. Either path grants the
+  // admin / facilities / reports tabs.
+  //
+  // IMPORTANT: this hook MUST be called before any early return below
+  // (the `if (loading)` branch) so React sees a stable hook count across
+  // renders. Violating the rule throws Minified React error #310 the
+  // moment `loading` flips false.
+  const { allowed: canAdministerDialer } = useCapability('dialer.admin')
+  const isAdmin =
+    currentUserRole === 'rep_admin' ||
+    currentUserRole === 'admin' ||
+    canAdministerDialer
+
   // =========================================================================
   // Render
   // =========================================================================
@@ -3524,16 +3539,6 @@ export const AutoDialer = () => {
   // Compute selected call and lead for detail view
   const detailCall = selectedCallId ? activeCalls.find(c => c.id === selectedCallId) : null
   const detailLead = detailCall ? queue.find(l => l.id === detailCall.lead_id) : null
-
-  // PR 3 RBAC refactor: dual-gated. Legacy `User.role` covers Clarion-internal
-  // rep_admin / admin accounts; the `dialer.admin` capability covers SaaS
-  // managers/admins via the new org-membership axis. Either path grants the
-  // admin / facilities / reports tabs. PR 5 drops the legacy half.
-  const { allowed: canAdministerDialer } = useCapability('dialer.admin')
-  const isAdmin =
-    currentUserRole === 'rep_admin' ||
-    currentUserRole === 'admin' ||
-    canAdministerDialer
   const dialerStatus = dialerState?.status || 'stopped'
   // DialerState.status is 'running' | 'paused' | 'stopped'. There's no
   // 'error' state from the backend; the frontend surfaces failures via
