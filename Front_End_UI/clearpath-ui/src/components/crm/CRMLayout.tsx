@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Home,
@@ -11,15 +12,14 @@ import {
   Settings,
   FileBarChart,
   ClipboardCheck,
-  UserSearch,
 } from 'lucide-react'
 import { GlobalNav } from '../navigation/GlobalNav'
-import { CRMProvider } from '../../contexts/CRMContext'
+import { CRMProvider, useCRM } from '../../contexts/CRMContext'
+import { authApi } from '../../services/authApi'
 
 /* ── helpers ─────────────────────────────────────────────────────── */
 
-const isSaaS = () => localStorage.getItem('is_saas_user') === 'true'
-export const getCrmBase = () => (isSaaS() ? '/saas/crm' : '/crm')
+export const getCrmBase = () => (authApi.isSaaS() ? '/saas/crm' : '/crm')
 
 /* ── nav definition ──────────────────────────────────────────────── */
 
@@ -27,15 +27,15 @@ interface NavItem {
   label: string
   path: string // relative to crmBase, e.g. '' for home, '/opportunities'
   icon: React.ComponentType<{ className?: string }>
+  billerVisible?: boolean // if true, shown to biller role users
 }
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Home', path: '', icon: Home },
-  { label: 'Prospects', path: '/prospects', icon: UserSearch },
-  { label: 'Opportunities', path: '/opportunities', icon: Trophy },
-  { label: 'My Opportunities', path: '/my-opportunities', icon: UserCircle2 },
+  { label: 'Prospects', path: '/prospects', icon: Trophy },
+  { label: 'My Prospects', path: '/my-prospects', icon: UserCircle2 },
   { label: 'Contacts', path: '/contacts', icon: Users },
-  { label: 'VOB Queue', path: '/vob-dashboard', icon: ClipboardCheck },
+  { label: 'VOB Queue', path: '/vob-dashboard', icon: ClipboardCheck, billerVisible: true },
   { label: 'Calendar', path: '/calendar', icon: CalendarDays },
   { label: 'Dashboards', path: '/dashboard', icon: BarChart3 },
   { label: 'Reports', path: '/reports', icon: FileBarChart },
@@ -87,24 +87,40 @@ interface CRMLayoutProps {
 
 /* ── component ───────────────────────────────────────────────────── */
 
-export const CRMLayout = ({
+/* ── Inner layout (rendered inside CRMProvider so useCRM() works) ── */
+
+const CRMLayoutInner = ({
   children,
   title,
   subtitle,
   breadcrumbs,
   headerActions,
-  loading = false,
-  loadingMessage,
   maxWidth,
   hideNav = false,
-}: CRMLayoutProps) => {
+}: Omit<CRMLayoutProps, 'loading' | 'loadingMessage'>) => {
   const navigate = useNavigate()
   const location = useLocation()
   const crmBase = getCrmBase()
+  const { orgCrmConfig } = useCRM()
 
-  if (loading) {
-    return <CRMLoadingState message={loadingMessage} />
-  }
+  const isBiller = orgCrmConfig.user_role === 'biller'
+
+  // SPA guard: billers should only ever land on the VOB dashboard inside CRM.
+  // Backend already 403s other CRM routes, but the page renders briefly first.
+  // Redirect once the role is known (no-op until config loads).
+  useEffect(() => {
+    if (!isBiller) return
+    const vobPath = crmBase + '/vob-dashboard'
+    if (!location.pathname.startsWith(vobPath)) {
+      navigate(vobPath, { replace: true })
+    }
+  }, [isBiller, crmBase, location.pathname, navigate])
+
+  // Billers only see tabs marked billerVisible (VOB Queue). All other roles
+  // get the full nav. Prospects is the inbox for Meta lead-form + CTM inbound
+  // leads and is always visible — orgs that skip the prospect stage in their
+  // pipeline still need a place to triage new records.
+  const visibleNavItems = isBiller ? NAV_ITEMS.filter((i) => i.billerVisible) : NAV_ITEMS
 
   const isActive = (navPath: string) => {
     const fullPath = crmBase + navPath
@@ -118,7 +134,6 @@ export const CRMLayout = ({
   const isDetailPage = !!breadcrumbs
 
   return (
-    <CRMProvider>
     <div className="min-h-screen bg-(--canvas) text-(--ink)">
       {/* ── Header ──────────────────────────────────────────────── */}
       {!hideNav && (
@@ -129,11 +144,10 @@ export const CRMLayout = ({
             actions={headerActions}
           />
 
-          {/* Row 2: Nav tabs (list/dashboard pages only) */}
-          {!isDetailPage && (
-            <div className="sticky top-14 z-40 bg-(--surface) border-b border-(--hairline) px-6 overflow-x-auto scrollbar-hide">
+          {/* Row 2: Nav tabs (always visible) */}
+          <div className="sticky top-14 z-40 bg-(--surface) border-b border-(--hairline) px-6 overflow-x-auto scrollbar-hide">
               <nav className="flex items-center gap-0.5 pb-0 -mb-px">
-                {NAV_ITEMS.map((item) => {
+                {visibleNavItems.map((item) => {
                   const active = isActive(item.path)
                   const Icon = item.icon
                   return (
@@ -156,7 +170,6 @@ export const CRMLayout = ({
                 })}
               </nav>
             </div>
-          )}
         </>
       )}
 
@@ -182,6 +195,23 @@ export const CRMLayout = ({
         {children}
       </main>
     </div>
+  )
+}
+
+/* ── Public component (wraps in CRMProvider) ────────────────────── */
+
+export const CRMLayout = ({
+  loading = false,
+  loadingMessage,
+  ...rest
+}: CRMLayoutProps) => {
+  if (loading) {
+    return <CRMLoadingState message={loadingMessage} />
+  }
+
+  return (
+    <CRMProvider>
+      <CRMLayoutInner {...rest} />
     </CRMProvider>
   )
 }

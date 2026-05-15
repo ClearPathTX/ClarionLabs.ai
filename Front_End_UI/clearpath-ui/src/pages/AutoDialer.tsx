@@ -61,6 +61,7 @@ import { API_BASE_URL } from '../config'
 import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
 import { useActiveCall } from '../contexts/ActiveCallContext'
 import { useTheme } from '../context/ThemeContext'
+import { useCapability } from '../hooks/useCapability'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 import { FACILITY_NAMES } from '../data/facilityData'
@@ -2793,12 +2794,21 @@ export const AutoDialer = () => {
   // Facilities Tab Functions
   // =========================================================================
 
-  // Fetch extended facility data for Facilities tab
-  const fetchFacilitiesData = async () => {
+  // Fetch facility data with transfer-number metadata.
+  //
+  // `scope='admin'` (default) hits `/facilities/all`, which is gated on
+  // `dialer.admin` and returns full stats — used by the Facilities admin tab.
+  //
+  // `scope='my'` hits `/facilities/my-assigned`, the rep-readable endpoint
+  // that returns just the facilities the current user is assigned to with
+  // their transfer numbers. Used by the standalone-mode warm-transfer panel
+  // so a non-admin rep doesn't 403 on the admin endpoint just to populate
+  // their transfer dropdown.
+  const fetchFacilitiesData = async (scope: 'admin' | 'my' = 'admin') => {
     setFacilitiesLoading(true)
     try {
-      // Use the admin facilities endpoint which returns facilities with real UUIDs
-      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/facilities/all`, { headers: getAuthHeaders() })
+      const path = scope === 'my' ? '/auto-dialer/facilities/my-assigned' : '/auto-dialer/facilities/all'
+      const res = await apiFetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders() })
       if (res.ok) {
         const data = await res.json()
         // Map FacilityResponse to FacilityDetail format
@@ -2825,7 +2835,11 @@ export const AutoDialer = () => {
       }
     } catch (err: any) {
       console.error('Error fetching facilities data:', err)
-      toast.error(err.message || 'Failed to load facilities')
+      // Standalone scope is a passive hydrate — never toast it. A rep with
+      // no assigned facilities will get an empty list, which is fine.
+      if (scope === 'admin') {
+        toast.error(err.message || 'Failed to load facilities')
+      }
     } finally {
       setFacilitiesLoading(false)
     }
@@ -2874,11 +2888,13 @@ export const AutoDialer = () => {
     }
   }, [activeTab])
 
-  // Also load facilities data on mount (standalone mode) so transfer panel
-  // has facility transfer numbers available without requiring a facilities tab visit
+  // Also load facilities data on mount (standalone mode) so the warm-transfer
+  // panel has transfer numbers available without requiring a Facilities tab
+  // visit. Use the rep-scoped endpoint so non-admin reps don't 403 on the
+  // admin endpoint just to hydrate their transfer dropdown.
   useEffect(() => {
     if (isStandaloneMode && facilitiesData.length === 0) {
-      fetchFacilitiesData()
+      fetchFacilitiesData('my')
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStandaloneMode])
@@ -3505,6 +3521,21 @@ export const AutoDialer = () => {
     ? (scheduledCalls[0].next_retry_at || null)
     : null
 
+  // PR 3 RBAC refactor: dual-gated. Legacy `User.role` covers Clarion-internal
+  // rep_admin / admin accounts; the `dialer.admin` capability covers SaaS
+  // managers/admins via the new org-membership axis. Either path grants the
+  // admin / facilities / reports tabs.
+  //
+  // IMPORTANT: this hook MUST be called before any early return below
+  // (the `if (loading)` branch) so React sees a stable hook count across
+  // renders. Violating the rule throws Minified React error #310 the
+  // moment `loading` flips false.
+  const { allowed: canAdministerDialer } = useCapability('dialer.admin')
+  const isAdmin =
+    currentUserRole === 'rep_admin' ||
+    currentUserRole === 'admin' ||
+    canAdministerDialer
+
   // =========================================================================
   // Render
   // =========================================================================
@@ -3523,8 +3554,6 @@ export const AutoDialer = () => {
   // Compute selected call and lead for detail view
   const detailCall = selectedCallId ? activeCalls.find(c => c.id === selectedCallId) : null
   const detailLead = detailCall ? queue.find(l => l.id === detailCall.lead_id) : null
-
-  const isAdmin = currentUserRole === 'rep_admin' || currentUserRole === 'admin'
   const dialerStatus = dialerState?.status || 'stopped'
   // DialerState.status is 'running' | 'paused' | 'stopped'. There's no
   // 'error' state from the backend; the frontend surfaces failures via
@@ -5367,7 +5396,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             ADMIN TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'admin' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'admin' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
             {/* System Statistics */}
             <div className="dialer-kpi-grid">
@@ -5667,7 +5696,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             FACILITIES TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'facilities' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'facilities' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
             {/* Header Section */}
             <div className="dialer-toolbar" style={{ gridTemplateColumns: '1fr auto', alignItems: 'center', padding: 0 }}>
@@ -5721,10 +5750,10 @@ export const AutoDialer = () => {
                   </button>
                 </div>
 
-                {/* Refresh Button */}
+                {/* Refresh Button — admin tab, always uses the admin endpoint. */}
                 <button
                   type="button"
-                  onClick={fetchFacilitiesData}
+                  onClick={() => fetchFacilitiesData('admin')}
                   className="dialer-btn dialer-btn-secondary"
                 >
                   <RefreshCw className="w-4 h-4" />
@@ -6692,7 +6721,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             REPORTS TAB CONTENT (rep_admin only)
         ========================================================================= */}
-        {activeTab === 'reports' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'reports' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 8 }}>
             {/* Header + Date Range */}
             <div className="dialer-section-head" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>

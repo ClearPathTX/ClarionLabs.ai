@@ -27,11 +27,26 @@ export interface LoginResponse {
   user_type: 'internal' | 'saas'
 }
 
+/** Org-membership snapshot returned by `/auth/me` and `/saas/profile`.
+ *
+ *  Drives the capability gate. `role` here is the org-membership role
+ *  (`owner|admin|manager|rep|biller`) — distinct from `User.role`, which is
+ *  the legacy Clarion-internal axis (`clearpath_employee|rep|rep_admin|...`).
+ *  All capability checks should read `user.membership?.role`. */
+export interface UserMembership {
+  organization_id: string
+  role: string
+  status: string
+}
+
 export interface User {
   id: number | string
   email: string
   full_name: string
   is_active: boolean
+  /** Legacy Clarion-internal role axis. For RBAC capability gating use
+   *  `membership.role` instead. Kept here for the staff/dialer surfaces
+   *  that still distinguish `rep` vs `rep_admin` vs `clearpath_employee`. */
   role?: string
   company_name?: string
   subscription_tier?: string
@@ -44,6 +59,14 @@ export interface User {
   theme?: 'light' | 'dark' | null
   deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
   deletion_scheduled_for?: string | null
+  /** ISO 8601 timestamp of the user's previous successful login (the
+   *  Postgres `users.last_login` column). Returned by `/auth/me`. The
+   *  Phase 7 "What changed" CTA reads this to compute its window. */
+  last_login?: string | null
+  /** Active org-membership for this user. Populated by the backend join in
+   *  `/auth/me`. May be null for users with no active membership (rare;
+   *  Clarion-internal accounts not backfilled into an org). */
+  membership?: UserMembership | null
 }
 
 class AuthApiService {
@@ -56,8 +79,15 @@ class AuthApiService {
   }
 
   /**
-   * Login with email and password
-   * Handles both internal and SaaS users
+   * @deprecated Use `saasApi.login` instead. The `/auth/login` endpoint
+   * still routes both internal + SaaS users (this method dispatches
+   * storage accordingly based on the response's `user_type`), but the
+   * canonical entry point in app code is now `saasApi.login`. This
+   * method is kept for the staff-only `Login.tsx` and `ClientLogin.tsx`
+   * call sites that have not yet been migrated — see the ticket
+   * 86e1ajk9x follow-up to retire those call sites + this method.
+   *
+   * Login with email and password. Handles both internal and SaaS users.
    */
   async login(email: string, password: string): Promise<LoginResponse> {
     const response = await apiFetch(`${this.baseUrl}/login`, {
@@ -90,6 +120,8 @@ class AuthApiService {
       }))
       // Set marker for SaaS user
       localStorage.setItem('is_saas_user', 'true')
+      // Wipe legacy/internal keys so multipart endpoints don't pick a stale token.
+      localStorage.removeItem('token')
     } else {
       // Store internal user data
       this.setToken(data.access_token)
@@ -145,6 +177,15 @@ class AuthApiService {
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_user')
     localStorage.removeItem('is_saas_user')
+    // Sweep the legacy 'token' key in case anything wrote it.
+    localStorage.removeItem('token')
+    // Clear per-session feature probes (e.g. BEN access) so the next
+    // user on this browser doesn't inherit them.
+    try {
+      sessionStorage.removeItem('ben_access_v1')
+    } catch {
+      // ignore storage unavailable
+    }
   }
 
   /**
@@ -196,6 +237,34 @@ class AuthApiService {
   }
 
   /**
+   * Check if current user is an internal-org user (not SaaS).
+   *
+   * Sourced from the stored user record's `user_type` field (set at login
+   * from the backend response). Falls back to the legacy `is_saas_user`
+   * localStorage marker for sessions that pre-date the user_type field —
+   * the marker is still set on SaaS login for backward compat.
+   */
+  isInternal(): boolean {
+    const user = this.getUser()
+    const userType = (user as { user_type?: string } | null)?.user_type
+    if (userType === 'saas') return false
+    if (userType === 'internal') return true
+    // Legacy session — fall back to the marker.
+    return localStorage.getItem('is_saas_user') !== 'true'
+  }
+
+  /**
+   * Inverse of `isInternal()` — kept as a dedicated helper so callers
+   * don't open-code `localStorage.getItem('is_saas_user')` directly.
+   * The marker is still set on SaaS login as a transitional safety net;
+   * read it ONLY through this method so we can drop the marker entirely
+   * in a future pass.
+   */
+  isSaaS(): boolean {
+    return !this.isInternal()
+  }
+
+  /**
    * Check if current user is admin
    * SECURITY: Users must have explicit 'admin' role - no defaults
    */
@@ -205,11 +274,26 @@ class AuthApiService {
   }
 
   /**
-   * Check if current user is client
+   * Check if current user is a true "client" account with no app access.
+   *
+   * The legacy `User.role === 'client'` value was set on a) genuine
+   * limited-access client accounts AND b) every SaaS tenant by default
+   * (it's the User model column default). After PR 1's
+   * `repairLegacySession()` started hydrating `auth_user` from `/auth/me`
+   * for SaaS users too, this method began incorrectly returning `true`
+   * for all SaaS tenants — hiding the BEN widget and other surfaces.
+   *
+   * The right test: a "client" account is one with `User.role === 'client'`
+   * AND `user_type === 'internal'`. SaaS tenants are `user_type === 'saas'`
+   * and have access to everything their org membership permits.
    */
   isClient(): boolean {
-    const user = this.getUser()
-    return user?.role === 'client'
+    const user = this.getUser() as { role?: string; user_type?: string } | null
+    if (!user) return false
+    if (user.role !== 'client') return false
+    // SaaS tenants default to `role: 'client'` on the users table but are
+    // full app users — they're not the "client" axis this method gates on.
+    return user.user_type !== 'saas'
   }
 
   /**
@@ -234,6 +318,52 @@ class AuthApiService {
   isMediaGenerator(): boolean {
     const user = this.getUser()
     return user?.role === 'media_generator'
+  }
+
+  /**
+   * Repair a legacy session shape on app boot.
+   *
+   * Sessions issued before `user_type` was added to the user record only
+   * carry the `is_saas_user` marker. Now that we route everything through
+   * `authApi.isInternal()` / `isSaaS()` which prefer `user_type`, those
+   * legacy sessions still work via the marker fallback — but they're
+   * fragile (the marker is being retired).
+   *
+   * This method is called once on app mount. If it finds a token but
+   * the cached user record lacks `user_type`, it transparently re-fetches
+   * the profile and replaces the cached record. No re-login required.
+   *
+   * Failures are swallowed: if the token is actually invalid, the next
+   * authenticated request will 401 and the existing logout flow handles it.
+   *
+   * Idempotent — safe to call on every mount; bails out fast if the
+   * session is already in the new shape.
+   */
+  async repairLegacySession(): Promise<void> {
+    try {
+      const token = this.getToken()
+      if (!token) return
+      const cached = this.getUser() as { user_type?: string } | null
+      if (cached?.user_type) return  // already in the new shape
+      // Try the unified /auth/me — it accepts either internal or saas tokens
+      // and returns a user record carrying user_type.
+      const fresh = await this.getCurrentUser()
+      this.setUser(fresh)
+      // Bust per-session feature probes so they re-evaluate against the
+      // refreshed user shape. The BEN widget caches a `denied` result when
+      // its probe 403s; if the session refresh just changed who we are
+      // (e.g. user_type became known, membership populated), the old probe
+      // result is stale.
+      try {
+        sessionStorage.removeItem('ben_access_v1')
+        sessionStorage.removeItem('ben_access_v2')
+        sessionStorage.removeItem('ben_access_v3')
+      } catch {
+        // ignore
+      }
+    } catch {
+      // Token may be stale; let the next authenticated request handle it.
+    }
   }
 
   /**

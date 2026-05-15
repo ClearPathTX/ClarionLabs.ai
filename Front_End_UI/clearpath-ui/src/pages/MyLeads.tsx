@@ -91,7 +91,7 @@ export default function MyLeads() {
       setLeads(res.leads)
       setCounts(res.buckets)
     } catch (e: any) {
-      setError(e?.message || 'Failed to load My Opportunities')
+      setError(e?.message || 'Failed to load My Prospects')
       setLeads([])
       setCounts(EMPTY_COUNTS)
     } finally {
@@ -171,12 +171,12 @@ export default function MyLeads() {
 
   return (
     <CRMLayout
-      title="My Opportunities"
-      subtitle="Activity-bucketed pipeline for your opportunities"
+      title="My Prospects"
+      subtitle="Activity-bucketed pipeline for your prospects"
       headerActions={
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => navigate(`${getCrmBase()}/opportunities`)}>
-            All Opportunities
+          <Button variant="secondary" size="sm" onClick={() => navigate(`${getCrmBase()}/prospects`)}>
+            All Prospects
           </Button>
           <Button variant="secondary" size="sm" onClick={loadLeads}>
             <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
@@ -265,7 +265,7 @@ export default function MyLeads() {
             <div className="px-4 py-2.5 border-b border-(--hairline) flex items-center justify-between">
               <div className="text-sm text-(--ink-soft)">
                 <span className="text-(--ink) font-semibold">{leads.length}</span>{' '}
-                {activeBucket === 'total' ? 'opportunities' : `in ${activeBucketLabel.toLowerCase()}`} • Filtered
+                {activeBucket === 'total' ? 'prospects' : `in ${activeBucketLabel.toLowerCase()}`} • Filtered
                 by Created{' '}
                 <span className="text-(--accent)">
                   {CREATED_RANGES.find((r) => r.value === created)?.label}
@@ -289,7 +289,7 @@ export default function MyLeads() {
                 </div>
                 <p className="text-(--ink-soft) font-medium">Get your pipeline flowing</p>
                 <p className="text-xs text-(--ink-mute) mt-1">
-                  When there are opportunities that match your selections, you'll see them here.
+                  When there are prospects that match your selections, you'll see them here.
                 </p>
               </div>
             ) : (
@@ -317,7 +317,7 @@ export default function MyLeads() {
                     <tr
                       key={lead.id}
                       className="border-t border-(--hairline) hover:bg-(--surface-2)/60 cursor-pointer"
-                      onClick={() => navigate(`${getCrmBase()}/opportunities/${lead.id}`)}
+                      onClick={() => navigate(`${getCrmBase()}/prospects/${lead.id}`)}
                     >
                       <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                         <input
@@ -382,7 +382,7 @@ export default function MyLeads() {
                     <div
                       key={l.id}
                       className="p-2 rounded-lg bg-(--surface-2)/60 border border-(--hairline-2) cursor-pointer hover:border-(--accent-line)"
-                      onClick={() => navigate(`${getCrmBase()}/opportunities/${l.id}`)}
+                      onClick={() => navigate(`${getCrmBase()}/prospects/${l.id}`)}
                     >
                       <div className="text-xs text-(--accent) font-medium truncate">{l.contact_name || l.lead_id}</div>
                       <div className="text-xs text-(--ink-mute) mt-0.5">
@@ -391,7 +391,7 @@ export default function MyLeads() {
                     </div>
                   ))}
                   {leads.filter(l => l.last_activity_at).length === 0 && (
-                    <p className="text-xs text-(--ink-mute)">No recent activity on your opportunities.</p>
+                    <p className="text-xs text-(--ink-mute)">No recent activity on your prospects.</p>
                   )}
                 </div>
               )}

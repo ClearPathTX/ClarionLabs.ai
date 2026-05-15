@@ -35,6 +35,7 @@ from app.services.sf_mapping_seed import (
     VALID_OBJECT_SCOPES,
 )
 from app.core.saas_security import get_current_saas_user
+from app.services.audit_service import log_audit, ACTION_UPDATE
 from app.constants.salesforce_mapping import (
     STANDARD_FIELD_CONCEPTS,
     REQUIRED_FIELD_CONCEPTS,
@@ -703,6 +704,18 @@ async def save_field_mappings(
                 **report,
             }
 
+    log_audit(
+        db, org_id, current_user.id, ACTION_UPDATE,
+        resource_type="salesforce_mapping_fields",
+        resource_id=None,
+        changes={
+            "concept_count": len(request.mappings),
+            "concepts": [m.mapped_to_standard for m in request.mappings],
+            "same_as_phone": request.same_as_phone,
+            "value_mapping_migration": migration_summary or None,
+        },
+    )
+
     db.commit()
 
     if migration_summary:
@@ -980,6 +993,21 @@ async def save_stage_mappings(
                 display_order=i,
                 is_active=True,
             ))
+
+    log_audit(
+        db, org_id, current_user.id, ACTION_UPDATE,
+        resource_type="salesforce_mapping_stages",
+        resource_id=str(request.source_field_id),
+        changes={
+            "source_field_id": request.source_field_id,
+            "source_field_api_name": field.field_api_name,
+            "scope": scope,
+            "mappings": [
+                {"source_value": m.source_value, "standard_stage": m.standard_stage}
+                for m in request.mappings
+            ],
+        },
+    )
 
     db.commit()
 
@@ -1504,6 +1532,20 @@ async def save_lead_source_mappings(
         )
         db.add(mapping)
 
+    log_audit(
+        db, org_id, user.id, ACTION_UPDATE,
+        resource_type="salesforce_mapping_lead_sources",
+        resource_id=str(request.source_field_id),
+        changes={
+            "source_field_id": request.source_field_id,
+            "source_field_api_name": field.field_api_name,
+            "mappings": [
+                {"source_value": m.source_value, "group_name": m.group_name}
+                for m in request.mappings
+            ],
+        },
+    )
+
     db.commit()
     logger.info(f"Saved {len(request.mappings)} lead source mappings for org {org_id}")
 
@@ -1620,6 +1662,24 @@ async def save_campaign_mappings(
             campaign_name=item.campaign_name,
         )
         db.add(mapping)
+
+    log_audit(
+        db, org_id, user.id, ACTION_UPDATE,
+        resource_type="salesforce_mapping_campaigns",
+        resource_id=None,
+        changes={
+            "mapping_count": len(request.mappings),
+            "mappings": [
+                {
+                    "source_value": m.source_value,
+                    "platform": m.platform,
+                    "campaign_id": m.campaign_id,
+                    "campaign_name": m.campaign_name,
+                }
+                for m in request.mappings
+            ],
+        },
+    )
 
     db.commit()
     logger.info(f"[SF-MAPPING] Saved {len(request.mappings)} campaign mappings for org {org_id}")

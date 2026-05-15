@@ -68,6 +68,15 @@ class LeadListItem(BaseModel):
     activity_bucket: Optional[str] = None  # no_activity|idle|no_upcoming|overdue|due_today|upcoming
     # Data completeness (lightweight — no call data check to avoid N+1)
     completeness_score: Optional[int] = None
+    # Seller Hub worklist fields (computed server-side)
+    last_touch_hrs: Optional[int] = None  # hours since last_activity_at
+    heat: Optional[str] = None  # hot|cooling|cold
+    clarion_score: Optional[int] = None  # 0-100 fit/intent score
+    insurance_name: Optional[str] = None  # payer name for worklist display
+    # Soft-delete metadata (populated by /leads/deleted; ignored elsewhere)
+    is_deleted: Optional[bool] = False
+    deleted_at: Optional[datetime] = None
+    deleted_by_user_id: Optional[int] = None
 
     @field_validator("qualifying_factors", "labels", mode="before")
     @classmethod
@@ -834,6 +843,11 @@ class BenEligibilityData(BaseModel):
     patient_id: Optional[str] = None
     patient_name: Optional[str] = None
     latest_check_id: Optional[str] = None
+
+    @field_validator("patient_id", "latest_check_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     latest_check_date: Optional[datetime] = None
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
@@ -865,6 +879,15 @@ class BenEligibilityData(BaseModel):
     # Additional info
     payer_contact_info: Optional[str] = None
     payer_notes: Optional[str] = None
+    # Latest-check status + payer rejection details. Surfaced so the lead detail
+    # B.E.N. panel can render an error banner when the latest check came back
+    # AAA-rejected or errored, instead of silently falling through to the
+    # "No eligibility data available" empty state.
+    latest_check_status: Optional[str] = None
+    payer_error_code: Optional[str] = None
+    payer_error_description: Optional[str] = None
+    payer_error_resolution: Optional[str] = None
+    payer_error_user_message: Optional[str] = None
     # Checks history count
     total_checks: int = 0
 
@@ -893,6 +916,11 @@ class RunVobCheckResponse(BaseModel):
     success: bool
     patient_id: str
     check_id: str
+
+    @field_validator("patient_id", "check_id", "vob_record_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
     payer_name: Optional[str] = None

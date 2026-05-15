@@ -10,6 +10,7 @@ import { apiFetch } from './apiFetch'
 import type {
   AnalystBlock,
   BlockType,
+  DataPointer,
 } from '../types/analystBlocks'
 
 export interface ModuleContext {
@@ -32,6 +33,41 @@ export interface AnalystChatRequest {
    *  action — backend prepends the takeaway content to the system
    *  prompt for the same grounding reason. */
   context_takeaway_id?: number
+  /** Phase 5 Track A — drill-down grounding. Set when the user clicked
+   *  a numeric value in a prior assistant block. Carries the value,
+   *  label, source block kind, optional entity id/name, and time
+   *  window so the analyst can focus its follow-up on that data point.
+   *  Compare-to (Track B2) reuses this by setting compare_to_date_range. */
+  context_data_pointer?: DataPointer
+  /** Phase 5 Track C2 — recurring-topic deep-link grounding. Set when the
+   *  user clicked "Open new thread" on a recurring-topic chip in the
+   *  right-rail Knowledge Panel. The id points to the prior conversation
+   *  (within the same project) most semantically related to the topic;
+   *  the backend pulls that thread's recent turns and composes a "PRIOR
+   *  THREAD" addendum so the new thread can build on what was already
+   *  discussed. */
+  context_thread_id?: number
+  /** Phase 6 Track A — anomaly grounding. Set when the user reached the
+   *  analyst by clicking an anomaly notification in the sidebar inbox
+   *  (or via a `?context_notification_id=N` deep link). The backend
+   *  loads the notification's `extra_data` (z-score, before/after values,
+   *  band-cross, suggested investigation) and composes a "GROUNDING
+   *  ARTIFACT (ANOMALY)" addendum so the analyst grounds its first
+   *  response in the same evidence the detector saw. */
+  context_notification_id?: number
+  /** Phase 7 Track A — template-run grounding. Set when the user reached
+   *  the analyst by clicking a "your scheduled report ran" notification
+   *  or a recent-runs sidebar row. The backend reads the run's stored
+   *  `result_blocks` and grounds the follow-up in those findings — so
+   *  the user can drill in without re-running tools. */
+  context_template_run_id?: number
+  /** Phase 7 Track A — "What changed" view. Both fields must be set
+   *  together (or both null). The backend composes a paired-period
+   *  directive that uses Phase 5's Compare-to substrate at the response
+   *  level — no new BlockType. ISO 8601 strings; the backend parses to
+   *  datetime. */
+  change_window_start?: string
+  change_window_end?: string
 }
 
 export interface AnalystDataSummary {
@@ -52,6 +88,22 @@ export interface AnalystStreamCallbacks {
    * Only fires when the server has ANALYST_V3_EMIT_BLOCKS=true. Safe to
    * ignore; the `content` stream still carries Claude's prose. */
   onBlock?: (block: AnalystBlock) => void
+  /** Phase 1 Track C — fired once per turn the moment any tool resolves
+   *  a date range. Drives the TimeWindowChip under the user message. */
+  onTimeWindow?: (start: string, end: string) => void
+  /** Fired exactly once as the FIRST SSE event. The backend's mini
+   *  classifier looks at the user's message and returns a single short
+   *  sentence ("Let me pull your Google Ads data.") that the UI shows
+   *  immediately under the assistant avatar — long before tool calls or
+   *  the deliberate-reveal phase. Optional — clients that don't render
+   *  this can ignore. */
+  onIntentLine?: (text: string) => void
+  /** Fired once when the backend has finished emitting every block, text
+   *  chunk, and chip. Signals to the frontend that it can flip from
+   *  "buffering" mode into "deliberate reveal" mode and start the paced
+   *  reveal animation. Distinct from `onDone`, which fires immediately
+   *  after and releases the isStreaming state. */
+  onResponseComplete?: () => void
   /** Called when the stream completes */
   onDone: () => void
   /** Called on error */
@@ -146,6 +198,9 @@ class AnalystApiService {
           case 'data_summary':
             callbacks.onDataSummary?.(event.data as AnalystDataSummary)
             break
+          case 'time_window':
+            callbacks.onTimeWindow?.(event.start as string, event.end as string)
+            break
           case 'content':
             callbacks.onChunk(event.text as string)
             break
@@ -181,6 +236,12 @@ class AnalystApiService {
             callbacks.onBlock?.(block)
             break
           }
+          case 'intent_line':
+            callbacks.onIntentLine?.(event.text as string)
+            break
+          case 'response_complete':
+            callbacks.onResponseComplete?.()
+            break
           case 'done':
             callbacks.onDone()
             break

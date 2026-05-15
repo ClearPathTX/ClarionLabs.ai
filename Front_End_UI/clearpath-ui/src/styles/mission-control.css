@@ -4224,12 +4224,21 @@ body {
  * `position: sticky` keeps it pinned as the user scrolls a tall hero so
  * today's overnight read is always in view. Cards stack top-to-bottom. */
 
-.pulse-briefs {
+/* Right-rail wrapper — owns the sticky behavior so the anomalies band
+ * and the briefings stack ride together. .pulse-briefs no longer sticks
+ * directly because it's now nested inside .pulse-rail. */
+.pulse-rail {
   position: sticky;
-  /* Sit just below the McStatusStrip when scrolled. The strip + page
-   * top padding are small enough that 16px reads as "tucked under". */
   top: 16px;
   align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.pulse-briefs {
+  /* Sticky moved up to .pulse-rail. Briefs stay block-level inside the rail. */
 }
 
 .pulse-briefs-head {
@@ -4388,6 +4397,10 @@ body {
 @media (max-width: 1280px) {
   .pulse-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .pulse-rail {
+    position: static;
+    top: auto;
   }
   .pulse-briefs {
     position: static;
@@ -5086,3 +5099,250 @@ body {
 @media (max-width: 640px) {
   .global-nav-actions { display: none; }  /* page-specific actions move into page body on phones */
 }
+
+/* ─────────────────────────────────────────────────────────────
+ * Pulse — Live Anomalies band
+ * ─────────────────────────────────────────────────────────────
+ * Sits between the hero slab and the briefings band on the right
+ * rail. Hidden when zero anomalies in the last 48h. */
+
+.pulse-anomalies {
+  /* Margin is owned by .pulse-rail's flex gap. */
+}
+.pulse-anomalies-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; padding-bottom: 10px; margin-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+.pulse-anomalies-head-l { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pulse-anomalies-title {
+  font-size: 16px; font-weight: 600; letter-spacing: -0.018em;
+  color: var(--ink); margin: 0;
+}
+
+.pulse-anomalies-list {
+  list-style: none; padding: 0; margin: 0;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.pulse-anomalies-row {
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  position: relative;
+  overflow: hidden;
+  transition: 160ms ease;
+}
+.pulse-anomalies-row::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+}
+.pulse-anomalies-row[data-severity="critical"]::before { background: var(--launch-alert, #ff5670); }
+.pulse-anomalies-row[data-severity="warning"]::before  { background: var(--launch-watch, #f5c14a); }
+.pulse-anomalies-row[data-severity="info"]::before     { background: var(--launch-stable, #4dd1a5); }
+.pulse-anomalies-row:hover {
+  border-color: var(--ink-faint);
+  transform: translateX(-1px);
+}
+.pulse-anomalies-rowbtn {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px 10px 16px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.pulse-anomalies-sev {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.pulse-anomalies-row[data-severity="critical"] .pulse-anomalies-sev { color: var(--launch-alert, #ff5670); }
+.pulse-anomalies-row[data-severity="warning"]  .pulse-anomalies-sev { color: var(--launch-watch, #f5c14a); }
+.pulse-anomalies-row[data-severity="info"]     .pulse-anomalies-sev { color: var(--launch-stable, #4dd1a5); }
+.pulse-anomalies-title-text {
+  font-size: 13px; line-height: 1.35;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pulse-anomalies-meta {
+  display: inline-flex; align-items: center; gap: 8px;
+  color: var(--ink-mute);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pulse-anomalies-arrow {
+  color: var(--ink-faint);
+  transition: 160ms ease;
+}
+.pulse-anomalies-rowbtn:hover .pulse-anomalies-arrow {
+  color: var(--ink);
+  transform: translateX(2px);
+}
+
+/* ─────────────────────────────────────────────────────────────
+ * AnomalyDetailModal — portaled to body, no Pulse layout coupling
+ * ───────────────────────────────────────────────────────────── */
+
+.pulse-anomaly-modal-backdrop {
+  position: fixed; inset: 0;
+  background: rgba(8, 18, 34, 0.62);
+  backdrop-filter: blur(2px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  z-index: 80;
+}
+.pulse-anomaly-modal {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+  display: flex; flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.32);
+  color: var(--ink);
+  overflow: hidden;
+}
+.pulse-anomaly-modal-head {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.pulse-anomaly-modal-head::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+}
+.pulse-anomaly-modal-head[data-severity="critical"]::before { background: var(--launch-alert, #ff5670); }
+.pulse-anomaly-modal-head[data-severity="warning"]::before  { background: var(--launch-watch, #f5c14a); }
+.pulse-anomaly-modal-head[data-severity="info"]::before     { background: var(--launch-stable, #4dd1a5); }
+.pulse-anomaly-modal-sev {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  padding-left: 8px;
+}
+.pulse-anomaly-modal-head[data-severity="critical"] .pulse-anomaly-modal-sev { color: var(--launch-alert, #ff5670); }
+.pulse-anomaly-modal-head[data-severity="warning"]  .pulse-anomaly-modal-sev { color: var(--launch-watch, #f5c14a); }
+.pulse-anomaly-modal-head[data-severity="info"]     .pulse-anomaly-modal-sev { color: var(--launch-stable, #4dd1a5); }
+.pulse-anomaly-modal-title {
+  font-size: 15px; font-weight: 600; letter-spacing: -0.012em;
+  color: var(--ink); margin: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pulse-anomaly-modal-close {
+  background: transparent;
+  border: 0;
+  color: var(--ink-mute);
+  padding: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.pulse-anomaly-modal-close:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+}
+
+.pulse-anomaly-modal-body {
+  padding: 16px;
+  display: flex; flex-direction: column; gap: 14px;
+  overflow-y: auto;
+}
+.pulse-anomaly-modal-message {
+  margin: 0;
+  font-size: 13.5px; line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.pulse-anomaly-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.pulse-anomaly-modal-cell {
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+.pulse-anomaly-modal-cell dt {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  margin-bottom: 4px;
+}
+.pulse-anomaly-modal-cell dd {
+  margin: 0;
+  font-size: 14px; font-weight: 600;
+  color: var(--ink);
+}
+.pulse-anomaly-delta.up   { color: var(--launch-alert, #ff5670); }
+.pulse-anomaly-delta.down { color: var(--launch-stable, #4dd1a5); }
+
+.pulse-anomaly-modal-meta {
+  display: grid; grid-template-columns: 1fr; gap: 6px;
+  margin: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+.pulse-anomaly-modal-meta > div {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 8px;
+  font-size: 12px;
+}
+.pulse-anomaly-modal-meta dt {
+  color: var(--ink-mute);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  padding-top: 2px;
+}
+.pulse-anomaly-modal-meta dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.pulse-anomaly-modal-suggest {
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border-left: 3px solid var(--accent-2);
+  border-radius: 0 10px 10px 0;
+}
+.pulse-anomaly-modal-suggest h4 {
+  margin: 0 0 4px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--accent-2);
+}
+.pulse-anomaly-modal-suggest p {
+  margin: 0;
+  font-size: 13px; line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.pulse-anomaly-modal-foot {
+  display: flex; justify-content: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+
+@media (max-width: 560px) {
+  .pulse-anomaly-modal-grid { grid-template-columns: repeat(2, 1fr); }
+  .pulse-anomaly-modal-meta > div { grid-template-columns: 1fr; }
+}
+

@@ -2197,6 +2197,153 @@ async def search_term_negative_recommendations(
 
 
 # =============================================================================
+# Search-term recommendation lifecycle — dismiss + restore
+# =============================================================================
+# These power the panel's per-row action buttons in
+# KeywordRecommendationsPanel.tsx. Both endpoints are idempotent: dismissing
+# an already-archived rec or restoring an already-pending rec is a no-op 200.
+# Tenant scope is `organization_id == tenant.org_id` — a 404 is returned (not
+# 403) when a rec belongs to another org so cross-org IDs don't leak existence.
+
+
+def _patch_keyword_rec_status(
+    db: Session, tenant: TenantContext, rec_id: int, new_status: str
+) -> SearchTermKeywordRecommendation:
+    row = (
+        db.query(SearchTermKeywordRecommendation)
+        .filter(
+            SearchTermKeywordRecommendation.id == rec_id,
+            SearchTermKeywordRecommendation.organization_id == tenant.org_id,
+        )
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
+    if row.status != new_status:
+        row.status = new_status
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+def _patch_negative_rec_status(
+    db: Session, tenant: TenantContext, rec_id: int, new_status: str
+) -> SearchTermNegativeKeywordRecommendation:
+    row = (
+        db.query(SearchTermNegativeKeywordRecommendation)
+        .filter(
+            SearchTermNegativeKeywordRecommendation.id == rec_id,
+            SearchTermNegativeKeywordRecommendation.organization_id == tenant.org_id,
+        )
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
+    if row.status != new_status:
+        row.status = new_status
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+def _serialize_keyword_rec(r: SearchTermKeywordRecommendation) -> KeywordRecommendation:
+    return KeywordRecommendation(
+        id=r.id,
+        search_term=r.search_term,
+        campaign_id=str(r.campaign_id),
+        campaign_name=r.campaign_name,
+        opportunity_score=float(r.opportunity_score),
+        confidence=float(r.confidence),
+        conversions=int(r.conversions or 0),
+        cost=float(r.cost or 0),
+        ctr=float(r.ctr or 0),
+        cpa=float(r.cpa or 0),
+        volume=int(r.volume or 0),
+        recommended_match_type=r.recommended_match_type,
+        estimated_monthly_impact=float(r.estimated_monthly_impact or 0),
+        status=r.status,
+        created_at=r.created_at,
+    )
+
+
+def _serialize_negative_rec(
+    r: SearchTermNegativeKeywordRecommendation,
+) -> NegativeKeywordRecommendation:
+    return NegativeKeywordRecommendation(
+        id=r.id,
+        search_term=r.search_term,
+        campaign_id=str(r.campaign_id),
+        campaign_name=r.campaign_name,
+        risk_score=float(r.risk_score),
+        confidence=float(r.confidence),
+        clicks=int(r.clicks or 0),
+        cost=float(r.cost or 0),
+        conversions=int(r.conversions or 0),
+        reason=r.reason,
+        recommended_match_type=r.recommended_match_type,
+        estimated_monthly_savings=float(r.estimated_monthly_savings or 0),
+        status=r.status,
+        created_at=r.created_at,
+    )
+
+
+@router.patch(
+    "/search-term-recommendations/{rec_id}/dismiss",
+    response_model=KeywordRecommendation,
+)
+async def dismiss_keyword_recommendation(
+    rec_id: int,
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Archive a keyword (positive) recommendation. Idempotent."""
+    row = _patch_keyword_rec_status(db, tenant, rec_id, "archived")
+    return _serialize_keyword_rec(row)
+
+
+@router.patch(
+    "/search-term-recommendations/{rec_id}/restore",
+    response_model=KeywordRecommendation,
+)
+async def restore_keyword_recommendation(
+    rec_id: int,
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Move a previously-dismissed keyword rec back to `pending`. Idempotent."""
+    row = _patch_keyword_rec_status(db, tenant, rec_id, "pending")
+    return _serialize_keyword_rec(row)
+
+
+@router.patch(
+    "/search-term-recommendations/negatives/{rec_id}/dismiss",
+    response_model=NegativeKeywordRecommendation,
+)
+async def dismiss_negative_recommendation(
+    rec_id: int,
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Archive a negative-keyword recommendation. Idempotent."""
+    row = _patch_negative_rec_status(db, tenant, rec_id, "archived")
+    return _serialize_negative_rec(row)
+
+
+@router.patch(
+    "/search-term-recommendations/negatives/{rec_id}/restore",
+    response_model=NegativeKeywordRecommendation,
+)
+async def restore_negative_recommendation(
+    rec_id: int,
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Move a previously-dismissed negative rec back to `pending`. Idempotent."""
+    row = _patch_negative_rec_status(db, tenant, rec_id, "pending")
+    return _serialize_negative_rec(row)
+
+
+# =============================================================================
 # Drill detail endpoints (Phase 2 — keyword/search-term/conv-action/landing-page)
 # =============================================================================
 

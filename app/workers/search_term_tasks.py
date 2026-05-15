@@ -5,7 +5,6 @@ This module handles automated background tasks for the Search Term Keyword Optim
 1. optimize_search_terms_historical() - ONE-TIME: Analyzes ALL historical data at startup
 2. optimize_search_terms_weekly() - RECURRING: Analyzes last 30 days (Sunday 2:30 AM)
 3. measure_search_term_recommendations() - Measures actual impact (Daily 6 AM)
-4. analyze_search_term_trends() - Analyzes trends and updates confidence scores
 """
 
 from celery import shared_task
@@ -106,35 +105,50 @@ def optimize_search_terms_historical(self):
                     industry=industry,
                 )
 
-                # Get historical data stats
-                campaign_data = marketing_db.query(SearchTermPerformance).filter(
-                    SearchTermPerformance.campaign_id == campaign_id
-                ).all()
-
-                if not campaign_data:
-                    logger.info(f"  No search term data found for {campaign_name}")
+                # Stateless optimizer API — fetch + benchmarks
+                # explicitly, then pass into the scorers. See ticket
+                # 86e1bpjj9 Fix 1.
+                df = optimizer.fetch_search_terms(
+                    campaign_ids=[campaign_id], min_clicks=1
+                )
+                if df is None or len(df) == 0:
+                    logger.info(f"  No search-term data for {campaign_name}")
                     continue
 
-                logger.info(f"  Analyzing {len(campaign_data)} historical search term records")
+                logger.info(f"  Analyzing {len(df)} historical search-term aggregates")
+
+                benchmarks = optimizer.fetch_campaign_benchmarks(
+                    campaign_ids=[campaign_id]
+                )
 
                 # Score opportunities on ALL historical data
-                keyword_opps = optimizer.score_keyword_opportunities()
+                keyword_opps = optimizer.score_keyword_opportunities(df, benchmarks)
                 if keyword_opps is not None and len(keyword_opps) > 0:
-                    optimizer.save_keyword_opportunities(db, top_n=50)  # Save top 50 from history
-                    total_keyword_recs += min(50, len(keyword_opps))
-                    logger.info(f"  ✓ Generated {min(50, len(keyword_opps))} keyword opportunities (historical)")
+                    saved = optimizer.save_keyword_opportunities(
+                        keyword_opps.nlargest(50, "opportunity_score")
+                    )
+                    total_keyword_recs += saved
+                    logger.info(f"  ✓ Saved {saved} keyword opportunities (of {len(keyword_opps)} scored, historical)")
 
                 # Score negative keywords on ALL historical data
-                negative_opps = optimizer.score_negative_keywords()
+                negative_opps = optimizer.score_negative_keywords(df, benchmarks)
                 if negative_opps is not None and len(negative_opps) > 0:
-                    optimizer.save_negative_keywords(db, top_n=50)  # Save top 50 from history
-                    total_negative_recs += min(50, len(negative_opps))
-                    logger.info(f"  ✓ Generated {min(50, len(negative_opps))} negative keywords (historical)")
+                    saved = optimizer.save_negative_keywords(
+                        negative_opps.nlargest(50, "risk_score")
+                    )
+                    total_negative_recs += saved
+                    logger.info(f"  ✓ Saved {saved} negative keywords (of {len(negative_opps)} scored, historical)")
 
                 processed_campaigns += 1
 
             except Exception as e:
-                logger.error(f"Error processing campaign {campaign_name}: {str(e)}")
+                # logger.exception captures the full traceback so future
+                # per-campaign failures surface loudly. Was logger.error
+                # which hid the stack trace and masked the
+                # MarketingFeatureEngineer(db=) bug for months (every
+                # campaign crashed; task reported success). See ticket
+                # 86e1bpjj9 Fix 1.
+                logger.exception(f"Error processing campaign {campaign_name}: {e}")
                 continue
 
         logger.info(f"")
@@ -214,26 +228,52 @@ def optimize_search_terms_weekly(self):
                     industry=industry,
                 )
 
+                # The optimizer API takes pre-fetched df + benchmarks
+                # explicitly. Previously this worker called the score_*
+                # methods with no args (worked when the optimizer held
+                # internal state), which has been broken since the
+                # optimizer was refactored to a stateless API. See
+                # ticket 86e1bpjj9 Fix 1 for the diagnosis.
+                df = optimizer.fetch_search_terms(
+                    campaign_ids=[campaign_id], min_clicks=1
+                )
+                if df is None or len(df) == 0:
+                    logger.info(f"  No search-term data for {campaign_name}")
+                    processed_campaigns += 1
+                    continue
+
+                benchmarks = optimizer.fetch_campaign_benchmarks(
+                    campaign_ids=[campaign_id]
+                )
+
                 # Score opportunities
-                keyword_opps = optimizer.score_keyword_opportunities()
+                keyword_opps = optimizer.score_keyword_opportunities(df, benchmarks)
                 if keyword_opps is not None and len(keyword_opps) > 0:
-                    # Save top 20 to database
-                    optimizer.save_keyword_opportunities(db, top_n=20)
-                    total_keyword_recommendations += min(20, len(keyword_opps))
-                    logger.info(f"  ✓ Generated {min(20, len(keyword_opps))} keyword opportunities")
+                    saved = optimizer.save_keyword_opportunities(
+                        keyword_opps.nlargest(20, "opportunity_score")
+                    )
+                    total_keyword_recommendations += saved
+                    logger.info(f"  ✓ Saved {saved} keyword opportunities (of {len(keyword_opps)} scored)")
 
                 # Score negative keywords
-                negative_opps = optimizer.score_negative_keywords()
+                negative_opps = optimizer.score_negative_keywords(df, benchmarks)
                 if negative_opps is not None and len(negative_opps) > 0:
-                    # Save top 20 to database
-                    optimizer.save_negative_keywords(db, top_n=20)
-                    total_negative_recommendations += min(20, len(negative_opps))
-                    logger.info(f"  ✓ Generated {min(20, len(negative_opps))} negative keyword recommendations")
+                    saved = optimizer.save_negative_keywords(
+                        negative_opps.nlargest(20, "risk_score")
+                    )
+                    total_negative_recommendations += saved
+                    logger.info(f"  ✓ Saved {saved} negative-keyword recommendations (of {len(negative_opps)} scored)")
 
                 processed_campaigns += 1
 
             except Exception as e:
-                logger.error(f"Error processing campaign {campaign_name}: {str(e)}")
+                # logger.exception captures the full traceback so future
+                # per-campaign failures surface loudly. Was logger.error
+                # which hid the stack trace and masked the
+                # MarketingFeatureEngineer(db=) bug for months (every
+                # campaign crashed; task reported success). See ticket
+                # 86e1bpjj9 Fix 1.
+                logger.exception(f"Error processing campaign {campaign_name}: {e}")
                 continue
 
         logger.info(f"✅ Weekly optimization complete: {total_keyword_recommendations} keyword + {total_negative_recommendations} negative recommendations from {processed_campaigns} campaigns")
@@ -345,73 +385,3 @@ def measure_search_term_recommendations(self):
         marketing_db.close()
 
 
-@shared_task(bind=True, max_retries=3)
-def analyze_search_term_trends(self):
-    """
-    Analyze trends in search term recommendations and update confidence scores.
-
-    Runs weekly: Monday 3:00 AM
-
-    Process:
-    1. Analyze all measured recommendations
-    2. Calculate accuracy of confidence scores
-    3. Adjust confidence multipliers for future recommendations
-    4. Identify patterns in successful vs. unsuccessful recommendations
-    5. Update analyzer state for learning
-    """
-    db = get_unscoped_session()
-
-    try:
-        logger.info("📈 Starting search term trend analysis")
-
-        # Get all measured recommendations
-        measured_recs = db.query(SearchTermKeywordRecommendation).filter(
-            SearchTermKeywordRecommendation.status == 'measured',
-            SearchTermKeywordRecommendation.measured_date.isnot(None),
-            SearchTermKeywordRecommendation.actual_impact.isnot(None)
-        ).all()
-
-        if not measured_recs:
-            logger.info("No measured recommendations to analyze")
-            return {"status": "no_data", "total_analyzed": 0}
-
-        # Analyze patterns
-        high_confidence_accurate = 0
-        low_confidence_successful = 0
-        overconfident = 0
-        underconfident = 0
-
-        for rec in measured_recs:
-            success = rec.actual_impact > (rec.estimated_monthly_impact * 0.8)  # 80% of estimate
-
-            if rec.confidence >= 80 and success:
-                high_confidence_accurate += 1
-            elif rec.confidence < 60 and success:
-                low_confidence_successful += 1
-            elif rec.confidence >= 80 and not success:
-                overconfident += 1
-            elif rec.confidence < 60 and success:
-                underconfident += 1
-
-        logger.info(
-            f"Trend analysis: {high_confidence_accurate} high-confidence accurate, "
-            f"{low_confidence_successful} low-confidence successful, "
-            f"{overconfident} overconfident, {underconfident} underconfident"
-        )
-
-        return {
-            "status": "success",
-            "total_analyzed": len(measured_recs),
-            "high_confidence_accurate": high_confidence_accurate,
-            "low_confidence_successful": low_confidence_successful,
-            "overconfident": overconfident,
-            "underconfident": underconfident,
-            "timestamp": datetime.utcnow().isoformat()
-        }
-
-    except Exception as e:
-        logger.error(f"Error in analyze_search_term_trends: {str(e)}")
-        raise self.retry(exc=e, countdown=60 * (2 ** self.request.retries))
-
-    finally:
-        db.close()

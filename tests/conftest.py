@@ -20,7 +20,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
 from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
@@ -34,6 +34,31 @@ def _compile_jsonb_sqlite(type_, compiler, **kw):
 @compiles(ARRAY, "sqlite")
 def _compile_array_sqlite(type_, compiler, **kw):
     return "TEXT"
+
+
+@compiles(TSVECTOR, "sqlite")
+def _compile_tsvector_sqlite(type_, compiler, **kw):
+    # Postgres-only column. Treat as plain TEXT under SQLite so model load works
+    # for unit tests; the column is nullable and unused outside FTS code paths.
+    return "TEXT"
+
+
+# Phase 4 Track A — pgvector compatibility shim for SQLite tests. The
+# Message.embedding column is `Vector(1536)` in production, but SQLite
+# can't store the pgvector type. Treat it as TEXT — column is nullable
+# and the conversation_budget assembler doesn't read embeddings, so
+# unit tests can persist Message rows without the embedding column
+# breaking schema creation.
+try:
+    from pgvector.sqlalchemy import Vector as _PgVector
+
+    @compiles(_PgVector, "sqlite")
+    def _compile_pgvector_sqlite(type_, compiler, **kw):
+        return "TEXT"
+except ImportError:
+    # pgvector not installed — `sqlalchemy_models.py` already substitutes
+    # a `_TextVector` fallback in that case, so no shim needed here.
+    pass
 
 import json as _json
 # Monkey-patch ARRAY bind/result processors so Python lists survive SQLite.
@@ -87,6 +112,13 @@ from app.models.sqlalchemy_models import (
     Conversation, Message, Notification, CampaignAlert,
     UserEmailPreference, MessageTemplate, LLMTokenUsage,
     AdGroupPerformance, FacilityService,
+    # Project / PinnedArtifact — needed because Conversation.project_id
+    # FKs to projects, and PinnedArtifact FKs to projects + messages.
+    # Even nullable FKs require the target table to exist under SQLite
+    # foreign-key enforcement.
+    Project, PinnedArtifact,
+    # Phase 4 Track B — project_memory table (1 row per project).
+    ProjectMemory,
     # Audit log (used by create endpoints via log_audit)
     AuditLog,
     # CRM models
@@ -101,6 +133,13 @@ from app.models.sqlalchemy_models import (
     OrganizationInvitation,
     # B.E.N. eligibility models
     BenPayer, BenPatient, BenInsurancePolicy, BenEligibilityCheck,
+    # Phase 6 — anomaly detector reads UserPreferences for sensitivity
+    # gating; insights tables source the daily series.
+    UserPreferences, MetaAdsInsightsDaily,
+    # Phase 7 — workflow multipliers (templates / schedules / runs / notes).
+    Template, TemplateSchedule, TemplateRun, MessageNote,
+    # Phase 8 / Phase 10 — chart annotations + analysis share-link.
+    ChartAnnotation, AnalysisShareLink,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.models.saas_models import SaaSRefreshToken
@@ -122,8 +161,16 @@ _TEST_TABLES = [
     AdGroupPerformance.__table__,
     CampaignAlert.__table__,
     UserEmailPreference.__table__,
+    # Projects must come before Conversation since Conversation.project_id
+    # references it. PinnedArtifact comes after Message because it
+    # references both projects and messages.
+    Project.__table__,
     Conversation.__table__,
     Message.__table__,
+    PinnedArtifact.__table__,
+    # ProjectMemory FKs project_id -> projects and last_summarized_message_id
+    # -> messages, so it must come AFTER both. Phase 4 Track B.
+    ProjectMemory.__table__,
     Notification.__table__,
     MessageTemplate.__table__,
     LLMTokenUsage.__table__,
@@ -156,6 +203,22 @@ _TEST_TABLES = [
     BenEligibilityCheck.__table__,
     # --- SaaS refresh tokens (FK → users) ---
     SaaSRefreshToken.__table__,
+    # --- Phase 6 — anomaly detector deps ---
+    UserPreferences.__table__,
+    MetaAdsInsightsDaily.__table__,
+    # --- Phase 7 — workflow multipliers. Templates FK to Project/Conversation/
+    # Message (all already above). Schedules + Runs FK to Templates. MessageNote
+    # FKs to Message + User (both already above). Order matters under SQLite FK
+    # enforcement — register parents first.
+    Template.__table__,
+    TemplateSchedule.__table__,
+    TemplateRun.__table__,
+    MessageNote.__table__,
+    # Phase 8 / Phase 10 — chart annotations FK to User; analysis-share-links
+    # FK to Message + Conversation + User. Both register cleanly after the
+    # Phase 7 set above.
+    ChartAnnotation.__table__,
+    AnalysisShareLink.__table__,
 ]
 
 # Import only the route modules needed for tenant isolation tests
@@ -184,6 +247,14 @@ app.include_router(messenger_api.router)
 app.include_router(saas_invitation_api.router)
 app.include_router(saas_api.router)
 app.include_router(ben_router)
+
+
+# ---------------------------------------------------------------------------
+# Plugins
+# ---------------------------------------------------------------------------
+# Postgres-backed fixtures (pg_db, pg_seed) for tests that need real Postgres
+# features like full-text search. Auto-skips when TEST_PG_URL is unset.
+pytest_plugins = ["tests.fixtures.postgres"]
 
 
 # ---------------------------------------------------------------------------

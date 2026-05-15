@@ -234,6 +234,37 @@ async def create_lead_note(
         except Exception as e:
             logger.warning(f"Mention notification failed: {e}")
 
+    # Pitch note → notify managers + log a system note tracking the outcome
+    if note_data.note_type == "pitch_note" and org_id:
+        outcome = (note_data.metadata_json or {}).get("pitch_outcome", "submitted")
+        try:
+            from app.services.crm_notification_service import notify_managers
+            lead_name = lead.contact_name or lead.patient_name or f"Prospect #{lead_id}"
+            pitcher = (note_data.metadata_json or {}).get("pitcher_name", "Unknown")
+            notify_managers(
+                db, org_id, "pitch_note_complete",
+                title=f"Pitch Note: {lead_name}",
+                message=f"{pitcher} logged a pitch note for {lead_name} — outcome: {outcome}",
+                extra_data={"lead_id": lead_id, "note_id": note.id, "pitch_outcome": outcome},
+            )
+        except Exception as e:
+            logger.warning(f"Pitch note notification failed: {e}")
+
+        # System note on the timeline for clean audit trail (managers + reps both see it)
+        if outcome in ("successful", "unsuccessful"):
+            try:
+                system_note = CRMNote(
+                    id=str(uuid.uuid4()),
+                    organization_id=org_id,
+                    lead_id=lead_id,
+                    user_id=user.id if user else None,
+                    content=f"Pitch outcome: {outcome}",
+                    note_type="system",
+                )
+                db.add(system_note)
+            except Exception as e:
+                logger.warning(f"Pitch outcome system note failed: {e}")
+
     db.commit()
     db.refresh(note)
 
@@ -467,12 +498,110 @@ async def create_contact_note(
     db.commit()
     db.refresh(note)
 
+    # Fire @mention notifications (same pattern as lead notes)
+    if org_id and note_data.content:
+        try:
+            from app.services.mention_service import parse_and_notify_mentions
+            sender_name = user.full_name if user else "System"
+            parse_and_notify_mentions(
+                db, org_id, note_data.content, sender_name,
+                extra_data={"contact_id": contact_id, "note_id": note.id, "note_type": note_data.note_type},
+            )
+        except Exception:
+            pass
+
     log_audit(db, org_id, user.id if user else None,
               ACTION_CREATE, "contact_note", resource_id=note.id,
               ip_address=get_client_ip(request),
               changes={"contact_id": contact_id, "note_type": note_data.note_type})
 
     return _note_to_response(note)
+
+
+# =============================================================================
+# RECENT PITCH NOTES (cross-lead, for Seller Hub dashboard)
+# =============================================================================
+
+class PitchNoteSummary(BaseModel):
+    id: str
+    lead_id: Optional[int] = None
+    lead_name: Optional[str] = None
+    pitcher_name: Optional[str] = None
+    pitch_outcome: Optional[str] = None
+    content: str
+    created_at: datetime
+    user_name: Optional[str] = None
+
+
+class RecentPitchNotesResponse(BaseModel):
+    notes: List[PitchNoteSummary]
+    total: int
+
+
+@router.get("/pitch-notes/recent", response_model=RecentPitchNotesResponse)
+async def get_recent_pitch_notes(
+    request: Request,
+    limit: int = Query(10, ge=1, le=50),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Get recent pitch notes across all leads for the org (Seller Hub dashboard).
+
+    Manager-only: pitch notes are a closer-coaching tool; reps shouldn't see
+    each other's pitches in aggregate.
+    """
+    from app.models.crm_models import CRMLead
+    from .helpers import require_role
+
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        return RecentPitchNotesResponse(notes=[], total=0)
+
+    require_role(user, org_id, app_db, min_role='admin')
+
+    query = db.query(CRMNote).filter(
+        CRMNote.organization_id == org_id,
+        CRMNote.note_type == "pitch_note",
+    )
+
+    total = query.count()
+
+    notes = (
+        query
+        .order_by(CRMNote.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+
+    # Batch-load lead names
+    lead_ids = {n.lead_id for n in notes if n.lead_id}
+    lead_map = {}
+    if lead_ids:
+        leads = db.query(CRMLead.id, CRMLead.contact_name, CRMLead.patient_name).filter(
+            CRMLead.id.in_(lead_ids)
+        ).all()
+        lead_map = {l.id: l.contact_name or l.patient_name or f"Prospect #{l.id}" for l in leads}
+
+    result = []
+    for n in notes:
+        meta = n.metadata_json or {}
+        user_obj = n.user
+        result.append(PitchNoteSummary(
+            id=n.id,
+            lead_id=n.lead_id,
+            lead_name=lead_map.get(n.lead_id),
+            pitcher_name=meta.get("pitcher_name"),
+            pitch_outcome=meta.get("pitch_outcome"),
+            content=n.content[:200],
+            created_at=n.created_at,
+            user_name=(
+                f"{getattr(user_obj, 'first_name', '') or ''} {getattr(user_obj, 'last_name', '') or ''}".strip()
+                or getattr(user_obj, 'email', None)
+            ) if user_obj else None,
+        ))
+
+    return RecentPitchNotesResponse(notes=result, total=total)
 
 
 # =============================================================================

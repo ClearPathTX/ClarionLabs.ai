@@ -66,6 +66,7 @@ class MemberResponse(BaseModel):
     role: str
     status: str
     joined_at: Optional[str] = None
+    last_login: Optional[str] = None
 
 
 class MemberRoleUpdateRequest(BaseModel):
@@ -299,6 +300,12 @@ async def list_members(
     results = []
     for member in members:
         user = db.query(User).filter(User.id == member.user_id).first()
+        last_login_iso = None
+        if user and getattr(user, 'last_login', None):
+            try:
+                last_login_iso = user.last_login.isoformat()
+            except Exception:
+                last_login_iso = None
         results.append(MemberResponse(
             id=member.id,
             user_id=member.user_id,
@@ -307,6 +314,7 @@ async def list_members(
             role=member.role,
             status=member.status,
             joined_at=member.created_at.isoformat() if member.created_at else None,
+            last_login=last_login_iso,
         ))
     return results
 
@@ -326,7 +334,11 @@ async def update_member_role(
     Change a member's role. Requires admin or owner role.
     Cannot change your own role or the last owner's role.
     """
-    if request.role not in ('admin', 'member', 'viewer', 'rep'):
+    # Canonical role set after the PR 4 backfill is owner|admin|manager|rep|biller.
+    # `member`/`viewer` are retained transitionally so a still-open admin UI
+    # can't 400 on a pre-refactor role string — the backend silently treats
+    # them as `rep`-equivalent legacy aliases until the frontend caches refresh.
+    if request.role not in ('owner', 'admin', 'manager', 'rep', 'biller', 'member', 'viewer'):
         raise HTTPException(status_code=400, detail=f"Invalid role: {request.role}")
 
     member = db.query(OrganizationMember).filter(

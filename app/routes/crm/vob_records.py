@@ -6,22 +6,35 @@ tied to a lead, tracking pull date, status, approval chain, and financial findin
 Also provides the VOB Queue Dashboard endpoints (cross-lead VOB queue + metrics).
 """
 
+import io
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from loguru import logger
-from pydantic import BaseModel, Field
-from sqlalchemy import case, desc, func
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import case, desc, func, or_
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
+from .helpers import (
+    get_user_or_api_key, get_org_id_for_user, get_lead_or_403,
+    is_biller_role, require_org_for_writer,
+)
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMVOBRecord
-from app.models.sqlalchemy_models import User, BenEligibilityCheck
-from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
+from app.models.sqlalchemy_models import User, BenEligibilityCheck, Organization
+from app.services.audit_service import (
+    log_audit, get_client_ip,
+    ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_PARSE,
+)
+# Hoisted from inside parse_vob_pdf_endpoint: this module is already loaded
+# on app startup, so deferring the PyMuPDF import only delayed the cost to
+# the first parse call without saving anything. Keeping it at the top makes
+# the dependency obvious to code review.
+from app.services.vob_pdf_parser import parse_vob_pdf, map_parsed_to_columns, FIELD_DEFS
 
 
 router = APIRouter(tags=["CRM - VOB Records"])
@@ -36,7 +49,7 @@ class VOBCreate(BaseModel):
     insurance_provider: Optional[str] = None
     member_id: Optional[str] = None
     plan_type: Optional[str] = None
-    status: str = Field(default='working', pattern='^(working|complete|denied|pending_approval|expired)$')
+    status: str = Field(default='sent', pattern='^(sent|in_progress|pending_approval|approved|approved_with_funds|denied|expired)$')
     priority: Optional[str] = None
     deductible: Optional[float] = None
     deductible_met: Optional[float] = None
@@ -58,7 +71,7 @@ class VOBUpdate(BaseModel):
     insurance_provider: Optional[str] = None
     member_id: Optional[str] = None
     plan_type: Optional[str] = None
-    status: Optional[str] = Field(None, pattern='^(working|complete|denied|pending_approval|expired)$')
+    status: Optional[str] = Field(None, pattern='^(sent|in_progress|pending_approval|approved|approved_with_funds|denied|expired)$')
     priority: Optional[str] = None
     deductible: Optional[float] = None
     deductible_met: Optional[float] = None
@@ -81,6 +94,66 @@ class VOBUpdate(BaseModel):
     file_priority: Optional[str] = None
     loss_qa: Optional[bool] = None
     loss_review_by_user_id: Optional[int] = None
+    # ── Expanded policy + coverage fields (migration 193) ─────────────
+    group_number: Optional[str] = None
+    payer_id: Optional[str] = None
+    funding_type: Optional[str] = None
+    insurance_phone: Optional[str] = None
+    claims_address: Optional[str] = None
+    effective_date: Optional[str] = None  # ISO date string
+    term_date: Optional[str] = None
+    policy_comments: Optional[str] = None
+    remaining_deductible: Optional[float] = None
+    remaining_oop: Optional[float] = None
+    total_remaining_pr: Optional[float] = None
+    pr_comments: Optional[str] = None
+    auth_required: Optional[str] = None
+    auth_phone_number: Optional[str] = None
+    authorization_dept: Optional[str] = None
+    day_limits: Optional[str] = None
+    pre_cert_penalty: Optional[str] = None
+    coverage_detox: Optional[str] = None
+    coverage_detox_details: Optional[str] = None
+    coverage_residential: Optional[str] = None
+    coverage_residential_details: Optional[str] = None
+    coverage_php: Optional[str] = None
+    coverage_php_details: Optional[str] = None
+    coverage_iop: Optional[str] = None
+    coverage_iop_details: Optional[str] = None
+    coverage_op: Optional[str] = None
+    coverage_op_details: Optional[str] = None
+    coverage_comments: Optional[str] = None
+    insurance_rep: Optional[str] = None
+    reference_number: Optional[str] = None
+    verified_by: Optional[str] = None
+    verified_date_time: Optional[str] = None
+    # ── Remaining parser fields (migration 195) ───────────────────────
+    subscriber_ssn: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    subscriber_address: Optional[str] = None
+    pharmacy_vendor: Optional[str] = None
+    pharmacy_vendor_phone: Optional[str] = None
+    date_of_last_cob: Optional[str] = None  # ISO date string
+    aob_ptp: Optional[str] = None
+    is_primary_policy: Optional[str] = None
+    cobra: Optional[str] = None
+    plan_through_employer: Optional[str] = None
+    month_to_month_plan: Optional[str] = None
+    aca_plan: Optional[str] = None
+    vob_complete: Optional[str] = None
+    ded_applies_to_oop: Optional[str] = None
+    coins_apply_to_oop: Optional[str] = None
+    ua_covered: Optional[str] = None
+    freestanding_facility_covered: Optional[str] = None
+    plan_year_calendar_year: Optional[str] = None
+    individual_family_plan: Optional[str] = None
+    oon_fee_schedule: Optional[str] = None
+    preexisting_exclusions: Optional[str] = None
+    third_party_pricing: Optional[str] = None
+    dollar_limits: Optional[str] = None
+    ua_limits_restrictions: Optional[str] = None
+    ua_code_80305: Optional[str] = None
+    state_restrictions: Optional[str] = None
 
 
 class VOBResponse(BaseModel):
@@ -88,6 +161,11 @@ class VOBResponse(BaseModel):
     lead_id: int
     ben_eligibility_check_id: Optional[str] = None
     pulled_by_user_id: Optional[int] = None
+
+    @field_validator("id", "ben_eligibility_check_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     pulled_at: Optional[datetime] = None
     insurance_provider: Optional[str] = None
     member_id: Optional[str] = None
@@ -116,6 +194,89 @@ class VOBResponse(BaseModel):
     file_priority: Optional[str] = None
     loss_qa: Optional[bool] = None
     loss_review_by_user_id: Optional[int] = None
+    # ── Expanded policy + coverage fields (migration 193) ─────────────
+    group_number: Optional[str] = None
+    payer_id: Optional[str] = None
+    funding_type: Optional[str] = None
+    insurance_phone: Optional[str] = None
+    claims_address: Optional[str] = None
+    effective_date: Optional[str] = None  # ISO date string
+    term_date: Optional[str] = None
+    policy_comments: Optional[str] = None
+    remaining_deductible: Optional[float] = None
+    remaining_oop: Optional[float] = None
+    total_remaining_pr: Optional[float] = None
+    pr_comments: Optional[str] = None
+    auth_required: Optional[str] = None
+    auth_phone_number: Optional[str] = None
+    authorization_dept: Optional[str] = None
+    day_limits: Optional[str] = None
+    pre_cert_penalty: Optional[str] = None
+    coverage_detox: Optional[str] = None
+    coverage_detox_details: Optional[str] = None
+    coverage_residential: Optional[str] = None
+    coverage_residential_details: Optional[str] = None
+    coverage_php: Optional[str] = None
+    coverage_php_details: Optional[str] = None
+    coverage_iop: Optional[str] = None
+    coverage_iop_details: Optional[str] = None
+    coverage_op: Optional[str] = None
+    coverage_op_details: Optional[str] = None
+    coverage_comments: Optional[str] = None
+    insurance_rep: Optional[str] = None
+    reference_number: Optional[str] = None
+    verified_by: Optional[str] = None
+    verified_date_time: Optional[str] = None
+    # ── Remaining parser fields (migration 195) ───────────────────────
+    subscriber_ssn: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
+    subscriber_address: Optional[str] = None
+    pharmacy_vendor: Optional[str] = None
+    pharmacy_vendor_phone: Optional[str] = None
+    date_of_last_cob: Optional[str] = None  # ISO date string
+    aob_ptp: Optional[str] = None
+    is_primary_policy: Optional[str] = None
+    cobra: Optional[str] = None
+    plan_through_employer: Optional[str] = None
+    month_to_month_plan: Optional[str] = None
+    aca_plan: Optional[str] = None
+    vob_complete: Optional[str] = None
+    ded_applies_to_oop: Optional[str] = None
+    coins_apply_to_oop: Optional[str] = None
+    ua_covered: Optional[str] = None
+    freestanding_facility_covered: Optional[str] = None
+    plan_year_calendar_year: Optional[str] = None
+    individual_family_plan: Optional[str] = None
+    oon_fee_schedule: Optional[str] = None
+    preexisting_exclusions: Optional[str] = None
+    third_party_pricing: Optional[str] = None
+    dollar_limits: Optional[str] = None
+    ua_limits_restrictions: Optional[str] = None
+    ua_code_80305: Optional[str] = None
+    state_restrictions: Optional[str] = None
+
+    @field_validator(
+        "effective_date", "term_date", "date_of_last_cob",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_date_to_iso(cls, v):
+        if v is None:
+            return v
+        if hasattr(v, "isoformat"):
+            return v.isoformat()
+        return str(v)
+
+    @field_validator(
+        "remaining_deductible", "remaining_oop", "total_remaining_pr",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_decimal_to_float(cls, v):
+        if v is None:
+            return v
+        return float(v)
+
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -136,6 +297,11 @@ class VOBQueueItem(BaseModel):
     lead_id: int
     ben_eligibility_check_id: Optional[str] = None
     lead_name: Optional[str] = None
+
+    @field_validator("id", "ben_eligibility_check_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     lead_phone: Optional[str] = None
     lead_status: Optional[str] = None
     insurance_provider: Optional[str] = None
@@ -164,6 +330,15 @@ class VOBQueueMetrics(BaseModel):
     avg_completion_hours: Optional[float] = None
 
 
+class BillerStatsResponse(BaseModel):
+    """Tile counts for the biller portal queue header."""
+    assigned_to_me: int = 0
+    available_to_claim: int = 0
+    awaiting_manager: int = 0
+    approved_this_week: int = 0
+    denied_this_week: int = 0
+
+
 class VOBQueueResponse(BaseModel):
     vobs: List[VOBQueueItem]
     total: int
@@ -176,6 +351,11 @@ class BenEligibilitySummary(BaseModel):
     """Read-only snapshot of the Stedi eligibility check linked to a VOB record."""
     check_id: str
     check_date: Optional[datetime] = None
+
+    @field_validator("check_id", mode="before")
+    @classmethod
+    def _coerce_uuid_to_str(cls, v):
+        return str(v) if v is not None else v
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
     payer_name: Optional[str] = None
@@ -252,6 +432,11 @@ def _to_response(v: CRMVOBRecord) -> VOBResponse:
     def _num(x):
         return float(x) if isinstance(x, Decimal) else x
 
+    def _date_str(x):
+        # Date columns come back as datetime.date; serialize to ISO so the
+        # JSON response is consistent. None passes through.
+        return x.isoformat() if x is not None and hasattr(x, "isoformat") else x
+
     return VOBResponse(
         id=v.id,
         lead_id=v.lead_id,
@@ -284,6 +469,68 @@ def _to_response(v: CRMVOBRecord) -> VOBResponse:
         file_priority=v.file_priority,
         loss_qa=v.loss_qa,
         loss_review_by_user_id=v.loss_review_by_user_id,
+        # ── Migration 193 columns ──────────────────────────────────────
+        # Listed explicitly (not from_attributes) so a model rename can't
+        # silently drop one from the wire response.
+        group_number=v.group_number,
+        payer_id=v.payer_id,
+        funding_type=v.funding_type,
+        insurance_phone=v.insurance_phone,
+        claims_address=v.claims_address,
+        effective_date=_date_str(v.effective_date),
+        term_date=_date_str(v.term_date),
+        policy_comments=v.policy_comments,
+        remaining_deductible=_num(v.remaining_deductible),
+        remaining_oop=_num(v.remaining_oop),
+        total_remaining_pr=_num(v.total_remaining_pr),
+        pr_comments=v.pr_comments,
+        auth_required=v.auth_required,
+        auth_phone_number=v.auth_phone_number,
+        authorization_dept=v.authorization_dept,
+        day_limits=v.day_limits,
+        pre_cert_penalty=v.pre_cert_penalty,
+        coverage_detox=v.coverage_detox,
+        coverage_detox_details=v.coverage_detox_details,
+        coverage_residential=v.coverage_residential,
+        coverage_residential_details=v.coverage_residential_details,
+        coverage_php=v.coverage_php,
+        coverage_php_details=v.coverage_php_details,
+        coverage_iop=v.coverage_iop,
+        coverage_iop_details=v.coverage_iop_details,
+        coverage_op=v.coverage_op,
+        coverage_op_details=v.coverage_op_details,
+        coverage_comments=v.coverage_comments,
+        insurance_rep=v.insurance_rep,
+        reference_number=v.reference_number,
+        verified_by=v.verified_by,
+        verified_date_time=v.verified_date_time,
+        # ── Migration 195 columns ──────────────────────────────────────
+        subscriber_ssn=v.subscriber_ssn,
+        subscriber_relationship=v.subscriber_relationship,
+        subscriber_address=v.subscriber_address,
+        pharmacy_vendor=v.pharmacy_vendor,
+        pharmacy_vendor_phone=v.pharmacy_vendor_phone,
+        date_of_last_cob=_date_str(v.date_of_last_cob),
+        aob_ptp=v.aob_ptp,
+        is_primary_policy=v.is_primary_policy,
+        cobra=v.cobra,
+        plan_through_employer=v.plan_through_employer,
+        month_to_month_plan=v.month_to_month_plan,
+        aca_plan=v.aca_plan,
+        vob_complete=v.vob_complete,
+        ded_applies_to_oop=v.ded_applies_to_oop,
+        coins_apply_to_oop=v.coins_apply_to_oop,
+        ua_covered=v.ua_covered,
+        freestanding_facility_covered=v.freestanding_facility_covered,
+        plan_year_calendar_year=v.plan_year_calendar_year,
+        individual_family_plan=v.individual_family_plan,
+        oon_fee_schedule=v.oon_fee_schedule,
+        preexisting_exclusions=v.preexisting_exclusions,
+        third_party_pricing=v.third_party_pricing,
+        dollar_limits=v.dollar_limits,
+        ua_limits_restrictions=v.ua_limits_restrictions,
+        ua_code_80305=v.ua_code_80305,
+        state_restrictions=v.state_restrictions,
         created_at=v.created_at,
         updated_at=v.updated_at,
     )
@@ -363,6 +610,15 @@ async def create_vob(
     db.commit()
     db.refresh(vob)
 
+    # Sync lead.vob_status to the new record's status so the lead detail
+    # reflects "this lead is in the VOB workflow now". Mirrors the PATCH and
+    # from-check paths (auto-create paths historically did this too — manual
+    # create was the outlier). set_checked_at=False because manual create is
+    # agent-entered data, not a fresh eligibility check.
+    from app.services.vob_status_service import sync_lead_from_vob_status
+    sync_lead_from_vob_status(lead, vob.status, set_checked_at=False)
+    db.commit()
+
     log_audit(
         db, org_id, user.id if user else None, ACTION_CREATE, "crm_vob_record",
         resource_id=vob.id, ip_address=get_client_ip(request),
@@ -395,6 +651,18 @@ async def update_vob(
 
     payload = data.model_dump(exclude_unset=True)
 
+    # ── Biller role restrictions ────────────────────────────────────────
+    # Billers can: edit biller-review fields, move sent→in_progress→pending_approval.
+    # Billers CANNOT: approve, deny, or reopen finalized VOBs (manager-only).
+    _MANAGER_ONLY_STATUSES = {'approved', 'approved_with_funds', 'denied'}
+    _BILLER_REOPEN_BLOCKED = {'approved', 'approved_with_funds', 'denied'}
+    new_status_requested = payload.get('status')
+    if is_biller_role(user, org_id, app_db):
+        if new_status_requested in _MANAGER_ONLY_STATUSES:
+            raise HTTPException(status_code=403, detail="Biller role cannot approve or deny VOBs")
+        if vob.status in _BILLER_REOPEN_BLOCKED and new_status_requested:
+            raise HTTPException(status_code=403, detail="Biller role cannot reopen finalized VOBs")
+
     # Convenience: `approved=true` → set approved_by_user_id + approved_at.
     approved_flag = payload.pop('approved', None)
     if approved_flag is True:
@@ -406,7 +674,26 @@ async def update_vob(
 
     old_status = vob.status
 
+    # Coerce ISO date strings to date() for the new Date columns. The drawer
+    # sends 'YYYY-MM-DD' strings (HTML <input type="date">); SQLAlchemy's
+    # default behavior on Postgres Date columns is permissive but ambiguous
+    # — coercing here keeps the column type honest.
+    #
+    # Edge cases:
+    #   * value == ""        → write NULL (user cleared the field)
+    #   * value == "YYYY-MM-DD" → parse to date
+    #   * unparseable string → skip (don't 500 on a bad date input — frontend
+    #                          handles validation, this is defense-in-depth)
+    _PATCH_DATE_COLS = {'effective_date', 'term_date', 'date_of_last_cob'}
     for key, value in payload.items():
+        if key in _PATCH_DATE_COLS and isinstance(value, str):
+            if value == "":
+                value = None
+            else:
+                try:
+                    value = datetime.fromisoformat(value).date()
+                except (ValueError, TypeError):
+                    continue
         setattr(vob, key, value)
 
     new_status = vob.status
@@ -417,34 +704,20 @@ async def update_vob(
         resource_id=vob.id, ip_address=get_client_ip(request),
     )
 
-    if new_status != old_status and new_status in ("complete", "denied"):
-        # Sync biller decision to the lead's VOB status
-        if lead:
-            lead.vob_verified = (new_status == "complete")
-            lead.vob_status = new_status
-
-        try:
-            from app.services.crm_notification_service import notify_crm_event
-            target_user = lead.assigned_to_user_id if lead else None
-            if target_user:
-                event_type = "vob_complete" if new_status == "complete" else "vob_denied"
-                notify_crm_event(
-                    db, org_id, event_type, target_user,
-                    title=f"VOB {new_status.title()}: {lead.contact_name or f'Prospect #{lead_id}'}",
-                    message=(
-                        f"VOB verification is now {new_status} for "
-                        f"{lead.contact_name or f'Prospect #{lead_id}'}"
-                        f"{f' — {vob.facility_name}' if vob.facility_name else ''}"
-                    ),
-                    extra_data={
-                        "lead_id": lead_id,
-                        "vob_id": vob.id,
-                        "vob_status": new_status,
-                        "facility": vob.facility_name,
-                    },
-                )
-        except Exception as e:
-            logger.warning(f"VOB notification failed: {e}")
+    # ── Status-transition side-effects ────────────────────────────────
+    # sync_lead_from_vob_status + dispatch_vob_status_change_notifications
+    # live in app/services/vob_status_service.py and are shared with the
+    # auto-create path in vob.py so both writes use identical vocabulary
+    # and notifications.
+    if new_status != old_status:
+        from app.services.vob_status_service import (
+            sync_lead_from_vob_status,
+            dispatch_vob_status_change_notifications,
+        )
+        sync_lead_from_vob_status(lead, new_status)
+        dispatch_vob_status_change_notifications(
+            db, vob, lead, old_status=old_status, new_status=new_status, org_id=org_id,
+        )
 
     db.commit()
     db.refresh(vob)
@@ -463,6 +736,8 @@ async def delete_vob(
 ):
     """Delete a VOB record."""
     org_id = get_org_id_for_user(user, app_db)
+    if is_biller_role(user, org_id, app_db):
+        raise HTTPException(status_code=403, detail="Biller role cannot delete VOB records")
     get_lead_or_403(lead_id, org_id, db)
 
     vob = db.query(CRMVOBRecord).filter(
@@ -488,7 +763,7 @@ async def delete_vob(
 
 @router.get("/vob-queue", response_model=VOBQueueResponse)
 async def get_vob_queue(
-    status: Optional[str] = Query(None, description="Comma-separated statuses: working,complete,denied,pending_approval,expired"),
+    status: Optional[str] = Query(None, description="Comma-separated statuses: sent,in_progress,pending_approval,approved,approved_with_funds,denied,expired"),
     facility_name: Optional[str] = Query(None),
     pulled_by_user_id: Optional[int] = Query(None),
     file_priority: Optional[str] = Query(None),
@@ -512,6 +787,13 @@ async def get_vob_queue(
 
     # ── Base query ──────────────────────────────────────────────────────
     query = db.query(CRMVOBRecord).filter(CRMVOBRecord.organization_id == org_id)
+
+    # ── Biller scope: only see VOBs assigned to them OR unassigned ──────
+    if is_biller_role(user, org_id, app_db) and user is not None:
+        query = query.filter(or_(
+            CRMVOBRecord.pulled_by_user_id == user.id,
+            CRMVOBRecord.pulled_by_user_id.is_(None),
+        ))
 
     # ── Filters ─────────────────────────────────────────────────────────
     if status:
@@ -594,7 +876,8 @@ async def get_vob_queue(
         ))
 
     # ── Inline metrics (avoids second round-trip) ───────────────────────
-    metrics = _compute_vob_metrics(db, org_id)
+    biller_scope_id = user.id if (user and is_biller_role(user, org_id, app_db)) else None
+    metrics = _compute_vob_metrics(db, org_id, biller_user_id=biller_scope_id)
 
     return VOBQueueResponse(
         vobs=items,
@@ -616,7 +899,73 @@ async def get_vob_metrics(
     if not org_id:
         raise HTTPException(status_code=400, detail="Organization context required")
 
-    return _compute_vob_metrics(db, org_id)
+    biller_scope_id = user.id if (user and is_biller_role(user, org_id, app_db)) else None
+    return _compute_vob_metrics(db, org_id, biller_user_id=biller_scope_id)
+
+
+@router.get("/vob-records/biller-stats", response_model=BillerStatsResponse)
+async def get_biller_stats(
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Tile counts for the biller portal queue page.
+
+    Returns five counts scoped to the requesting biller:
+    - assigned_to_me: VOBs the biller has claimed (sent/in_progress)
+    - available_to_claim: unclaimed VOBs in 'sent' status
+    - awaiting_manager: biller's own VOBs in pending_approval
+    - approved_this_week: biller's own VOBs approved in the last 7 days
+    - denied_this_week: biller's own VOBs denied in the last 7 days
+
+    Non-biller users get the same shape but scoped to the whole org's queue
+    (useful for manager-side eyeballing). Biller scope tracks pulled_by_user_id.
+    """
+    from datetime import timedelta
+
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    is_biller = is_biller_role(user, org_id, app_db)
+    week_ago = datetime.utcnow() - timedelta(days=7)
+
+    base = db.query(CRMVOBRecord).filter(CRMVOBRecord.organization_id == org_id)
+    # Scope: billers only see their own counts; managers see org-wide counts
+    mine = base.filter(CRMVOBRecord.pulled_by_user_id == user.id) if is_biller else base
+
+    assigned_to_me = mine.filter(
+        CRMVOBRecord.status.in_(['sent', 'in_progress'])
+    ).count()
+
+    available_to_claim = base.filter(
+        CRMVOBRecord.pulled_by_user_id.is_(None),
+        CRMVOBRecord.status == 'sent',
+    ).count()
+
+    awaiting_manager = mine.filter(
+        CRMVOBRecord.status == 'pending_approval'
+    ).count()
+
+    approved_this_week = mine.filter(
+        CRMVOBRecord.status.in_(['approved', 'approved_with_funds']),
+        CRMVOBRecord.approved_at >= week_ago,
+    ).count()
+
+    denied_this_week = mine.filter(
+        CRMVOBRecord.status == 'denied',
+        CRMVOBRecord.updated_at >= week_ago,
+    ).count()
+
+    return BillerStatsResponse(
+        assigned_to_me=assigned_to_me,
+        available_to_claim=available_to_claim,
+        awaiting_manager=awaiting_manager,
+        approved_this_week=approved_this_week,
+        denied_this_week=denied_this_week,
+    )
 
 
 @router.get("/vob-queue/{vob_id}", response_model=VOBDetailResponse)
@@ -641,8 +990,12 @@ async def get_vob_detail(
     if not vob:
         raise HTTPException(status_code=404, detail="VOB record not found")
 
-    # Lead context
-    lead = db.query(CRMLead).filter(CRMLead.id == vob.lead_id).first()
+    # Lead context — re-filter on org_id as defense-in-depth even though the
+    # VOB lookup above is already org-scoped.
+    lead = db.query(CRMLead).filter(
+        CRMLead.id == vob.lead_id,
+        CRMLead.organization_id == org_id,
+    ).first()
 
     # Build base response via helper
     base = _to_response(vob)
@@ -741,9 +1094,496 @@ async def get_vob_detail(
     return detail
 
 
-def _compute_vob_metrics(db: Session, org_id: str) -> VOBQueueMetrics:
-    """Compute VOB queue metrics in a single aggregation query."""
+@router.get("/vob-queue/{vob_id}/pdf")
+async def download_vob_pdf(
+    vob_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """
+    Generate and download a VOB summary PDF.
+    Combines VOB record fields, lead patient/insurance context, and linked B.E.N. data.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
+
+    vob = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.id == vob_id,
+        CRMVOBRecord.organization_id == org_id,
+    ).first()
+    if not vob:
+        raise HTTPException(status_code=404, detail="VOB record not found")
+
+    lead = db.query(CRMLead).filter(
+        CRMLead.id == vob.lead_id,
+        CRMLead.organization_id == org_id,
+    ).first()
+
+    # Resolve user display names for pulled_by and approved_by
+    pulled_by_name = None
+    approved_by_name = None
+    user_ids = [uid for uid in [vob.pulled_by_user_id, vob.approved_by_user_id] if uid]
+    if user_ids:
+        users = app_db.query(User).filter(User.id.in_(user_ids)).all()
+        user_map = {u.id: u.full_name or u.email for u in users}
+        pulled_by_name = user_map.get(vob.pulled_by_user_id)
+        approved_by_name = user_map.get(vob.approved_by_user_id)
+
+    # Fetch linked B.E.N. eligibility data as a dict (same query as get_vob_detail)
+    ben_row = None
+    if vob.ben_eligibility_check_id:
+        from sqlalchemy import text as sa_text
+        row = db.execute(sa_text("""
+            SELECT id, response_received_at, is_active, coverage_status,
+                   payer_name_from_response, plan_name, plan_type,
+                   ind_deductible_total, ind_deductible_met, ind_deductible_remaining,
+                   ind_oop_max, ind_oop_met, ind_oop_remaining,
+                   copay_amount, coinsurance_percent,
+                   ind_deductible_oon_remaining, ind_oop_oon_remaining,
+                   fam_deductible_oon_remaining, fam_oop_oon_remaining,
+                   copay_oon_amount, coinsurance_oon_percent,
+                   mh_copay, mh_coinsurance_percent, mh_inpatient_days_remaining,
+                   sa_copay, sa_coinsurance_percent, sa_detox_days_remaining,
+                   residential_days_remaining,
+                   prior_auth_required, prior_auth_phone, payer_notes,
+                   subscriber_name
+            FROM ben_eligibility_checks
+            WHERE id = :check_id
+            LIMIT 1
+        """), {"check_id": vob.ben_eligibility_check_id}).mappings().first()
+        if row:
+            ben_row = dict(row)
+
+    # Look up org logo for PDF branding
+    logo_url = None
+    try:
+        org = app_db.query(Organization).filter(Organization.id == org_id).first()
+        if org:
+            logo_url = (org.settings or {}).get("branding", {}).get("logo_url")
+    except Exception:
+        pass
+
+    from app.services.vob_pdf_service import vob_pdf_service
+    pdf_bytes = vob_pdf_service.generate_crm_vob_pdf(
+        vob=vob,
+        lead=lead,
+        ben_row=ben_row,
+        pulled_by_name=pulled_by_name,
+        approved_by_name=approved_by_name,
+        logo_url=logo_url,
+    )
+
+    # Build filename
+    patient_name = ""
+    if lead:
+        patient_name = (lead.patient_name or lead.contact_name or "")
+        if patient_name:
+            patient_name = str(patient_name).replace(" ", "_").replace("/", "_")[:40]
+    date_str = datetime.now().strftime("%Y%m%d")
+    filename = f"VOB_{patient_name}_{date_str}.pdf" if patient_name else f"VOB_{date_str}.pdf"
+
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# =============================================================================
+# VOB PDF AUTO-PARSE — Upload + extract fields from billing company VOB PDFs
+# =============================================================================
+
+
+class ParsedPDFField(BaseModel):
+    key: str
+    label: str
+    value: str
+    section: str
+    maps_to: Optional[str] = None  # "vob.column" or "lead.column" if auto-mapped
+
+
+class VOBParsePDFResponse(BaseModel):
+    """Response from parsing a VOB PDF — shows extracted fields for user confirmation."""
+    parse_quality: str  # full, partial, low, error
+    fields_extracted: int = 0
+    fields_total: int = 0
+    sections: Dict[str, Dict[str, str]] = {}
+    field_map: Dict[str, str] = {}
+    coverage_services: Dict[str, Dict[str, str]] = {}
+    accreditations: Dict[str, str] = {}
+    vob_updates: Dict[str, Any] = {}   # Pre-mapped VOB record column updates
+    lead_updates: Dict[str, Any] = {}  # Pre-mapped lead column updates
+    error: Optional[str] = None
+
+
+class ApplyParsedPDFRequest(BaseModel):
+    """User-confirmed fields to apply from a parsed VOB PDF.
+
+    ``vob_updates`` / ``lead_updates`` are the typed column writes (filtered
+    against ``ALLOWED_VOB_COLS`` / ``ALLOWED_LEAD_COLS``). ``field_map`` and
+    ``sections`` are the FULL parser output — they include everything the
+    parser found, even fields with no DB column today. We persist them to
+    ``parsed_pdf_data`` JSONB so the historical record is complete and the
+    drawer can render unmapped fields read-only.
+    """
+    vob_updates: Dict[str, Any] = {}
+    lead_updates: Dict[str, Any] = {}
+    save_full_parsed: bool = True
+    # Full parser output — passed back from the parse-pdf response. Optional
+    # so older clients continue to work; new clients should always forward.
+    field_map: Optional[Dict[str, Any]] = None
+    sections: Optional[Dict[str, Dict[str, Any]]] = None
+    coverage_services: Optional[Dict[str, Dict[str, Any]]] = None
+    accreditations: Optional[Dict[str, Any]] = None
+    parse_quality: Optional[str] = None
+
+
+_MAX_VOB_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+@router.post("/leads/{lead_id}/vobs/{vob_id}/parse-pdf", response_model=VOBParsePDFResponse)
+async def parse_vob_pdf_endpoint(
+    request: Request,
+    lead_id: int = Path(...),
+    vob_id: str = Path(...),
+    file: UploadFile = File(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """
+    Upload and parse a billing company VOB PDF (e.g., Salesforce print-to-PDF).
+
+    Returns extracted fields organized by section for user review/confirmation.
+    Does NOT mutate the VOB — user must call apply-parsed to commit.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
+    get_lead_or_403(lead_id, org_id, db)
+
+    vob = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.id == vob_id, CRMVOBRecord.lead_id == lead_id
+    ).first()
+    if not vob:
+        raise HTTPException(status_code=404, detail="VOB record not found")
+    if vob.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    # Reject oversize uploads before reading them into memory. /crm has no
+    # nginx body cap (the CRM importer needs unlimited), so the cap lives here.
+    declared_len = request.headers.get("content-length")
+    if declared_len and declared_len.isdigit() and int(declared_len) > _MAX_VOB_PDF_BYTES + 8192:
+        raise HTTPException(status_code=413, detail="PDF file too large (max 10 MB)")
+
+    # Content-Type is advisory — browsers can send odd values (or none). We
+    # rely on the %PDF magic byte check below, not the header.
+    if file.content_type and file.content_type not in ("application/pdf", "application/octet-stream"):
+        raise HTTPException(status_code=400, detail="Only PDF files are accepted")
+
+    file_bytes = await file.read()
+    if len(file_bytes) > _MAX_VOB_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="PDF file too large (max 10 MB)")
+    if len(file_bytes) < 100:
+        raise HTTPException(status_code=400, detail="PDF file appears empty or corrupt")
+    if not file_bytes.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="File is not a PDF (missing %PDF header)")
+
+    parsed = parse_vob_pdf(file_bytes)
+
+    if parsed.get("error"):
+        return VOBParsePDFResponse(
+            parse_quality=parsed.get("parse_quality", "error"),
+            error=parsed["error"],
+        )
+
+    # Map parsed fields to DB columns
+    column_mapping = map_parsed_to_columns(parsed)
+
+    # Build label lookup for display
+    label_lookup = {key: label for label, key, _ in FIELD_DEFS}
+
+    logger.info(
+        f"VOB PDF parsed by user={user.id} ({user.email}) for lead {lead_id} / vob {vob_id}: "
+        f"{parsed['fields_extracted']}/{parsed['fields_total']} fields, "
+        f"quality={parsed['parse_quality']}, size={len(file_bytes)}"
+    )
+
+    # ── Persist the source PDF to S3 + CRMLeadFile ─────────────────────
+    # Reuses the existing VOB file attachment infrastructure (see crm/files.py
+    # _vob_file_key + uploaded_vob_file endpoint). Auto-saving on parse means
+    # every uploaded VOB PDF is recoverable for audit even if the biller hits
+    # Discard rather than Apply — admins frequently need to re-review the
+    # source document when a payer disputes a benefit summary weeks later.
+    saved_file_id: Optional[str] = None
+    try:
+        from app.routes.crm.files import _s3_client, _vob_file_key, S3_BUCKET
+        from app.models.sqlalchemy_models import CRMLeadFile
+        from botocore.exceptions import ClientError
+
+        saved_file_id = str(uuid.uuid4())
+        safe_name = file.filename or 'vob.pdf'
+        s3_key = _vob_file_key(org_id, lead_id, vob_id, saved_file_id, safe_name)
+        _s3_client().put_object(
+            Bucket=S3_BUCKET,
+            Key=s3_key,
+            Body=file_bytes,
+            ContentType='application/pdf',
+            # SSE-S3 server-side encryption (bucket default may already do this,
+            # but make the intent explicit for HIPAA-adjacent PII in VOBs).
+            ServerSideEncryption='AES256',
+        )
+        db.add(CRMLeadFile(
+            id=saved_file_id,
+            organization_id=org_id,
+            lead_id=lead_id,
+            vob_record_id=vob_id,
+            uploaded_by_user_id=user.id,
+            file_name=safe_name,
+            file_key=s3_key,
+            file_size=len(file_bytes),
+            content_type='application/pdf',
+            description=f'Parsed VOB PDF — quality={parsed["parse_quality"]}',
+        ))
+    except (ClientError, Exception) as e:
+        # Don't fail the parse if S3 is having a moment — the parser already
+        # gave the user a valid response and we shouldn't rollback their work.
+        # The audit row below still records that a parse happened; only the
+        # PDF copy is missing. Surfaced via log + Sentry capture upstream.
+        logger.warning(
+            f"VOB PDF parse succeeded but S3 save failed for vob {vob_id}: {e!r}"
+        )
+        saved_file_id = None
+
+    # Audit the parse — no VOB mutation happens here, but PII flows through
+    # the PDF and we want a forensic trail of who ran it on which VOB.
+    log_audit(
+        db, org_id, user.id, ACTION_PARSE, "crm_vob_record",
+        resource_id=vob.id, ip_address=get_client_ip(request),
+        changes={
+            "action": "parse_vob_pdf",
+            "filename": file.filename,
+            "size_bytes": len(file_bytes),
+            "fields_extracted": parsed["fields_extracted"],
+            "fields_total": parsed["fields_total"],
+            "parse_quality": parsed["parse_quality"],
+            "saved_file_id": saved_file_id,
+        },
+    )
+    db.commit()
+
+    return VOBParsePDFResponse(
+        parse_quality=parsed["parse_quality"],
+        fields_extracted=parsed["fields_extracted"],
+        fields_total=parsed["fields_total"],
+        sections=parsed.get("sections", {}),
+        field_map=parsed.get("field_map", {}),
+        coverage_services=parsed.get("coverage_services", {}),
+        accreditations=parsed.get("accreditations", {}),
+        vob_updates=column_mapping["vob_updates"],
+        lead_updates=column_mapping["lead_updates"],
+    )
+
+
+@router.post("/leads/{lead_id}/vobs/{vob_id}/apply-parsed", response_model=VOBResponse)
+async def apply_parsed_pdf(
+    request: Request,
+    lead_id: int = Path(...),
+    vob_id: str = Path(...),
+    data: ApplyParsedPDFRequest = ...,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """
+    Apply user-confirmed parsed PDF fields to the VOB record and lead.
+
+    Called after the user reviews the parse-pdf response and confirms
+    (or edits) the extracted values.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
+    lead = get_lead_or_403(lead_id, org_id, db)
+
+    vob = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.id == vob_id, CRMVOBRecord.lead_id == lead_id
+    ).first()
+    if not vob:
+        raise HTTPException(status_code=404, detail="VOB record not found")
+    if vob.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    # Claim-lock: a VOB pulled by biller A cannot be overwritten by biller B.
+    # Managers (non-biller roles) bypass this — they need to be able to clean up.
+    if (
+        vob.pulled_by_user_id
+        and vob.pulled_by_user_id != user.id
+        and is_biller_role(user, org_id, app_db)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This VOB is currently claimed by another biller",
+        )
+
+    # ── Apply VOB record updates ───────────────────────────────────────
+    # Allowlist kept in sync with the columns on CRMVOBRecord that the PDF
+    # parser populates (see VOB_COLUMN_MAP in vob_pdf_parser.py). Adding a
+    # new parser-driven column requires updating BOTH here and the map.
+    ALLOWED_VOB_COLS = {
+        # Benefit summary
+        'insurance_provider', 'member_id', 'plan_type', 'priority',
+        'deductible', 'deductible_met', 'out_of_pocket_max', 'oop_met',
+        'coinsurance_percent', 'copay', 'notes',
+        # Policy info (migration 193)
+        'group_number', 'payer_id', 'funding_type', 'insurance_phone',
+        'claims_address', 'effective_date', 'term_date', 'policy_comments',
+        # Patient responsibility (migration 193)
+        'remaining_deductible', 'remaining_oop', 'total_remaining_pr',
+        'pr_comments',
+        # Authorization (migration 193)
+        'auth_required', 'auth_phone_number', 'authorization_dept',
+        'day_limits', 'pre_cert_penalty',
+        # Level-of-care coverage (migration 193)
+        'coverage_detox', 'coverage_detox_details',
+        'coverage_residential', 'coverage_residential_details',
+        'coverage_php', 'coverage_php_details',
+        'coverage_iop', 'coverage_iop_details',
+        'coverage_op', 'coverage_op_details',
+        'coverage_comments',
+        # Reference / audit (migration 193)
+        'insurance_rep', 'reference_number', 'verified_by', 'verified_date_time',
+        # Remaining parser fields (migration 195)
+        'subscriber_ssn', 'subscriber_relationship', 'subscriber_address',
+        'pharmacy_vendor', 'pharmacy_vendor_phone',
+        'date_of_last_cob',
+        'aob_ptp', 'is_primary_policy', 'cobra', 'plan_through_employer',
+        'month_to_month_plan', 'aca_plan', 'vob_complete',
+        'ded_applies_to_oop', 'coins_apply_to_oop',
+        'ua_covered', 'freestanding_facility_covered',
+        'plan_year_calendar_year', 'individual_family_plan',
+        'oon_fee_schedule', 'preexisting_exclusions', 'third_party_pricing',
+        'dollar_limits', 'ua_limits_restrictions', 'ua_code_80305',
+        'state_restrictions',
+    }
+    # Date columns need ISO-string → date coercion. The parser emits dates
+    # as isoformat strings (clean_date) so this layer handles the round-trip.
+    _DATE_COLS = {'effective_date', 'term_date', 'date_of_last_cob'}
+
+    applied_vob_cols: list[str] = []
+    for col, value in data.vob_updates.items():
+        if col in ALLOWED_VOB_COLS and value is not None:
+            if col in _DATE_COLS and isinstance(value, str):
+                try:
+                    value = datetime.fromisoformat(value).date()
+                except (ValueError, TypeError):
+                    continue  # skip silently — parsed_pdf_data still has it
+            setattr(vob, col, value)
+            applied_vob_cols.append(col)
+
+    # ── Apply lead updates ─────────────────────────────────────────────
+    # Billers must not mutate the parent lead record: a bad PDF would corrupt
+    # the closer/rep's working data with no review. The parsed lead fields are
+    # still recorded in ``parsed_pdf_data`` below so a manager can review them.
+    ALLOWED_LEAD_COLS = {
+        'patient_name', 'patient_dob', 'primary_subscriber', 'subscriber_dob',
+        'subscriber_employer', 'group_id', 'insurance_name',
+    }
+    applied_lead_cols: list[str] = []
+    rejected_lead_cols: list[str] = []
+    if is_biller_role(user, org_id, app_db):
+        if data.lead_updates:
+            rejected_lead_cols = list(data.lead_updates.keys())
+            logger.info(
+                f"Biller user={user.id} attempted lead_updates on lead {lead_id}; "
+                f"deferred to manager review. cols={rejected_lead_cols}"
+            )
+    elif lead and data.lead_updates:
+        for col, value in data.lead_updates.items():
+            if col in ALLOWED_LEAD_COLS and value is not None:
+                setattr(lead, col, value)
+                applied_lead_cols.append(col)
+
+        # Back-compat: pre-migration-193, the parser mapped ``group_number`` to
+        # ``lead.group_id``. After 193 it routes to ``vob.group_number``
+        # primarily. To preserve the rep's downstream workflow (claim filing
+        # reads lead.group_id), managers also get the value mirrored to the
+        # lead unless it's already set there. Billers are unaffected — they
+        # still can't touch the lead at all.
+        vob_group_number = data.vob_updates.get('group_number')
+        if vob_group_number and not lead.group_id:
+            lead.group_id = vob_group_number
+            applied_lead_cols.append('group_id')
+
+    # ── Store full parsed output as JSONB ──────────────────────────────
+    # Before this change ``parsed_pdf_data`` only recorded the FILTERED writes
+    # (vob_updates_applied / lead_updates_applied), so any extracted field
+    # without a target column was silently lost — see the audit on the test
+    # PDF where 63 of 80 parsed fields had nowhere to go. Now we also stash
+    # the full ``field_map`` and ``sections`` from the parser so a manager
+    # can review (or a future migration can backfill) anything the column
+    # allowlists currently drop.
+    if data.save_full_parsed:
+        existing = vob.parsed_pdf_data or {}
+        existing.update({
+            "vob_updates_applied": data.vob_updates,
+            "lead_updates_applied": data.lead_updates,
+            "lead_updates_rejected_for_biller": rejected_lead_cols,
+            "applied_by_user_id": user.id,
+            "applied_at": datetime.utcnow().isoformat(),
+        })
+        if data.field_map is not None:
+            existing["field_map"] = data.field_map
+        if data.sections is not None:
+            existing["sections"] = data.sections
+        if data.coverage_services is not None:
+            existing["coverage_services"] = data.coverage_services
+        if data.accreditations is not None:
+            existing["accreditations"] = data.accreditations
+        if data.parse_quality is not None:
+            existing["parse_quality"] = data.parse_quality
+        vob.parsed_pdf_data = existing
+
+    log_audit(
+        db, org_id, user.id, ACTION_UPDATE, "crm_vob_record",
+        resource_id=vob.id, ip_address=get_client_ip(request),
+        changes={
+            "action": "apply_parsed_pdf",
+            "vob_cols_applied": applied_vob_cols,
+            "lead_cols_applied": applied_lead_cols,
+            "lead_cols_rejected_biller": rejected_lead_cols,
+        },
+    )
+
+    db.commit()
+    db.refresh(vob)
+
+    logger.info(
+        f"Applied parsed VOB PDF by user={user.id} ({user.email}) to vob {vob_id} / lead {lead_id}: "
+        f"{len(applied_vob_cols)} VOB cols, {len(applied_lead_cols)} lead cols applied, "
+        f"{len(rejected_lead_cols)} lead cols deferred"
+    )
+
+    return _to_response(vob)
+
+
+def _compute_vob_metrics(
+    db: Session,
+    org_id: str,
+    biller_user_id: Optional[int] = None,
+) -> VOBQueueMetrics:
+    """Compute VOB queue metrics in a single aggregation query.
+
+    When biller_user_id is set, restrict the aggregation to VOBs assigned to
+    that biller or unassigned — so a biller's dashboard counts mirror what
+    they can see in the queue list.
+    """
     base = db.query(CRMVOBRecord).filter(CRMVOBRecord.organization_id == org_id)
+    if biller_user_id is not None:
+        base = base.filter(or_(
+            CRMVOBRecord.pulled_by_user_id == biller_user_id,
+            CRMVOBRecord.pulled_by_user_id.is_(None),
+        ))
 
     total = base.count()
 
@@ -764,12 +1604,12 @@ def _compute_vob_metrics(db: Session, org_id: str) -> VOBQueueMetrics:
     )
     by_facility = {row[0]: row[1] for row in facility_rows if row[0]}
 
-    # Avg completion time (pulled_at → approved_at for completed VOBs)
+    # Avg completion time (pulled_at → approved_at for approved VOBs)
     avg_hours = None
     try:
         completed = (
             base.filter(
-                CRMVOBRecord.status == "complete",
+                CRMVOBRecord.status.in_(["approved", "approved_with_funds"]),
                 CRMVOBRecord.pulled_at.isnot(None),
                 CRMVOBRecord.approved_at.isnot(None),
             ).all()

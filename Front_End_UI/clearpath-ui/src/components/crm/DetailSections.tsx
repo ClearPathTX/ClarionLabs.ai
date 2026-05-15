@@ -257,21 +257,53 @@ export const EmergencyContactsSection: React.FC<SectionConfig> = ({ lead, onSave
 
 export const InsurancePrimarySection: React.FC<SectionConfig & {
   subscriberOptions?: { value: string; label: string }[]
-}> = ({ lead, onSave, subscriberOptions }) => (
-  <DetailSection icon={ShieldCheck} title="Insurance Detail (Primary)" accent="purple">
-    <DetailField label="Insurance Provider" value={lead.insurance_name || lead.insurance_picklist} fieldKey="insurance_name" onSave={onSave} />
-    <DetailField label="Subscriber Name" value={lead.primary_subscriber} fieldKey="primary_subscriber" fieldType="select" options={subscriberOptions} onSave={onSave} />
-    <DetailField label="Member ID" value={lead.policy_number} fieldKey="policy_number" onSave={onSave} />
-    <DetailField label="Group Number" value={lead.group_id} fieldKey="group_id" onSave={onSave} />
-    <DetailField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={onSave} />
-    <DetailField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" fieldType="date" onSave={onSave} />
-    <DetailField label="VerifyTX Info" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={onSave} />
-    <DetailField label="Rate" value={lead.rate != null ? `$${lead.rate}` : null} fieldKey="rate" fieldType="number" onSave={onSave} />
-    <DetailField label="VOB Status" value={lead.vob_status} fieldKey="vob_status" onSave={onSave} />
-    <DetailField label="VOB Complete" value={lead.vob_verified ? 'Yes' : 'No'} fieldKey="vob_verified" fieldType="boolean" onSave={onSave} />
-    <DetailField label="Assessment" value={lead.assessment_status} fieldKey="assessment_status" onSave={onSave} />
-  </DetailSection>
-)
+}> = ({ lead, onSave, subscriberOptions }) => {
+  // "Patient is the subscriber" derives from primary_subscriber. Empty or
+  // 'self' (any case) ⇒ checked. Anything else (Spouse, Parent, Other) ⇒
+  // unchecked, and we reveal the relationship dropdown + subscriber-only
+  // fields (employer, DOB).
+  const rel = (lead.primary_subscriber || '').toLowerCase()
+  const isPatientSubscriber = rel === '' || rel === 'self'
+
+  // Toggle handler:
+  //   checked → save 'self'
+  //   unchecked → save 'other' (a real picklist value, NOT empty — empty
+  //               re-derives back to checked=Yes on the next render).
+  // The user then refines via the dropdown that becomes visible.
+  const handleSubscriberToggle = async (_key: string, value: any) => {
+    const checked = value === true || value === 'true'
+    await onSave('primary_subscriber', checked ? 'self' : 'other')
+  }
+
+  return (
+    <DetailSection icon={ShieldCheck} title="Insurance Detail (Primary)" accent="purple">
+      <DetailField label="Insurance Provider" value={lead.insurance_name || lead.insurance_picklist} fieldKey="insurance_name" onSave={onSave} />
+      <DetailField
+        label="Patient is the Subscriber"
+        value={isPatientSubscriber ? 'Yes' : 'No'}
+        fieldKey="__patient_is_subscriber"
+        fieldType="boolean"
+        onSave={handleSubscriberToggle}
+      />
+      {!isPatientSubscriber && (
+        <DetailField label="Subscriber Relationship" value={lead.primary_subscriber} fieldKey="primary_subscriber" fieldType="select" options={subscriberOptions} onSave={onSave} />
+      )}
+      <DetailField label="Member ID" value={lead.policy_number} fieldKey="policy_number" onSave={onSave} />
+      <DetailField label="Group Number" value={lead.group_id} fieldKey="group_id" onSave={onSave} />
+      {!isPatientSubscriber && (
+        <>
+          <DetailField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={onSave} />
+          <DetailField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" fieldType="date" onSave={onSave} />
+        </>
+      )}
+      <DetailField label="VerifyTX Info" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={onSave} />
+      <DetailField label="Rate" value={lead.rate != null ? `$${lead.rate}` : null} fieldKey="rate" fieldType="number" onSave={onSave} />
+      <DetailField label="VOB Status" value={lead.vob_status} fieldKey="vob_status" onSave={onSave} />
+      <DetailField label="VOB Complete" value={lead.vob_verified ? 'Yes' : 'No'} fieldKey="vob_verified" fieldType="boolean" onSave={onSave} />
+      <DetailField label="Assessment" value={lead.assessment_status} fieldKey="assessment_status" onSave={onSave} />
+    </DetailSection>
+  )
+}
 
 export const InsuranceSecondarySection: React.FC<SectionConfig> = ({ lead, onSave }) => (
   <DetailSection icon={ShieldCheck} title="Secondary Insurance" defaultOpen={false} accent="purple">

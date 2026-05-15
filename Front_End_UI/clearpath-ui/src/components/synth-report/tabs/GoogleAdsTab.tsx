@@ -14,6 +14,7 @@ import {
   type DualLinePoint,
   type StatusPillTone,
 } from '../shared'
+import { ChartHoverActions } from '../shared/ChartHoverActions'
 import { formatCurrency, formatNumber } from '../../../lib/utils'
 import {
   synthReportApi,
@@ -231,16 +232,22 @@ export function GoogleAdsTab({ startDate, endDate }: GoogleAdsTabProps): React.J
             <div className="syn-empty-title">No trend data for this period</div>
           </div>
         ) : (
-          <DualLineChart
-            data={trendPoints}
-            aLabel="Spend"
-            bLabel="Clicks"
-            aColor={GOOGLE_BLUE}
-            bColor={COUNT_TEAL}
-            aFormat={(v) => `$${(v / 1000).toFixed(0)}k`}
-            bFormat={(v) => formatNumber(Math.round(v))}
-            height={240}
-          />
+          <ChartHoverActions
+            reportType="Google Ads weekly synth report"
+            chartLabel="daily spend vs. clicks trend"
+            window={`${startDate} → ${endDate}`}
+          >
+            <DualLineChart
+              data={trendPoints}
+              aLabel="Spend"
+              bLabel="Clicks"
+              aColor={GOOGLE_BLUE}
+              bColor={COUNT_TEAL}
+              aFormat={(v) => `$${(v / 1000).toFixed(0)}k`}
+              bFormat={(v) => formatNumber(Math.round(v))}
+              height={240}
+            />
+          </ChartHoverActions>
         )}
       </Slab>
 

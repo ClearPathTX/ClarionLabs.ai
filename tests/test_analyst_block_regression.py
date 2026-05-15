@@ -495,3 +495,275 @@ class TestExecutorRawCapture:
         )
         assert executor.raw_tool_outputs == []
         assert executor.fetched_summaries == []
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — emit_takeaways adapter
+# ---------------------------------------------------------------------------
+
+class TestEmitTakeawaysAdapter:
+    """Phase 2: the synthesis tool projects model-supplied takeaways into a
+    KeyTakeawaysBlock and (optionally) a comparison/trend hero block.
+
+    The adapter must:
+      - always produce a takeaways block when bullets are well-formed
+      - emit the hero (comparison or trend) FIRST so the frontend can hoist it
+      - default `intent` to "unknown" when not supplied
+      - degrade gracefully on missing/malformed input (never raise)
+    """
+
+    def _bare_takeaways_fixture(self):
+        return {
+            "tool": "emit_takeaways",
+            "tool_input": {
+                "takeaways": [
+                    "Spend rose 18% week-over-week.",
+                    "CPL fell to $42 from $51.",
+                    "Brand campaigns drove 60% of leads.",
+                ],
+            },
+        }
+
+    def _comparison_fixture(self):
+        return {
+            "tool": "emit_takeaways",
+            "tool_input": {
+                "takeaways": [
+                    "Meta CPL beats Google by $48.",
+                    "Volume parity at ~30 leads each.",
+                    "Meta admit rate is 2pp lower — quality gap.",
+                ],
+                "verdict": "Meta CPL beats Google by $48",
+                "intent": "comparison",
+                "comparison": {
+                    "metric": "CPL",
+                    "winner_label": "Meta",
+                    "verdict": "Meta CPL beats Google by $48",
+                    "sides": [
+                        {
+                            "label": "Google",
+                            "value": "$92",
+                            "metrics": [
+                                {"label": "Spend", "value": "$2,800"},
+                                {"label": "Leads", "value": "30"},
+                            ],
+                        },
+                        {
+                            "label": "Meta",
+                            "value": "$44",
+                            "metrics": [
+                                {"label": "Spend", "value": "$1,320"},
+                                {"label": "Leads", "value": "30"},
+                            ],
+                        },
+                    ],
+                },
+            },
+        }
+
+    def _trend_fixture(self):
+        return {
+            "tool": "emit_takeaways",
+            "tool_input": {
+                "takeaways": [
+                    "Spend trended up 34% over 30 days.",
+                    "Inflection on 2026-04-12 when budget unlocked.",
+                    "Conversion volume followed spend with a 3-day lag.",
+                ],
+                "intent": "trend",
+                "trend": {
+                    "metric": "spend",
+                    "direction": "up",
+                    "magnitude": "+34%",
+                    "inflection_points": [
+                        {"x": "2026-04-12", "label": "Budget unlocked", "direction": "up"},
+                    ],
+                    "series": [
+                        {
+                            "name": "Spend",
+                            "data": [
+                                {"x": "2026-04-01", "y": 100.0},
+                                {"x": "2026-04-15", "y": 134.0},
+                                {"x": "2026-04-30", "y": 134.0},
+                            ],
+                        },
+                    ],
+                },
+            },
+        }
+
+    # ── Bare takeaways ─────────────────────────────────────────────────────
+
+    def test_bare_takeaways_emits_only_takeaways_block(self):
+        blocks = block_adapters.adapt_tool_output(self._bare_takeaways_fixture())
+        types = [b.block_type for b in blocks]
+        assert types == ["takeaways"]
+        # Verify bullets carried through and intent defaulted.
+        tk = blocks[0]
+        assert len(tk.takeaways) == 3
+        assert tk.intent == "unknown"  # not provided in this fixture
+        assert tk.verdict is None
+
+    # ── Takeaways + comparison hero ────────────────────────────────────────
+
+    def test_comparison_emits_hero_first_then_takeaways(self):
+        blocks = block_adapters.adapt_tool_output(self._comparison_fixture())
+        types = [b.block_type for b in blocks]
+        # Comparison block MUST precede takeaways so the frontend can hoist
+        # it into the hero before the inverted-pyramid lead renders.
+        assert types == ["comparison_summary", "takeaways"]
+
+        comp = blocks[0]
+        assert comp.metric == "CPL"
+        assert comp.winner_label == "Meta"
+        assert comp.verdict.startswith("Meta CPL beats")
+        assert len(comp.sides) == 2
+        labels = [s.label for s in comp.sides]
+        assert labels == ["Google", "Meta"]
+        # Supporting metrics carried through KpiItem coercion.
+        meta_metrics = comp.sides[1].metrics
+        assert any(m.label == "Spend" for m in meta_metrics)
+
+        tk = blocks[1]
+        assert tk.intent == "comparison"
+        assert tk.verdict == "Meta CPL beats Google by $48"
+
+    # ── Takeaways + trend hero ─────────────────────────────────────────────
+
+    def test_trend_emits_hero_first_then_takeaways(self):
+        blocks = block_adapters.adapt_tool_output(self._trend_fixture())
+        types = [b.block_type for b in blocks]
+        assert types == ["trend_summary", "takeaways"]
+
+        trend = blocks[0]
+        assert trend.direction == "up"
+        assert trend.magnitude == "+34%"
+        assert trend.metric == "spend"
+        assert len(trend.inflection_points) == 1
+        assert trend.inflection_points[0].label == "Budget unlocked"
+        # Series passed through with 3 points.
+        assert len(trend.series) == 1
+        assert len(trend.series[0].data) == 3
+
+        tk = blocks[1]
+        assert tk.intent == "trend"
+
+    # ── Block ordering: hero always first ──────────────────────────────────
+
+    def test_hero_always_precedes_takeaways(self):
+        """Across both hero variants, the hero block index is < takeaways
+        index. Frontend hoist depends on this."""
+        for fixture in (self._comparison_fixture(), self._trend_fixture()):
+            blocks = block_adapters.adapt_tool_output(fixture)
+            types = [b.block_type for b in blocks]
+            assert "takeaways" in types
+            takeaways_idx = types.index("takeaways")
+            hero_types = {"comparison_summary", "trend_summary"}
+            hero_indices = [i for i, t in enumerate(types) if t in hero_types]
+            assert hero_indices, "Expected a hero block in the output"
+            assert max(hero_indices) < takeaways_idx, (
+                f"Hero block must precede takeaways. Got order: {types}"
+            )
+
+    # ── Defensive: empty / missing fields don't crash ──────────────────────
+
+    def test_empty_tool_input_returns_empty_list(self):
+        blocks = block_adapters.adapt_tool_output({
+            "tool": "emit_takeaways",
+            "tool_input": {},
+        })
+        # No bullets supplied → no takeaways block emitted (and no hero data).
+        # Adapter must NOT raise.
+        assert blocks == []
+
+    def test_missing_tool_input_key_returns_empty_list(self):
+        blocks = block_adapters.adapt_tool_output({"tool": "emit_takeaways"})
+        assert blocks == []
+
+    def test_malformed_takeaways_does_not_crash(self):
+        """Mixed/garbage list of takeaway entries should be coerced or
+        dropped silently, but the adapter must not raise."""
+        blocks = block_adapters.adapt_tool_output({
+            "tool": "emit_takeaways",
+            "tool_input": {
+                "takeaways": [None, "", "  ", 42, {"nested": "bad"}, "real bullet"],
+            },
+        })
+        # The adapter should still produce a valid takeaways block from
+        # the salvageable bullets.
+        assert len(blocks) == 1
+        assert blocks[0].block_type == "takeaways"
+        # At least the real string survives.
+        assert any("real bullet" == t for t in blocks[0].takeaways)
+
+    def test_malformed_comparison_falls_back_to_takeaways_only(self):
+        """Comparison field with only one side (invalid) is dropped, but
+        takeaways still emit."""
+        blocks = block_adapters.adapt_tool_output({
+            "tool": "emit_takeaways",
+            "tool_input": {
+                "takeaways": ["only one side present"],
+                "comparison": {
+                    "verdict": "incomplete",
+                    "sides": [
+                        {"label": "Google", "value": "$1"},
+                    ],
+                },
+            },
+        })
+        types = [b.block_type for b in blocks]
+        # The malformed comparison drops out, but takeaways still emit.
+        assert types == ["takeaways"]
+
+    def test_intent_defaults_to_unknown_when_not_provided(self):
+        blocks = block_adapters.adapt_tool_output({
+            "tool": "emit_takeaways",
+            "tool_input": {"takeaways": ["only bullet"]},
+        })
+        assert len(blocks) == 1
+        assert blocks[0].intent == "unknown"
+
+    def test_invalid_intent_value_falls_back_to_unknown(self):
+        """Non-enum intent string must NOT propagate — adapter coerces it."""
+        blocks = block_adapters.adapt_tool_output({
+            "tool": "emit_takeaways",
+            "tool_input": {
+                "takeaways": ["bullet"],
+                "intent": "garbage_value",
+            },
+        })
+        assert len(blocks) == 1
+        assert blocks[0].intent == "unknown"
+
+    def test_bullets_capped_at_six(self):
+        """Schema enforces max_length=6 on takeaways. Adapter must truncate."""
+        bullets = [f"bullet {i}" for i in range(10)]
+        blocks = block_adapters.adapt_tool_output({
+            "tool": "emit_takeaways",
+            "tool_input": {"takeaways": bullets},
+        })
+        assert len(blocks) == 1
+        assert len(blocks[0].takeaways) == 6
+
+    def test_emit_takeaways_registered_in_dispatcher(self):
+        """ADAPTER_BY_TOOL must route emit_takeaways to the new adapter."""
+        assert "emit_takeaways" in block_adapters.ADAPTER_BY_TOOL
+        assert (
+            block_adapters.ADAPTER_BY_TOOL["emit_takeaways"]
+            is block_adapters.adapt_emit_takeaways
+        )
+
+    def test_blocks_serialize_to_sse(self):
+        """The full pipeline (adapter → SSE) must round-trip without error."""
+        for fixture in (
+            self._bare_takeaways_fixture(),
+            self._comparison_fixture(),
+            self._trend_fixture(),
+        ):
+            for block in block_adapters.adapt_tool_output(fixture):
+                events = block_to_sse_events(block)
+                assert [e["type"] for e in events] == [
+                    "block_start", "block_payload", "block_end",
+                ]
+                for e in events:
+                    json.dumps(e)  # must not raise

@@ -39,12 +39,22 @@ from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, 
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
-from app.models.sqlalchemy_models import User, CallLevelData, PowerDialerLead
+from app.models.sqlalchemy_models import User, CallLevelData, PowerDialerLead, Organization, CRMLeadFollower
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW, ACTION_EXPORT
 
 
 router = APIRouter(tags=["CRM - Prospects"])
+
+
+def _is_delete_disabled(org_id: Optional[str], db: Session) -> bool:
+    """Return True if the org has disabled lead deletion."""
+    if not org_id:
+        return False
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        return False
+    return (org.settings or {}).get("crm", {}).get("disable_lead_delete", False)
 
 
 # =============================================================================
@@ -178,7 +188,7 @@ async def get_leads(
             query = query.filter(CRMLead.assigned_to_user_id == assigned_to)
 
         if search:
-            from app.core.pii_encryption import compute_pii_hash
+            from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
             search_term = search.strip()
 
             # Non-PII fields: lead_id and gclid (not encrypted, use prefix match)
@@ -187,10 +197,13 @@ async def get_leads(
                 CRMLead.gclid.ilike(f"{search_term}%"),
             ]
 
-            # PII fields: try exact match via hash
+            # PII fields: try exact match via hash. compute_crm_phone_hash
+            # returns None unless the search term has exactly 10 digits, which
+            # matches the write-side strictness — partial-digit searches won't
+            # add a phone filter (would never match a strict hash anyway).
             digits_only = ''.join(filter(str.isdigit, search_term))
-            if len(digits_only) >= 7:
-                phone_hash = compute_pii_hash(digits_only, "phone")
+            if digits_only:
+                phone_hash = compute_crm_phone_hash(digits_only)
                 if phone_hash:
                     search_conditions.append(CRMLead.contact_phone_hash == phone_hash)
             if "@" in search_term:
@@ -308,6 +321,7 @@ async def get_deleted_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_role(user, org_id, app_db, 'admin', capability='crm.lead.delete')  # RBAC: viewing deleted leads requires admin
 
         query = db.query(CRMLead).filter(CRMLead.is_deleted == True)
 
@@ -374,6 +388,51 @@ class MyLeadsResponse(BaseModel):
 
 
 _VALID_BUCKETS = {"no_activity", "idle", "no_upcoming", "overdue", "due_today", "upcoming"}
+
+
+def _compute_clarion_score(lead, touch_hrs: Optional[int]) -> int:
+    """Deterministic Clarion score (0-100) for a lead.
+
+    Weighted by: VOB status, admission status, engagement recency,
+    insurance presence, assessment completion, and lead score override.
+    """
+    s = 35  # baseline
+    # VOB verified: strong indicator of progression
+    if getattr(lead, "vob_verified", False):
+        s += 20
+    elif getattr(lead, "vob_status", None) in ("sent", "in_progress", "pending_approval"):
+        s += 10
+    # Admitted: near-terminal stage
+    if getattr(lead, "admitted", False):
+        s += 15
+    # Engagement recency
+    if touch_hrs is not None:
+        if touch_hrs < 6:
+            s += 15
+        elif touch_hrs < 12:
+            s += 12
+        elif touch_hrs < 24:
+            s += 8
+        elif touch_hrs > 72:
+            s -= 10
+        elif touch_hrs > 168:
+            s -= 20
+    else:
+        s -= 10  # no activity at all
+    # Insurance present
+    if getattr(lead, "insurance_name", None) or getattr(lead, "insurance_picklist", None):
+        s += 5
+    # Assessment done
+    if getattr(lead, "assessment_status", None) in ("complete", "passed"):
+        s += 8
+    # Hotlist boost
+    if getattr(lead, "is_hotlist", False):
+        s += 5
+    # Use existing lead_score as a floor if it's higher
+    existing = getattr(lead, "lead_score", 0) or 0
+    if existing > s:
+        s = existing
+    return max(0, min(100, s))
 _CREATED_RANGES = {"week": 7, "month": 30, "quarter": 90, "year": 365, "all": None}
 
 
@@ -439,6 +498,10 @@ async def get_my_leads(
             filters.append(or_(
                 CRMLead.lead_owner_user_id == user.id,
                 CRMLead.assigned_to_user_id == user.id,
+                CRMLead.id.in_(
+                    sa.select(CRMLeadFollower.lead_id)
+                    .where(CRMLeadFollower.user_id == user.id)
+                ),
             ))
         days = _CREATED_RANGES.get(created, 90)
         if days is not None:
@@ -477,6 +540,21 @@ async def get_my_leads(
         for lead, b in page_rows:
             item = LeadListItem.model_validate(lead)
             item.activity_bucket = b
+            # ── Worklist enrichment ────────────────────────────────
+            touch_hrs = None
+            if lead.last_activity_at:
+                delta = datetime.utcnow() - lead.last_activity_at
+                touch_hrs = max(0, int(delta.total_seconds() / 3600))
+            item.last_touch_hrs = touch_hrs
+            # Heat classification
+            if touch_hrs is not None:
+                item.heat = "hot" if touch_hrs < 24 else ("cooling" if touch_hrs < 72 else "cold")
+            else:
+                item.heat = "cold"
+            # Clarion score — deterministic formula until ML service exists
+            item.clarion_score = _compute_clarion_score(lead, touch_hrs)
+            # Insurance name for worklist display
+            item.insurance_name = getattr(lead, "insurance_name", None) or getattr(lead, "insurance_picklist", None)
             lead_items.append(item)
 
         log_audit(
@@ -718,7 +796,7 @@ async def import_leads_csv(
         "how_heard": "how_did_you_hear",
     }
 
-    from app.core.pii_encryption import compute_pii_hash
+    from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 
     created = 0
     errors = []
@@ -742,7 +820,7 @@ async def import_leads_csv(
                 contact_city=row.get("contact_city"),
                 contact_state=row.get("contact_state"),
                 contact_zip=row.get("contact_zip"),
-                contact_phone_hash=compute_pii_hash(row.get("contact_phone"), "phone") if row.get("contact_phone") else None,
+                contact_phone_hash=compute_crm_phone_hash(row.get("contact_phone")),
                 contact_email_hash=compute_pii_hash(row.get("contact_email"), "email") if row.get("contact_email") else None,
                 contact_name_hash=compute_pii_hash(row.get("contact_name"), "name") if row.get("contact_name") else None,
                 notes=row.get("notes"),
@@ -914,7 +992,7 @@ async def create_lead(
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
 
         # Create the new lead
-        from app.core.pii_encryption import compute_pii_hash
+        from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
         new_lead = CRMLead(
             organization_id=org_id,
             lead_id=lead_id,
@@ -930,7 +1008,7 @@ async def create_lead(
             contact_state=lead_data.contact_state,
             contact_zip=lead_data.contact_zip,
             # PII hash columns for search
-            contact_phone_hash=compute_pii_hash(lead_data.contact_phone, "phone") if lead_data.contact_phone else None,
+            contact_phone_hash=compute_crm_phone_hash(lead_data.contact_phone),
             contact_email_hash=compute_pii_hash(lead_data.contact_email, "email") if lead_data.contact_email else None,
             contact_name_hash=compute_pii_hash(lead_data.contact_name, "name") if lead_data.contact_name else None,
             notes=lead_data.notes,
@@ -1038,6 +1116,10 @@ async def bulk_update_leads(
                     lead.vob_verified = updates["vob_verified"]
                 if "admitted" in updates and updates["admitted"] is not None:
                     lead.admitted = updates["admitted"]
+                    if updates["admitted"] and not lead.admitted_at:
+                        lead.admitted_at = datetime.utcnow()
+                    elif not updates["admitted"]:
+                        lead.admitted_at = None
                 if "rate" in updates and updates["rate"] is not None:
                     lead.rate = updates["rate"]
                 if "assigned_to_user_id" in updates and updates["assigned_to_user_id"] is not None:
@@ -1092,7 +1174,10 @@ async def bulk_delete_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
-        require_role(user, org_id, app_db, 'admin')  # RBAC: bulk delete requires admin
+        require_role(user, org_id, app_db, 'admin', capability='crm.lead.delete')  # RBAC: bulk delete requires admin
+
+        if _is_delete_disabled(org_id, db):
+            raise HTTPException(status_code=403, detail="Deletion disabled for this organization. Use disposition instead.")
 
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 prospects per bulk delete")
@@ -1162,7 +1247,11 @@ async def delete_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
-        require_role(user, org_id, app_db, 'member')  # RBAC: viewers cannot delete
+        require_role(user, org_id, app_db, 'member', capability='crm.lead.delete')  # RBAC: viewers cannot delete
+
+        if _is_delete_disabled(org_id, db):
+            raise HTTPException(status_code=403, detail="Deletion disabled for this organization. Use disposition instead.")
+
         lead = get_lead_or_403(lead_id, org_id, db)
 
         if lead.is_deleted:
@@ -1365,6 +1454,11 @@ async def update_lead_status(
             lead.vob_verified = update_data.vob_verified
         if update_data.admitted is not None:
             lead.admitted = update_data.admitted
+            if update_data.admitted and not lead.admitted_at:
+                from datetime import datetime as _dt
+                lead.admitted_at = _dt.utcnow()
+            elif not update_data.admitted:
+                lead.admitted_at = None
         if update_data.vob_status is not None:
             lead.vob_status = update_data.vob_status
         if update_data.rate is not None:
@@ -1373,13 +1467,13 @@ async def update_lead_status(
             lead.notes = update_data.notes
 
         # Update contact information (Feature 1.7) — recompute hashes on PII change
-        from app.core.pii_encryption import compute_pii_hash
+        from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
         if update_data.contact_name is not None:
             lead.contact_name = update_data.contact_name
             lead.contact_name_hash = compute_pii_hash(update_data.contact_name, "name")
         if update_data.contact_phone is not None:
             lead.contact_phone = update_data.contact_phone
-            lead.contact_phone_hash = compute_pii_hash(update_data.contact_phone, "phone")
+            lead.contact_phone_hash = compute_crm_phone_hash(update_data.contact_phone)
         if update_data.contact_email is not None:
             lead.contact_email = update_data.contact_email
             lead.contact_email_hash = compute_pii_hash(update_data.contact_email, "email")
@@ -1469,6 +1563,56 @@ async def update_lead_status(
                     message=f"{lead_name} status changed to {update_data.status}",
                     extra_data={"lead_id": lead.id, "new_status": update_data.status},
                 )
+
+            # Admit trigger — send welcome letter + admin alert emails
+            if update_data.status and update_data.status.lower() == 'admitted':
+                try:
+                    from app.services.crm_email_template_service import render_and_send_template
+                    facility = lead.facility_name
+
+                    # Welcome letter → patient email (if opt-in)
+                    patient_email = getattr(lead, 'contact_email', None)
+                    patient_opt_in = getattr(lead, 'patient_email_opt_in', True)
+                    if patient_email and patient_opt_in:
+                        render_and_send_template(db, lead, "welcome_letter", patient_email, facility)
+                        logger.info(f"Welcome letter sent to {patient_email} for lead {lead.id}")
+
+                    # Welcome letter → EC emails
+                    for ec_attr in ('ec1_email', 'ec2_email'):
+                        ec_email = getattr(lead, ec_attr, None)
+                        if ec_email:
+                            render_and_send_template(db, lead, "welcome_letter", ec_email, facility)
+
+                    # Admin alert → facility contact email
+                    # Looks up facility_contact_email from org settings; skips if not configured.
+                    facility_email = None
+                    try:
+                        _org = db.query(Organization).filter(Organization.id == org_id).first()
+                        if _org:
+                            facility_email = (_org.settings or {}).get("crm", {}).get("facility_contact_email")
+                    except Exception:
+                        pass
+                    if facility_email:
+                        render_and_send_template(db, lead, "admin_alert", facility_email, facility)
+                        logger.info(f"Admin alert sent to {facility_email} for lead {lead.id}")
+                    else:
+                        logger.debug(f"No facility_contact_email configured — admin alert skipped for lead {lead.id}")
+
+                except Exception as admit_email_err:
+                    logger.warning(f"Admit email trigger failed (non-blocking): {admit_email_err}")
+
+                # In-app admit bell for the rep — separate from the template emails so
+                # the bell fires even if SES/facility_contact_email is misconfigured.
+                if lead.assigned_to_user_id:
+                    try:
+                        notify_crm_event(
+                            db, org_id, "admit_alert", lead.assigned_to_user_id,
+                            title="Lead Admitted",
+                            message=f"{lead_name} was marked admitted",
+                            extra_data={"lead_id": lead.id, "facility": lead.facility_name},
+                        )
+                    except Exception as admit_bell_err:
+                        logger.warning(f"Admit in-app notification failed: {admit_bell_err}")
 
             # Assignment change notification
             if update_data.assigned_to_user_id is not None and update_data.assigned_to_user_id != (user.id if user else None):
@@ -1625,11 +1769,11 @@ def _check_admit_readiness(lead, db: Session) -> AdmitReadinessResponse:
     """Evaluate whether a lead has met all pre-admit requirements."""
     from app.models.sqlalchemy_models import CRMVOBRecord, CRMLeadFile
 
-    # 1. VOB complete — at least one VOB record with status 'complete'
+    # 1. VOB approved — at least one VOB record with approved status
     vob_complete = db.query(CRMVOBRecord).filter(
         CRMVOBRecord.lead_id == lead.id,
         CRMVOBRecord.organization_id == lead.organization_id,
-        CRMVOBRecord.status == 'complete',
+        CRMVOBRecord.status.in_(["approved", "approved_with_funds"]),
     ).first() is not None
 
     # 2. Assessment done — lead.assessment_status in terminal states
@@ -1671,3 +1815,169 @@ async def get_admit_readiness(
     org_id = get_org_id_for_user(user, app_db)
     lead = get_lead_or_403(lead_id, org_id, db)
     return _check_admit_readiness(lead, db)
+
+
+# =============================================================================
+# REFER OUT
+# =============================================================================
+
+class ReferOutRequest(BaseModel):
+    referral_org: str = Field(..., min_length=1, max_length=255)
+    representative: Optional[str] = Field(None, max_length=255)
+    note: Optional[str] = Field(None, max_length=5000)
+    reason: Optional[str] = Field(None, max_length=1000)
+    recipient_email: Optional[str] = Field(None, max_length=255)
+
+
+class ReferOutResponse(BaseModel):
+    lead_id: int
+    is_refer_out: bool
+    outbound_referral_org: str
+    outbound_representative: Optional[str]
+    refer_out_note: Optional[str]
+    reason_for_refer_out: Optional[str]
+
+
+@router.post("/leads/{lead_id}/refer-out", response_model=ReferOutResponse)
+async def refer_out_lead(
+    request: Request,
+    lead_id: int = Path(..., description="Lead database ID"),
+    data: ReferOutRequest = ...,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """
+    Refer a lead out to an external facility.
+
+    Sets referral fields on the lead, logs a system note, and fires a
+    refer_out notification to managers.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    lead = get_lead_or_403(lead_id, org_id, db)
+
+    # Update referral fields
+    lead.is_refer_out = True
+    lead.outbound_referral_org = data.referral_org
+    lead.outbound_representative = data.representative
+    lead.refer_out_note = data.note
+    lead.reason_for_refer_out = data.reason
+    lead.status = "referred_out"  # Moves the lead into the Referred Out kanban column
+    lead.last_activity_at = datetime.utcnow()
+    if user:
+        lead.last_modified_by_user_id = user.id
+        lead.last_modified_at = datetime.utcnow()
+
+    # Link to the receiving referral-source contact when a matching account exists.
+    # Lookup: CRMAccount where name ilike referral_org AND account_type='referral_source';
+    # take the first contact under that account (any rep; user can refine later).
+    try:
+        from app.models.sqlalchemy_models import CRMAccount, CRMContact
+        from sqlalchemy import or_ as _or
+
+        account = (
+            db.query(CRMAccount)
+            .filter(
+                CRMAccount.organization_id == org_id,
+                CRMAccount.account_type == "referral_source",
+                CRMAccount.name.ilike(data.referral_org.strip()),
+            )
+            .first()
+        )
+        if account:
+            contact = (
+                db.query(CRMContact)
+                .filter(
+                    CRMContact.organization_id == org_id,
+                    CRMContact.account_id == account.id,
+                    _or(CRMContact.is_deleted == False, CRMContact.is_deleted.is_(None)),  # noqa: E712
+                )
+                .order_by(CRMContact.created_at.asc())
+                .first()
+            )
+            if contact:
+                lead.referred_to_contact_id = contact.id
+    except Exception as e:
+        logger.warning(f"Refer-out contact link lookup failed for lead {lead_id}: {e}")
+
+    # Log system note on timeline
+    user_name = user.full_name if user else "System"
+    system_note = CRMNote(
+        id=str(uuid.uuid4()),
+        organization_id=lead.organization_id,
+        lead_id=lead_id,
+        user_id=user.id if user else None,
+        content=f"Referred out to {data.referral_org}"
+               + (f" (rep: {data.representative})" if data.representative else "")
+               + (f" — {data.note}" if data.note else ""),
+        note_type="system",
+    )
+    db.add(system_note)
+
+    log_audit(
+        db, org_id, user.id if user else None,
+        ACTION_UPDATE, "lead", resource_id=str(lead_id),
+        ip_address=get_client_ip(request),
+        changes={"action": "refer_out", "referral_org": data.referral_org},
+    )
+
+    # Fire notification to managers
+    try:
+        from app.services.crm_notification_service import notify_managers
+        lead_name = lead.contact_name or lead.patient_name or f"Prospect #{lead_id}"
+        notify_managers(
+            db, org_id, "refer_out",
+            title=f"Referred Out: {lead_name}",
+            message=f"{user_name} referred {lead_name} to {data.referral_org}",
+            extra_data={"lead_id": lead_id, "referral_org": data.referral_org},
+        )
+    except Exception as e:
+        logger.warning(f"Refer-out notification failed: {e}")
+
+    # Send referral email with patient summary PDF if recipient provided
+    if data.recipient_email:
+        try:
+            import asyncio
+            from app.services.vob_pdf_service import vob_pdf_service
+            from app.services.email_service import email_service
+
+            patient_name = lead.contact_name or lead.patient_name or "Patient"
+            filename = f"Patient_Summary_{patient_name.replace(' ', '_')}_{datetime.utcnow().strftime('%Y%m%d')}.pdf"
+            referral_org = data.referral_org
+            reason = data.reason
+            note_text = data.note
+            recipient = data.recipient_email
+
+            def _send_refer_out_email():
+                pdf_bytes = vob_pdf_service.generate_patient_summary_pdf(lead)
+                email_service.send_email_with_attachment(
+                    to_email=recipient,
+                    subject=f"Patient Referral: {patient_name} — from {user_name}",
+                    body_html=(
+                        f"<p>{user_name} has referred <strong>{patient_name}</strong> "
+                        f"to <strong>{referral_org}</strong>.</p>"
+                        f"{'<p><strong>Reason:</strong> ' + reason + '</p>' if reason else ''}"
+                        f"{'<p><strong>Notes:</strong> ' + note_text + '</p>' if note_text else ''}"
+                        f"<p>Please see the attached patient summary PDF for details.</p>"
+                        f"<hr/><p style='font-size:11px;color:#999'>Sent via ClarionLabs CRM</p>"
+                    ),
+                    body_text=f"Patient referral from {user_name}. See attached PDF.",
+                    attachments=[(filename, pdf_bytes, "application/pdf")],
+                )
+
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, _send_refer_out_email)
+            logger.info(f"Refer-out email sent to {recipient} for lead {lead_id}")
+        except Exception as e:
+            logger.warning(f"Refer-out email failed: {e}")
+
+    db.commit()
+
+    return ReferOutResponse(
+        lead_id=lead_id,
+        is_refer_out=True,
+        outbound_referral_org=data.referral_org,
+        outbound_representative=data.representative,
+        refer_out_note=data.note,
+        reason_for_refer_out=data.reason,
+    )

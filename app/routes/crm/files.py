@@ -15,13 +15,48 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMLeadFile
 from app.models.crm_models import CRMVOBRecord
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_org_for_writer
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_DELETE
 
-router = APIRouter(tags=["CRM Files"])
+# Two routers so __init__.py can apply the biller-gate dependency to lead-file
+# routes at include-time, while leaving VOB-file routes biller-accessible.
+lead_files_router = APIRouter(tags=["CRM Lead Files"])
+vob_files_router = APIRouter(tags=["CRM VOB Files"])
 
 S3_BUCKET = getattr(settings, 'S3_META_ADS_BUCKET', 'clarion-meta-ads-media')
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
+
+# VOB attachments are realistically scans + insurance docs. Reject .exe/.sh
+# uploads outright. Lead-level files stay permissive (the closer may need to
+# attach arbitrary docs); content-type is not validated there.
+_VOB_FILE_ALLOWED_TYPES = {
+    'application/pdf',
+    'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp',
+    'image/heic', 'image/heif',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'text/plain', 'text/csv',
+    # Browsers fall back to this for unknown types — allow, since blocking it
+    # would break legitimate uploads on Safari + drag-drop.
+    'application/octet-stream',
+}
+
+
+def _reject_oversize_before_read(request: Request, max_bytes: int) -> None:
+    """Reject uploads that declare more than ``max_bytes`` in Content-Length.
+
+    /crm has ``client_max_body_size 0`` in nginx (the importer needs it), so
+    without this check a malicious 1 GB upload would be fully streamed into
+    the worker before the post-read length check fires.
+    """
+    declared_len = request.headers.get("content-length")
+    if declared_len and declared_len.isdigit() and int(declared_len) > max_bytes + 8192:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File too large. Max {max_bytes // (1024 * 1024)}MB",
+        )
 
 
 class FileResponse(BaseModel):
@@ -73,7 +108,7 @@ def _to_response(f: CRMLeadFile) -> FileResponse:
     )
 
 
-@router.get("/leads/{lead_id}/files", response_model=List[FileResponse])
+@lead_files_router.get("/leads/{lead_id}/files", response_model=List[FileResponse])
 async def list_files(
     lead_id: int = Path(...),
     app_db: Session = Depends(get_db),
@@ -89,7 +124,7 @@ async def list_files(
     return [_to_response(f) for f in files]
 
 
-@router.post("/leads/{lead_id}/files", response_model=FileResponse)
+@lead_files_router.post("/leads/{lead_id}/files", response_model=FileResponse)
 async def upload_file(
     request: Request,
     lead_id: int = Path(...),
@@ -100,7 +135,11 @@ async def upload_file(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     lead = get_lead_or_403(lead_id, org_id, db)
+
+    # Reject oversize uploads before reading them into memory.
+    _reject_oversize_before_read(request, MAX_FILE_SIZE)
 
     # Read file content
     content = await file.read()
@@ -126,7 +165,7 @@ async def upload_file(
         id=file_id,
         organization_id=org_id,
         lead_id=lead_id,
-        uploaded_by_user_id=user.id if user else None,
+        uploaded_by_user_id=user.id,
         file_name=file.filename or 'unnamed',
         file_key=key,
         file_size=len(content),
@@ -137,13 +176,18 @@ async def upload_file(
     db.commit()
     db.refresh(record)
 
-    log_audit(db, org_id, user.id if user else None, ACTION_CREATE, "crm_lead_file",
+    log_audit(db, org_id, user.id, ACTION_CREATE, "crm_lead_file",
               resource_id=file_id, ip_address=get_client_ip(request))
+    logger.info(
+        f"Lead file uploaded by user={user.id} ({user.email}) "
+        f"on lead {lead_id}: {file.filename!r}, {len(content)} bytes, "
+        f"type={file.content_type!r}"
+    )
 
     return _to_response(record)
 
 
-@router.delete("/leads/{lead_id}/files/{file_id}", status_code=204)
+@lead_files_router.delete("/leads/{lead_id}/files/{file_id}", status_code=204)
 async def delete_file(
     request: Request,
     lead_id: int = Path(...),
@@ -185,7 +229,7 @@ def _vob_file_key(org_id: str, lead_id: int, vob_id: str, file_id: str, file_nam
     return f"crm-files/{org_id}/{lead_id}/vob-{vob_id}/{file_id}_{safe_name}"
 
 
-@router.get("/leads/{lead_id}/vob-records/{vob_id}/files", response_model=List[FileResponse])
+@vob_files_router.get("/leads/{lead_id}/vob-records/{vob_id}/files", response_model=List[FileResponse])
 async def list_vob_files(
     lead_id: int = Path(...),
     vob_id: str = Path(...),
@@ -204,7 +248,7 @@ async def list_vob_files(
     return [_to_response(f) for f in files]
 
 
-@router.post("/leads/{lead_id}/vob-records/{vob_id}/files", response_model=FileResponse)
+@vob_files_router.post("/leads/{lead_id}/vob-records/{vob_id}/files", response_model=FileResponse)
 async def upload_vob_file(
     request: Request,
     lead_id: int = Path(...),
@@ -217,6 +261,7 @@ async def upload_vob_file(
 ):
     """Upload a file attached to a specific VOB record (e.g., verification PDF)."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     get_lead_or_403(lead_id, org_id, db)
 
     # Verify VOB record exists and belongs to this lead
@@ -225,8 +270,16 @@ async def upload_vob_file(
     ).first()
     if not vob:
         raise HTTPException(status_code=404, detail="VOB record not found")
-    if org_id and vob.organization_id != org_id:
+    if vob.organization_id != org_id:
         raise HTTPException(status_code=403, detail="Access denied")
+
+    # Reject oversize before reading; reject unexpected content-types early.
+    _reject_oversize_before_read(request, MAX_FILE_SIZE)
+    if file.content_type and file.content_type not in _VOB_FILE_ALLOWED_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type for VOB attachment: {file.content_type}",
+        )
 
     content = await file.read()
     if len(content) > MAX_FILE_SIZE:
@@ -249,7 +302,7 @@ async def upload_vob_file(
         organization_id=org_id,
         lead_id=lead_id,
         vob_record_id=vob_id,
-        uploaded_by_user_id=user.id if user else None,
+        uploaded_by_user_id=user.id,
         file_name=file.filename or 'unnamed',
         file_key=key,
         file_size=len(content),
@@ -260,13 +313,18 @@ async def upload_vob_file(
     db.commit()
     db.refresh(record)
 
-    log_audit(db, org_id, user.id if user else None, ACTION_CREATE, "crm_vob_file",
+    log_audit(db, org_id, user.id, ACTION_CREATE, "crm_vob_file",
               resource_id=file_id, ip_address=get_client_ip(request))
+    logger.info(
+        f"VOB file uploaded by user={user.id} ({user.email}) "
+        f"on lead {lead_id} / vob {vob_id}: {file.filename!r}, "
+        f"{len(content)} bytes, type={file.content_type!r}"
+    )
 
     return _to_response(record)
 
 
-@router.delete("/leads/{lead_id}/vob-records/{vob_id}/files/{file_id}", status_code=204)
+@vob_files_router.delete("/leads/{lead_id}/vob-records/{vob_id}/files/{file_id}", status_code=204)
 async def delete_vob_file(
     request: Request,
     lead_id: int = Path(...),

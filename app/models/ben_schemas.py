@@ -739,6 +739,9 @@ class EligibilityCheckResponse(BaseModel):
     # Stedi tracking
     stedi_eligibility_search_id: Optional[str] = None
 
+    # Internal placement-friendliness ranking (rep_admin only). NULL = unranked.
+    policy_ranking: Optional[str] = None  # tier_1..tier_5
+
     class Config:
         from_attributes = True
 
@@ -768,6 +771,7 @@ class EligibilityCheckListItem(BaseModel):
     verified_by_name: Optional[str] = None  # User full name who ran the check
     verified_by_id: Optional[str] = None  # User ID who ran the check
     patient_state: Optional[str] = None  # Patient state for filtering
+    policy_ranking: Optional[str] = None  # tier_1..tier_5, NULL = unranked
 
     @field_validator('id', 'patient_id', 'policy_id', 'verified_by_id', mode='before')
     @classmethod

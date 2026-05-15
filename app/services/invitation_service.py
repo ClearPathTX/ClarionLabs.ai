@@ -59,7 +59,13 @@ def create_invitation(
     if existing_invite:
         raise ValueError(f"A pending invitation already exists for {email}")
 
-    if role not in ('admin', 'member', 'viewer', 'rep'):
+    # Canonical role set: owner|admin|manager|rep|biller.
+    # `owner` is created only at org creation, not via invitation.
+    # `member`/`viewer` are legacy values retained for backwards-compat with
+    # pre-194 invitation tokens that haven't been accepted yet — migration
+    # 194 renamed `member`/`viewer` → `rep` on `organization_members`, but
+    # pending `organization_invitations.role` rows weren't touched.
+    if role not in ('admin', 'manager', 'rep', 'biller', 'member', 'viewer'):
         raise ValueError(f"Invalid role: {role}")
 
     invitation = OrganizationInvitation(

@@ -13,6 +13,7 @@ from app.models.sqlalchemy_models import Conversation, Message, User
 from app.core.security import get_current_active_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_DELETE
+from app.services.conversation_search import search_messages_fts
 from loguru import logger
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -23,6 +24,16 @@ class MessageCreate(BaseModel):
     role: str
     content: str
     data_summary: Optional[dict] = None
+    # Phase 1 Track B — list of fired methodology callouts. Frontend posts
+    # whatever it accumulated from the SSE stream so they survive refresh.
+    methodology_callouts: Optional[list] = None
+    # Phase 1 Track C — resolved date range echoed by the analyst this
+    # turn ({"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}). Persisted to
+    # Message.time_window so the chip survives a page refresh.
+    time_window: Optional[dict] = None
+    # Phase 1 Track C — per-block confidence reasoning strings keyed by
+    # block_id. Mirrors Message.confidence_reasoning JSONB.
+    confidence_reasoning: Optional[dict] = None
     error: bool = False
 
 
@@ -31,6 +42,9 @@ class MessageResponse(BaseModel):
     role: str
     content: str
     data_summary: Optional[dict] = None
+    methodology_callouts: Optional[list] = None
+    time_window: Optional[dict] = None
+    confidence_reasoning: Optional[dict] = None
     error: bool
     created_at: datetime
 
@@ -93,7 +107,7 @@ async def get_conversations(
     include_archived: bool = False,
     search: Optional[str] = None,
     project_id: Optional[int] = Query(None, description="Filter to one project. Pass 0 for 'uncategorized' (NULL project_id)."),
-    limit: int = Query(50, le=100),
+    limit: int = Query(50, le=500),
     offset: int = 0
 ):
     """
@@ -263,6 +277,20 @@ async def create_conversation(
                 data_summary=msg_data.data_summary,
                 error=msg_data.error
             )
+            # Phase 1 trust metadata — written defensively so we don't break
+            # in environments where the columns haven't been added yet (CPTS
+            # shares the schema and can lag this codebase's migrations).
+            if msg_data.methodology_callouts is not None and hasattr(
+                message, "methodology_callouts"
+            ):
+                message.methodology_callouts = msg_data.methodology_callouts
+            if msg_data.time_window is not None and hasattr(message, "time_window"):
+                message.time_window = msg_data.time_window
+            if (
+                msg_data.confidence_reasoning is not None
+                and hasattr(message, "confidence_reasoning")
+            ):
+                message.confidence_reasoning = msg_data.confidence_reasoning
             db.add(message)
             messages.append(message)
 
@@ -454,6 +482,20 @@ async def add_message(
             data_summary=message_data.data_summary,
             error=message_data.error
         )
+        # Phase 1 trust metadata — written defensively so we don't break in
+        # environments where the columns haven't been added yet (CPTS shares
+        # the schema and can lag this codebase's migrations).
+        if message_data.methodology_callouts is not None and hasattr(
+            message, "methodology_callouts"
+        ):
+            message.methodology_callouts = message_data.methodology_callouts
+        if message_data.time_window is not None and hasattr(message, "time_window"):
+            message.time_window = message_data.time_window
+        if (
+            message_data.confidence_reasoning is not None
+            and hasattr(message, "confidence_reasoning")
+        ):
+            message.confidence_reasoning = message_data.confidence_reasoning
         db.add(message)
         db.flush()  # Get the ID without committing
 
@@ -480,41 +522,50 @@ async def search_messages(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    limit: int = Query(20, le=100)
+    limit: int = Query(20, le=100),
+    offset: int = 0,
 ):
     """
-    Search for messages across all conversations for the current user
+    Search for messages across the current user's non-archived conversations
+    using Postgres full-text search.
+
+    Returns results ordered by ts_rank_cd, with `<mark>`-highlighted snippets.
+    Empty/whitespace queries return [].
     """
     try:
-        # Build query - filter by current user's conversations only
-        search_query = db.query(Message, Conversation).join(
-            Conversation, Message.conversation_id == Conversation.id
-        ).filter(
-            Message.content.ilike(f"%{query}%"),
-            Conversation.user_id == current_user.id  # Enforce user isolation
+        # Empty query short-circuit (service also handles this, but avoid the round-trip)
+        if not query or not query.strip():
+            return []
+
+        rows = search_messages_fts(
+            db,
+            user_id=current_user.id,
+            org_id=ctx.org_id,
+            query=query,
+            limit=limit,
+            offset=offset,
         )
 
-        # Enforce org isolation (consistent with all other endpoints in this file)
-        search_query = apply_org_filter(search_query, Conversation, ctx.org_id)
-
-        # Exclude archived conversations
-        search_query = search_query.filter(Conversation.is_archived == False)
-
-        # Order by recency
-        search_query = search_query.order_by(desc(Message.created_at))
-
-        # Limit results
-        results = search_query.limit(limit).all()
-
-        # Format response
         formatted_results = []
-        for message, conversation in results:
+        for row in rows:
+            msg_response = MessageResponse(
+                id=row["message_id"],
+                role=row["role"],
+                content=row["content"],
+                # FTS service doesn't carry data_summary/error — those aren't
+                # part of the search payload and the UI shows the snippet anyway.
+                data_summary=None,
+                error=False,
+                created_at=row["created_at"],
+            )
             formatted_results.append({
-                "message": MessageResponse.from_orm(message),
+                "message": msg_response,
                 "conversation": {
-                    "id": conversation.id,
-                    "title": conversation.title
-                }
+                    "id": row["conversation_id"],
+                    "title": row["conversation_title"],
+                },
+                "rank": row["rank"],
+                "snippet": row["snippet"],
             })
 
         return formatted_results

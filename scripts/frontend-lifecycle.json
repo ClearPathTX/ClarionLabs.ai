@@ -1,0 +1,10 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-old-frontend-build-chunks",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "assets/" },
+      "Expiration": { "Days": 7 }
+    }
+  ]
+}

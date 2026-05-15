@@ -11,7 +11,8 @@ import { Button } from '../components/ui/Button'
 import { GlobalNav } from '../components/navigation/GlobalNav'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal, InternalMessenger } from '../components/crm'
 import { crmApi } from '../services/crmApi'
-import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest, PreScreenRecord } from '../services/crmApi'
+import { authApi } from '../services/authApi'
+import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest, PreScreenRecord, VobRecord } from '../services/crmApi'
 
 // Facility list for VOB and Admit Alert checkboxes
 const FACILITIES = [
@@ -123,7 +124,7 @@ const cleanPII = (val: string | null | undefined): string | null => {
 
 export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: string; embedded?: boolean } = {}) => {
   const navigate = useNavigate()
-  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
+  const crmBase = authApi.isSaaS() ? '/saas/crm' : '/crm'
   const params = useParams<{ leadId: string }>()
   const leadId = leadIdProp || params.leadId
   const [lead, setLead] = useState<LeadDetail | null>(null)
@@ -134,6 +135,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
   const [benEligibility, setBenEligibility] = useState<BenEligibilityData | null>(null)
   const [benLoading, setBenLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
+  const [vobRecords, setVobRecords] = useState<VobRecord[]>([])
+  const [vobRecordsLoading, setVobRecordsLoading] = useState(false)
 
   // Team members for assignment dropdowns
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
@@ -173,6 +176,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     if (leadId) {
       loadLeadDetails()
       loadBenEligibility()
+      loadVobRecords()
     }
     // Load team members once for assignment dropdowns
     crmApi.getTeamMembers().then(setTeamMembers).catch(() => {})
@@ -391,9 +395,24 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
   }
 
   const handleVobCheckSuccess = () => {
-    // Reload both lead and eligibility data after successful VOB check
+    // Reload lead, eligibility, and VOB record list after a check runs or
+    // a VOB is added to the queue from the modal.
     loadLeadDetails()
     loadBenEligibility()
+    loadVobRecords()
+  }
+
+  const loadVobRecords = async () => {
+    if (!leadId) return
+    setVobRecordsLoading(true)
+    try {
+      const result = await crmApi.listLeadVobs(parseInt(leadId))
+      setVobRecords(result.vobs || [])
+    } catch (err) {
+      console.error('Failed to load VOB records:', err)
+    } finally {
+      setVobRecordsLoading(false)
+    }
   }
 
   const handleFieldSave = useCallback(async (key: string, value: string | number | boolean | null) => {
@@ -745,7 +764,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 <EditableField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" onSave={handleFieldSave} type="date" />
                 <EditableField label="Policy Number" value={lead.policy_number} fieldKey="policy_number" onSave={handleFieldSave} />
                 <EditableField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={handleFieldSave} />
-                <EditableField label="Group ID" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
+                <EditableField label="Group #" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
                 <EditableField label="Rate" value={lead.rate} fieldKey="rate" onSave={handleFieldSave} type="currency" />
               </div>
             </CollapsibleSection>
@@ -779,6 +798,63 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                   <EditableField label="VOB Pulled Date" value={lead.vob_pulled_date} fieldKey="vob_pulled_date" onSave={handleFieldSave} type="date" />
                 </div>
                 <FacilityCheckboxGrid title="Live VOB by Facility" facilities={vobFacilities} onToggle={handleVobToggle} />
+
+                {/* Inline VOB record list — shows queue items associated with
+                    this lead. Run VOB no longer auto-creates records; the user
+                    promotes a check to a queue item via the modal. */}
+                <div className="space-y-2">
+                  <h4 className="text-xs text-(--ink-soft) uppercase tracking-wider font-semibold">
+                    VOB Records ({vobRecords.length})
+                  </h4>
+                  {vobRecordsLoading ? (
+                    <p className="text-xs text-(--ink-mute)">Loading…</p>
+                  ) : vobRecords.length === 0 ? (
+                    <p className="text-xs text-(--ink-mute)">
+                      No VOB records yet. Run a VOB check and click "Add to VOB Queue" to send it to billers.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {vobRecords.map(v => {
+                        const status = (v.status || '').toLowerCase()
+                        const tone = status === 'approved' || status === 'approved_with_funds'
+                          ? 'text-(--ok) border-(--ok-line) bg-(--ok-soft)'
+                          : status === 'denied' || status === 'expired'
+                          ? 'text-(--crit) border-(--crit-line) bg-(--crit-soft)'
+                          : status === 'pending_approval'
+                          ? 'text-(--accent) border-(--accent-line) bg-(--accent-soft)'
+                          : 'text-(--warn) border-(--warn-line) bg-(--warn-soft)'
+                        return (
+                          <div
+                            key={v.id}
+                            className="flex items-center justify-between p-3 rounded-lg bg-(--surface-2) border border-(--hairline-2)/30"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wide border ${tone}`}>
+                                {v.status.replace(/_/g, ' ')}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-sm text-(--ink) truncate">
+                                  {v.insurance_provider || 'Unknown payer'}
+                                  {v.member_id && <span className="text-(--ink-mute)"> · {v.member_id}</span>}
+                                </p>
+                                <p className="text-xs text-(--ink-mute)">
+                                  {new Date(v.created_at).toLocaleDateString()}
+                                  {v.facility_name && ` · ${v.facility_name}`}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => navigate('/vob-dashboard')}
+                              className="text-xs text-(--accent) hover:underline shrink-0"
+                            >
+                              Open
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             </CollapsibleSection>
 
@@ -791,23 +867,42 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 </div>
               ) : benEligibility?.has_eligibility ? (
                 <div className="space-y-6">
-                  {/* Status Banner */}
-                  <div className={`rounded-xl p-4 border-2 ${
-                    benEligibility.is_active
+                  {/* Status Banner — 4 states. is_active=null with no payer
+                      error means Mixed/Unknown ("NEEDS FOLLOW-UP", amber);
+                      coverage_status='Payer Rejected' means AAA reject (red).
+                      Old binary Active/Inactive rendering misled the user on
+                      ambiguous Stedi responses. */}
+                  {(() => {
+                    const cs = (benEligibility.coverage_status || '').toLowerCase()
+                    const isActive = benEligibility.is_active === true
+                    const isInactive = benEligibility.is_active === false || cs === 'inactive'
+                    const isRejected = cs === 'payer rejected'
+                    const variant: 'ok' | 'crit' | 'warn' = isActive
+                      ? 'ok'
+                      : isInactive || isRejected
+                      ? 'crit'
+                      : 'warn'
+                    const label = isActive
+                      ? 'Active Coverage'
+                      : isInactive
+                      ? 'Inactive Coverage'
+                      : isRejected
+                      ? 'Payer Rejected'
+                      : 'Needs Follow-Up'
+                    const Icon = variant === 'ok' ? CheckCircle : variant === 'warn' ? AlertCircle : XCircle
+                    const bgClass = variant === 'ok'
                       ? 'bg-gradient-to-r from-green-500/20 to-emerald-500/10 border-(--ok-line)'
+                      : variant === 'warn'
+                      ? 'bg-gradient-to-r from-amber-500/20 to-yellow-500/10 border-(--warn-line)'
                       : 'bg-gradient-to-r from-red-500/20 to-orange-500/10 border-(--crit-line)'
-                  }`}>
+                    const tokenClass = variant === 'ok' ? 'text-(--ok)' : variant === 'warn' ? 'text-(--warn)' : 'text-(--crit)'
+                    return (
+                  <div className={`rounded-xl p-4 border-2 ${bgClass}`}>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        {benEligibility.is_active ? (
-                          <CheckCircle className="w-6 h-6 text-(--ok)" />
-                        ) : (
-                          <XCircle className="w-6 h-6 text-(--crit)" />
-                        )}
+                        <Icon className={`w-6 h-6 ${tokenClass}`} />
                         <div>
-                          <p className={`text-lg font-bold ${benEligibility.is_active ? 'text-(--ok)' : 'text-(--crit)'}`}>
-                            {benEligibility.is_active ? 'Active Coverage' : 'Inactive Coverage'}
-                          </p>
+                          <p className={`text-lg font-bold ${tokenClass}`}>{label}</p>
                           <p className="text-sm text-(--ink-soft)">
                             {benEligibility.payer_name} • {benEligibility.plan_name || benEligibility.plan_type || 'Plan'}
                           </p>
@@ -823,6 +918,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                       </div>
                     </div>
                   </div>
+                  )
+                  })()}
 
                   {/* Key Benefits Grid */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -966,13 +1063,64 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                     </div>
                   </div>
                 </div>
+              ) : benEligibility?.latest_check_id ? (
+                /* Latest check exists but returned no usable info (AAA-rejected
+                   or error). Surface what came back so the agent can fix inputs
+                   and re-run — previously this fell through to "No eligibility
+                   data available", making it look like the check never ran. */
+                <div className="space-y-4">
+                  <div className="rounded-xl p-4 border-2 bg-gradient-to-r from-red-500/20 to-orange-500/10 border-(--crit-line)">
+                    <div className="flex items-start gap-3">
+                      <XCircle className="w-6 h-6 text-(--crit) shrink-0 mt-0.5" />
+                      <div className="flex-1">
+                        <p className="text-lg font-bold text-(--crit)">
+                          {(benEligibility.coverage_status || '').toLowerCase() === 'payer rejected'
+                            ? 'Payer Rejected'
+                            : 'Eligibility Check Failed'}
+                        </p>
+                        <p className="text-sm text-(--ink-soft) mt-0.5">
+                          {benEligibility.payer_error_user_message
+                            || benEligibility.payer_error_description
+                            || 'The payer returned no usable benefits. Verify the entered patient/policy details, then re-run.'}
+                        </p>
+                        {benEligibility.payer_error_code && (
+                          <div className="mt-2 flex items-center gap-2 flex-wrap text-xs">
+                            <span className="font-mono px-2 py-0.5 rounded bg-(--crit-soft) text-(--crit)">
+                              AAA {benEligibility.payer_error_code}
+                            </span>
+                            {benEligibility.latest_check_date && (
+                              <span className="text-(--ink-mute)">
+                                {new Date(benEligibility.latest_check_date).toLocaleString()}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {benEligibility.payer_error_resolution && (
+                          <details className="mt-2 text-xs text-(--ink-soft)">
+                            <summary className="cursor-pointer hover:text-(--ink)">Resolution hint from Stedi</summary>
+                            <p className="mt-2 whitespace-pre-line pl-2 border-l border-(--hairline-2)">
+                              {benEligibility.payer_error_resolution}
+                            </p>
+                          </details>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowVobModal(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-(--ink) text-sm font-semibold rounded-xl shadow-lg shadow-green-500/25 transition-all"
+                  >
+                    <Shield className="w-4 h-4" />
+                    Re-run VOB Check
+                  </button>
+                </div>
               ) : (
                 <div className="text-center py-8">
                   <Shield className="w-12 h-12 text-(--ink-mute) mx-auto mb-3" />
                   <p className="text-(--ink-soft) mb-2">No eligibility data available</p>
                   <p className="text-xs text-(--ink-mute) mb-4">
                     {benEligibility?.patient_name
-                      ? `Patient: ${benEligibility.patient_name} - No successful checks yet`
+                      ? `Patient: ${benEligibility.patient_name} - No checks yet`
                       : 'Run a VOB check to verify insurance eligibility'}
                   </p>
                   <button

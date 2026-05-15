@@ -252,4 +252,7 @@ def build_check_response(check: BenEligibilityCheck, db: Session) -> Eligibility
         created_at=check.created_at,
         response_received_at=check.response_received_at,
         stedi_eligibility_search_id=check.stedi_eligibility_search_id,
+
+        # Internal ranking (rep_admin only writes; everyone reads)
+        policy_ranking=check.policy_ranking,
     )

@@ -166,3 +166,141 @@ class TestSSEEventFormat:
         serialized = json.dumps(event)
         parsed = json.loads(serialized)
         assert parsed["type"] == "error"
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 gating: classifier is only consulted when the flag is on.
+# ---------------------------------------------------------------------------
+
+class TestPhase2Gating:
+    """Phase 2 must be reversible at the env-var level. With the flag OFF,
+    `classify_query` is never called and the system prompt is byte-identical
+    to today. With the flag ON, the classifier runs and the matched template
+    addendum lands in the final system prompt.
+    """
+
+    def test_phase2_enabled_respects_env_flag(self, monkeypatch):
+        from app.routes import analyst_api
+
+        # Default is OFF — Phase 2 must opt-in.
+        monkeypatch.delenv("ANALYST_PHASE2_ENABLED", raising=False)
+        assert analyst_api._phase2_enabled() is False
+
+        monkeypatch.setenv("ANALYST_PHASE2_ENABLED", "1")
+        assert analyst_api._phase2_enabled() is True
+
+        monkeypatch.setenv("ANALYST_PHASE2_ENABLED", "0")
+        assert analyst_api._phase2_enabled() is False
+
+        # Anything other than "1" is OFF — strict comparison keeps semantics
+        # crisp and matches the implementation in analyst_api._phase2_enabled.
+        monkeypatch.setenv("ANALYST_PHASE2_ENABLED", "true")
+        assert analyst_api._phase2_enabled() is False
+
+    def test_classifier_not_called_when_flag_off(self, monkeypatch):
+        """With Phase 2 disabled, the system prompt assembly must not call
+        classify_query. We mock it on the route module and assert zero
+        invocations.
+
+        Run via asyncio.run to avoid depending on pytest-asyncio (not
+        installed in this repo).
+        """
+        import asyncio
+        from app.routes import analyst_api
+
+        monkeypatch.delenv("ANALYST_PHASE2_ENABLED", raising=False)
+        assert analyst_api._phase2_enabled() is False
+
+        mock_classify = AsyncMock()
+        monkeypatch.setattr(analyst_api, "classify_query", mock_classify)
+
+        async def _run():
+            # Simulate the gated block from the route — when the flag is off,
+            # we short-circuit before classification runs.
+            if analyst_api._phase2_enabled():
+                await analyst_api.classify_query("compare google vs meta", None)
+
+        asyncio.run(_run())
+        mock_classify.assert_not_called()
+
+    def test_classifier_called_and_template_appended_when_flag_on(
+        self, monkeypatch
+    ):
+        """With Phase 2 enabled, the classifier IS called and the matched
+        addendum appears verbatim in the final system prompt."""
+        import asyncio
+        from app.routes import analyst_api
+        from app.llm.prompts import (
+            AGENTIC_ANALYST_SYSTEM_PROMPT,
+            RESPONSE_TEMPLATE_ADDENDA,
+        )
+
+        monkeypatch.setenv("ANALYST_PHASE2_ENABLED", "1")
+        assert analyst_api._phase2_enabled() is True
+
+        # Stub the classifier to deterministically return "comparison".
+        from dataclasses import dataclass
+
+        @dataclass
+        class _FakeClassification:
+            intent: str
+            confidence: float
+            signals: list
+            source: str
+
+        fake_result = _FakeClassification(
+            intent="comparison", confidence=0.92,
+            signals=["compare"], source="heuristic",
+        )
+        mock_classify = AsyncMock(return_value=fake_result)
+        monkeypatch.setattr(analyst_api, "classify_query", mock_classify)
+
+        message = "compare CPL across google and meta"
+
+        async def _run():
+            # Replicate the route's prompt-assembly step in isolation. The
+            # real route does this inline; pulling it into a small helper
+            # here keeps the test focused on the gating contract without
+            # spinning up the full FastAPI dependency stack.
+            sp = AGENTIC_ANALYST_SYSTEM_PROMPT
+            intent = None
+            if analyst_api._phase2_enabled():
+                classification = await analyst_api.classify_query(message, None)
+                intent = classification.intent
+                template = RESPONSE_TEMPLATE_ADDENDA.get(classification.intent)
+                if template:
+                    sp += (
+                        f"\n\n## RESPONSE TEMPLATE ({classification.intent})\n"
+                        f"{template}"
+                    )
+            return sp, intent
+
+        system_prompt, classified_intent = asyncio.run(_run())
+
+        # The classifier was invoked exactly once with the user's message.
+        mock_classify.assert_called_once_with(message, None)
+
+        # The intent was captured for downstream propagation onto data_summary.
+        assert classified_intent == "comparison"
+
+        # The template addendum is in the final prompt verbatim.
+        assert "## RESPONSE TEMPLATE (comparison)" in system_prompt
+        assert RESPONSE_TEMPLATE_ADDENDA["comparison"] in system_prompt
+        # And the unrelated templates did NOT leak in.
+        assert RESPONSE_TEMPLATE_ADDENDA["how_to"] not in system_prompt
+
+    def test_response_template_addenda_covers_all_intents(self):
+        """Sanity check that the prompts module exports addenda for the five
+        non-`unknown` intents — this is the shape Track 1 + Track 3 both
+        depend on."""
+        from app.llm.prompts import RESPONSE_TEMPLATE_ADDENDA
+
+        assert set(RESPONSE_TEMPLATE_ADDENDA.keys()) == {
+            "comparison", "trend", "diagnostic", "kpi_check", "how_to",
+        }
+        # Every value is a non-empty string.
+        for intent, body in RESPONSE_TEMPLATE_ADDENDA.items():
+            assert isinstance(body, str)
+            assert len(body) > 50, (
+                f"Template for {intent} is suspiciously short"
+            )

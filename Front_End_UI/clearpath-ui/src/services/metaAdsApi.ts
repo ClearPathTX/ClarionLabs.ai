@@ -171,6 +171,87 @@ export interface MetaAd {
   thumbnail_url?: string
   preview_url?: string
   media_type?: 'image' | 'video' | 'carousel'
+  // Populated client-side by merging /visual-patterns/account-grades into
+  // the /meta/ads/top/leads response. Optional — many ads have no grade row
+  // yet (daily grading task only covers ads with image_hash available).
+  grade?: AdGradeLetter
+  overall_score?: number
+}
+
+// ============================================================================
+// Ad Creative Grading types — power the CreativeLibraryGrid pill + drawer.
+// Backend: app/routes/visual_patterns_api.py
+// ============================================================================
+
+export type AdGradeLetter = 'A' | 'B' | 'C' | 'D' | 'F'
+
+export interface AdGradeRow {
+  ad_id: string
+  account_id: string
+  overall_grade: AdGradeLetter
+  overall_score: number | null
+  visual_score: number | null
+  performance_score: number | null
+  current_ctr: number | null
+  current_cpl: number | null
+  current_spend: number | null
+  current_leads: number | null
+  current_impressions: number | null
+  ctr_vs_avg: number | null
+  cpl_vs_avg: number | null
+  grade_date: string | null
+}
+
+export interface VisualFeatures {
+  has_faces: boolean
+  face_count: number
+  has_people: boolean
+  mood: string
+  image_quality: string
+  text_amount: string
+  text_readability: string
+  has_logo: boolean
+  color_temperature: string
+  brightness: string
+  layout_type: string
+  dominant_colors?: unknown[] | null
+  main_subject?: string | null
+  scene_type?: string | null
+  focal_point?: string | null
+}
+
+export interface AccountPatternRow {
+  pattern_type: string
+  pattern_name: string
+  lift_percentage: number | null
+  confidence_score: number | null
+  insight_text: string | null
+  recommendation: string | null
+  sample_size: number | null
+  top_performer_percentage: number | null
+  bottom_performer_percentage: number | null
+  avg_cpl_with_pattern: number | null
+  avg_cpl_without_pattern: number | null
+}
+
+export interface AccountPatterns {
+  top: AccountPatternRow[]
+  bottom: AccountPatternRow[]
+  /** True once at least one pattern has sample_size >= 10 (producer's
+   *  sigmoid crosses confidence=0.5 at this point). */
+  has_sufficient_data: boolean
+  sample_size: number
+}
+
+export interface AdGradeDetail {
+  grade: AdGradeRow
+  positive_patterns: string[]
+  negative_patterns: string[]
+  strengths: string[]
+  weaknesses: string[]
+  recommendations: string[]
+  visual_features: VisualFeatures | null
+  account_patterns: AccountPatterns
 }
 
 export interface DemographicPerformance {
@@ -1021,6 +1102,79 @@ class MetaAdsApiService {
     link.download = `${filename}.csv`
     link.click()
     window.URL.revokeObjectURL(url)
+  }
+
+  // ============================================================================
+  // Ad Creative Grading — /visual-patterns/* endpoints
+  // ============================================================================
+  // The private `fetch<T>` helper hard-codes the `/meta` prefix, so these
+  // call a small parallel helper that hits `/visual-patterns/*` while still
+  // riding the shared requestCache + inflight map so `clearMetaAdsCache()`
+  // wipes them too.
+
+  private async fetchVisualPatterns<T>(
+    path: string,
+    params: Record<string, string | number | undefined>,
+    useCache: boolean = true,
+  ): Promise<T> {
+    const search = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') {
+        search.append(k, String(v))
+      }
+    }
+    const qs = search.toString()
+    const cacheKey = getCacheKey(`/visual-patterns${path}`, params)
+    if (useCache) {
+      const cached = getFromCache<T>(cacheKey)
+      if (cached) return cached
+      const pending = inflight.get(cacheKey)
+      if (pending) return pending as Promise<T>
+    }
+    const url = `${this.baseUrl}/visual-patterns${path}${qs ? '?' + qs : ''}`
+    const promise = (async () => {
+      const response = await apiFetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: this.getAuthHeader(),
+          'Content-Type': 'application/json',
+        },
+      })
+      if (!response.ok) {
+        throw new Error(`Failed to fetch ${path}: ${response.statusText}`)
+      }
+      const data = (await response.json()) as T
+      if (useCache) {
+        setInCache(cacheKey, data)
+        pruneCache()
+      }
+      return data
+    })()
+    if (useCache) {
+      inflight.set(cacheKey, promise)
+      promise.finally(() => {
+        if (inflight.get(cacheKey) === promise) inflight.delete(cacheKey)
+      })
+    }
+    return promise
+  }
+
+  async getAccountGrades(
+    accountId: string,
+    options: { days?: number; min_grade?: AdGradeLetter } = {},
+  ): Promise<AdGradeRow[]> {
+    return this.fetchVisualPatterns<AdGradeRow[]>('/account-grades', {
+      account_id: stripActPrefix(accountId),
+      days: options.days,
+      min_grade: options.min_grade,
+    })
+  }
+
+  async getAdGradeDetail(adId: string, accountId: string): Promise<AdGradeDetail> {
+    return this.fetchVisualPatterns<AdGradeDetail>(
+      `/ad-grade-detail/${encodeURIComponent(adId)}`,
+      { account_id: stripActPrefix(accountId) },
+    )
   }
 }
 

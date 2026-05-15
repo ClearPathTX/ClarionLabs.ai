@@ -207,7 +207,8 @@
 }
 
 /* --------------------------------------------------------------------------
-   4. Hero card (HeadlineBlockView) — matches `.pulse-hero`
+   4. Hero card (HeadlineBlockView) — renders inline at the top of each
+   assistant message as the lede verdict for that response.
    -------------------------------------------------------------------------- */
 .cla .cla-headline {
   border: 1px solid var(--border-elev);
@@ -273,6 +274,142 @@
   margin: 8px 0 0;
 }
 
+/* Intent line — first thing the user sees under the assistant avatar
+   the moment they send a question. Rendered before tool pills, before
+   the deliberate reveal. Stays visible for the life of the message so
+   the user can always scroll up and see "what they asked Clarion to
+   do." */
+.cla .cla-intent-line {
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.55;
+  margin: 4px 0 8px;
+  font-family: 'Inter', sans-serif;
+  font-weight: 500;
+  font-style: italic;
+  opacity: 0.92;
+  animation: cla-intent-fade-in 360ms ease-out both;
+}
+@keyframes cla-intent-fade-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to   { opacity: 0.92; transform: translateY(0); }
+}
+
+/* Conversational frame lines — opener, bridge, outro. Rendered as plain
+   prose with light typographic emphasis so they read as Clarion's voice,
+   not another data slab. */
+.cla .cla-conversational {
+  font-size: 14px;
+  color: var(--ink-soft);
+  line-height: 1.55;
+  margin: 4px 0;
+  font-family: 'Inter', sans-serif;
+}
+.cla .cla-conversational-opener {
+  margin-top: 2px;
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.cla .cla-conversational-bridge {
+  margin-top: 10px;
+  margin-bottom: 6px;
+  color: var(--ink-soft);
+}
+.cla .cla-conversational-outro {
+  margin-top: 18px;
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* Collapsible supporting-evidence wrapper. Closed by default for tables,
+   recommendations, data_summary, and methodology_callout so the response
+   reads as Verdict + Headline KPIs + 1 chart at first glance. */
+.cla .cla-collapsible {
+  border-top: 1px solid var(--hairline);
+  margin-top: 6px;
+}
+.cla .cla-collapsible-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 10px 2px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-family: 'Inter', sans-serif;
+  text-align: left;
+  transition: color 120ms ease;
+}
+.cla .cla-collapsible-toggle:hover {
+  color: var(--ink);
+}
+.cla .cla-collapsible-chevron {
+  transition: transform 160ms ease;
+  flex-shrink: 0;
+  color: var(--ink-mute);
+}
+.cla .cla-collapsible.is-open .cla-collapsible-chevron {
+  transform: rotate(90deg);
+}
+.cla .cla-collapsible-label {
+  font-weight: 600;
+  letter-spacing: 0.005em;
+}
+.cla .cla-collapsible-hint {
+  color: var(--ink-mute);
+  font-size: 11.5px;
+  margin-left: 4px;
+}
+.cla .cla-collapsible-body {
+  padding: 6px 0 10px;
+}
+
+/* Placeholder rendered while the real headline block is still streaming.
+   Holds the top slot so KPIs/tables don't pop above the verdict. Replaced
+   atomically when the headline block arrives in message.parts. */
+.cla .cla-headline-placeholder {
+  opacity: 0.85;
+}
+@keyframes cla-skeleton-shimmer {
+  0% { background-position: -200px 0; }
+  100% { background-position: calc(200px + 100%) 0; }
+}
+.cla .cla-headline-skeleton-pill,
+.cla .cla-headline-skeleton-bar {
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 6px;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--ink) 8%, transparent) 0%,
+      color-mix(in srgb, var(--ink) 14%, transparent) 50%,
+      color-mix(in srgb, var(--ink) 8%, transparent) 100%
+    );
+  background-size: 200px 100%;
+  background-repeat: no-repeat;
+  animation: cla-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.cla .cla-headline-skeleton-pill {
+  width: 120px;
+  height: 14px;
+  border-radius: 999px;
+}
+.cla .cla-headline-skeleton-title {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-headline-skeleton-bar {
+  height: 22px;
+}
+
 /* --------------------------------------------------------------------------
    5. KPI tile — matches `.syn-kpi` (no gradient icon tiles)
    -------------------------------------------------------------------------- */
@@ -291,6 +428,8 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  /* Phase 5 Track B2 — anchor the absolutely-positioned CompareToButton. */
+  position: relative;
   transition: border-color 150ms ease;
 }
 .cla .cla-kpi:hover {
@@ -823,6 +962,34 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  position: relative; /* anchor for .cla-jump-to-latest pill */
+}
+
+.cla .cla-jump-to-latest {
+  position: absolute;
+  left: 50%;
+  bottom: 96px; /* sit just above the composer */
+  transform: translateX(-50%);
+  background: var(--accent);
+  color: var(--surface);
+  border: 1px solid var(--accent-line);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent);
+  z-index: 5;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.cla .cla-jump-to-latest:hover {
+  transform: translateX(-50%) translateY(-1px);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.cla .cla-jump-to-latest:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .cla .cla-chat-head {
   padding: 14px 20px;
@@ -949,6 +1116,59 @@
 .cla .cla-iconbtn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+/* ── Recurring-prompts banner — Phase 7 Track A3 ──────────────────── */
+.cla .cla-recurring-banner {
+  /* Sits between the chat header and the scrollable message stream so
+   * the suggestion is visible without consuming scroll real estate.
+   * Accent-tinted so it reads as a Clarion-suggested action, not a
+   * critical alert. */
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 24px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+}
+.cla .cla-recurring-banner-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.cla .cla-recurring-banner-body {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.cla .cla-recurring-banner-lede {
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-recurring-banner-prompt {
+  color: var(--ink-soft);
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.cla .cla-recurring-banner-cta {
+  color: var(--ink-mute);
+  font-size: 12px;
+}
+.cla .cla-recurring-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .cla .cla-chat-stream {
@@ -1081,6 +1301,74 @@
   text-decoration: none;
 }
 .cla .cla-msg-prose a:hover { text-decoration: underline; }
+
+/* Markdown headings — Claude emits ###/####/##### for narrative sections.
+   Without these the body renders as flat black text. */
+.cla .cla-msg-prose h1,
+.cla .cla-msg-prose h2,
+.cla .cla-msg-prose h3,
+.cla .cla-msg-prose h4,
+.cla .cla-msg-prose h5,
+.cla .cla-msg-prose h6 {
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 14px 0 4px 0;
+  letter-spacing: -0.005em;
+}
+.cla .cla-msg-prose h1 { font-size: 18px; }
+.cla .cla-msg-prose h2 { font-size: 16px; }
+.cla .cla-msg-prose h3 { font-size: 14.5px; }
+.cla .cla-msg-prose h4,
+.cla .cla-msg-prose h5,
+.cla .cla-msg-prose h6 {
+  font-size: 13px;
+  color: var(--ink-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.cla .cla-msg-prose hr {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  margin: 14px 0;
+}
+
+/* Markdown tables — Claude often returns metric/value/assessment grids. */
+.cla .cla-msg-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  margin: 8px 0;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.cla .cla-msg-prose thead {
+  background: var(--surface-2);
+}
+.cla .cla-msg-prose th,
+.cla .cla-msg-prose td {
+  padding: 7px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+.cla .cla-msg-prose tbody tr:last-child td {
+  border-bottom: 0;
+}
+.cla .cla-msg-prose th {
+  color: var(--ink-soft);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.cla .cla-msg-prose tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+}
+.cla .cla-msg-prose td {
+  color: var(--ink);
+}
 
 /* --------------------------------------------------------------------------
    13. Tool-call indicator above streaming assistant messages
@@ -1331,6 +1619,298 @@
   margin-bottom: 6px;
   transition: border-color 150ms ease;
 }
+
+/* The title/subtitle body acts as the main click target → opens the
+   pinned artifact modal. Reset the native button look. */
+.cla .cla-know-asset-bodybtn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+/* --------------------------------------------------------------------------
+   Pinned artifact modal — opens when a user clicks a pin's title in the
+   right rail. Wide layout so KPI grids, tables, takeaways slabs, and
+   trend timelines render with proper breathing room instead of being
+   crammed into the rail's narrow column.
+   -------------------------------------------------------------------------- */
+.cla .cla-pin-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(8, 12, 22, 0.55);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 60px 24px 24px;
+  overflow-y: auto;
+  backdrop-filter: saturate(140%) blur(4px);
+  -webkit-backdrop-filter: saturate(140%) blur(4px);
+  animation: cla-pin-modal-fade 160ms ease-out;
+}
+@keyframes cla-pin-modal-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.cla .cla-pin-modal {
+  width: min(880px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border-elev);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 84px);
+  overflow: hidden;
+  animation: cla-pin-modal-rise 200ms cubic-bezier(0.18, 0.89, 0.32, 1.28);
+}
+@keyframes cla-pin-modal-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.cla .cla-pin-modal-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cla .cla-pin-modal-head-l {
+  flex: 1;
+  min-width: 0;
+}
+.cla .cla-pin-modal-eyebrow {
+  display: inline-block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.cla .cla-pin-modal-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+  line-height: 1.3;
+}
+.cla .cla-pin-modal-sub {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-mute);
+  margin: 4px 0 0;
+}
+.cla .cla-pin-modal-head-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.cla .cla-pin-modal-body {
+  padding: 20px 22px;
+  overflow-y: auto;
+  flex: 1;
+}
+.cla .cla-pin-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 22px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+.cla .cla-pin-modal-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--accent);
+  text-decoration: none;
+}
+.cla .cla-pin-modal-jump:hover {
+  text-decoration: underline;
+}
+.cla .cla-pin-modal-stamp {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-mute);
+  text-transform: uppercase;
+}
+.cla .cla-pin-modal-error {
+  margin-top: 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* Brief flash so the user has feedback when a refresh succeeds — accent
+   border + soft glow that fades back to default over 2s. */
+@keyframes cla-asset-flash {
+  0% {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  100% {
+    border-color: var(--border-card);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.cla .cla-know-asset-flash {
+  animation: cla-asset-flash 2s ease-out;
+}
+
+/* ── Annotations section in the Knowledge Canvas ──────────────────── */
+.cla .cla-know-anns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cla .cla-know-anns-empty,
+.cla .cla-know-anns-loading {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cla .cla-know-anns-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #f3c8c8;
+  border-radius: 8px;
+  background: #fcecec;
+  color: #8a2222;
+  font-size: 12px;
+}
+.cla .cla-know-anns-group-head {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 0 0 4px 2px;
+}
+.cla .cla-know-anns-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-know-anns-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.cla .cla-know-anns-row:hover {
+  border-color: var(--border-card);
+  background: var(--surface);
+}
+.cla .cla-know-anns-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cla .cla-know-anns-row-main:disabled {
+  cursor: default;
+}
+.cla .cla-know-anns-row-main:not(:disabled):hover {
+  background: var(--surface-2);
+}
+.cla .cla-know-anns-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+.cla .cla-know-anns-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.cla .cla-know-anns-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+  line-height: 1.3;
+}
+.cla .cla-know-anns-meta {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  line-height: 1.35;
+}
+.cla .cla-know-anns-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-mute);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+  flex-shrink: 0;
+}
+.cla .cla-know-anns-row:hover .cla-know-anns-delete {
+  opacity: 1;
+}
+.cla .cla-know-anns-delete:hover {
+  background: #fcecec;
+  color: #8a2222;
+}
+.cla .cla-know-anns-delete:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
 .cla .cla-know-asset:hover { border-color: var(--accent-line); }
 .cla .cla-know-asset-ic {
   width: 28px; height: 28px;
@@ -1373,6 +1953,22 @@
   transition: opacity 150ms ease;
 }
 .cla .cla-know-asset:hover .cla-know-asset-unpin { opacity: 1; }
+
+/* Phase 5 Track C2 — recurring-topic row "Open new thread" affordance.
+ * The row is a flex container that hosts the seed-composer button (left,
+ * full body) plus the icon button (right, hover-revealed). The icon
+ * defaults to opacity 0 + reveals on row-hover or icon-focus so the
+ * affordance is unobtrusive but keyboard-reachable. */
+.cla .cla-recurring-topic-row:hover .cla-recurring-topic-open,
+.cla .cla-recurring-topic-open:focus-visible {
+  opacity: 1;
+}
+.cla .cla-recurring-topic-open:hover { color: var(--ink); }
+.cla .cla-recurring-topic-open:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 
 .cla .cla-know-src {
   padding: 10px 12px;
@@ -1561,3 +2157,3612 @@
   height: 220px;
   padding: 8px 4px 0;
 }
+
+/* ── Annotation header chips — Phase 8 Day 6 ──────────────────────── */
+/* Inline pills that sit in the chart block's title bar, between the
+ * `+` add button and the pin button. Overflow pattern shows the
+ * most-recent annotation as a single chip; if there are more, a
+ * "+N" pill follows. Both compact: 20px tall, low-saturation
+ * resting state, no shadow.
+ */
+.cla .cla-ann-header-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  /* Don't let chips push the pin/add buttons off-screen on narrow
+   * cards. The label inside the lead chip truncates with ellipsis. */
+  max-width: 220px;
+}
+.cla .cla-ann-headchip {
+  --ann-color: var(--accent);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ann-color) 40%, var(--hairline) 60%);
+  background: color-mix(in srgb, var(--ann-color) 10%, var(--surface) 90%);
+  color: var(--ann-color);
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  /* Pill is a leading-color-marker + label. Subtle left-edge tinting
+   * is what carries the category color in resting state. */
+}
+.cla .cla-ann-headchip:hover {
+  background: var(--ann-color);
+  color: var(--surface);
+  border-color: var(--ann-color);
+}
+.cla .cla-ann-headchip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+
+/* "+N" overflow pill — neutral chrome (no category color), tight
+ * monospace-numeric so multi-digit counts stay aligned. */
+.cla .cla-ann-headchip-more {
+  background: var(--surface-2);
+  color: var(--ink-mute);
+  border-color: var(--hairline);
+  min-width: 26px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.cla .cla-ann-headchip-more:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+/* --------------------------------------------------------------------------
+   18. Phase 1 Track C — chip layer (TimeWindow / Tools / Confidence)
+   -------------------------------------------------------------------------- */
+
+/* Reusable chip row beneath user/assistant message bubbles. */
+.cla .cla-msg-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  align-items: center;
+}
+.cla .cla-msg-chip-row-end {
+  justify-content: flex-end;
+}
+.cla .cla-msg-chip-row-start {
+  justify-content: flex-start;
+}
+
+/* ── TimeWindowChip ──────────────────────────────────────────────────── */
+.cla .cla-time-window {
+  position: relative;
+  display: inline-block;
+}
+.cla .cla-time-window-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+.cla .cla-time-window-chip:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+.cla .cla-time-window-chip:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.cla .cla-time-window-chip b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-time-window-label { white-space: nowrap; }
+.cla .cla-time-window-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 50;
+  min-width: 240px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cla .cla-time-window-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+.cla .cla-time-window-row span { font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.cla .cla-time-window-row input[type="date"] {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+}
+.cla .cla-time-window-row input[type="date"]:focus {
+  outline: none;
+  border-color: var(--accent-line);
+}
+.cla .cla-time-window-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+.cla .cla-time-window-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+.cla .cla-time-window-btn:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+.cla .cla-time-window-btn-primary {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.cla .cla-time-window-btn-primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.cla .cla-time-window-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ── ToolsProgressChip ────────────────────────────────────────────────── */
+.cla .cla-tools-progress {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.cla .cla-tools-progress-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+}
+.cla .cla-tools-progress-active {
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+.cla .cla-tools-progress-done {
+  color: var(--ink-mute);
+}
+.cla .cla-tools-progress-spin {
+  animation: cla-spin 0.9s linear infinite;
+  color: var(--accent);
+}
+.cla .cla-tools-progress-done svg { color: var(--accent); }
+
+/* ── ConfidenceChip ──────────────────────────────────────────────────── */
+.cla .cla-confidence-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  border-radius: 999px;
+  color: var(--ink-mute);
+  cursor: help;
+  transition: color 120ms ease, background 120ms ease;
+  vertical-align: middle;
+}
+.cla .cla-confidence-chip:hover,
+.cla .cla-confidence-chip:focus-visible {
+  color: var(--accent);
+  background: var(--accent-soft);
+  outline: none;
+}
+.cla .cla-confidence-tooltip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  white-space: normal;
+  width: max-content;
+  max-width: 260px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-transform: none;
+  pointer-events: none;
+}
+
+
+
+/* --------------------------------------------------------------------------
+   19. Phase 2 — Key Takeaways slab + Comparison/Trend hero variants
+   --------------------------------------------------------------------------
+   The takeaways slab is the inverted-pyramid lead — it inherits `.cla-block`
+   chrome but takes a stronger left-border accent and a louder eyebrow with
+   a literal bullet glyph. Comparison and Trend heroes inherit `.cla-headline`
+   so they share the luminous slab with the legacy headline hero.
+   -------------------------------------------------------------------------- */
+
+/* Key Takeaways slab — extends `.cla-block`. The single, anchored
+   "Clarion's read" container per response. When a hero block (headline,
+   comparison_summary, trend_summary) exists in the same response it
+   nests inside as the visual lede above the verdict + bullets — see
+   `.cla-takeaways-hero` and the `.cla-takeaways .cla-headline` reset. */
+.cla .cla-takeaways {
+  margin-top: 24px;
+  margin-bottom: 24px;
+  border-left: 2px solid var(--accent);
+  background: linear-gradient(
+    180deg,
+    var(--accent-soft) 0%,
+    var(--surface) 60%
+  );
+  box-shadow:
+    inset 0 0 0 1px var(--accent-line),
+    0 1px 0 0 rgba(0, 0, 0, 0.04);
+}
+
+/* Hero nested inside the takeaways slab — strip the hero view's own
+   card chrome (border, padding, radius, shadow) so the takeaways slab
+   is the sole visible container. Inner content (eyebrow, title, body,
+   timeline / comparison sides) keeps rendering. */
+.cla .cla-takeaways-hero {
+  margin-bottom: 14px;
+}
+.cla .cla-takeaways-hero .cla-headline {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.cla .cla-takeaways-hero .cla-headline-head {
+  margin-bottom: 10px;
+}
+/* Pin button on the nested hero would duplicate the one already on the
+   takeaways slab head — hide it. */
+.cla .cla-takeaways-hero .cla-pin-btn,
+.cla .cla-takeaways-hero .cla-block-head-r {
+  display: none;
+}
+/* The nested hero's own "CLARION'S READ" eyebrow would duplicate the
+   takeaways slab eyebrow above it — hide so there's one title per slab. */
+.cla .cla-takeaways-hero .cla-headline-eyebrow {
+  display: none;
+}
+.cla .cla-takeaways-hero .cla-headline-head {
+  margin-bottom: 4px;
+}
+.cla .cla-takeaways:hover {
+  border-color: var(--accent-line);
+  border-left-color: var(--accent);
+}
+
+/* Louder eyebrow variant for the takeaways slab. Bullet glyph (●) is
+ * pinned in CSS `content`; the JSX just says CLARION'S READ. */
+.cla .cla-takeaways-eyebrow {
+  position: relative;
+  padding-left: 16px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+.cla .cla-takeaways-eyebrow::before {
+  content: '\25CF'; /* ● */
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 8px;
+  color: var(--accent);
+  text-shadow: 0 0 6px var(--accent-soft);
+  line-height: 1;
+}
+
+.cla .cla-takeaways-verdict {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.cla .cla-takeaways-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-takeaways-list > li {
+  position: relative;
+  padding-left: 20px;
+  font-family: 'Inter', sans-serif;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+.cla .cla-takeaways-list > li::before {
+  content: '\25CF'; /* ● */
+  position: absolute;
+  left: 4px;
+  top: 0.55em;
+  font-size: 7px;
+  color: var(--accent);
+  text-shadow: 0 0 4px var(--accent-soft);
+  line-height: 1;
+}
+
+/* Comparison hero — inherits `.cla-headline`, adds side-by-side card row */
+.cla .cla-comparison-summary {
+  /* hero chrome already provided by `.cla-headline` */
+}
+.cla .cla-comparison-sides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 18px;
+}
+.cla .cla-comparison-side {
+  flex: 1 1 220px;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+.cla .cla-comparison-side:hover {
+  border-color: var(--hairline-2);
+}
+.cla .cla-comparison-side-winner {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent-line),
+    inset 0 0 32px -16px var(--accent-soft);
+}
+.cla .cla-comparison-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cla .cla-comparison-side-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.cla .cla-comparison-side-winner .cla-comparison-side-label {
+  color: var(--accent);
+}
+.cla .cla-comparison-side-badge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  line-height: 1.2;
+}
+.cla .cla-comparison-side-value {
+  font-family: 'Inter', sans-serif;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cla .cla-comparison-side-metrics {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 10px;
+}
+.cla .cla-comparison-side-metrics > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+}
+.cla .cla-comparison-metric-label {
+  color: var(--ink-mute);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.cla .cla-comparison-metric-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* Trend hero — inherits `.cla-headline`, adds a compact chart + callouts */
+.cla .cla-trend-summary {
+  /* hero chrome already provided by `.cla-headline` */
+}
+.cla .cla-trend-summary-chart {
+  width: 100%;
+  height: 160px;
+  margin-top: 14px;
+  padding: 4px 0 0;
+}
+.cla .cla-trend-summary-callouts {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+.cla .cla-trend-summary-callouts > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+.cla .cla-trend-callout-x {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  min-width: 72px;
+  flex-shrink: 0;
+}
+.cla .cla-trend-callout-arrow {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.cla .cla-trend-callout-label {
+  flex: 1;
+  min-width: 0;
+}
+
+
+
+/* --------------------------------------------------------------------------
+   20. Phase 3 — Sidebar shared (.cla-thread-title baseline)
+   -------------------------------------------------------------------------- */
+.cla .cla-thread-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Phase 3 — Date buckets */
+.cla .cla-bucket-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 8px 10px 4px 26px; /* indent under the project row */
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cla .cla-pinned-divider {
+  margin: 4px 16px 6px 26px;
+  border-top: 1px dotted var(--hairline);
+}
+
+/* Phase 3 — Thread row hover */
+.cla .cla-proj-thread {
+  position: relative; /* needed for action cluster anchoring */
+}
+.cla .cla-row-actions {
+  display: none;
+  margin-left: auto;
+  gap: 2px;
+}
+.cla .cla-proj-thread:hover .cla-row-actions,
+.cla .cla-proj-thread:focus-within .cla-row-actions {
+  display: inline-flex;
+}
+.cla .cla-row-actions .cla-iconbtn {
+  width: 22px; height: 22px;
+  padding: 0;
+  display: grid; place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--ink-mute);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.cla .cla-row-actions .cla-iconbtn:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.cla .cla-row-actions .cla-iconbtn.is-pinned {
+  color: var(--accent);
+}
+.cla .cla-thread-rename-input {
+  flex: 1;
+  background: var(--canvas-2);
+  border: 1px solid var(--accent-line);
+  border-radius: 4px;
+  padding: 1px 6px;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+  min-width: 0;
+}
+.cla .cla-thread-rename-input:focus {
+  border-color: var(--accent);
+}
+.cla .cla-proj-thread .cla-thread-pin-mark {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+/* Phase 3 — Search results + scroll flash */
+.cla .cla-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  flex: 1;
+  overflow-y: auto;
+}
+.cla .cla-search-result {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  width: 100%;
+  color: var(--ink);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.cla .cla-search-result:hover {
+  background: var(--canvas-2);
+  border-color: var(--hairline);
+}
+.cla .cla-search-result-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.cla .cla-search-result-time {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  font-weight: 400;
+}
+.cla .cla-search-snippet {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-mute);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cla .cla-search-snippet mark {
+  background: var(--accent-soft);
+  color: var(--ink);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+.cla .cla-search-empty {
+  padding: 24px 12px;
+  font-size: 12px;
+  color: var(--ink-mute);
+  text-align: center;
+}
+.cla .cla-search-loading {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.cla .cla-search-error {
+  padding: 12px;
+  font-size: 12px;
+  color: #ef4444;
+}
+@keyframes cla-msg-flash {
+  0% { background-color: var(--accent-soft); }
+  100% { background-color: transparent; }
+}
+.cla .cla-msg-flash {
+  animation: cla-msg-flash 1500ms ease-out;
+}
+
+/* --------------------------------------------------------------------------
+   Phase 5 Track A — DrillableValue (numeric click + ? affordance)
+   --------------------------------------------------------------------------
+   Wraps any inline numeric value (KPI tile, table cell, headline highlight,
+   recommendation impact). The value itself is a button — clicking
+   auto-submits a focused drill stream. Hover reveals a small ? affordance
+   that seeds the composer without submitting (lets the user edit first).
+   -------------------------------------------------------------------------- */
+.cla .cla-drillable {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.cla .cla-drillable-value {
+  /* Visually identical to the original span the wrapper replaces.
+   * Removes default button chrome. Hover affordance is a dotted
+   * underline that fades in via the parent .cla-drillable:hover. */
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: inherit;
+  border-bottom: 1px dotted transparent;
+  transition: border-bottom-color 120ms ease;
+}
+.cla .cla-drillable:hover .cla-drillable-value {
+  border-bottom-color: var(--accent-line);
+}
+.cla .cla-drillable-value:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.cla .cla-drillable-help {
+  /* Self-documenting "Ask ↗" pill that fades in on hover. Floated
+   * ABOVE the value (not to its right) so it never overlaps adjacent
+   * inline text — important when the drillable sits in the middle of
+   * a sentence like "$6,367 — Meta spent…". Anchored to the left edge
+   * of the value so it stays close to what it refers to. Above the
+   * baseline so prose flow underneath is undisturbed. */
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--accent-line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: 'Inter', sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(2px);
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  transition: opacity 120ms ease, transform 120ms ease, background 120ms ease, color 120ms ease;
+  z-index: 5;
+}
+.cla .cla-drillable-help-label {
+  display: inline-block;
+}
+.cla .cla-drillable:hover .cla-drillable-help,
+.cla .cla-drillable-help:focus-visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+.cla .cla-drillable-help:hover {
+  background: var(--accent);
+  color: var(--surface);
+  border-color: var(--accent);
+}
+.cla .cla-drillable-help:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   Phase 5 Track B2 — CompareToButton (popover on KpiItems)
+   --------------------------------------------------------------------------
+   Hover-revealed icon button in the top-right of each KPI tile. Click
+   opens a small popover with four presets (last week / month / quarter
+   + custom range). On commit, fires `useDrill()` with `compare_to_date_range`
+   set on the DataPointer — the backend's `_build_data_pointer_section`
+   then emits the COMPARE-TO directive.
+   -------------------------------------------------------------------------- */
+.cla .cla-cmp {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+}
+.cla .cla-cmp-btn {
+  /* Always visible at low opacity so users discover the affordance
+   * without needing to hover the tile. Brightens on tile-hover, full
+   * opacity on direct hover / focus / open. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  cursor: pointer;
+  opacity: 0.4;
+  transition: opacity 120ms ease, border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+.cla .cla-kpi:hover .cla-cmp-btn {
+  opacity: 0.85;
+}
+.cla .cla-cmp-btn:hover,
+.cla .cla-cmp-btn:focus-visible,
+.cla .cla-cmp-btn[aria-expanded='true'] {
+  opacity: 1;
+}
+.cla .cla-cmp-btn:hover,
+.cla .cla-cmp-btn[aria-expanded='true'] {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-cmp-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cla .cla-cmp-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 200px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--accent-line);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-cmp-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.cla .cla-cmp-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-cmp-preset {
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+.cla .cla-cmp-preset:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cla .cla-cmp-preset:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cla .cla-cmp-preset-toggle.is-active {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-cmp-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.cla .cla-cmp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+.cla .cla-cmp-row span {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.cla .cla-cmp-row input[type='date'] {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+}
+.cla .cla-cmp-row input[type='date']:focus {
+  outline: none;
+  border-color: var(--accent-line);
+}
+.cla .cla-cmp-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.cla .cla-cmp-action {
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+.cla .cla-cmp-action:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+.cla .cla-cmp-action-primary {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.cla .cla-cmp-action-primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.cla .cla-cmp-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* =============================================================================
+   Anomalies inbox — Phase 6 Track B1
+   -----------------------------------------------------------------------------
+   Compact, severity-tinted row list rendered above the "Projects" tree in
+   ProjectSidebar. Click → navigate to /analyst with the seed prompt; dismiss
+   `×` calls notificationApi.markNotificationRead. Severity dot + row tint
+   reuses the canonical --warn / --crit / --ok tokens so the styling tracks
+   the rest of the surface in both light and dark mode.
+   ========================================================================= */
+
+.cla .cla-anomalies-section {
+  padding: 8px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-anomalies-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-anomalies-count {
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent-2-ink);
+  background: var(--accent-2);
+  border-radius: 999px;
+}
+
+.cla .cla-anomalies-empty {
+  padding: 6px 8px 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--ink-soft);
+}
+
+.cla .cla-anomalies-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cla .cla-anomalies-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 8px 1fr auto auto;
+  align-items: start;
+  gap: 8px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.cla .cla-anomalies-row:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+}
+
+.cla .cla-anomalies-row:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-anomalies-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--ink-mute);
+}
+
+.cla .cla-anomalies-row--info .cla-anomalies-dot {
+  background: var(--ok);
+}
+.cla .cla-anomalies-row--warning .cla-anomalies-dot {
+  background: var(--warn);
+}
+.cla .cla-anomalies-row--warning {
+  border-color: var(--warn-line);
+  background: var(--warn-soft);
+}
+.cla .cla-anomalies-row--critical .cla-anomalies-dot {
+  background: var(--crit);
+}
+.cla .cla-anomalies-row--critical {
+  border-color: var(--crit-line);
+  background: var(--crit-soft);
+}
+
+.cla .cla-anomalies-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cla .cla-anomalies-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cla .cla-anomalies-investigation {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-soft);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cla .cla-anomalies-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.cla .cla-anomalies-dismiss {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 4px;
+  background: transparent;
+  border: none;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.cla .cla-anomalies-dismiss:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+   Phase 7 Track B4 — Inline notes (composer + list) under each assistant
+   message, plus the "Notes" search-tab styling for the sidebar.
+   -------------------------------------------------------------------------- */
+
+.cla .cla-msg-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline);
+}
+.cla .cla-msg-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+}
+.cla .cla-msg-note-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cla .cla-msg-note-time {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  font-family: 'JetBrains Mono', monospace;
+}
+.cla .cla-msg-note-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.cla .cla-msg-note:hover .cla-msg-note-actions,
+.cla .cla-msg-note:focus-within .cla-msg-note-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cla .cla-msg-note-actions {
+    opacity: 1;
+  }
+}
+.cla .cla-msg-note-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cla .cla-msg-note-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cla .cla-msg-note-textarea {
+  width: 100%;
+  min-height: 60px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  outline: none;
+  resize: vertical;
+}
+.cla .cla-msg-note-textarea:focus {
+  border-color: var(--accent);
+}
+.cla .cla-msg-note-edit-actions {
+  display: inline-flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.cla .cla-msg-note-error {
+  font-size: 11.5px;
+  color: var(--negative, #ef4444);
+}
+.cla .cla-msg-note-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+.cla .cla-msg-note-toast-undo {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 11.5px;
+  padding: 0;
+}
+.cla .cla-msg-note-toast-undo:hover {
+  text-decoration: underline;
+}
+
+.cla .cla-msg-note-composer {
+  margin-top: 6px;
+}
+.cla .cla-msg-note-composer--collapsed {
+  display: flex;
+}
+.cla .cla-msg-note-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+  color: var(--ink-mute);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: color 120ms ease, background 120ms ease;
+}
+.cla .cla-msg-note-add:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-msg-note-composer--expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--canvas-2);
+  border: 1px solid var(--accent-line);
+}
+
+/* Sidebar search tabs (Messages / Notes). */
+.cla .cla-sb-search-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-sb-search-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px 6px 0;
+}
+.cla .cla-sb-search-tab {
+  background: transparent;
+  border: 0;
+  color: var(--ink-mute);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.cla .cla-sb-search-tab:hover {
+  background: var(--canvas-2);
+  color: var(--ink);
+}
+.cla .cla-sb-search-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cla .cla-search-result-link {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Rail-mode (collapsed sidebar) — single icon button with corner badge. */
+.cla .cla-anomalies-rail {
+  position: relative;
+}
+.cla .cla-anomalies-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: var(--accent-2-ink);
+  background: var(--accent-2);
+  border-radius: 999px;
+  border: 1px solid var(--surface);
+  letter-spacing: 0;
+}
+
+/* =========================================================================
+   Templates section (Phase 7 Track B1)
+   Sidebar group between AnomaliesSection and the project tree, plus the
+   list/detail pages and "Save as template" modal. All values resolve through
+   Clarion design tokens — never hard-code colors.
+   ========================================================================= */
+
+.cla .cla-templates-section {
+  padding: 4px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-templates-add {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-mute);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.cla .cla-templates-add:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+
+.cla .cla-templates-empty {
+  padding: 8px 10px 12px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-templates-empty-line1 {
+  font-weight: 600;
+  color: var(--ink);
+  font-style: normal;
+}
+.cla .cla-templates-empty-line2 {
+  font-size: 11px;
+  color: var(--ink-mute);
+  line-height: 1.45;
+}
+.cla .cla-templates-empty-cta {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cla .cla-templates-empty-cta:hover {
+  text-decoration: underline;
+}
+
+.cla .cla-templates-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cla .cla-templates-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cla .cla-templates-group-label {
+  padding: 2px 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  letter-spacing: 0.04em;
+}
+
+.cla .cla-templates-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cla .cla-templates-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.cla .cla-templates-row:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+}
+.cla .cla-templates-row:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-row-ic {
+  color: var(--ink-mute);
+  flex: 0 0 auto;
+}
+.cla .cla-templates-row-name {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Rail-mode collapsed icon. */
+.cla .cla-templates-rail {
+  position: relative;
+}
+
+/* ── Sidebar template row badges (Phase 7 expansion) ─────────────── */
+.cla .cla-templates-row-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-mute);
+  margin-left: auto;
+}
+.cla .cla-templates-row-dot[data-tone="good"] { background: var(--syn-green); }
+.cla .cla-templates-row-dot[data-tone="warn"] { background: var(--syn-amber); }
+.cla .cla-templates-row-dot[data-tone="bad"]  { background: var(--syn-red); }
+.cla .cla-templates-row-dot[data-tone="info"] { background: var(--syn-blue); }
+.cla .cla-templates-row-dot[data-tone="mute"] { background: var(--ink-mute); }
+.cla .cla-templates-row-next {
+  flex: 0 0 auto;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding-left: 4px;
+}
+
+/* ── 14-cell status dot strip on TemplateDetail (Phase 7 expansion) ── */
+.cla .cla-tpl-dotstrip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0 0;
+}
+.cla .cla-tpl-dotstrip-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--ink-mute);
+  cursor: help;
+}
+.cla .cla-tpl-dotstrip-dot[data-tone="good"] { background: var(--syn-green); }
+.cla .cla-tpl-dotstrip-dot[data-tone="warn"] { background: var(--syn-amber); }
+.cla .cla-tpl-dotstrip-dot[data-tone="bad"]  { background: var(--syn-red); }
+.cla .cla-tpl-dotstrip-dot[data-tone="info"] { background: var(--syn-blue); }
+.cla .cla-tpl-dotstrip-dot[data-tone="mute"] { background: var(--ink-mute); }
+.cla .cla-tpl-dotstrip-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding-left: 8px;
+}
+
+/* ── Per-template runs list pane (right pane of workbench) ───────── */
+.cla .cla-tpl-runs-page {
+  /* Lives inside the workbench right pane — pane owns sizing now, so we
+   * just rail to the pane padding. The old max-width / auto-margin came
+   * out when the standalone /templates/:id/runs route was removed. */
+  padding: 20px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.cla .cla-tpl-runs-page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cla .cla-tpl-runs-page-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+.cla .cla-tpl-runs-page-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-mute);
+  font-size: 13px;
+}
+.cla .cla-tpl-runs-page-empty {
+  padding: 32px 24px;
+  border: 1px dashed var(--border-card);
+  border-radius: 10px;
+  text-align: center;
+  background: var(--surface-1);
+}
+.cla .cla-tpl-runs-page-empty-headline {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 6px;
+}
+.cla .cla-tpl-runs-page-empty-hint {
+  font-size: 12px;
+  color: var(--ink-soft);
+  margin: 0;
+}
+.cla .cla-tpl-runs-page-empty-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent-2);
+  cursor: pointer;
+  text-decoration: underline;
+  font: inherit;
+}
+.cla .cla-tpl-runs-page-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cla .cla-tpl-runs-page-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  background: var(--surface-1);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.cla .cla-tpl-runs-page-row:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-2);
+}
+.cla .cla-tpl-runs-page-row:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+.cla .cla-tpl-runs-page-row-pill {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.cla .cla-tpl-runs-page-row-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-tpl-runs-page-row-time {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.cla .cla-tpl-runs-page-row-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+}
+.cla .cla-tpl-runs-page-row-err {
+  font-size: 11px;
+  color: var(--syn-red);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla .cla-tpl-runs-page-loadmore {
+  padding-top: 8px;
+  display: flex;
+  justify-content: center;
+}
+
+/* ── Template detail (middle pane of the workbench) ──────────────── */
+.cla .cla-templates-detail {
+  /* Lives inside the workbench middle pane — pane owns sizing now, so
+   * we just rail to the pane padding. */
+  padding: 20px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.cla .cla-templates-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cla .cla-templates-detail-loading,
+.cla .cla-templates-detail-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.cla .cla-templates-detail-error {
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--ink);
+}
+
+.cla .cla-templates-spin {
+  animation: cla-templates-spin 1s linear infinite;
+}
+@keyframes cla-templates-spin {
+  to { transform: rotate(360deg); }
+}
+
+.cla .cla-templates-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas-2);
+}
+
+.cla .cla-templates-detail-name h1 {
+  font-family: 'Inter', sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0;
+}
+
+.cla .cla-templates-detail-name-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+}
+.cla .cla-templates-detail-name-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-detail-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-templates-detail-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  resize: vertical;
+}
+.cla .cla-templates-detail-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-detail-seed {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cla .cla-templates-detail-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.cla .cla-templates-detail-meta p {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cla .cla-templates-detail-muted {
+  color: var(--ink-soft);
+  font-style: italic;
+  font-size: 12.5px;
+}
+
+.cla .cla-templates-detail-runrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.cla .cla-templates-detail-schedules-slot {
+  /* Outer slot: just contains SchedulesPanel; no chrome of its own
+   * anymore (panel owns its own border/background). Kept so existing
+   * test selectors continue to find the wrapper. */
+  display: block;
+}
+
+/* ── SchedulesPanel — Phase 7 Track B2 ────────────────────────────── */
+.cla .cla-tpl-sched-panel {
+  padding: 18px 22px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas-2);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cla .cla-tpl-sched-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cla .cla-tpl-sched-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cla .cla-tpl-sched-loading,
+.cla .cla-tpl-sched-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-mute);
+  padding: 8px 0;
+}
+.cla .cla-tpl-sched-spin {
+  animation: cla-tpl-sched-spin 1s linear infinite;
+}
+@keyframes cla-tpl-sched-spin {
+  to { transform: rotate(360deg); }
+}
+.cla .cla-tpl-sched-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #f3c8c8;
+  border-radius: 8px;
+  background: #fcecec;
+  color: #8a2222;
+  font-size: 12px;
+}
+.cla .cla-tpl-sched-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-tpl-sched-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.cla .cla-tpl-sched-item.is-paused {
+  opacity: 0.7;
+}
+.cla .cla-tpl-sched-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.cla .cla-tpl-sched-item-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-tpl-sched-item-meta {
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+.cla .cla-tpl-sched-paused-label {
+  color: var(--ink-mute);
+  font-style: italic;
+}
+.cla .cla-tpl-sched-item-actions {
+  display: flex;
+  gap: 6px;
+}
+.cla .cla-iconbtn-danger:hover {
+  color: #b03030;
+}
+
+/* ── Schedule form (inline) ───────────────────────────────────────── */
+.cla .cla-tpl-sched-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.cla .cla-tpl-sched-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cla .cla-tpl-sched-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  min-width: 96px;
+}
+.cla .cla-tpl-sched-cadence {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cla .cla-tpl-sched-cadence-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+.cla .cla-tpl-sched-cadence-btn:hover {
+  border-color: var(--accent-line);
+}
+.cla .cla-tpl-sched-cadence-btn.is-active {
+  background: var(--accent);
+  color: var(--surface);
+  border-color: var(--accent);
+}
+.cla .cla-tpl-sched-weekday {
+  display: inline-flex;
+  gap: 4px;
+}
+.cla .cla-tpl-sched-weekday-btn {
+  width: 36px;
+  padding: 5px 0;
+  text-align: center;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+.cla .cla-tpl-sched-weekday-btn:hover {
+  border-color: var(--accent-line);
+}
+.cla .cla-tpl-sched-weekday-btn.is-active {
+  background: var(--accent);
+  color: var(--surface);
+  border-color: var(--accent);
+}
+.cla .cla-tpl-sched-time,
+.cla .cla-tpl-sched-dom,
+.cla .cla-tpl-sched-cron {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+}
+.cla .cla-tpl-sched-cron {
+  font-family: 'JetBrains Mono', monospace;
+  min-width: 200px;
+}
+.cla .cla-tpl-sched-dom {
+  width: 70px;
+}
+.cla .cla-tpl-sched-tz,
+.cla .cla-tpl-sched-hint {
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+.cla .cla-tpl-sched-preview {
+  flex: 1;
+  min-width: 200px;
+}
+.cla .cla-tpl-sched-preview-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  color: var(--ink);
+}
+.cla .cla-tpl-sched-preview-err {
+  font-size: 12px;
+  color: #8a2222;
+}
+.cla .cla-tpl-sched-form-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ── "Save as template" modal ─────────────────────────────────────── */
+.cla .cla-templates-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+  padding: 24px;
+}
+
+.cla .cla-templates-modal {
+  width: 100%;
+  max-width: 540px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, 0.25));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cla .cla-templates-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cla .cla-templates-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-templates-modal-title svg {
+  color: var(--accent-2);
+}
+
+.cla .cla-templates-modal-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cla .cla-templates-modal-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.cla .cla-templates-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-templates-modal-hint {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.cla .cla-templates-modal-select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+}
+.cla .cla-templates-modal-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-templates-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas-2);
+}
+
+/* ── Conversation header overflow menu ─────────────────────────────── */
+.cla .cla-conv-overflow-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cla .cla-conv-overflow-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 180px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md, 0 8px 20px rgba(0, 0, 0, 0.18));
+  padding: 4px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+}
+
+.cla .cla-conv-overflow-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease;
+}
+.cla .cla-conv-overflow-item:hover {
+  background: var(--surface-2);
+}
+.cla .cla-conv-overflow-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────
+ * Phase 7 Track B2 — Schedules UI + Recent runs sidebar + run-detail page
+ * ──────────────────────────────────────────────────────────────────── */
+
+/* Recent runs sidebar section — reuses anomalies row scaffolding for
+   visual consistency. Section wrapper matches anomalies-section spacing. */
+.cla .cla-recent-runs-section {
+  padding: 8px 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* Unread terminal run — accent-tinted left border so the user sees
+ * which rows are new without reading every row's status. */
+.cla .cla-recent-runs-row--unread {
+  border-left: 2px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Reusable spinner — wrapper for any <Loader2> element. */
+.cla .cla-spin {
+  animation: cla-spin 1s linear infinite;
+}
+@keyframes cla-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* Schedule list — sits inside TemplateDetail. */
+.cla .cla-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.cla .cla-schedule-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.cla .cla-schedule-list-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-schedule-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+}
+
+.cla .cla-schedule-row-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cla .cla-schedule-row-cadence {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-row-next {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+}
+
+.cla .cla-schedule-row-status {
+  margin-top: 3px;
+}
+
+.cla .cla-schedule-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Schedule editor — inline form. */
+.cla .cla-schedule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+}
+
+.cla .cla-schedule-editor-row {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: start;
+  gap: 10px;
+}
+
+.cla .cla-schedule-editor-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding-top: 4px;
+}
+
+.cla .cla-schedule-editor-cadence {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cla .cla-schedule-editor-radio,
+.cla .cla-schedule-editor-channel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-editor-channel--disabled {
+  color: var(--ink-mute);
+}
+
+.cla .cla-schedule-editor-channels {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cla .cla-schedule-editor input[type='time'],
+.cla .cla-schedule-editor input[type='number'],
+.cla .cla-schedule-editor input[type='text'],
+.cla .cla-schedule-editor select {
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.cla .cla-schedule-editor input:focus,
+.cla .cla-schedule-editor select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cla .cla-schedule-editor-tz {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+}
+
+.cla .cla-schedule-editor-helper {
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-style: italic;
+  color: var(--ink-mute);
+  line-height: 1.35;
+}
+
+.cla .cla-schedule-editor-error {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+}
+
+.cla .cla-schedule-editor-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+/* Template-run detail page. */
+.cla .cla-run-detail {
+  /* Lives inside the workbench right pane — pane owns sizing now, so
+   * we just rail to the pane padding. */
+  padding: 20px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: var(--ink);
+}
+
+.cla .cla-run-detail-header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.cla .cla-run-detail-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cla .cla-run-detail-title {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.cla .cla-run-detail-subtitle {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.cla .cla-run-detail-cta {
+  display: inline-flex;
+}
+
+.cla .cla-run-detail-loading,
+.cla .cla-run-detail-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+}
+
+.cla .cla-run-detail-error,
+.cla .cla-run-detail-failed {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+}
+
+.cla .cla-run-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cla .cla-run-detail-prose {
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.cla .cla-run-detail-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cla .cla-run-detail-json {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--ink-soft);
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline-2);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: 360px;
+  margin: 0;
+}
+
+/* ── TemplateRunDetail Phase 7 expansion ──────────────────────────── */
+.cla .cla-run-detail-prevnext {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.cla .cla-run-detail-trigger {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+  margin-left: 6px;
+}
+.cla .cla-run-detail-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.cla .cla-run-detail-seed {
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  background: var(--surface-1);
+  padding: 6px 12px;
+}
+.cla .cla-run-detail-seed summary {
+  cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  list-style: revert;
+  padding: 2px 0;
+}
+.cla .cla-run-detail-seed[open] summary {
+  color: var(--ink-soft);
+}
+.cla .cla-run-detail-seed-body {
+  margin: 6px 0 4px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface-2);
+  border-radius: 6px;
+  white-space: pre-wrap;
+}
+.cla .cla-run-detail-failed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cla .cla-run-detail-failed-msg {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--crit);
+  background: rgba(0, 0, 0, 0.04);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 220px;
+}
+.cla .cla-run-detail-empty-cta {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 0;
+}
+
+/* Compare-to-previous 2-column grid (collapses below 1100px). */
+.cla .cla-run-detail-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .cla .cla-run-detail-compare {
+    grid-template-columns: 1fr;
+  }
+}
+.cla .cla-run-detail-compare-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-1);
+  min-width: 0;
+}
+.cla .cla-run-detail-compare-head {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border-card);
+}
+
+/* KPI delta banner. */
+.cla .cla-tpl-delta-banner {
+  padding: 12px 14px;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cla .cla-tpl-delta-banner-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cla .cla-tpl-delta-banner-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin: 0;
+}
+.cla .cla-tpl-delta-banner-subtitle {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+}
+.cla .cla-tpl-delta-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cla .cla-tpl-delta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  font-size: 11px;
+}
+.cla .cla-tpl-delta-chip[data-tone="good"] {
+  border-color: var(--syn-green-line);
+  background: var(--syn-green-soft);
+  color: var(--syn-green);
+}
+.cla .cla-tpl-delta-chip[data-tone="bad"] {
+  border-color: var(--syn-red-line);
+  background: var(--syn-red-soft);
+  color: var(--syn-red);
+}
+.cla .cla-tpl-delta-chip-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: inherit;
+  opacity: 0.8;
+}
+.cla .cla-tpl-delta-chip-values {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--ink);
+}
+.cla .cla-tpl-delta-chip[data-tone="good"] .cla-tpl-delta-chip-values,
+.cla .cla-tpl-delta-chip[data-tone="bad"] .cla-tpl-delta-chip-values {
+  color: inherit;
+}
+.cla .cla-tpl-delta-chip-prev {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.cla .cla-tpl-delta-chip-arrow {
+  opacity: 0.5;
+  font-size: 10px;
+}
+.cla .cla-tpl-delta-chip-curr {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cla .cla-tpl-delta-chip-pct {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+
+/* =============================================================================
+   Phase 10 Track B2 — Share-this-analysis modal
+   -------------------------------------------------------------------------
+   Two-tab modal launched from the assistant message action row. Tokens
+   only — backdrop borrows the templates-modal pattern.
+   ========================================================================= */
+.cla-share-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 11, 16, 0.55);
+  backdrop-filter: blur(2px);
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.cla-share-modal {
+  width: min(540px, 100%);
+  max-height: calc(100vh - 32px);
+  background: var(--surface);
+  border: 1px solid var(--border-card, var(--hairline));
+  border-radius: 14px;
+  box-shadow: var(--shadow-elev, 0 24px 60px rgba(0, 0, 0, 0.45));
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  overflow: hidden;
+}
+.cla-share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cla-share-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+.cla-share-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.cla-share-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+.cla-share-tab:hover {
+  color: var(--ink-soft);
+}
+.cla-share-tab.is-active {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.cla-share-body {
+  padding: 18px 18px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cla-share-hint {
+  margin: 0 0 6px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-mute);
+}
+.cla-share-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  user-select: none;
+}
+.cla-share-actions {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.cla-share-create-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.cla-share-expiry-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-mute);
+  flex: 1;
+  min-width: 180px;
+}
+.cla-share-expiry-input {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  padding: 6px 8px;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+}
+.cla-share-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #f87171;
+  font-size: 11.5px;
+}
+.cla-share-loading,
+.cla-share-empty {
+  padding: 14px 0;
+  font-size: 12px;
+  color: var(--ink-mute);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+}
+.cla-share-link-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cla-share-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.cla-share-link-row.is-revoked {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.cla-share-link-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.cla-share-link-token {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.cla-share-link-expiry,
+.cla-share-link-views {
+  color: var(--ink-mute);
+  font-size: 11px;
+}
+.cla-share-link-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+@keyframes claShareSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.cla-share-spin {
+  animation: claShareSpin 800ms linear infinite;
+}
+
+/* Public shared-analysis page (/shared/analysis/:token) */
+.cla-shared-page {
+  min-height: 100vh;
+  background: var(--canvas, #0b0e13);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 24px;
+  font-family: 'Inter', sans-serif;
+}
+.cla-shared-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-mute);
+  font-size: 13px;
+}
+.cla-shared-empty {
+  max-width: 520px;
+  text-align: center;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 32px 24px;
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+.cla-shared-empty h1 {
+  font-size: 18px;
+  margin: 12px 0 8px 0;
+  color: var(--ink);
+}
+.cla-shared-empty p {
+  font-size: 13px;
+  margin: 4px 0;
+  color: var(--ink-mute);
+}
+.cla-shared-error-detail {
+  font-size: 11px !important;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  margin-top: 12px !important;
+  opacity: 0.6;
+}
+.cla-shared-article {
+  max-width: 760px;
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border-card, var(--hairline));
+  border-radius: 14px;
+  padding: 32px 36px;
+  box-shadow: var(--shadow-elev, 0 12px 40px rgba(0, 0, 0, 0.25));
+}
+.cla-shared-head {
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: 14px;
+}
+.cla-shared-eyebrow {
+  display: inline-block;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+.cla-shared-title {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+  line-height: 1.3;
+}
+.cla-shared-meta {
+  font-size: 11.5px;
+  color: var(--ink-mute);
+  margin: 6px 0 0 0;
+}
+.cla-shared-prose {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+.cla-shared-prose h1,
+.cla-shared-prose h2,
+.cla-shared-prose h3 {
+  color: var(--ink);
+  margin-top: 18px;
+}
+.cla-shared-no-prose {
+  color: var(--ink-mute);
+  font-style: italic;
+}
+.cla-shared-section {
+  margin-top: 26px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.cla-shared-section h2 {
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  margin: 0 0 10px 0;
+}
+.cla-shared-kv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla-shared-kv-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 2fr;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.cla-shared-kv-row dt {
+  color: var(--ink-mute);
+}
+.cla-shared-kv-row dd {
+  color: var(--ink-soft);
+  margin: 0;
+  word-break: break-word;
+}
+.cla-shared-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  line-height: 1.55;
+}
+.cla-shared-list li {
+  margin-bottom: 6px;
+}
+.cla-shared-footer {
+  max-width: 760px;
+  width: 100%;
+  margin-top: 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--ink-mute);
+}
+.cla-shared-cta {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: border-color 150ms ease;
+}
+.cla-shared-cta:hover {
+  border-bottom-color: var(--accent);
+}
+
+/* ── ShareConversationModal — Phase 10 redesign ───────────────────── */
+/* Modal is portaled into <body> + uses unscoped `cla-share-*` chrome
+ * (shared with ShareAnalysisModal) for the outer shell. The
+ * conversation-specific bits live here under `cla-conv-share-*`. */
+
+/* Preview band under the header — shows what's being shared. */
+.cla-conv-share-preview {
+  padding: 12px 16px 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--canvas-2);
+}
+.cla-conv-share-preview-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.cla-conv-share-preview-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.cla-conv-share-preview-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+
+/* Recipients section — visible whenever any user is selected. */
+.cla-conv-share-recipients {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 2px;
+}
+.cla-conv-share-recipients-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.cla-conv-share-recipients-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cla-conv-share-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.cla-conv-share-chip-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.cla-conv-share-chip-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla-conv-share-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.cla-conv-share-chip-remove:hover {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+/* Search input row. */
+.cla-conv-share-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.cla-conv-share-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--ink-mute);
+  pointer-events: none;
+}
+.cla-conv-share-search-input {
+  width: 100%;
+  padding: 8px 32px 8px 30px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.cla-conv-share-search-input:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.cla-conv-share-search-input::placeholder {
+  color: var(--ink-mute);
+}
+.cla-conv-share-search-spin {
+  position: absolute;
+  right: 10px;
+  color: var(--accent);
+  animation: cla-conv-share-spin 1s linear infinite;
+}
+@keyframes cla-conv-share-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Results list. */
+.cla-conv-share-result-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.cla-conv-share-result-list > li + li {
+  border-top: 1px solid var(--hairline);
+}
+.cla-conv-share-result-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.cla-conv-share-result-row:hover,
+.cla-conv-share-result-row:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.cla-conv-share-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.cla-conv-share-result-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.cla-conv-share-result-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla-conv-share-result-email {
+  font-size: 11px;
+  color: var(--ink-mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Success banner replaces the form body after a successful share. */
+.cla-conv-share-success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--ok-soft, rgba(16, 185, 129, 0.08));
+  border: 1px solid var(--ok-line, rgba(16, 185, 129, 0.3));
+  color: var(--ok, #10b981);
+  font-size: 13px;
+}
+
+/* Footer — matches cla-share-actions but lives below the body
+ * border. */
+.cla-conv-share-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas-2);
+}
+
+/* =====================================================================
+ * Phase D — Templates Workbench
+ *
+ * Three-pane layout at /analyst/templates:
+ *   [rail: 320px] [detail: 1fr] [right: 1.1fr]
+ *
+ * Each pane scrolls independently; the outer grid is locked to the
+ * viewport so the rail header / page chrome stay anchored.
+ * ===================================================================== */
+
+.cla .cla-workbench {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 64px); /* GlobalNav height. */
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cla .cla-workbench-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+  flex: 0 0 auto;
+}
+.cla .cla-workbench-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0;
+}
+.cla .cla-workbench-subtitle {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--ink-mute);
+}
+
+.cla .cla-workbench-grid {
+  display: grid;
+  grid-template-columns: 320px minmax(440px, 1fr) minmax(440px, 1.1fr);
+  gap: 1px;
+  background: var(--hairline-2);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cla .cla-wb-pane {
+  background: var(--surface);
+  overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ── Left rail ───────────────────────────────────────────────────── */
+.cla .cla-wb-rail {
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 12px 24px;
+  overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
+}
+.cla .cla-wb-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+}
+.cla .cla-wb-rail-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin: 0;
+}
+.cla .cla-wb-rail-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-mute);
+  letter-spacing: 0.06em;
+}
+
+.cla .cla-wb-rail-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--canvas-2);
+}
+.cla .cla-wb-rail-search svg {
+  color: var(--ink-mute);
+  flex: 0 0 auto;
+}
+.cla .cla-wb-rail-search input {
+  flex: 1 1 auto;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  padding: 2px 0;
+}
+.cla .cla-wb-rail-search input::placeholder { color: var(--ink-mute); }
+
+.cla .cla-wb-rail-loading,
+.cla .cla-wb-rail-empty-search {
+  font-size: 12px;
+  color: var(--ink-mute);
+  padding: 6px 4px;
+}
+
+.cla .cla-wb-rail-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cla .cla-wb-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cla .cla-wb-rail-group-head {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 0 6px;
+}
+.cla .cla-wb-rail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cla .cla-wb-rail-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--ink);
+  transition: background 120ms ease;
+}
+.cla .cla-wb-rail-row:hover {
+  background: var(--surface-2);
+}
+.cla .cla-wb-rail-row:focus-visible {
+  outline: none;
+  background: var(--surface-2);
+  box-shadow: 0 0 0 2px var(--accent-soft) inset;
+}
+.cla .cla-wb-rail-row[data-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cla .cla-wb-rail-row[data-selected="true"] .cla-wb-rail-row-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+.cla .cla-wb-rail-row-ic {
+  color: inherit;
+  opacity: 0.7;
+  flex: 0 0 auto;
+}
+.cla .cla-wb-rail-row-name {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-family: 'Inter', sans-serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla .cla-wb-rail-row-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-mute);
+}
+.cla .cla-wb-rail-row-dot[data-tone="good"] { background: var(--syn-green); }
+.cla .cla-wb-rail-row-dot[data-tone="warn"] { background: var(--syn-amber); }
+.cla .cla-wb-rail-row-dot[data-tone="bad"]  { background: var(--syn-red); }
+.cla .cla-wb-rail-row-dot[data-tone="info"] { background: var(--syn-blue); }
+.cla .cla-wb-rail-row-dot[data-tone="mute"] { background: var(--ink-mute); }
+
+/* ── Icon-led empty state (mirrors .gads-ga4-prompt) ─────────────── */
+.cla .cla-wb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 24px;
+  margin: 20px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px dashed var(--hairline-2);
+  border-radius: 12px;
+}
+.cla .cla-wb-empty--muted {
+  border-style: dashed;
+  background: transparent;
+  opacity: 0.85;
+}
+.cla .cla-wb-empty-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+.cla .cla-wb-empty-title {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-wb-empty-body {
+  font-size: 13px;
+  color: var(--ink-soft);
+  max-width: 420px;
+  line-height: 1.5;
+}
+.cla .cla-wb-empty-body p { margin: 0; }
+.cla .cla-wb-empty-cta {
+  margin-top: 6px;
+}
+
+/* ── Narrow viewport: collapse to single column ──────────────────── */
+@media (max-width: 1100px) {
+  .cla .cla-workbench-grid {
+    grid-template-columns: 1fr;
+    grid-auto-rows: minmax(220px, auto);
+    height: auto;
+    overflow: visible;
+  }
+  .cla .cla-workbench {
+    height: auto;
+    min-height: calc(100vh - 64px);
+    overflow: visible;
+  }
+  .cla .cla-wb-pane,
+  .cla .cla-wb-rail {
+    overflow: visible;
+    min-height: 200px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .cla .cla-wb-rail {
+    max-height: 320px;
+    overflow-y: auto;
+  }
+}
+

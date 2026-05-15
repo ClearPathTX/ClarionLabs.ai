@@ -215,6 +215,17 @@ class SaaSTokenResponse(BaseModel):
     refresh_token: Optional[str] = None
 
 
+class SaaSMembershipInfo(BaseModel):
+    """Active org-membership snapshot. Mirrors `MembershipInfo` in auth_api.
+
+    Returned alongside the SaaS profile so the frontend `useCapability`
+    hook can read `membership.role` instead of the legacy `User.role`.
+    """
+    organization_id: str
+    role: str
+    status: str
+
+
 class SaaSProfileResponse(BaseModel):
     """User profile response schema"""
     user_id: str
@@ -242,20 +253,25 @@ class SaaSProfileResponse(BaseModel):
     days_until_next_deadline: Optional[int] = None
     next_deadline_at: Optional[datetime] = None
     created_at: datetime
+    # Active org-membership for this user. Drives the frontend capability
+    # gate. NULL if no active membership exists (rare; orphaned account).
+    membership: Optional[SaaSMembershipInfo] = None
 
 
 class SaaSProfileUpdateRequest(BaseModel):
     """Partial update for SaaS user profile.
 
-    Currently scoped to fields the SaaS dashboard surfaces (theme). New
-    user-editable profile fields should be added here rather than via a new
-    endpoint.
+    New user-editable profile fields should be added here rather than via a
+    new endpoint. The redesigned Settings page (both internal + SaaS) uses
+    this single PATCH for name + theme.
     """
     model_config = {"extra": "forbid"}
 
     # Sending ``null`` explicitly clears the stored preference. A missing key
     # leaves it untouched (handler checks ``model_fields_set``).
     theme: Optional[Literal["light", "dark"]] = None
+    full_name: Optional[str] = Field(default=None, max_length=255)
+    timezone: Optional[str] = Field(default=None, max_length=64)
 
 
 class SaaSRefreshRequest(BaseModel):
@@ -269,6 +285,7 @@ class ServiceConnectionStatus(BaseModel):
     healthy: bool
     connected_at: Optional[datetime] = None
     last_refresh: Optional[datetime] = None
+    last_data_sync_at: Optional[datetime] = None
     error_message: Optional[str] = None
 
 
@@ -892,6 +909,14 @@ async def get_profile(
     if access_summary["next_deadline_at"]:
         next_deadline_at_dt = datetime.fromisoformat(access_summary["next_deadline_at"])
 
+    membership_info = None
+    if membership:
+        membership_info = SaaSMembershipInfo(
+            organization_id=membership.organization_id,
+            role=membership.role,
+            status=membership.status,
+        )
+
     return SaaSProfileResponse(
         user_id=str(current_user.id),
         email=current_user.email,
@@ -913,7 +938,8 @@ async def get_profile(
         access_level=access_summary["level"],
         days_until_next_deadline=access_summary["days_until_next_deadline"],
         next_deadline_at=next_deadline_at_dt,
-        created_at=current_user.created_at
+        created_at=current_user.created_at,
+        membership=membership_info,
     )
 
 
@@ -936,6 +962,21 @@ async def update_profile(
     if "theme" in body.model_fields_set and body.theme != current_user.theme:
         current_user.theme = body.theme
         changes["theme"] = body.theme
+    if "full_name" in body.model_fields_set:
+        new_name = (body.full_name or "").strip() or None
+        if new_name != current_user.full_name:
+            current_user.full_name = new_name
+            changes["full_name"] = new_name
+    if "timezone" in body.model_fields_set:
+        # Validate against the same IANA list the internal endpoint uses so
+        # the two paths stay in lockstep (the User row is unified).
+        from app.routes.auth_api import ALLOWED_TIMEZONES
+        new_tz = body.timezone
+        if new_tz is not None and new_tz not in ALLOWED_TIMEZONES:
+            raise HTTPException(status_code=422, detail=f"Invalid timezone '{new_tz}'")
+        if new_tz != current_user.timezone:
+            current_user.timezone = new_tz
+            changes["timezone"] = new_tz
 
     if changes:
         current_user.updated_at = datetime.utcnow()
@@ -2370,6 +2411,48 @@ async def get_connection_status(
     for c in all_connections:
         service_groups.setdefault(c.service, []).append(c)
 
+    # Latest data-sync timestamp per platform — sourced from each platform's
+    # per-account table (`last_sync_at`), which sync workers update on every
+    # successful pull. This is more accurate than `data_sync_jobs.completed_at`,
+    # which only records explicit job rows (backfills, manual triggers) and
+    # misses the daily incremental syncs that actually refresh the data.
+    last_sync_by_platform: dict[str, datetime] = {}
+
+    def _max_sync(model, scope=None) -> datetime | None:
+        q = db.query(sa_func.max(model.last_sync_at)).filter(
+            model.organization_id == org_id
+        )
+        if scope is not None:
+            q = q.filter(scope)
+        return q.scalar()
+
+    gads_last = _max_sync(OrganizationGoogleAdsAccount, OrganizationGoogleAdsAccount.is_active == True)
+    if gads_last is not None:
+        last_sync_by_platform["google_ads"] = gads_last
+
+    meta_last = _max_sync(OrganizationMetaAdsAccount, OrganizationMetaAdsAccount.is_active == True)
+    if meta_last is not None:
+        last_sync_by_platform["meta_ads"] = meta_last
+
+    ga4_last = _max_sync(OrganizationGA4Account, OrganizationGA4Account.is_active == True)
+    if ga4_last is not None:
+        last_sync_by_platform["ga4"] = ga4_last
+
+    sf_last = _max_sync(OrganizationSalesforceObject, OrganizationSalesforceObject.sync_enabled == True)
+    if sf_last is not None:
+        last_sync_by_platform["salesforce"] = sf_last
+
+    # CTM has no per-account sync timestamp on a dedicated model — fall back to
+    # the most recent completed DataSyncJob for ctm only.
+    ctm_last = db.query(sa_func.max(DataSyncJob.completed_at)).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == "ctm",
+        DataSyncJob.status == "completed",
+        DataSyncJob.completed_at.isnot(None),
+    ).scalar()
+    if ctm_last is not None:
+        last_sync_by_platform["ctm"] = ctm_last
+
     def get_status(service: str) -> ServiceConnectionStatus:
         conns = service_groups.get(service, [])
         if not conns:
@@ -2386,6 +2469,7 @@ async def get_connection_status(
             healthy=any_healthy,
             connected_at=connected_at,
             last_refresh=last_refresh,
+            last_data_sync_at=last_sync_by_platform.get(service),
             error_message=error_msg,
         )
 
@@ -4671,6 +4755,129 @@ async def update_org_settings(
 
     logger.info(f"Org {org.id} settings updated by user {ctx.user.id}")
     return {"settings": org.settings}
+
+
+# =============================================================================
+# Ownership Transfer (O.4 Danger Zone)
+# =============================================================================
+
+class TransferOwnershipRequest(BaseModel):
+    """Transfer org ownership to another existing member."""
+    new_owner_email: str = Field(..., description="Email of the user to become the new owner")
+    confirm_email: str = Field(..., description="Re-typed new-owner email — guards against typos")
+
+
+class TransferOwnershipResponse(BaseModel):
+    new_owner_id: int
+    new_owner_email: str
+    previous_owner_id: int
+    previous_owner_email: str
+
+
+@router.post("/org/transfer-ownership", response_model=TransferOwnershipResponse)
+async def transfer_organization_ownership(
+    request: TransferOwnershipRequest,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Transfer ownership of the current org to another existing member.
+
+    Only the current owner can call this. The new owner must already be an
+    active member of the org. The caller becomes an admin in their place.
+    Emits an audit log entry. Idempotent only if new_owner == current owner
+    (returns 400 — no-op).
+    """
+    if ctx.membership.role != 'owner':
+        raise HTTPException(status_code=403, detail="Only the current owner can transfer ownership")
+
+    if request.new_owner_email.strip().lower() != request.confirm_email.strip().lower():
+        raise HTTPException(status_code=400, detail="Confirmation email does not match")
+
+    new_owner_email = request.new_owner_email.strip().lower()
+    if new_owner_email == ctx.user.email.lower():
+        raise HTTPException(status_code=400, detail="You are already the owner of this organization")
+
+    # Find target user
+    new_owner_user = db.query(User).filter(User.email == new_owner_email).first()
+    if not new_owner_user:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No user found with email {new_owner_email}",
+        )
+
+    # Confirm they're an active member of this org
+    new_owner_member = db.query(OrganizationMember).filter(
+        OrganizationMember.organization_id == ctx.organization.id,
+        OrganizationMember.user_id == new_owner_user.id,
+        OrganizationMember.status == 'active',
+    ).first()
+    if not new_owner_member:
+        raise HTTPException(
+            status_code=400,
+            detail="The target user must already be an active member of this organization",
+        )
+
+    # Swap roles atomically
+    previous_owner_id = ctx.user.id
+    previous_owner_email = ctx.user.email
+    ctx.membership.role = 'admin'
+    new_owner_member.role = 'owner'
+
+    # Audit
+    from app.services.audit_service import log_audit, ACTION_UPDATE
+    log_audit(
+        db, str(ctx.organization.id), ctx.user.id, ACTION_UPDATE,
+        resource_type='organization_ownership',
+        resource_id=str(ctx.organization.id),
+        changes={
+            'previous_owner_id': previous_owner_id,
+            'previous_owner_email': previous_owner_email,
+            'new_owner_id': new_owner_user.id,
+            'new_owner_email': new_owner_user.email,
+        },
+    )
+
+    db.commit()
+    logger.info(
+        f"Org {ctx.organization.id} ownership transferred from "
+        f"user {previous_owner_id} to user {new_owner_user.id}"
+    )
+
+    # Transactional emails — best-effort, never block the response. We send
+    # AFTER the commit so we never email about a transfer that was rolled back.
+    new_owner_name = (new_owner_user.full_name or "").strip() or new_owner_user.email
+    previous_owner_name = (ctx.user.full_name or "").strip() or previous_owner_email
+    org_name = ctx.organization.name or "Your workspace"
+    workspace_url = f"{settings.FRONTEND_URL}/saas/dashboard"
+    try:
+        email_service.send_ownership_transferred_to_new_owner(
+            to_email=new_owner_user.email,
+            new_owner_name=new_owner_name,
+            previous_owner_name=previous_owner_name,
+            previous_owner_email=previous_owner_email,
+            org_name=org_name,
+            workspace_url=workspace_url,
+        )
+    except Exception as e:
+        logger.warning(f"Failed to send ownership-transfer notice to new owner: {e}")
+    try:
+        email_service.send_ownership_transferred_to_previous_owner(
+            to_email=previous_owner_email,
+            previous_owner_name=previous_owner_name,
+            new_owner_name=new_owner_name,
+            new_owner_email=new_owner_user.email,
+            org_name=org_name,
+        )
+    except Exception as e:
+        logger.warning(f"Failed to send ownership-transfer receipt to previous owner: {e}")
+
+    return TransferOwnershipResponse(
+        new_owner_id=new_owner_user.id,
+        new_owner_email=new_owner_user.email,
+        previous_owner_id=previous_owner_id,
+        previous_owner_email=previous_owner_email,
+    )
 
 
 # =============================================================================

@@ -119,7 +119,7 @@ async def create_team_group(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=400, detail="Organization context required")
-    require_role(user, org_id, app_db, min_role="admin")
+    require_role(user, org_id, app_db, min_role="admin", capability="crm.team_group.manage")
 
     # Check name uniqueness
     existing = db.query(CRMTeamGroup).filter(
@@ -163,7 +163,7 @@ async def update_team_group(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=400, detail="Organization context required")
-    require_role(user, org_id, app_db, min_role="admin")
+    require_role(user, org_id, app_db, min_role="admin", capability="crm.team_group.manage")
 
     group = db.query(CRMTeamGroup).filter(
         CRMTeamGroup.id == group_id,
@@ -213,7 +213,7 @@ async def delete_team_group(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=400, detail="Organization context required")
-    require_role(user, org_id, app_db, min_role="admin")
+    require_role(user, org_id, app_db, min_role="admin", capability="crm.team_group.manage")
 
     group = db.query(CRMTeamGroup).filter(
         CRMTeamGroup.id == group_id,
@@ -289,7 +289,7 @@ async def add_group_members(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=400, detail="Organization context required")
-    require_role(user, org_id, app_db, min_role="admin")
+    require_role(user, org_id, app_db, min_role="admin", capability="crm.team_group.manage")
 
     group = db.query(CRMTeamGroup).filter(
         CRMTeamGroup.id == group_id,
@@ -344,7 +344,7 @@ async def remove_group_member(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=400, detail="Organization context required")
-    require_role(user, org_id, app_db, min_role="admin")
+    require_role(user, org_id, app_db, min_role="admin", capability="crm.team_group.manage")
 
     membership = db.query(CRMTeamGroupMember).filter(
         CRMTeamGroupMember.group_id == group_id,

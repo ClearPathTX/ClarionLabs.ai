@@ -37,7 +37,7 @@ from .helpers import get_user_or_api_key, get_org_id_for_user, get_contact_or_40
 from app.db.session import get_db
 from app.models.crm_models import CRMContact, CRMAccount, CRMLead
 from app.models.sqlalchemy_models import User
-from app.core.pii_encryption import compute_pii_hash
+from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_EXPORT,
@@ -460,8 +460,10 @@ async def list_contacts(
             CRMContact.email.ilike(like),
             CRMContact.title.ilike(like),
         ]
-        # Hash-based exact match for PII
-        phone_hash = compute_pii_hash(search, "phone")
+        # Hash-based exact match for PII. compute_crm_phone_hash returns None
+        # unless `search` has exactly 10 digits, so partial-digit searches
+        # don't add a phone filter (would never match a strict hash anyway).
+        phone_hash = compute_crm_phone_hash(search)
         email_hash = compute_pii_hash(search, "email")
         if phone_hash:
             conditions.append(CRMContact.phone_hash == phone_hash)
@@ -541,7 +543,7 @@ async def create_contact(
         owner_user_id=data.owner_user_id or (user.id if user else None),
         created_by_user_id=user.id if user else None,
         email_hash=compute_pii_hash(data.email, "email") if data.email else None,
-        phone_hash=compute_pii_hash(data.phone, "phone") if data.phone else None,
+        phone_hash=compute_crm_phone_hash(data.phone),
     )
     db.add(contact)
     db.commit()
@@ -589,7 +591,7 @@ async def update_contact(
     if 'email' in payload:
         contact.email_hash = compute_pii_hash(payload['email'], "email") if payload['email'] else None
     if 'phone' in payload:
-        contact.phone_hash = compute_pii_hash(payload['phone'], "phone") if payload['phone'] else None
+        contact.phone_hash = compute_crm_phone_hash(payload['phone'])
 
     for key, value in payload.items():
         setattr(contact, key, value)
@@ -891,7 +893,7 @@ async def import_contacts(
             email = _h(row, 'email')
             phone = _h(row, 'phone')
             email_hash = compute_pii_hash(email, "email") if email else None
-            phone_hash = compute_pii_hash(phone, "phone") if phone else None
+            phone_hash = compute_crm_phone_hash(phone)
 
             # Look up existing match by hash
             existing = None
@@ -1005,6 +1007,7 @@ async def import_contacts(
 @router.get("/accounts", response_model=List[AccountResponse])
 async def list_accounts(
     search: Optional[str] = Query(None),
+    account_type: Optional[str] = Query(None, description="Filter by account_type (e.g. referral_source)"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
@@ -1014,6 +1017,8 @@ async def list_accounts(
     query = db.query(CRMAccount)
     if org_id:
         query = query.filter(CRMAccount.organization_id == org_id)
+    if account_type:
+        query = query.filter(CRMAccount.account_type == account_type)
     if search:
         query = query.filter(CRMAccount.name.ilike(f"%{search}%"))
 
@@ -1212,6 +1217,180 @@ async def export_accounts_csv(
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=accounts_export.csv"},
     )
+
+
+# =============================================================================
+# REFERRAL ACTIVITY (for ContactDetail dashboard)
+# =============================================================================
+
+class ReferralLeadItem(BaseModel):
+    lead_id: int
+    lead_name: Optional[str] = None
+    direction: str  # 'out' = we referred to this org, 'in' = they referred to us
+    referral_org: Optional[str] = None
+    date: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ReferralActivityResponse(BaseModel):
+    referred_out_count: int
+    referred_in_count: int
+    leads: List[ReferralLeadItem]
+
+
+@router.get("/contacts/{contact_id}/referral-activity", response_model=ReferralActivityResponse)
+async def get_contact_referral_activity(
+    request: Request,
+    contact_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user=Depends(get_user_or_api_key),
+):
+    """
+    Get referral activity for a contact — how many leads were referred
+    OUT to this contact's org, and how many were referred IN from them.
+    Matches on the contact's account name against lead.outbound_referral_org.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    contact = get_contact_or_403(contact_id, org_id, db)
+
+    # Resolve the account name for this contact
+    account_name = None
+    if contact.account_id:
+        account = db.query(CRMAccount.name).filter(CRMAccount.id == contact.account_id).first()
+        if account:
+            account_name = account.name
+
+    # Also try the contact's own name as a fallback for matching
+    contact_name = f"{contact.first_name or ''} {contact.last_name or ''}".strip()
+
+    leads_out: list = []
+    leads_in: list = []
+
+    if account_name:
+        # Leads referred OUT to this account's org
+        out_query = db.query(CRMLead).filter(
+            CRMLead.organization_id == org_id,
+            CRMLead.is_refer_out == True,
+            func.lower(CRMLead.outbound_referral_org) == account_name.lower(),
+        ).order_by(desc(CRMLead.last_activity_at)).limit(25).all()
+
+        leads_out = [
+            ReferralLeadItem(
+                lead_id=l.id,
+                lead_name=l.contact_name or l.patient_name or f"Prospect #{l.id}",
+                direction="out",
+                referral_org=l.outbound_referral_org,
+                date=l.last_activity_at.isoformat() if l.last_activity_at else None,
+            )
+            for l in out_query
+        ]
+
+    # Leads referred IN from this contact (contact is the referral source)
+    # Match via lead.referred_by or lead.referral_source containing contact name/account
+    match_terms = [t for t in [account_name, contact_name] if t]
+    if match_terms:
+        in_conditions = [
+            func.lower(func.coalesce(CRMLead.referred_by, '')).contains(t.lower())
+            for t in match_terms
+        ]
+        in_query = db.query(CRMLead).filter(
+            CRMLead.organization_id == org_id,
+            or_(*in_conditions),
+        ).order_by(desc(CRMLead.last_activity_at)).limit(25).all()
+
+        leads_in = [
+            ReferralLeadItem(
+                lead_id=l.id,
+                lead_name=l.contact_name or l.patient_name or f"Prospect #{l.id}",
+                direction="in",
+                referral_org=account_name,
+                date=l.last_activity_at.isoformat() if l.last_activity_at else None,
+            )
+            for l in in_query
+        ]
+
+    return ReferralActivityResponse(
+        referred_out_count=len(leads_out),
+        referred_in_count=len(leads_in),
+        leads=leads_out + leads_in,
+    )
+
+
+# =============================================================================
+# Contact Roles — linked prospects for a given contact
+# =============================================================================
+
+
+class LinkedProspectItem(BaseModel):
+    role_id: str
+    lead_id: int
+    lead_name: Optional[str] = None
+    relationship_type: str
+    is_primary: bool = False
+    notes: Optional[str] = None
+    lead_status: Optional[str] = None
+    lead_facility: Optional[str] = None
+
+
+class LinkedProspectsResponse(BaseModel):
+    linked_prospects: List[LinkedProspectItem]
+    total: int
+
+
+@router.get("/contacts/{contact_id}/linked-prospects", response_model=LinkedProspectsResponse)
+async def get_contact_linked_prospects(
+    contact_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user=Depends(get_user_or_api_key),
+):
+    """
+    Get all prospects (leads) linked to a contact via OpportunityContactRole.
+
+    The roles table links contacts to opportunities — for lead-backed opportunities
+    the opportunity_id is the string form of the lead's integer id.
+    """
+    from app.models.sqlalchemy_models import OpportunityContactRole
+
+    org_id = get_org_id_for_user(user, app_db)
+    get_contact_or_403(contact_id, org_id, db)
+
+    roles = (
+        db.query(OpportunityContactRole)
+        .filter(
+            OpportunityContactRole.contact_id == contact_id,
+            OpportunityContactRole.organization_id == org_id,
+        )
+        .order_by(OpportunityContactRole.is_primary.desc(), OpportunityContactRole.created_at)
+        .all()
+    )
+
+    items: list[LinkedProspectItem] = []
+    for role in roles:
+        # Resolve lead from opportunity_id (lead-backed opps use the lead's int id as string)
+        lead = None
+        lead_id_int = 0
+        try:
+            lead_id_int = int(role.opportunity_id)
+            lead = db.query(CRMLead).filter(CRMLead.id == lead_id_int).first()
+        except (ValueError, TypeError):
+            pass
+
+        items.append(LinkedProspectItem(
+            role_id=str(role.id),
+            lead_id=lead_id_int,
+            lead_name=(lead.contact_name or lead.patient_name or f"Prospect #{lead.id}") if lead else f"Opportunity {role.opportunity_id}",
+            relationship_type=role.relationship_type or "other",
+            is_primary=role.is_primary or False,
+            notes=role.notes,
+            lead_status=lead.status if lead else None,
+            lead_facility=lead.facility_name if lead else None,
+        ))
+
+    return LinkedProspectsResponse(linked_prospects=items, total=len(items))
 
 
 # =============================================================================

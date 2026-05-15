@@ -8,7 +8,8 @@ client compatibility (Outlook 365/desktop, Gmail mobile, Apple Mail).
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from typing import List, Optional
+from email.mime.application import MIMEApplication
+from typing import List, Optional, Tuple
 from loguru import logger
 
 from app.core.config import settings
@@ -109,6 +110,57 @@ class EmailService:
             return True
         except Exception as e:
             logger.error(f"Failed to send email to {to_email}: {str(e)}")
+            return False
+
+    def send_email_with_attachment(
+        self,
+        to_email: str,
+        subject: str,
+        body_html: str,
+        body_text: Optional[str] = None,
+        attachments: Optional[List[Tuple[str, bytes, str]]] = None,
+    ) -> bool:
+        """Send an email with optional file attachments.
+
+        Args:
+            attachments: List of (filename, file_bytes, content_type) tuples.
+                         e.g. [("report.pdf", pdf_bytes, "application/pdf")]
+        """
+        if is_suppressed(to_email):
+            logger.warning(f"Skipping send to {to_email}: address is on the suppression list")
+            return False
+
+        try:
+            msg = MIMEMultipart('mixed')
+            msg['Subject'] = subject
+            msg['From'] = f"{self.from_name} <{self.from_email}>"
+            msg['To'] = to_email
+            if self.ses_configuration_set:
+                msg['X-SES-CONFIGURATION-SET'] = self.ses_configuration_set
+
+            # Body (HTML + text alternative)
+            body_part = MIMEMultipart('alternative')
+            if body_text:
+                body_part.attach(MIMEText(body_text, 'plain'))
+            body_part.attach(MIMEText(body_html, 'html'))
+            msg.attach(body_part)
+
+            # Attachments
+            for filename, file_bytes, content_type in (attachments or []):
+                maintype, subtype = content_type.split('/', 1) if '/' in content_type else ('application', 'octet-stream')
+                attachment = MIMEApplication(file_bytes, _subtype=subtype)
+                attachment.add_header('Content-Disposition', 'attachment', filename=filename)
+                msg.attach(attachment)
+
+            with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
+                server.starttls()
+                server.login(self.smtp_user, self.smtp_password)
+                server.send_message(msg)
+
+            logger.info(f"Email with {len(attachments or [])} attachment(s) sent to {to_email}: {subject}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to send email with attachment to {to_email}: {str(e)}")
             return False
 
     def send_bulk_email(
@@ -859,6 +911,96 @@ class EmailService:
         )
         body_html = self._email_chrome(
             preheader=f"{inviter_name} invited you to {org_name} as {role}.",
+            body_html=body,
+        )
+        return self.send_email(to_email, subject, body_html)
+
+    def send_ownership_transferred_to_new_owner(
+        self,
+        to_email: str,
+        new_owner_name: str,
+        previous_owner_name: str,
+        previous_owner_email: str,
+        org_name: str,
+        workspace_url: str,
+    ) -> bool:
+        """Notify the new owner that they now have full control of the workspace.
+
+        Sent immediately after `POST /saas/org/transfer-ownership` succeeds.
+        The previous owner gets a separate confirmation via
+        `send_ownership_transferred_to_previous_owner`.
+        """
+        subject = f"You're now the owner of {org_name} on ClarionLabs"
+        body = (
+            self._eyebrow("Ownership transferred")
+            + self._heading(f"You're now the owner of {org_name}")
+            + self._paragraph(f"Hi {new_owner_name},")
+            + self._paragraph(
+                f"<strong>{previous_owner_name}</strong> "
+                f"(<a href=\"mailto:{previous_owner_email}\">{previous_owner_email}</a>) "
+                f"just transferred ownership of <strong>{org_name}</strong> to you. "
+                f"You now have full control of the workspace, including billing, "
+                f"team management, and the danger-zone actions in settings."
+            )
+            + self._paragraph(
+                "The previous owner has been demoted to an Admin in your place. "
+                "They keep their access to the workspace; only their authority "
+                "over ownership-level actions was reassigned to you."
+            )
+            + self._clarion_button("Open ClarionLabs", workspace_url)
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "If this transfer was unexpected — for example, you didn't know "
+                "this was happening — reply to this email immediately so we can "
+                "investigate. The transfer is recorded in your workspace's "
+                "immutable audit log.</span>"
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=f"You are now the owner of {org_name}.",
+            body_html=body,
+        )
+        return self.send_email(to_email, subject, body_html)
+
+    def send_ownership_transferred_to_previous_owner(
+        self,
+        to_email: str,
+        previous_owner_name: str,
+        new_owner_name: str,
+        new_owner_email: str,
+        org_name: str,
+    ) -> bool:
+        """Confirmation receipt sent to the previous owner.
+
+        Closes the loop on the action they just performed and gives them a
+        breadcrumb if the transfer was actually unauthorized — they can
+        contact support fast.
+        """
+        subject = f"Ownership of {org_name} transferred"
+        body = (
+            self._eyebrow("Confirmation")
+            + self._heading(f"You transferred ownership of {org_name}")
+            + self._paragraph(f"Hi {previous_owner_name},")
+            + self._paragraph(
+                f"This confirms that you just transferred ownership of "
+                f"<strong>{org_name}</strong> to <strong>{new_owner_name}</strong> "
+                f"(<a href=\"mailto:{new_owner_email}\">{new_owner_email}</a>). "
+                f"Your role is now <strong>Admin</strong> — you keep your access "
+                f"to the workspace, but ownership-level actions (billing, "
+                f"deleting the workspace, transferring again) belong to the new "
+                f"owner."
+            )
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "The transfer is logged in your workspace's immutable audit "
+                "trail. If you did NOT initiate this transfer, contact "
+                '<a href="mailto:support@clarionlabs.io">support@clarionlabs.io</a> '
+                "immediately — we will roll the transfer back and lock the "
+                "account pending investigation.</span>"
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=f"You transferred {org_name} to {new_owner_name}.",
             body_html=body,
         )
         return self.send_email(to_email, subject, body_html)

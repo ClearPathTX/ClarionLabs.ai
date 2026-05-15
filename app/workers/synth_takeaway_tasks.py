@@ -27,6 +27,7 @@ from app.models.sqlalchemy_models import (
     SynthReportTakeaway,
 )
 from app.services.sf_mapping_context import OrgSFContext
+from app.services.anomaly_signals import format_recent_anomalies
 from app.constants.salesforce_mapping import SYNTH_FUNNEL_STAGES
 from app.llm.prompts import (
     SYNTH_TAKEAWAYS_SYSTEM_ADDENDUM,
@@ -34,6 +35,14 @@ from app.llm.prompts import (
     SYNTH_TAKEAWAYS_7D_ADDENDUM,
     MARKETING_ANALYST_SYSTEM_PROMPT,
 )
+
+
+class ClarionSynthFailure(RuntimeError):
+    """Raised when the Clarion call for a takeaway fails in a way that
+    should count toward the run summary's `failed` bucket (API error,
+    parse error after retries, etc.). Distinct from `_call_clarion`
+    returning an empty `insights` list, which is a legitimate
+    "no findings" outcome that should count toward `skipped`."""
 
 
 REPORT_TYPES = ["sf_leads", "sf_opps", "google_ads", "meta_ads"]
@@ -54,82 +63,163 @@ _WINDOW_ADDENDA = {
 }
 
 
-@celery_app.task(
-    name="app.workers.synth_takeaway_tasks.generate_synth_takeaways",
-    bind=True,
-    max_retries=2,
-    soft_time_limit=900,
-    time_limit=960,
-)
-def generate_synth_takeaways(self):
-    """Generate weekly Key Takeaways for all active orgs, per report type."""
+def _run_takeaway_generation(window_slug: str, window_days: int) -> dict:
+    """Shared core: generate takeaways for one window across all orgs +
+    report types. Called by the two scheduled tasks below.
+
+    Dedupe is *window-aware* — re-running the 7d task in the same week
+    skips; re-running the 30d task in the same month skips. This guards
+    against accidental double-runs (queue retry, manual trigger, etc.)
+    without persisting a separate "last run" record.
+    """
     db = get_unscoped_session()
     try:
-        logger.info("Starting synth report takeaway generation")
+        logger.info(
+            f"Starting synth report takeaway generation (window={window_slug})"
+        )
 
         orgs = db.execute(text("""
             SELECT DISTINCT o.id, o.name FROM organizations o WHERE o.status = 'active'
         """)).fetchall()
 
         if not orgs:
-            return {"status": "no_orgs", "count": 0}
+            return {"status": "no_orgs", "count": 0, "window": window_slug}
 
-        logger.info(f"Found {len(orgs)} orgs for takeaway generation")
+        logger.info(
+            f"Found {len(orgs)} orgs for {window_slug} takeaway generation"
+        )
 
         end_date = datetime.now(timezone.utc)
-        week_start = end_date - timedelta(days=end_date.weekday())
-        week_start = week_start.replace(hour=0, minute=0, second=0, microsecond=0)
-        results = {"generated": 0, "failed": 0, "skipped": 0}
+        # Dedupe cutoff:
+        #   7d  → "this week" (last Monday 00:00 UTC).
+        #   30d → "this month" (first day of current UTC month 00:00).
+        # Anything older than the cutoff is a stale row we'd want to replace
+        # on the next scheduled run.
+        if window_days >= 30:
+            dedupe_cutoff = end_date.replace(
+                day=1, hour=0, minute=0, second=0, microsecond=0
+            )
+        else:
+            dedupe_cutoff = (
+                end_date - timedelta(days=end_date.weekday())
+            ).replace(hour=0, minute=0, second=0, microsecond=0)
+
+        results: dict = {"generated": 0, "failed": 0, "skipped": 0, "window": window_slug}
 
         for org_id, org_name in orgs:
             for report_type in REPORT_TYPES:
-                for window_slug, window_days in WINDOWS:
-                    try:
-                        start_date = end_date - timedelta(days=window_days)
+                try:
+                    start_date = end_date - timedelta(days=window_days)
 
-                        # Dedup: skip if already generated this week for this
-                        # (report_type, window) pair. Two rows per (org, report_type)
-                        # per week — one '30d', one '7d'.
-                        existing = db.execute(text("""
-                            SELECT 1 FROM synth_report_takeaways
-                            WHERE organization_id = :org_id
-                              AND report_type = :rt
-                              AND window = :win
-                              AND generated_at >= :ws
-                            LIMIT 1
-                        """), {
-                            "org_id": org_id,
-                            "rt": report_type,
-                            "win": window_slug,
-                            "ws": week_start,
-                        }).fetchone()
+                    existing = db.execute(text("""
+                        SELECT 1 FROM synth_report_takeaways
+                        WHERE organization_id = :org_id
+                          AND report_type = :rt
+                          AND window = :win
+                          AND generated_at >= :cutoff
+                        LIMIT 1
+                    """), {
+                        "org_id": org_id,
+                        "rt": report_type,
+                        "win": window_slug,
+                        "cutoff": dedupe_cutoff,
+                    }).fetchone()
 
-                        if existing:
-                            results["skipped"] += 1
-                            continue
+                    if existing:
+                        results["skipped"] += 1
+                        continue
 
-                        success = _generate_for_org_and_type(
-                            org_id, org_name, report_type, start_date, end_date,
-                            window_slug=window_slug, window_days=window_days,
-                        )
-                        if success:
-                            results["generated"] += 1
-                        else:
-                            results["skipped"] += 1
-                    except Exception as e:
-                        logger.error(
-                            f"Failed {report_type} ({window_slug}) takeaways for {org_name}: {e}"
-                        )
-                        results["failed"] += 1
+                    success = _generate_for_org_and_type(
+                        org_id, org_name, report_type, start_date, end_date,
+                        window_slug=window_slug, window_days=window_days,
+                    )
+                    if success:
+                        results["generated"] += 1
+                    else:
+                        results["skipped"] += 1
+                except Exception as e:
+                    logger.error(
+                        f"Failed {report_type} ({window_slug}) takeaways for {org_name}: {e}"
+                    )
+                    results["failed"] += 1
 
-        logger.info(f"Takeaway generation complete: {results}")
+        logger.info(f"{window_slug} takeaway generation complete: {results}")
         return results
 
-    except Exception as e:
-        logger.error(f"Takeaway generation task failed: {e}")
-        raise self.retry(exc=e, countdown=300)
     finally:
         db.close()
+
+
+@celery_app.task(
+    name="app.workers.synth_takeaway_tasks.generate_synth_takeaways_7d",
+    bind=True,
+    max_retries=2,
+    soft_time_limit=900,
+    time_limit=960,
+)
+def generate_synth_takeaways_7d(self):
+    """Generate the 7-day Key Takeaways for all active orgs, per report type.
+
+    Scheduled weekly on Monday morning (see celery_app.beat_schedule). The
+    7d window is the tactical horizon — "this week vs last week" — so a
+    weekly cadence matches when operators naturally re-plan tactics.
+    """
+    try:
+        return _run_takeaway_generation(window_slug="7d", window_days=7)
+    except Exception as e:
+        logger.error(f"7d takeaway generation task failed: {e}")
+        raise self.retry(exc=e, countdown=300)
+
+
+@celery_app.task(
+    name="app.workers.synth_takeaway_tasks.generate_synth_takeaways_30d",
+    bind=True,
+    max_retries=2,
+    soft_time_limit=1800,
+    time_limit=1860,
+)
+def generate_synth_takeaways_30d(self):
+    """Generate the 30-day Key Takeaways for all active orgs, per report type.
+
+    Scheduled monthly on the 1st (see celery_app.beat_schedule). The 30d
+    window is the strategic horizon — daily refresh would surface noise,
+    not signal, and decision-makers don't re-set strategy every week.
+    """
+    try:
+        return _run_takeaway_generation(window_slug="30d", window_days=30)
+    except Exception as e:
+        logger.error(f"30d takeaway generation task failed: {e}")
+        raise self.retry(exc=e, countdown=300)
+
+
+@celery_app.task(
+    name="app.workers.synth_takeaway_tasks.generate_synth_takeaways",
+    bind=True,
+    max_retries=2,
+    soft_time_limit=1800,
+    time_limit=1860,
+)
+def generate_synth_takeaways(self):
+    """Backward-compat shim — runs BOTH windows in one task.
+
+    Kept so the old weekly schedule + any manual triggers ("regenerate
+    everything for org X") still work. New cadence-aware scheduling
+    routes through the 7d / 30d tasks above; do not add this to the
+    beat schedule.
+    """
+    try:
+        r7 = _run_takeaway_generation(window_slug="7d", window_days=7)
+        r30 = _run_takeaway_generation(window_slug="30d", window_days=30)
+        return {
+            "generated": r7.get("generated", 0) + r30.get("generated", 0),
+            "failed": r7.get("failed", 0) + r30.get("failed", 0),
+            "skipped": r7.get("skipped", 0) + r30.get("skipped", 0),
+            "7d": r7,
+            "30d": r30,
+        }
+    except Exception as e:
+        logger.error(f"Combined takeaway generation task failed: {e}")
+        raise self.retry(exc=e, countdown=300)
 
 
 def _generate_for_org_and_type(
@@ -159,6 +249,17 @@ def _generate_for_org_and_type(
 
         if not data_text:
             return False
+
+        # Phase 6 fold-in — append a `=== RECENT ANOMALIES ===` section
+        # describing any anomaly_detected notifications fired for this
+        # (org, report_type) in the trailing `window_days`. Pulse used to
+        # surface these in a separate sidebar inbox; that surface is gone
+        # and Clarion's takeaways are the canonical consumer instead.
+        anomaly_section = format_recent_anomalies(
+            db, org_id, report_type=report_type, window_days=window_days
+        )
+        if anomaly_section:
+            data_text = data_text + "\n\n" + anomaly_section
 
         logger.info(f"Generating {report_type} ({window_slug}) takeaways for {org_name}")
         insights_json = _call_clarion(data_text, window_slug=window_slug, window_days=window_days)
@@ -430,6 +531,12 @@ def _call_clarion(formatted_data: str, max_retries: int = 3, *, window_slug: str
         f"{formatted_data}"
     )
 
+    # Real API/parse failures raise `ClarionSynthFailure`; the caller
+    # (_run_takeaway_generation) catches it and counts the run as
+    # `failed` in the summary. A successful call that returns valid JSON
+    # with an empty `insights` list returns that dict and is counted as
+    # `skipped` upstream — that's a legitimate "no findings" outcome,
+    # distinct from a broken pipeline.
     for attempt in range(max_retries):
         try:
             loop = asyncio.new_event_loop()
@@ -440,11 +547,15 @@ def _call_clarion(formatted_data: str, max_retries: int = 3, *, window_slug: str
             loop.close()
 
             if not result:
-                return {}
+                raise ClarionSynthFailure(
+                    "Clarion returned no result object (generate_insight returned falsy)"
+                )
 
             text = result.get("text") if isinstance(result, dict) else str(result)
             if not text:
-                return {}
+                raise ClarionSynthFailure(
+                    "Clarion returned an empty text payload"
+                )
             text = text.strip()
             if text.startswith("```"):
                 text = text.split("\n", 1)[1] if "\n" in text else text[3:]
@@ -455,8 +566,15 @@ def _call_clarion(formatted_data: str, max_retries: int = 3, *, window_slug: str
             return json.loads(text)
 
         except json.JSONDecodeError as e:
+            # Parse errors are non-retryable — the model returned text but
+            # not valid JSON. Counting these as `failed` surfaces prompt
+            # drift to the run summary instead of letting them masquerade
+            # as "no findings".
             logger.error(f"Failed to parse Clarion JSON: {e}")
-            return {}
+            raise ClarionSynthFailure(f"JSON parse error: {e}") from e
+        except ClarionSynthFailure:
+            # Don't retry our own signal — propagate immediately.
+            raise
         except Exception as e:
             if attempt < max_retries - 1:
                 wait = (attempt + 1) * 10
@@ -464,4 +582,10 @@ def _call_clarion(formatted_data: str, max_retries: int = 3, *, window_slug: str
                 time.sleep(wait)
             else:
                 logger.error(f"Clarion call failed after {max_retries} attempts: {e}")
-                return {}
+                raise ClarionSynthFailure(
+                    f"Clarion call failed after {max_retries} attempts: {e}"
+                ) from e
+    # Defensive — the loop above either returns or raises on the final
+    # attempt. This line is unreachable but keeps the linter happy about
+    # the implicit None return.
+    raise ClarionSynthFailure("Clarion call exited retry loop without result")

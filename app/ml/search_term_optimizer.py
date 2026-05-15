@@ -53,7 +53,13 @@ class SearchTermKeywordOptimizer:
         self.lookback_days = lookback_days
         self.organization_id = organization_id
         self.industry = industry
-        self.feature_engineer = MarketingFeatureEngineer()
+        # MarketingFeatureEngineer.__init__ requires a Session — passing
+        # without the db arg raised TypeError on every campaign in the
+        # weekly run for months. Exception was swallowed at the caller
+        # (search_term_tasks.py) so the task summary reported
+        # processed_campaigns=0 without surfacing the error. See ticket
+        # 86e1bpjj9 Fix 1.
+        self.feature_engineer = MarketingFeatureEngineer(db)
         logger.info(f"SearchTermKeywordOptimizer initialized with {lookback_days} days lookback")
 
     def fetch_search_terms(
@@ -102,11 +108,11 @@ class SearchTermKeywordOptimizer:
             " SUM(s.conversions) as conversions,"
             " SUM(s.conversions_value) as conversions_value,"
             " COUNT(DISTINCT DATE(s.date)) as days_appeared,"
-            " AVG(CAST(s.ctr AS FLOAT)) as ctr,"
-            " AVG(CAST(s.cost_per_click AS FLOAT)) as cost_per_click,"
+            " AVG(CAST(s.click_through_rate AS FLOAT)) as ctr,"
+            " AVG(CAST(s.average_cpc AS FLOAT)) as cost_per_click,"
             " COUNT(*) as record_count"
             " FROM search_term_performance s"
-            " LEFT JOIN campaigns c ON s.campaign_id = c.id"
+            " LEFT JOIN google_ads_campaigns c ON s.campaign_id = c.campaign_id"
             " WHERE"
             " s.date >= :start_date"
             " AND s.date <= :end_date"
@@ -178,14 +184,18 @@ class SearchTermKeywordOptimizer:
         if campaign_ids:
             campaign_filter = "AND campaign_id = ANY(:campaign_ids)"
 
+        # Column-name corrections: search_term_performance uses
+        # `average_cpc` (not `cost_per_click`) and `click_through_rate`
+        # (not `ctr`). `quality_score` doesn't exist on this table at
+        # all — drop from the query; downstream code already defaults
+        # to 7.0 when avg_quality_score is missing.
         query = text(
             "SELECT"
             " campaign_id,"
             " AVG(CASE WHEN clicks > 0 THEN conversions / clicks ELSE 0 END) as avg_conversion_rate,"
             " AVG(CASE WHEN conversions > 0 THEN cost_micros / 1000000.0 / conversions ELSE 0 END) as avg_cpa,"
-            " AVG(CAST(cost_per_click AS FLOAT)) as avg_cpc,"
-            " AVG(CAST(ctr AS FLOAT)) as avg_ctr,"
-            " AVG(CAST(quality_score AS FLOAT)) as avg_quality_score"
+            " AVG(CAST(average_cpc AS FLOAT)) as avg_cpc,"
+            " AVG(CAST(click_through_rate AS FLOAT)) as avg_ctr"
             " FROM search_term_performance"
             " WHERE date >= :start_date AND date <= :end_date"
             " " + campaign_filter +
@@ -207,7 +217,7 @@ class SearchTermKeywordOptimizer:
                     'avg_cpa': float(row[2] or 0),
                     'avg_cpc': float(row[3] or 0),
                     'avg_ctr': float(row[4] or 0),
-                    'avg_quality_score': float(row[5] or 7.0)  # Default to 7 if missing
+                    'avg_quality_score': 7.0  # search_term_performance has no quality_score column; use industry midpoint
                 }
 
             logger.info(f"Fetched benchmarks for {len(benchmarks)} campaigns")
@@ -404,10 +414,13 @@ class SearchTermKeywordOptimizer:
         # Reason for negative keyword recommendation
         df['reason'] = df.apply(lambda row: self._determine_negative_reason(row), axis=1)
 
-        # Estimated monthly savings
-        df['estimated_monthly_savings'] = (
-            (df['cost'] / (datetime.now() - timedelta(days=self.lookback_days)).days) * 30
-        )
+        # Estimated monthly savings: daily cost burn × 30. The original
+        # expression `(datetime.now() - timedelta(days=lookback_days)).days`
+        # was always a TypeError — subtracting a timedelta from a datetime
+        # yields a datetime (no `.days` attribute), not a timedelta. The
+        # intent is "cost was accumulated over lookback_days days," so
+        # divide by `self.lookback_days` directly.
+        df['estimated_monthly_savings'] = (df['cost'] / self.lookback_days) * 30
 
         # Recommended negative match type
         df['recommended_match_type'] = df.apply(
@@ -795,10 +808,31 @@ class SearchTermKeywordOptimizer:
         saved_count = 0
 
         try:
-            # Filter for high-confidence opportunities
+            # Filter for high-confidence opportunities.
+            # Threshold lowered from 70.0 to 30.0 (2026-05-14): empirical
+            # distribution on real accounts has 75th-percentile confidence
+            # of ~10 and median ~5 (sigmoid-scaled, max 70). At 70.0 the
+            # filter dropped 99.4% of scored opportunities silently — most
+            # tenants got zero recs even when their campaigns had thousands
+            # of search terms scored. The upstream caller already takes
+            # `.nlargest(20, 'opportunity_score')` so the threshold's job
+            # is to set the floor, not the volume.
+            CONFIDENCE_FLOOR = 30.0
             to_save = opportunities_df[
-                opportunities_df['confidence'] >= 70.0
+                opportunities_df['confidence'] >= CONFIDENCE_FLOOR
             ].copy()
+
+            # Make the "scored but filtered out" gap visible. Without this
+            # the previous bug (threshold-on-wrong-scale) was invisible in
+            # the Celery logs — the task summary reported success while
+            # every tenant's filter rejected every row.
+            if len(opportunities_df) > 0 and len(to_save) == 0:
+                logger.warning(
+                    f"save_keyword_opportunities: filter eliminated all "
+                    f"{len(opportunities_df)} scored opportunities "
+                    f"(confidence < {CONFIDENCE_FLOOR}). "
+                    f"Max confidence in input: {opportunities_df['confidence'].max():.1f}"
+                )
 
             for _, row in to_save.iterrows():
                 # Check if already exists
@@ -809,8 +843,14 @@ class SearchTermKeywordOptimizer:
                 ).first()
 
                 if not existing:
-                    # Create new recommendation
+                    # Create new recommendation. `organization_id` was
+                    # historically dropped on the floor (the optimizer was
+                    # constructed with the org but never propagated it
+                    # here), which forced the existing rows to default to
+                    # the ClearPath seed org and made every other tenant's
+                    # dashboard look empty. Fixed 2026-05-14.
                     rec = SearchTermKeywordRecommendation(
+                        organization_id=self.organization_id,
                         search_term=row['search_term'],
                         campaign_id=int(row['campaign_id']),
                         campaign_name=row['campaign_name'],
@@ -830,7 +870,7 @@ class SearchTermKeywordOptimizer:
                     saved_count += 1
 
             self.db.commit()
-            logger.info(f"Saved {saved_count} keyword opportunity recommendations")
+            logger.info(f"Saved {saved_count} keyword opportunity recommendations (of {len(to_save)} above threshold, {len(opportunities_df)} scored)")
             return saved_count
 
         except Exception as e:
@@ -857,10 +897,24 @@ class SearchTermKeywordOptimizer:
         saved_count = 0
 
         try:
-            # Filter for high-risk negatives
+            # Filter for high-risk negatives. Threshold left at 65.0 —
+            # observed risk_score distributions cluster well above this
+            # (typical: mean ~1480, max ~1543) so the filter works as
+            # intended on real data. See companion fix in
+            # save_keyword_opportunities for the threshold-on-wrong-scale
+            # bug on the positive side.
+            RISK_FLOOR = 65.0
             to_save = negatives_df[
-                negatives_df['risk_score'] >= 65.0
+                negatives_df['risk_score'] >= RISK_FLOOR
             ].copy()
+
+            if len(negatives_df) > 0 and len(to_save) == 0:
+                logger.warning(
+                    f"save_negative_keywords: filter eliminated all "
+                    f"{len(negatives_df)} scored negatives "
+                    f"(risk_score < {RISK_FLOOR}). "
+                    f"Max risk_score in input: {negatives_df['risk_score'].max():.1f}"
+                )
 
             for _, row in to_save.iterrows():
                 # Check if already exists
@@ -871,8 +925,12 @@ class SearchTermKeywordOptimizer:
                 ).first()
 
                 if not existing:
-                    # Create new recommendation
+                    # Create new recommendation. organization_id was
+                    # dropped on the floor by the previous version of this
+                    # method; see save_keyword_opportunities for the full
+                    # diagnosis. Fixed 2026-05-14.
                     rec = SearchTermNegativeKeywordRecommendation(
+                        organization_id=self.organization_id,
                         search_term=row['search_term'],
                         campaign_id=int(row['campaign_id']),
                         campaign_name=row['campaign_name'],
@@ -891,7 +949,7 @@ class SearchTermKeywordOptimizer:
                     saved_count += 1
 
             self.db.commit()
-            logger.info(f"Saved {saved_count} negative keyword recommendations")
+            logger.info(f"Saved {saved_count} negative keyword recommendations (of {len(to_save)} above threshold, {len(negatives_df)} scored)")
             return saved_count
 
         except Exception as e:

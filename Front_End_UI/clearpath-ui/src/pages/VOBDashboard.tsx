@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import {
-  ClipboardCheck, Clock, CheckCircle2, XCircle, AlertTriangle,
+  ClipboardCheck, Clock, CheckCircle2, XCircle, AlertTriangle, Send, DollarSign,
   RefreshCw, Filter, Building2, FileText, Shield,
 } from 'lucide-react'
 import { CRMLayout, VOBDetailDrawer } from '../components/crm'
@@ -8,18 +8,20 @@ import { crmApi } from '../services/crmApi'
 import type { VOBQueueItem, VOBQueueMetrics } from '../services/crmApi'
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; icon: typeof ClipboardCheck }> = {
-  working: { label: 'Working', color: 'text-(--warn)', bg: 'bg-(--warn-soft) border-(--warn-line)', icon: Clock },
-  pending_approval: { label: 'Pending Approval', color: 'text-(--warn)', bg: 'bg-(--warn-soft) border-(--warn-line)', icon: AlertTriangle },
-  complete: { label: 'Complete', color: 'text-(--ok)', bg: 'bg-(--ok-soft) border-(--ok-line)', icon: CheckCircle2 },
-  denied: { label: 'Denied', color: 'text-(--crit)', bg: 'bg-(--crit-soft) border-(--crit-line)', icon: XCircle },
-  expired: { label: 'Expired', color: 'text-(--ink-soft)', bg: 'bg-(--surface-2)0/10 border-(--hairline-2)', icon: XCircle },
+  sent:                { label: 'Sent',                color: 'text-blue-400',    bg: 'bg-blue-500/10 border-blue-500/20',    icon: Send },
+  in_progress:         { label: 'In Progress',         color: 'text-(--warn)',    bg: 'bg-(--warn-soft) border-(--warn-line)', icon: Clock },
+  pending_approval:    { label: 'Pending Approval',    color: 'text-orange-400',  bg: 'bg-orange-500/10 border-orange-500/20', icon: AlertTriangle },
+  approved:            { label: 'Approved',             color: 'text-(--ok)',      bg: 'bg-(--ok-soft) border-(--ok-line)',     icon: CheckCircle2 },
+  approved_with_funds: { label: 'Approved w/ Funds',   color: 'text-emerald-400', bg: 'bg-emerald-500/10 border-emerald-500/20', icon: DollarSign },
+  denied:              { label: 'Denied',               color: 'text-(--crit)',    bg: 'bg-(--crit-soft) border-(--crit-line)', icon: XCircle },
+  expired:             { label: 'Expired',              color: 'text-(--ink-soft)', bg: 'bg-(--surface-2)/10 border-(--hairline-2)', icon: XCircle },
 }
 
 const PRIORITY_COLORS: Record<string, string> = {
   urgent: 'bg-(--crit-soft) text-(--crit) border-(--crit-line)',
   high: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)',
   medium: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)',
-  low: 'bg-(--surface-2)0/20 text-(--ink-soft) border-(--hairline-2)',
+  low: 'bg-(--surface-2)/20 text-(--ink-soft) border-(--hairline-2)',
 }
 
 function timeAgo(dateStr: string | null): string {
@@ -71,12 +73,12 @@ export const VOBDashboard = () => {
 
   useEffect(() => { fetchData() }, [fetchData])
 
-  const kanbanStatuses = ['working', 'pending_approval', 'complete', 'denied']
+  const kanbanStatuses = ['sent', 'in_progress', 'pending_approval', 'approved', 'approved_with_funds', 'denied']
 
   return (
     <CRMLayout title="VOB Queue" subtitle="Verification of Benefits pipeline">
       {/* ── Metrics Bar ───────────────────────────────────────── */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 mb-6">
         <div className="bg-(--surface-2) border border-(--hairline-2) rounded-xl p-4 text-center">
           <p className="text-2xl font-bold text-(--ink)">{metrics?.total ?? '-'}</p>
           <p className="text-xs text-(--ink-soft) mt-1">Total VOBs</p>
@@ -168,7 +170,7 @@ export const VOBDashboard = () => {
         </div>
       ) : viewMode === 'kanban' ? (
         /* ── Kanban View ──────────────────────────────────────── */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
           {kanbanStatuses.map(status => {
             const cfg = STATUS_CONFIG[status]
             const StatusIcon = cfg?.icon || ClipboardCheck

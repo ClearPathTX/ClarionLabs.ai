@@ -266,23 +266,26 @@ async def get_current_saas_user(
     db: Session = Depends(get_db)
 ) -> "User":
     """
-    Get the current authenticated SaaS user from JWT token.
-    Thin wrapper around unified get_current_user that validates user_type='saas'.
+    Get the current authenticated user from JWT token for endpoints originally
+    scoped to SaaS users.
+
+    Originally this gated by user_type='saas' to keep internal users out of
+    SaaS-only surfaces. After the Settings consolidation (migration 165 +
+    auth/register backfill), internal users are first-class members of the
+    ClearPath sentinel org with industry='platform_provider', so they can
+    safely use these endpoints — get_tenant_context still resolves their org
+    and require_access still applies (the platform_provider org bypasses
+    tier checks, which is correct for Clarion staff).
+
+    The dependency is kept rather than collapsing into get_current_user
+    because many endpoints inject `get_current_saas_user` as a typed marker
+    of "this endpoint operates inside a SaaS-style tenant context."
 
     Returns a User object from the unified users table.
     """
     from app.core.security import get_current_user as _get_unified_user
 
-    user = await _get_unified_user(request=request, credentials=credentials, db=db)
-
-    if getattr(user, 'user_type', 'internal') != 'saas':
-        logger.warning(f"Non-SaaS user {user.id} attempted SaaS-only endpoint")
-        raise HTTPException(
-            status_code=403,
-            detail="SaaS access required"
-        )
-
-    return user
+    return await _get_unified_user(request=request, credentials=credentials, db=db)
 
 
 async def get_current_saas_user_optional(

@@ -1,5 +1,17 @@
-import type { HeadlineBlock } from '../../../types/analystBlocks'
+import type { HeadlineBlock, ValueFormat } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
+import { DrillableValue } from './DrillableValue'
+
+// Cheap leading-numeric detector. False positives are acceptable — the
+// analyst gets a structured pointer either way.
+const NUMERIC_PREFIX = /^[+\-−]?\$?\d/
+
+function detectFormat(s: string): ValueFormat {
+  const t = s.trim()
+  if (t.startsWith('$') || t.startsWith('-$') || t.startsWith('+$')) return 'currency'
+  if (t.endsWith('%')) return 'percent'
+  return 'number'
+}
 
 /**
  * Hero answer card — the first thing the user sees on every assistant
@@ -11,16 +23,21 @@ import { PinButton } from '../PinButton'
 export function HeadlineBlockView({
   block,
   projectId,
+  projectName,
   sourceMessageId,
   sourceConversationId,
+  onViewPinned,
 }: {
   block: HeadlineBlock
   projectId: number | null
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
+  onViewPinned?: () => void
 }) {
   const confidenceTone =
     block.confidence === 'high' ? 'good' : block.confidence === 'low' ? 'warn' : 'info'
+  const isNumericHighlight = NUMERIC_PREFIX.test(block.highlight.trim())
 
   return (
     <div className="cla-headline" data-block-id={block.block_id}>
@@ -44,13 +61,32 @@ export function HeadlineBlockView({
         <PinButton
           block={block}
           projectId={projectId}
+          projectName={projectName}
           sourceMessageId={sourceMessageId}
           sourceConversationId={sourceConversationId}
+          onViewPinned={onViewPinned}
         />
       </div>
       <h2 className="cla-headline-title">
-        <span className="hl">{block.highlight}</span>
-        {block.body ? <span> — {block.body}</span> : null}
+        <span className="hl">
+          {isNumericHighlight ? (
+            <DrillableValue
+              payload={{
+                block_id: block.block_id,
+                message_id: sourceMessageId,
+                value: block.highlight,
+                label: block.title || 'headline',
+                format: detectFormat(block.highlight),
+                source_block_kind: 'headline',
+              }}
+            >
+              {block.highlight}
+            </DrillableValue>
+          ) : (
+            block.highlight
+          )}
+        </span>
+        {block.body ? <span> &mdash; {block.body}</span> : null}
       </h2>
     </div>
   )

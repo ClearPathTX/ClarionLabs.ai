@@ -15,6 +15,7 @@ from celery import Celery
 from celery.schedules import crontab
 from app.core.config import settings
 from app.core.sentry_config import init_sentry
+from app.core.worker_bootstrap import verify_task_modules_importable
 
 
 def _jitter(base_seconds: float, pct: float = 0.1) -> float:
@@ -27,60 +28,85 @@ def _jitter(base_seconds: float, pct: float = 0.1) -> float:
 # Initialize Sentry for worker processes
 init_sentry()
 
+INCLUDE_MODULES = [
+    'app.workers.recommendation_tasks',
+    'app.workers.manual_action_tasks',
+    'app.workers.ml_training_tasks',
+    'app.workers.change_learning_tasks',
+    'app.workers.search_term_tasks',
+    'app.workers.search_term_learning_tasks',
+    'app.workers.fireflies_tasks',
+    'app.workers.ben_eligibility_tasks',
+    'app.workers.visual_grading_tasks',
+    'app.workers.copy_learning_tasks',
+    'app.workers.activity_tasks',
+    'app.workers.meta_ml_tasks',
+    'app.workers.call_notes_embedding_tasks',
+    'app.workers.mac_mini_polling_tasks',
+    'app.workers.meta_leads_sync_tasks',
+    'app.workers.meta_leads_webhook_tasks',
+    'app.workers.meta_forms_discovery_tasks',
+    'app.workers.ctm_forward_tasks',
+    'app.workers.connection_health_tasks',
+    'app.workers.meta_sync_health_tasks',
+    'app.workers.insight_digest_tasks',
+    'app.workers.synth_takeaway_tasks',
+    # Phase 4 Track A — analyst thread memory (per-message embed +
+    # 1-sentence Haiku summary, debounced backfill every 5 min).
+    'app.workers.thread_memory_tasks',
+    # Phase 4 Track B — rolling per-project memory + recurring topic
+    # detection. Sonnet 4.6 for the rolling summary, Haiku 4.5 for
+    # topic labels. Nightly orchestrator queues per-project workers.
+    'app.workers.project_memory_tasks',
+    'app.workers.queue_depth_tasks',
+    'app.workers.trial_tasks',
+    'app.workers.org_data_backfill_tasks',
+    'app.workers.onboarding_email_tasks',
+    'app.workers.data_validation_tasks',
+    'app.workers.http_metrics_tasks',
+    'app.workers.task_failure_tasks',
+    'app.workers.db_pool_metrics_tasks',
+    'app.workers.gdpr_tasks',
+    'app.workers.meta_lead_transfer_tasks',
+    'app.workers.crm_notification_tasks',
+    'app.workers.rep_analytics_tasks',
+    'app.workers.crm_import_tasks',
+    'app.workers.crm_prospect_sync_tasks',
+    # Command Center hero — Clarion-driven dashboard surface (epic 12).
+    # session_delta_tasks removed in v2.1 (the "since you were last here"
+    # strip was dropped from the hero layout).
+    'app.workers.state_of_business_tasks',
+    'app.workers.clarion_brief_tasks',
+    'app.workers.clarion_starter_tasks',
+    # Phase 6 — proactive anomaly detection. Hourly business-hours
+    # detector that writes Notification rows with notification_type
+    # 'anomaly_detected' for the analyst sidebar inbox.
+    'app.workers.anomaly_detection_tasks',
+    # Phase 7 — workflow multipliers. tick_template_schedules fires
+    # every minute and enqueues run_template per due row.
+    'app.workers.template_scheduler_tasks',
+    # Dialer watchdog — hard-kills stuck calls when a rep's tab dies
+    # while awaiting_decision=True.
+    'app.workers.dialer_watchdog_tasks',
+]
+
 # Create Celery app
 celery_app = Celery(
     'clearpath_ml',
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
-    include=[
-        'app.workers.recommendation_tasks',
-        'app.workers.manual_action_tasks',
-        'app.workers.ml_training_tasks',
-        'app.workers.change_learning_tasks',
-        'app.workers.search_term_tasks',
-        'app.workers.search_term_learning_tasks',
-        'app.workers.fireflies_tasks',
-        'app.workers.ben_eligibility_tasks',
-        'app.workers.visual_grading_tasks',
-        'app.workers.copy_learning_tasks',
-        'app.workers.activity_tasks',
-        'app.workers.meta_ml_tasks',
-        'app.workers.call_notes_embedding_tasks',
-        'app.workers.mac_mini_polling_tasks',
-        'app.workers.meta_leads_sync_tasks',
-        'app.workers.meta_leads_webhook_tasks',
-        'app.workers.meta_forms_discovery_tasks',
-        'app.workers.ctm_forward_tasks',
-        'app.workers.connection_health_tasks',
-        'app.workers.meta_sync_health_tasks',
-        'app.workers.learning_quality_tasks',
-        'app.workers.insight_digest_tasks',
-        'app.workers.synth_takeaway_tasks',
-        'app.workers.queue_depth_tasks',
-        'app.workers.trial_tasks',
-        'app.workers.org_data_backfill_tasks',
-        'app.workers.onboarding_email_tasks',
-        'app.workers.data_validation_tasks',
-        'app.workers.http_metrics_tasks',
-        'app.workers.task_failure_tasks',
-        'app.workers.db_pool_metrics_tasks',
-        'app.workers.gdpr_tasks',
-        'app.workers.meta_lead_transfer_tasks',
-        'app.workers.crm_notification_tasks',
-        'app.workers.rep_analytics_tasks',
-        'app.workers.crm_import_tasks',
-        'app.workers.crm_prospect_sync_tasks',
-        # Command Center hero — Clarion-driven dashboard surface (epic 12).
-        # session_delta_tasks removed in v2.1 (the "since you were last here"
-        # strip was dropped from the hero layout).
-        'app.workers.state_of_business_tasks',
-        'app.workers.clarion_brief_tasks',
-        'app.workers.clarion_starter_tasks',
-        # Dialer watchdog — hard-kills stuck calls when a rep's tab dies
-        # while awaiting_decision=True.
-        'app.workers.dialer_watchdog_tasks',
-    ]
+    include=INCLUDE_MODULES,
 )
+
+# Smoke test: surface import-time failures BEFORE the worker advertises
+# itself to the broker. Task modules import `celery_app` to register
+# `@celery_app.task` decorators, so this must run AFTER the constructor
+# above (otherwise we trip a circular import). It still fires before
+# Celery's own deferred autodiscovery, so import-time crashes (e.g. a
+# `mkdir` PermissionError in an ML helper) abort the process with a
+# single aggregated traceback instead of being buried mid-stdout.
+# See app/core/worker_bootstrap.py for the full why.
+verify_task_modules_importable(INCLUDE_MODULES)
 
 # Celery configuration
 celery_config = {
@@ -129,13 +155,16 @@ celery_config['task_routes'] = {
     'app.workers.insight_digest_tasks.*':           {'queue': 'batch'},
     'app.workers.clarion_brief_tasks.*':            {'queue': 'batch'},
     'app.workers.clarion_starter_tasks.*':          {'queue': 'batch'},
+    'app.workers.anomaly_detection_tasks.*':        {'queue': 'batch'},
+    'app.workers.template_scheduler_tasks.*':       {'queue': 'batch'},
     'app.workers.call_notes_embedding_tasks.*':     {'queue': 'batch'},
-    'app.workers.learning_quality_tasks.*':         {'queue': 'batch'},
     'app.workers.search_term_learning_tasks.*':     {'queue': 'batch'},
     'app.workers.change_learning_tasks.*':          {'queue': 'batch'},
     'app.workers.copy_learning_tasks.*':            {'queue': 'batch'},
     'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
+    'app.workers.thread_memory_tasks.*':            {'queue': 'batch'},
+    'app.workers.project_memory_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
@@ -169,10 +198,6 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.ml_training_tasks.retrain_ml_models',
         'schedule': crontab(hour=2, minute=0, day_of_week=0),  # Run weekly on Sunday at 2 AM
     },
-    'learn-from-feedback': {
-        'task': 'app.workers.ml_training_tasks.learn_from_feedback',
-        'schedule': crontab(hour=5, minute=0),  # Run daily at 5 AM
-    },
     'optimize-search-terms-weekly': {
         'task': 'app.workers.search_term_tasks.optimize_search_terms_weekly',
         'schedule': crontab(day_of_week=6, hour=2, minute=30),  # Run weekly on Sunday at 2:30 AM
@@ -186,15 +211,6 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=6, minute=30),  # Run daily at 6:30 AM (after measurement at 6 AM)
         'options': {'expires': 3600}
     },
-    'analyze-search-term-success': {
-        'task': 'app.workers.search_term_learning_tasks.analyze_search_term_success_rate',
-        'schedule': crontab(hour=7, minute=0),  # Run daily at 7:00 AM (after learning extraction)
-        'options': {'expires': 3600}
-    },
-    'analyze-search-term-trends': {
-        'task': 'app.workers.search_term_tasks.analyze_search_term_trends',
-        'schedule': crontab(day_of_week=0, hour=3, minute=0),  # Run weekly on Monday at 3 AM
-    },
     'sync-fireflies-daily': {
         'task': 'app.workers.fireflies_tasks.sync_fireflies_for_all_users',
         'schedule': crontab(hour=18, minute=0),  # Run daily at 6 PM
@@ -206,14 +222,6 @@ celery_app.conf.beat_schedule = {
     'extract-change-learnings': {
         'task': 'app.workers.change_learning_tasks.extract_change_learnings',
         'schedule': crontab(hour=4, minute=0),  # Run daily at 4:00 AM (after linkage)
-    },
-    'analyze-recommendation-success': {
-        'task': 'app.workers.change_learning_tasks.analyze_recommendation_success_rate',
-        'schedule': crontab(hour=4, minute=30),  # Run daily at 4:30 AM (after learning extraction)
-    },
-    'retrain-with-feedback': {
-        'task': 'app.workers.ml_training_tasks.retrain_with_feedback',
-        'schedule': crontab(day_of_week=0, hour=5, minute=0),  # Run weekly on Sunday at 5:00 AM (Stage 3)
     },
     # B.E.N. Eligibility Tasks
     'ben-auto-reverify-census': {
@@ -233,18 +241,14 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=1, minute=0),  # Run daily at 1 AM (before other ML tasks)
         'options': {'expires': 7200}  # 2 hour expiry
     },
-    # Copy Learning ML Feedback Loop Tasks
-    'collect-copy-performance-daily': {
-        'task': 'app.workers.copy_learning_tasks.collect_copy_performance',
-        'schedule': crontab(hour=7, minute=30),  # Run daily at 7:30 AM (after other ML tasks)
-        'kwargs': {'days': 7},
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
-    'retrain-copy-weights-weekly': {
-        'task': 'app.workers.copy_learning_tasks.retrain_copy_weights',
-        'schedule': crontab(day_of_week=0, hour=6, minute=0),  # Run weekly on Sunday at 6 AM
-        'options': {'expires': 7200}  # 2 hour expiry
-    },
+    # Copy Learning ML Feedback Loop Tasks — beat entries deactivated per
+    # ticket 86e1bpkqu (audit DEFER bucket). Task code + service code +
+    # tables (copy_generation_log, copy_pattern_weights) are intact and
+    # importable; the AI copy generation feature that feeds copy_generation_log
+    # is dormant, so the daily collector and weekly retrainer were running
+    # against an empty table. Restore by re-adding the two beat entries when
+    # the copy-generation UI ships and rows start flowing.
+
     # =========================================================================
     # ACTIVITY MONITORING TASKS
     # =========================================================================
@@ -255,11 +259,6 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 30}
     },
     # Generate daily activity report at 1 AM
-    'activity-daily-report': {
-        'task': 'app.workers.activity_tasks.generate_daily_report',
-        'schedule': crontab(hour=1, minute=0),  # Daily at 1 AM
-        'options': {'expires': 3600}
-    },
     # Cleanup old activity logs weekly on Sunday at 3 AM
     'activity-cleanup-old': {
         'task': 'app.workers.activity_tasks.cleanup_old_activities',
@@ -285,11 +284,6 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 7200}  # 2 hour expiry
     },
     # Daily anomaly check for all Meta Ads accounts at 10 AM
-    'meta-daily-anomaly-check': {
-        'task': 'check_meta_anomalies_daily',
-        'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
     # Back-fill actual lead outcomes into ml_predictions_log for A/B test significance
     'backfill-ml-prediction-actuals': {
         'task': 'backfill_ml_prediction_actuals',
@@ -360,22 +354,50 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC
         'options': {'expires': 7200}  # 2 hour expiry
     },
-    # Weekly synth report Key Takeaways (Monday 6 AM UTC — before digest)
-    'weekly-synth-takeaways': {
-        'task': 'app.workers.synth_takeaway_tasks.generate_synth_takeaways',
-        'schedule': crontab(day_of_week=1, hour=6, minute=0),  # Monday 6 AM UTC
-        'options': {'expires': 7200}
+    # Pulse Key Takeaways — split by horizon so cadence matches purpose.
+    # See docs/SESSION_NOTES_2026-05-11_analyst_v3.md (Phase 6 fold-in)
+    # for the rationale. Anomalies detected by `detect_anomalies` are
+    # folded into the data blob both tasks send to Clarion via the
+    # shared `format_recent_anomalies` helper.
+    #
+    # 7-day takeaway → weekly Monday 04:30 UTC. The 7d window is the
+    # tactical horizon ("this week vs last week"); weekly matches when
+    # operators naturally re-plan tactics.
+    'weekly-synth-takeaways-7d': {
+        'task': 'app.workers.synth_takeaway_tasks.generate_synth_takeaways_7d',
+        'schedule': crontab(day_of_week=1, hour=4, minute=30),
+        'options': {'expires': 7200},
+    },
+    # 30-day takeaway → monthly on the 1st at 05:00 UTC. The 30d window is
+    # the strategic horizon; daily refresh would surface noise, not signal.
+    'monthly-synth-takeaways-30d': {
+        'task': 'app.workers.synth_takeaway_tasks.generate_synth_takeaways_30d',
+        'schedule': crontab(day_of_month=1, hour=5, minute=0),
+        'options': {'expires': 7200},
+    },
+    # Phase 4 Track A — analyst thread-memory backfill. Walks recent
+    # assistant messages without an embedding/summary and queues per-
+    # message workers. 5-minute cadence acts as a debounce so a
+    # fast-moving conversation doesn't get summarized after every turn.
+    'analyst-thread-memory-backfill': {
+        'task': 'app.workers.thread_memory_tasks.backfill_pending_thread_memory',
+        'schedule': crontab(minute='*/5'),  # every 5 minutes
+        'options': {'expires': 300}  # 5min expiry — next tick supersedes
+    },
+    # Phase 4 Track B — rolling project memory + recurring topic detection.
+    # Walks every project with new activity since its last refresh and
+    # queues per-project workers. Nightly at 4:30 AM UTC. Sonnet 4.6 for
+    # the rolling summary, Haiku 4.5 for the topic labels.
+    'nightly-project-memory': {
+        'task': 'app.workers.project_memory_tasks.refresh_all_active_projects',
+        'schedule': crontab(hour=4, minute=30),
+        'options': {'expires': 7200}  # 2h expiry
     },
     # =========================================================================
     # ML LEARNING QUALITY EVALUATION (Phase 6 — Task 6.1)
     # =========================================================================
     # Weekly quality check: compares acceptance rate + impact scores week-over-week.
     # Runs Sunday 6:15 AM (after Stage 3 retraining at 5 AM, after copy weights at 6 AM).
-    'evaluate-learning-quality': {
-        'task': 'app.workers.learning_quality_tasks.evaluate_learning_quality',
-        'schedule': crontab(day_of_week=0, hour=6, minute=15),  # Weekly Sunday 6:15 AM
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
     # =========================================================================
     # CONNECTION HEALTH MONITORING (Phase 7)
     # =========================================================================
@@ -449,11 +471,6 @@ celery_app.conf.beat_schedule = {
     },
     # Re-tag Google Ads + GA4 rows written by CPTS under the internal sentinel
     # org_id so SaaS users can see them through RLS. Runs daily at 8 AM UTC.
-    'retag-sentinel-data': {
-        'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_data',
-        'schedule': crontab(hour=8, minute=0),
-        'options': {'expires': 7200}
-    },
     # =========================================================================
     # DATA QUALITY VALIDATION
     # =========================================================================
@@ -569,6 +586,28 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.clarion_starter_tasks.generate_clarion_starters',
         'schedule': crontab(hour=4, minute=0),
         'options': {'expires': 7200},
+    },
+    # Phase 6 — proactive anomaly detection (daily at 03:15 UTC, just
+    # before the 03:30 daily brief generator). Hourly scanning made no
+    # sense given upstream data only refreshes 1-2x/day; the once-daily
+    # cadence covers the same surface at 1/8 the compute cost. The
+    # `clarion_brief_tasks` and `synth_takeaway_tasks` workers both call
+    # `format_recent_anomalies` to fold the day's anomalies into the
+    # Clarion-facing data blobs for their respective surfaces.
+    'detect-anomalies-daily': {
+        'task': 'app.workers.anomaly_detection_tasks.detect_anomalies',
+        'schedule': crontab(hour=3, minute=15),
+        'options': {'expires': 3000},
+    },
+    # Phase 7 — workflow multipliers. tick_template_schedules fires every
+    # minute, picks up template_schedules rows whose next_run_at has passed,
+    # and enqueues per-row run_template. The minute cadence is the polling
+    # interval — actual firings respect each schedule's cadence + user TZ
+    # + quiet_hours. expires=50 so a missed tick never stacks.
+    'tick-template-schedules-every-minute': {
+        'task': 'app.workers.template_scheduler_tasks.tick_template_schedules',
+        'schedule': crontab(),  # every minute
+        'options': {'expires': 50},
     },
     # =========================================================================
     # DIALER WATCHDOG — hard-kills calls when the rep's browser stalls

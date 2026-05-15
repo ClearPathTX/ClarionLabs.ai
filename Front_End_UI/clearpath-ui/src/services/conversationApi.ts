@@ -13,6 +13,12 @@ export interface Message {
   role: 'user' | 'assistant'
   content: string
   data_summary?: any
+  /** Phase 1 Track C — resolved date range echoed by the analyst this
+   *  turn. Persisted so the TimeWindowChip survives page refresh. */
+  time_window?: { start: string; end: string }
+  /** Phase 1 Track C — per-block reasoning strings keyed by block_id.
+   *  Persisted so ConfidenceChips survive page refresh. */
+  confidence_reasoning?: Record<string, string>
   error?: boolean
   created_at?: string
 }
@@ -162,19 +168,37 @@ class ConversationApiService {
   }
 
   /**
-   * Search for messages across conversations
+   * Search for messages across conversations.
+   *
+   * Backend response (Phase 3) includes an HTML-marked `snippet` (with
+   * `<mark>` wrappers around match terms) and a `rank` score. Both are
+   * optional in the type so the FE keeps working against an older backend
+   * that hasn't been deployed yet — the implementation just forwards the
+   * raw JSON either way.
    */
   async searchMessages(params: {
     query: string
     limit?: number
-  }): Promise<Array<{ message: Message; conversation: { id: number; title: string } }>> {
+  }): Promise<
+    Array<{
+      message: Message
+      conversation: { id: number; title: string }
+      snippet?: string
+      rank?: number
+    }>
+  > {
     const queryParams = new URLSearchParams()
     queryParams.append('query', params.query)
     if (params.limit) queryParams.append('limit', String(params.limit))
 
-    return this.request<Array<{ message: Message; conversation: { id: number; title: string } }>>(
-      `/search/messages?${queryParams.toString()}`
-    )
+    return this.request<
+      Array<{
+        message: Message
+        conversation: { id: number; title: string }
+        snippet?: string
+        rank?: number
+      }>
+    >(`/search/messages?${queryParams.toString()}`)
   }
 
   /**

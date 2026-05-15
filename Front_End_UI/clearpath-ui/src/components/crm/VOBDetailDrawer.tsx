@@ -1,11 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   X, Shield, CheckCircle2, XCircle, AlertTriangle,
-  Upload, Trash2, FileText, Loader2, User,
+  Upload, Trash2, FileText, Loader2, User, Download, ScanSearch,
 } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
-import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary } from '../../services/crmApi'
+import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, VOBParsePDFResponse } from '../../services/crmApi'
 import { CollapsibleSection } from './CollapsibleSection'
+import { ParsedFieldsReviewPanel } from './ParsedFieldsReviewPanel'
+import { PolicyDetailsBlocks, hasPolicyData } from './PolicyDetailsSection'
+import { VOBFilesList } from './VOBFilesList'
+import { useCRM } from '../../contexts/CRMContext'
 
 /* ------------------------------------------------------------------ */
 /*  Props                                                              */
@@ -29,11 +33,13 @@ const fmt = (n: number | null | undefined) =>
 const pct = (n: number | null | undefined) => (n != null ? `${n}%` : '—')
 
 const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
-  working:          { label: 'Working',          cls: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)' },
-  pending_approval: { label: 'Pending Approval', cls: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)' },
-  complete:         { label: 'Complete',          cls: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)' },
-  denied:           { label: 'Denied',            cls: 'bg-(--crit-soft) text-(--crit) border-(--crit-line)' },
-  expired:          { label: 'Expired',           cls: 'bg-(--surface-2) text-(--ink-soft) border-(--hairline-2)' },
+  sent:                { label: 'Sent',                cls: 'bg-blue-500/10 text-blue-400 border-blue-500/20' },
+  in_progress:         { label: 'In Progress',         cls: 'bg-(--warn-soft) text-(--warn) border-(--warn-line)' },
+  pending_approval:    { label: 'Pending Approval',    cls: 'bg-orange-500/10 text-orange-400 border-orange-500/20' },
+  approved:            { label: 'Approved',             cls: 'bg-(--ok-soft) text-(--ok) border-(--ok-line)' },
+  approved_with_funds: { label: 'Approved w/ Funds',   cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
+  denied:              { label: 'Denied',               cls: 'bg-(--crit-soft) text-(--crit) border-(--crit-line)' },
+  expired:             { label: 'Expired',              cls: 'bg-(--surface-2) text-(--ink-soft) border-(--hairline-2)' },
 }
 
 const PRIORITY_LABELS: Record<string, { label: string; cls: string }> = {
@@ -240,6 +246,9 @@ function StediSection({ ben }: { ben: BenEligibilitySummary }) {
 /* ------------------------------------------------------------------ */
 
 export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBDetailDrawerProps) {
+  const { orgCrmConfig } = useCRM()
+  const isBiller = orgCrmConfig.user_role === 'biller'
+
   const [detail, setDetail] = useState<VOBDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -250,11 +259,23 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
   const [denyReason, setDenyReason] = useState('')
   const [showApproveNotes, setShowApproveNotes] = useState(false)
   const [approveNotes, setApproveNotes] = useState('')
+  const [approveIntent, setApproveIntent] = useState<'approved' | 'approved_with_funds'>('approved')
 
   // Files
   const [files, setFiles] = useState<any[]>([])
   const [uploading, setUploading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // PDF Auto-Parse
+  const [parsing, setParsing] = useState(false)
+  const [parsedResult, setParsedResult] = useState<VOBParsePDFResponse | null>(null)
+  const [showParseReview, setShowParseReview] = useState(false)
+  const [applyingParsed, setApplyingParsed] = useState(false)
+  const parseFileInputRef = useRef<HTMLInputElement>(null)
+  // Bumped after every successful parse so VOBFilesList refetches the
+  // attached-files list and shows the newly auto-saved PDF without
+  // requiring a full drawer remount.
+  const [filesRefreshKey, setFilesRefreshKey] = useState(0)
 
   /* ── Fetch ──────────────────────────────────────────────────────── */
 
@@ -335,6 +356,8 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
       setShowDenyModal(false)
       setShowApproveNotes(false)
       onUpdate()
+      // Refetch detail so the drawer shows updated status/buttons
+      await fetchDetail()
     } catch (err: any) {
       console.error('Status change failed:', err)
     } finally {
@@ -370,13 +393,92 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
     }
   }
 
+  /* ── PDF download ───────────────────────────────────────────────── */
+
+  const [downloading, setDownloading] = useState(false)
+
+  const handleDownloadPdf = async () => {
+    if (!detail) return
+    setDownloading(true)
+    try {
+      const blob = await crmApi.downloadVobPdf(detail.id)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `VOB_${(detail.lead_name || detail.lead_id || '').toString().replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    } catch (err: any) {
+      console.error('PDF download failed:', err)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  /* ── PDF Auto-Parse ────────────────────────────────────────────── */
+
+  const handleParsePdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file || !detail) return
+    setParsing(true)
+    setParsedResult(null)
+    try {
+      const result = await crmApi.parseVobPdf(detail.lead_id, detail.id, file)
+      setParsedResult(result)
+      // Parse-pdf endpoint auto-saves the source PDF to S3 + CRMLeadFile,
+      // so refresh the attached-files list to surface the new row.
+      setFilesRefreshKey((k) => k + 1)
+      if (result.error) {
+        console.error('Parse error:', result.error)
+      } else {
+        setShowParseReview(true)
+      }
+    } catch (err: any) {
+      console.error('Parse failed:', err)
+    } finally {
+      setParsing(false)
+      if (parseFileInputRef.current) parseFileInputRef.current.value = ''
+    }
+  }
+
+  const handleApplyParsed = async () => {
+    if (!detail || !parsedResult) return
+    setApplyingParsed(true)
+    try {
+      // Forward the FULL parser output (not just filtered updates) so the
+      // server can stash field_map + sections in parsed_pdf_data JSONB.
+      // Without this, any parsed field outside the column allowlist is lost.
+      await crmApi.applyParsedVobPdf(detail.lead_id, detail.id, {
+        vob_updates: parsedResult.vob_updates,
+        lead_updates: parsedResult.lead_updates,
+        save_full_parsed: true,
+        field_map: parsedResult.field_map,
+        sections: parsedResult.sections,
+        coverage_services: parsedResult.coverage_services,
+        accreditations: parsedResult.accreditations,
+        parse_quality: parsedResult.parse_quality,
+      })
+      setShowParseReview(false)
+      setParsedResult(null)
+      fetchDetail()
+      onUpdate()
+    } catch (err: any) {
+      console.error('Apply parsed failed:', err)
+    } finally {
+      setApplyingParsed(false)
+    }
+  }
+
   /* ── Render ─────────────────────────────────────────────────────── */
 
   if (!open) return null
 
-  const statusCfg = detail ? STATUS_LABELS[detail.status] || STATUS_LABELS.working : STATUS_LABELS.working
+  const DEFAULT_STATUS = { label: 'Unknown', cls: 'bg-(--surface-2) text-(--ink-soft) border-(--hairline-2)' }
+  const statusCfg = detail ? STATUS_LABELS[detail.status] || DEFAULT_STATUS : DEFAULT_STATUS
   const priorityCfg = detail?.file_priority ? PRIORITY_LABELS[detail.file_priority] : null
-  const isFinalized = detail?.status === 'complete' || detail?.status === 'denied'
+  const isFinalized = detail?.status === 'approved' || detail?.status === 'approved_with_funds' || detail?.status === 'denied'
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -408,9 +510,21 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
               )}
             </div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors shrink-0">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {detail && (
+              <button
+                onClick={handleDownloadPdf}
+                disabled={downloading}
+                title="Download PDF"
+                className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--accent) transition-colors"
+              >
+                {downloading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
+              </button>
+            )}
+            <button onClick={onClose} className="p-2 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* ── Body ────────────────────────────────────────────────── */}
@@ -479,6 +593,95 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 </CollapsibleSection>
               )}
 
+              {/* ── Section 1b: VOB Source Documents (auto-saved on parse) ── */}
+              {/* Every PDF the biller uploads + parses is persisted to S3 + */}
+              {/* CRMLeadFile so admins can re-pull the original document */}
+              {/* weeks later (payer disputes, audit reviews, etc.). */}
+              <CollapsibleSection title="VOB Source Documents" icon={<FileText className="w-4 h-4" />} accentColor="blue" defaultOpen>
+                <VOBFilesList leadId={detail.lead_id} vobId={detail.id} refreshKey={filesRefreshKey} />
+              </CollapsibleSection>
+
+              {/* ── Section 1c: Policy & Coverage Details (auto-filled from PDF) ─ */}
+              {/* Renders inside CollapsibleSection so the chrome matches the */}
+              {/* surrounding sections. hasPolicyData() short-circuits the */}
+              {/* whole section for legacy rows so the drawer doesn't grow an */}
+              {/* empty "PDF data" stub when none has been parsed yet. */}
+              {hasPolicyData(detail) && (
+                <CollapsibleSection title="Policy & Coverage Details" icon={<FileText className="w-4 h-4" />} accentColor="teal" defaultOpen>
+                  <PolicyDetailsBlocks detail={detail} />
+                </CollapsibleSection>
+              )}
+
+              {/* ── Section 1d: Additional VOB Fields (editable, migration 195) ─ */}
+              {/* Promoted to inline-editable columns so billers can correct a */}
+              {/* miss-parse without re-uploading. Grouped to mirror the source */}
+              {/* PDF's section structure (Subscriber → Pharmacy → Flags → ...). */}
+              <CollapsibleSection title="Additional VOB Fields" icon={<FileText className="w-4 h-4" />} accentColor="cyan" defaultOpen={false}>
+                <div className="space-y-3">
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Subscriber Details</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="SSN (masked)" value={detail.subscriber_ssn} onSave={v => saveField('subscriber_ssn', v)} disabled={isFinalized} />
+                      <InlineField label="Relationship" value={detail.subscriber_relationship} onSave={v => saveField('subscriber_relationship', v)} disabled={isFinalized} />
+                      <InlineField label="Address" value={detail.subscriber_address} type="textarea" onSave={v => saveField('subscriber_address', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Pharmacy</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Pharmacy Vendor" value={detail.pharmacy_vendor} onSave={v => saveField('pharmacy_vendor', v)} disabled={isFinalized} />
+                      <InlineField label="Pharmacy Phone" value={detail.pharmacy_vendor_phone} onSave={v => saveField('pharmacy_vendor_phone', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Plan Flags</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="VOB Complete" value={detail.vob_complete} onSave={v => saveField('vob_complete', v)} disabled={isFinalized} />
+                      <InlineField label="AOB / PTP" value={detail.aob_ptp} onSave={v => saveField('aob_ptp', v)} disabled={isFinalized} />
+                      <InlineField label="Primary Policy" value={detail.is_primary_policy} onSave={v => saveField('is_primary_policy', v)} disabled={isFinalized} />
+                      <InlineField label="COBRA" value={detail.cobra} onSave={v => saveField('cobra', v)} disabled={isFinalized} />
+                      <InlineField label="Through Employer" value={detail.plan_through_employer} onSave={v => saveField('plan_through_employer', v)} disabled={isFinalized} />
+                      <InlineField label="Month-to-Month" value={detail.month_to_month_plan} onSave={v => saveField('month_to_month_plan', v)} disabled={isFinalized} />
+                      <InlineField label="ACA Plan" value={detail.aca_plan} onSave={v => saveField('aca_plan', v)} disabled={isFinalized} />
+                      <InlineField label="Ded → OOP" value={detail.ded_applies_to_oop} onSave={v => saveField('ded_applies_to_oop', v)} disabled={isFinalized} />
+                      <InlineField label="Coins → OOP" value={detail.coins_apply_to_oop} onSave={v => saveField('coins_apply_to_oop', v)} disabled={isFinalized} />
+                      <InlineField label="UA Covered" value={detail.ua_covered} onSave={v => saveField('ua_covered', v)} disabled={isFinalized} />
+                      <InlineField label="Freestanding OK" value={detail.freestanding_facility_covered} onSave={v => saveField('freestanding_facility_covered', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Plan Attributes</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Plan Year Type" value={detail.plan_year_calendar_year} onSave={v => saveField('plan_year_calendar_year', v)} disabled={isFinalized} />
+                      <InlineField label="Ind/Family" value={detail.individual_family_plan} onSave={v => saveField('individual_family_plan', v)} disabled={isFinalized} />
+                      <InlineField label="Last COB Date" value={detail.date_of_last_cob} onSave={v => saveField('date_of_last_cob', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Cost-Share Rules</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="OON Fee Schedule" value={detail.oon_fee_schedule} onSave={v => saveField('oon_fee_schedule', v)} disabled={isFinalized} />
+                      <InlineField label="Preexisting Excl." value={detail.preexisting_exclusions} type="textarea" onSave={v => saveField('preexisting_exclusions', v)} disabled={isFinalized} />
+                      <InlineField label="3rd-Party Pricing" value={detail.third_party_pricing} onSave={v => saveField('third_party_pricing', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Drug Screen / UA</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Dollar Limits" value={detail.dollar_limits} onSave={v => saveField('dollar_limits', v)} disabled={isFinalized} />
+                      <InlineField label="UA Restrictions" value={detail.ua_limits_restrictions} type="textarea" onSave={v => saveField('ua_limits_restrictions', v)} disabled={isFinalized} />
+                      <InlineField label="Code 80305" value={detail.ua_code_80305} onSave={v => saveField('ua_code_80305', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Other</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="State Restrictions" value={detail.state_restrictions} type="textarea" onSave={v => saveField('state_restrictions', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                </div>
+              </CollapsibleSection>
+
               {/* ── Section 2: Biller Review (editable) ────────── */}
               <CollapsibleSection title="Biller Review" icon={<FileText className="w-4 h-4" />} accentColor="cyan" defaultOpen>
                 <div className="divide-y divide-(--hairline-2)/20">
@@ -530,16 +733,29 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                     </div>
                   ))}
                   {!isFinalized && (
-                    <div>
-                      <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileUpload} />
-                      <button
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={uploading}
-                        className="flex items-center gap-2 text-xs text-(--accent) hover:text-(--accent)/80 py-1.5 px-2 transition-colors"
-                      >
-                        {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                        {uploading ? 'Uploading...' : 'Upload Document'}
-                      </button>
+                    <div className="flex items-center gap-3">
+                      <div>
+                        <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileUpload} />
+                        <button
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={uploading}
+                          className="flex items-center gap-2 text-xs text-(--accent) hover:text-(--accent)/80 py-1.5 px-2 transition-colors"
+                        >
+                          {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                          {uploading ? 'Uploading...' : 'Upload Document'}
+                        </button>
+                      </div>
+                      <div>
+                        <input ref={parseFileInputRef} type="file" accept=".pdf" className="hidden" onChange={handleParsePdf} />
+                        <button
+                          onClick={() => parseFileInputRef.current?.click()}
+                          disabled={parsing}
+                          className="flex items-center gap-2 text-xs text-violet-400 hover:text-violet-300 py-1.5 px-2 transition-colors"
+                        >
+                          {parsing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanSearch className="w-3.5 h-3.5" />}
+                          {parsing ? 'Parsing...' : 'Parse VOB PDF'}
+                        </button>
+                      </div>
                     </div>
                   )}
                   {files.length === 0 && isFinalized && (
@@ -548,11 +764,21 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 </div>
               </CollapsibleSection>
 
+              {/* ── Parse Review Panel ────────────────────────── */}
+              {showParseReview && parsedResult && (
+                <ParsedFieldsReviewPanel
+                  result={parsedResult}
+                  applying={applyingParsed}
+                  onApply={handleApplyParsed}
+                  onDiscard={() => { setShowParseReview(false); setParsedResult(null) }}
+                />
+              )}
+
               {/* ── Finalized info ─────────────────────────────── */}
-              {detail.status === 'complete' && detail.approved_at && (
+              {(detail.status === 'approved' || detail.status === 'approved_with_funds') && detail.approved_at && (
                 <div className="rounded-xl p-3 bg-(--ok-soft) border border-(--ok-line) text-xs text-(--ok)">
                   <CheckCircle2 className="w-4 h-4 inline mr-1.5" />
-                  Completed {new Date(detail.approved_at).toLocaleDateString()}
+                  {detail.status === 'approved_with_funds' ? 'Approved with Funds' : 'Approved'} {new Date(detail.approved_at).toLocaleDateString()}
                 </div>
               )}
               {detail.status === 'denied' && detail.denial_reason && (
@@ -566,7 +792,8 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
         </div>
 
         {/* ── Footer: Status Actions ──────────────────────────────── */}
-        {detail && !loading && !isFinalized && (
+        {/* Billers only have actions on sent/in_progress — hide footer otherwise */}
+        {detail && !loading && !isFinalized && !(isBiller && detail.status === 'pending_approval') && (
           <div className="shrink-0 border-t border-(--hairline) bg-(--surface)/90 px-5 py-3">
             {/* Deny modal inline */}
             {showDenyModal && (
@@ -593,10 +820,12 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
               </div>
             )}
 
-            {/* Approve notes inline */}
+            {/* Approve notes inline — intent set by which footer button opened it */}
             {showApproveNotes && (
               <div className="mb-3 p-3 bg-(--surface-2) rounded-xl border border-(--hairline-2)/30 space-y-2">
-                <p className="text-xs font-semibold text-(--ok)">Approval Notes (optional)</p>
+                <p className="text-xs font-semibold text-(--ok)">
+                  {approveIntent === 'approved_with_funds' ? 'Approve with Funds — notes (optional)' : 'Approval Notes (optional)'}
+                </p>
                 <textarea
                   value={approveNotes}
                   onChange={e => setApproveNotes(e.target.value)}
@@ -608,52 +837,70 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 <div className="flex gap-2 justify-end">
                   <button onClick={() => setShowApproveNotes(false)} className="text-xs text-(--ink-soft) px-3 py-1.5">Cancel</button>
                   <button
-                    onClick={() => changeStatus('complete', { approved: true, approval_notes: approveNotes.trim() || undefined })}
+                    onClick={() => changeStatus(approveIntent, { approved: true, approval_notes: approveNotes.trim() || undefined })}
                     disabled={saving}
-                    className="text-xs font-medium px-3 py-1.5 bg-(--ok) text-white rounded-lg disabled:opacity-50"
+                    className={`text-xs font-medium px-3 py-1.5 text-white rounded-lg disabled:opacity-50 ${
+                      approveIntent === 'approved_with_funds' ? 'bg-emerald-500' : 'bg-(--ok)'
+                    }`}
                   >
-                    Confirm Complete
+                    {approveIntent === 'approved_with_funds' ? 'Confirm Approve w/ Funds' : 'Confirm Approve'}
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Action buttons */}
+            {/* Action buttons — per-stage */}
             {!showDenyModal && !showApproveNotes && (
               <div className="flex items-center gap-2">
-                {detail.status === 'working' && (
+                {/* SENT → Mark In Progress */}
+                {detail.status === 'sent' && (
+                  <button
+                    onClick={() => changeStatus('in_progress')}
+                    disabled={saving}
+                    className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--warn) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+                  >
+                    Mark In Progress
+                  </button>
+                )}
+
+                {/* IN PROGRESS → Submit for Approval, Deny (deny hidden for billers) */}
+                {detail.status === 'in_progress' && (
                   <>
-                    <button
-                      onClick={() => setShowApproveNotes(true)}
-                      disabled={saving}
-                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--ok) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
-                    >
-                      Mark Complete
-                    </button>
                     <button
                       onClick={() => changeStatus('pending_approval')}
                       disabled={saving}
-                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--warn) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-orange-500 text-white hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
                       Submit for Approval
                     </button>
-                    <button
-                      onClick={() => setShowDenyModal(true)}
-                      disabled={saving}
-                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--crit) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
-                    >
-                      Deny
-                    </button>
+                    {!isBiller && (
+                      <button
+                        onClick={() => setShowDenyModal(true)}
+                        disabled={saving}
+                        className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--crit) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+                      >
+                        Deny
+                      </button>
+                    )}
                   </>
                 )}
-                {detail.status === 'pending_approval' && (
+
+                {/* PENDING APPROVAL → Approve / Approve w/ Funds / Deny (manager only) */}
+                {detail.status === 'pending_approval' && !isBiller && (
                   <>
                     <button
-                      onClick={() => setShowApproveNotes(true)}
+                      onClick={() => { setApproveIntent('approved'); setShowApproveNotes(true) }}
                       disabled={saving}
                       className="flex-1 py-2 text-sm font-medium rounded-xl bg-(--ok) text-white hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
                       Approve
+                    </button>
+                    <button
+                      onClick={() => { setApproveIntent('approved_with_funds'); setShowApproveNotes(true) }}
+                      disabled={saving}
+                      className="flex-1 py-2 text-sm font-medium rounded-xl bg-emerald-500 text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+                    >
+                      Approve w/ Funds
                     </button>
                     <button
                       onClick={() => setShowDenyModal(true)}
@@ -669,11 +916,11 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
           </div>
         )}
 
-        {/* Reopen button for finalized */}
-        {detail && isFinalized && (
+        {/* Reopen button for finalized (manager only — billers cannot reopen) */}
+        {detail && isFinalized && !isBiller && (
           <div className="shrink-0 border-t border-(--hairline) bg-(--surface)/90 px-5 py-3">
             <button
-              onClick={() => changeStatus('working')}
+              onClick={() => changeStatus('sent')}
               disabled={saving}
               className="w-full py-2 text-sm font-medium rounded-xl border border-(--hairline-2) text-(--ink-soft) hover:bg-(--surface-3)/30 transition-colors disabled:opacity-50"
             >

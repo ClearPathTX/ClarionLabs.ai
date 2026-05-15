@@ -22,10 +22,15 @@ CRM_EVENT_TYPES = [
     "no_activity",
     "lead_created",
     "note_added",
-    # VOB Dashboard
+    # VOB Dashboard — legacy (kept for existing pref rows)
     "vob_complete",
     "vob_denied",
     "vob_assigned",
+    # VOB Dashboard — 6-stage workflow
+    "vob_sent",
+    "vob_in_progress",
+    "vob_pending_approval",
+    "vob_approved",
     # Messaging / Chatter
     "mention",
     # Admin Alerts / Admit Process
@@ -39,6 +44,12 @@ CRM_EVENT_TYPES = [
     "lead_followed_update",
     # Internal Messenger — new message in a lead chat room
     "messenger_message",
+    # Pitch notes — closer submitted a pitch note
+    "pitch_note_complete",
+    # Refer out — lead referred to an external facility
+    "refer_out",
+    # Admit alert — in-app bell when a lead is marked admitted
+    "admit_alert",
 ]
 
 # Default preferences when no explicit pref row exists
@@ -60,6 +71,16 @@ DEFAULT_PREFS = {
     "workflow_action": {"in_app": True, "email": False},
     "lead_followed_update": {"in_app": True, "email": False},
     "messenger_message": {"in_app": True, "email": True},
+    # 6-stage VOB
+    "vob_sent": {"in_app": True, "email": True},
+    "vob_in_progress": {"in_app": True, "email": True},
+    "vob_pending_approval": {"in_app": True, "email": True},
+    "vob_approved": {"in_app": True, "email": True},
+    # Pitch / Refer
+    "pitch_note_complete": {"in_app": True, "email": True},
+    "refer_out": {"in_app": True, "email": True},
+    # Admit alert — bell only; welcome letter + admin alert emails sent via templates
+    "admit_alert": {"in_app": True, "email": False},
 }
 
 
@@ -114,12 +135,135 @@ def notify_crm_event(
             user = db.query(User).filter(User.id == target_user_id).first()
             if user and user.email:
                 from app.services.email_service import email_service
+                link = _build_event_deep_link(event_type, extra_data or {}, user, db=db)
+                link_html = (
+                    f"<p><a href='{link}'>View in ClarionLabs</a></p>" if link else ""
+                )
+                link_text = f"\n\nView: {link}" if link else ""
                 email_service.send_email(
                     to_email=user.email,
                     subject=f"CRM: {title}",
-                    body_html=f"<p>{message}</p>",
-                    body_text=message,
+                    body_html=f"<p>{message}</p>{link_html}",
+                    body_text=f"{message}{link_text}",
                 )
                 logger.debug(f"CRM email sent to {user.email} for {event_type}")
         except Exception as e:
             logger.error(f"Failed to send CRM email notification: {e}")
+
+
+def _is_biller_recipient(db: Optional[Session], user_id: Optional[int]) -> bool:
+    """True if the user has an active biller-role membership in any org.
+
+    Billers can only reach the biller portal — they get redirected away from
+    /saas/crm/* paths — so notifications must point them at /saas/biller/...
+    instead. We do the lookup defensively (best-effort) so a missing db or
+    transient query failure falls back to the non-biller link.
+    """
+    if not db or not user_id:
+        return False
+    try:
+        from app.models.sqlalchemy_models import OrganizationMember
+        return db.query(OrganizationMember).filter(
+            OrganizationMember.user_id == user_id,
+            OrganizationMember.role == 'biller',
+            OrganizationMember.status == 'active',
+        ).first() is not None
+    except Exception:
+        return False
+
+
+def _build_event_deep_link(
+    event_type: str,
+    extra_data: dict,
+    recipient: Optional[User] = None,
+    db: Optional[Session] = None,
+) -> Optional[str]:
+    """Build a deep-link URL for an emailed CRM notification.
+
+    Routing by audience:
+    - Billers (OrganizationMember.role='biller') get /saas/biller/queue links
+      because every other /saas/crm path snaps them back to the portal.
+    - Other SaaS users (User.user_type == 'saas') get /saas/crm/... paths.
+    - Internal users get /crm/... paths.
+
+    Pulls base URL from settings.FRONTEND_URL.
+    """
+    from app.core.config import settings
+    base = (settings.FRONTEND_URL or "https://www.clarionlabs.ai").rstrip("/")
+
+    is_biller = _is_biller_recipient(db, recipient.id if recipient else None)
+    is_saas = bool(recipient and recipient.user_type == "saas")
+    crm_root = "/saas/crm" if is_saas else "/crm"
+    lead_id = extra_data.get("lead_id")
+    vob_id = extra_data.get("vob_id")
+
+    # ── Biller routing — they can't reach prospect/lead pages at all ────
+    if is_biller:
+        # All biller events route into the queue; vob_id is preserved as a
+        # query param so the drawer can auto-open once Phase 3.5 wires URL
+        # state. /messages handles @mentions and messenger events.
+        if event_type in ("mention", "messenger_message"):
+            return f"{base}/saas/messages"
+        if vob_id:
+            return f"{base}/saas/biller/queue?vob={vob_id}"
+        return f"{base}/saas/biller/queue"
+
+    if event_type == "mention":
+        room_id = extra_data.get("room_id")
+        if room_id and lead_id:
+            return f"{base}{crm_root}/prospects/{lead_id}?room={room_id}"
+        if lead_id:
+            return f"{base}{crm_root}/prospects/{lead_id}"
+        return None
+    if event_type == "messenger_message":
+        room_id = extra_data.get("room_id")
+        if lead_id:
+            qs = f"?room={room_id}" if room_id else ""
+            return f"{base}{crm_root}/prospects/{lead_id}{qs}"
+        return None
+    if event_type in ("vob_sent", "vob_in_progress", "vob_pending_approval",
+                      "vob_approved", "vob_complete", "vob_denied", "vob_assigned"):
+        if vob_id:
+            return f"{base}{crm_root}/vob-dashboard?vob={vob_id}"
+        return f"{base}{crm_root}/vob-dashboard"
+    if lead_id:
+        return f"{base}{crm_root}/prospects/{lead_id}"
+    return None
+
+
+def notify_managers(
+    db: Session,
+    org_id: str,
+    event_type: str,
+    title: str,
+    message: str,
+    extra_data: Optional[dict] = None,
+):
+    """
+    Send a CRM notification to all admin/owner users in the organization.
+
+    Used for events that require manager attention (VOB in-progress,
+    pitch notes, refer-outs, etc.).
+    """
+    from app.models.sqlalchemy_models import OrganizationMember
+
+    try:
+        members = (
+            db.query(OrganizationMember)
+            .filter(
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.status == "active",
+                OrganizationMember.role.in_(["admin", "owner"]),
+            )
+            .all()
+        )
+
+        for member in members:
+            notify_crm_event(
+                db, org_id, event_type, member.user_id,
+                title=title, message=message, extra_data=extra_data,
+            )
+
+        logger.debug(f"notify_managers: {event_type} sent to {len(members)} managers in org {org_id}")
+    except Exception as e:
+        logger.warning(f"notify_managers failed for {event_type}: {e}")

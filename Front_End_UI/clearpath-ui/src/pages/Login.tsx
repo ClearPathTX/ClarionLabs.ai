@@ -4,7 +4,6 @@ import { TYPE, useAuthPalette } from '../lib/clarion-tokens'
 import { AuthFrame } from '../components/auth/AuthFrame'
 import { Field, Input, Btn, Eyebrow, Icon } from '../components/auth/AuthPrimitives'
 import { LoginSplash } from '../components/auth/LoginSplash'
-import { authApi } from '../services/authApi'
 import { saasApi } from '../services/saasApi'
 
 export const Login = () => {
@@ -121,7 +120,7 @@ export const Login = () => {
     setIsLoading(true)
 
     try {
-      const response = await authApi.login(email, password)
+      const response = await saasApi.login(email, password)
 
       // Navigate to redirect path if provided (only relative paths), otherwise by user type
       const destination = (redirectPath && redirectPath.startsWith('/'))

@@ -18,7 +18,7 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.pii_encryption import compute_pii_hash
+from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 
 # Valid Clarion CRM statuses (canonical lowercase set)
 _VALID_STATUSES = frozenset({
@@ -717,7 +717,7 @@ class CRMImportOrchestrator:
                 email = mapped.get("email", "").strip()
                 phone = mapped.get("phone", "").strip() or mapped.get("mobile", "").strip()
                 email_hash = compute_pii_hash(email, "email") if email else None
-                phone_hash = compute_pii_hash(phone, "phone") if phone else None
+                phone_hash = compute_crm_phone_hash(phone)
 
                 is_dup = (
                     (email_hash and email_hash in existing_email_hashes) or
@@ -871,7 +871,7 @@ class CRMImportOrchestrator:
                 email = mapped.get("contact_email", "").strip()
                 name = contact_name
 
-                phone_hash = compute_pii_hash(phone, "phone") if phone else None
+                phone_hash = compute_crm_phone_hash(phone)
                 email_hash = compute_pii_hash(email, "email") if email else None
                 name_hash = compute_pii_hash(name, "name") if name else None
 
@@ -1332,7 +1332,7 @@ class CRMImportOrchestrator:
                     insurance_provider=mapped.get("insurance_provider"),
                     member_id=mapped.get("member_id"),
                     plan_type=mapped.get("plan_type"),
-                    status=mapped.get("status") or "working",
+                    status=mapped.get("status") or "sent",
                     priority=mapped.get("priority"),
                     program=mapped.get("program"),
                     facility_name=mapped.get("facility_name"),

@@ -31,6 +31,20 @@ function setInCache<T>(key: string, data: T): void {
   cache.set(key, { data, timestamp: Date.now() })
 }
 
+/** Invalidate every cache entry whose key starts with `endpointPrefix`.
+ *  Used by mutation methods (dismiss/restore) so subsequent GETs re-fetch
+ *  from the network instead of returning the now-stale list.
+ *
+ *  Cache keys are formatted `${endpoint}:${JSON.stringify(opts)}` so a
+ *  prefix match catches all option variants of the same endpoint. */
+function invalidateCachePrefix(endpointPrefix: string): void {
+  for (const key of Array.from(cache.keys())) {
+    if (key.startsWith(`${endpointPrefix}:`)) {
+      cache.delete(key)
+    }
+  }
+}
+
 // ============================================================================
 // Types (mirror app/routes/google_ads_dashboard_api.py pydantic models)
 // ============================================================================
@@ -758,6 +772,134 @@ class GoogleAdsDashboardApiService {
           r.conversions.toFixed(2),
           r.cost_per_conversion.toFixed(2),
         ].join(',')
+      ),
+    ].join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${filename}.csv`
+    link.click()
+    window.URL.revokeObjectURL(url)
+  }
+
+  // ---- Search-term recommendation lifecycle (dismiss / restore) ----
+  // Mutates skip the cache and invalidate the matching GET cache entries
+  // on success so a subsequent `getSearchTermRecommendations()` doesn't
+  // return the now-stale list.
+
+  private async patchRecStatus<T>(path: string): Promise<T> {
+    const url = `${this.baseUrl}/google-ads-dashboard${path}`
+    const res = await apiFetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
+    })
+    if (!res.ok) throw new Error(`Failed to PATCH ${path}: ${res.statusText}`)
+    return (await res.json()) as T
+  }
+
+  async dismissKeywordRec(id: number): Promise<KeywordRecommendation> {
+    const row = await this.patchRecStatus<KeywordRecommendation>(
+      `/search-term-recommendations/${id}/dismiss`,
+    )
+    invalidateCachePrefix('/search-term-recommendations')
+    return row
+  }
+
+  async restoreKeywordRec(id: number): Promise<KeywordRecommendation> {
+    const row = await this.patchRecStatus<KeywordRecommendation>(
+      `/search-term-recommendations/${id}/restore`,
+    )
+    invalidateCachePrefix('/search-term-recommendations')
+    return row
+  }
+
+  async dismissNegativeKeywordRec(id: number): Promise<NegativeKeywordRecommendation> {
+    const row = await this.patchRecStatus<NegativeKeywordRecommendation>(
+      `/search-term-recommendations/negatives/${id}/dismiss`,
+    )
+    invalidateCachePrefix('/search-term-recommendations/negatives')
+    invalidateCachePrefix('/search-term-recommendations')
+    return row
+  }
+
+  async restoreNegativeKeywordRec(id: number): Promise<NegativeKeywordRecommendation> {
+    const row = await this.patchRecStatus<NegativeKeywordRecommendation>(
+      `/search-term-recommendations/negatives/${id}/restore`,
+    )
+    invalidateCachePrefix('/search-term-recommendations/negatives')
+    invalidateCachePrefix('/search-term-recommendations')
+    return row
+  }
+
+  // ---- CSV exports for the recommendation tables ----
+  // Mirror the pattern of exportSearchTermsToCSV below (Blob + link.click).
+
+  exportKeywordRecsToCSV(
+    rows: KeywordRecommendation[],
+    filename = 'google_ads_keyword_recommendations',
+  ): void {
+    if (!rows.length) return
+    const headers = [
+      'Search Term', 'Campaign', 'Match', 'Opportunity Score', 'Confidence',
+      'Conversions', 'Cost', 'CTR %', 'CPA', 'Volume', 'Est. Monthly Impact',
+      'Status', 'Created',
+    ]
+    const csv = [
+      headers.join(','),
+      ...rows.map(r =>
+        [
+          `"${r.search_term}"`,
+          `"${r.campaign_name || ''}"`,
+          r.recommended_match_type || '',
+          r.opportunity_score.toFixed(1),
+          r.confidence.toFixed(2),
+          r.conversions,
+          r.cost.toFixed(2),
+          (r.ctr * 100).toFixed(2),
+          r.cpa.toFixed(2),
+          r.volume,
+          r.estimated_monthly_impact.toFixed(2),
+          r.status,
+          r.created_at,
+        ].join(','),
+      ),
+    ].join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${filename}.csv`
+    link.click()
+    window.URL.revokeObjectURL(url)
+  }
+
+  exportNegativeRecsToCSV(
+    rows: NegativeKeywordRecommendation[],
+    filename = 'google_ads_negative_recommendations',
+  ): void {
+    if (!rows.length) return
+    const headers = [
+      'Search Term', 'Campaign', 'Reason', 'Match', 'Risk Score', 'Confidence',
+      'Clicks', 'Cost', 'Conversions', 'Est. Monthly Savings', 'Status', 'Created',
+    ]
+    const csv = [
+      headers.join(','),
+      ...rows.map(r =>
+        [
+          `"${r.search_term}"`,
+          `"${r.campaign_name || ''}"`,
+          `"${r.reason || ''}"`,
+          r.recommended_match_type || '',
+          r.risk_score.toFixed(1),
+          r.confidence.toFixed(2),
+          r.clicks,
+          r.cost.toFixed(2),
+          r.conversions,
+          r.estimated_monthly_savings.toFixed(2),
+          r.status,
+          r.created_at,
+        ].join(','),
       ),
     ].join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
