@@ -4293,6 +4293,12 @@ class Organization(Base):
     grace_final_warning_email_at = Column(DateTime, nullable=True)
     subscription_current_period_end = Column(DateTime, nullable=True)
     subscription_cancel_at_period_end = Column(Boolean, default=False)
+    # Grandfathered customers — pre-launch orgs backfilled by migration 196 to
+    # Operator-tier feature access at no charge. Frontend renders a "Founding
+    # customer" badge instead of the upgrade prompt; the billing webhook
+    # treats these orgs as locked (`is_legacy=True` means no Stripe upgrades).
+    # New orgs created after the migration get `is_legacy=False`.
+    is_legacy = Column(Boolean, default=False, nullable=False, server_default='false')
 
     # CTM integration — keyword to match source column in call_level_data
     # e.g. "flagler" matches "Flagler Health & Wellness - Meta Ads"

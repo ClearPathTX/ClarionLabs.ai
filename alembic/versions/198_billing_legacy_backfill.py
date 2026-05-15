@@ -1,7 +1,7 @@
 """Billing tier rollout: add is_legacy flag + backfill existing orgs to Operator.
 
-Revision ID: 196_billing_legacy_backfill
-Revises: 195_merge_rbac_and_vob_heads
+Revision ID: 198_billing_legacy_backfill
+Revises: 197_merge_rbac_and_vob_heads
 Create Date: 2026-05-14
 
 Phase (a) of the Clarion billing rollout. Three changes:
@@ -45,8 +45,8 @@ import sqlalchemy as sa
 from alembic import op
 
 
-revision = "196_billing_legacy_backfill"
-down_revision = "195_merge_rbac_and_vob_heads"
+revision = "198_billing_legacy_backfill"
+down_revision = "197_merge_rbac_and_vob_heads"
 branch_labels = None
 depends_on = None
 
@@ -76,7 +76,7 @@ def upgrade() -> None:
                 server_default=sa.text("false"),
             ),
         )
-        logger.info("Migration 196: added organizations.is_legacy column")
+        logger.info("Migration 198: added organizations.is_legacy column")
 
     # --- 2. Log the pre-backfill distribution so we can audit later ---
     pre_rows = bind.execute(
@@ -87,7 +87,7 @@ def upgrade() -> None:
         )
     ).fetchall()
     pre_summary = ", ".join(f"{r[0]}/{r[1]}={r[2]}" for r in pre_rows) or "(empty)"
-    logger.info("Migration 196 BEFORE: %s", pre_summary)
+    logger.info("Migration 198 BEFORE: %s", pre_summary)
 
     # --- 3. Backfill: every org currently in the table becomes legacy/operator/active ---
     # The WHERE clause guards re-runs by only touching rows that aren't
@@ -103,7 +103,7 @@ def upgrade() -> None:
         )
     )
     logger.info(
-        "Migration 196: backfilled %d organizations to legacy/operator/active",
+        "Migration 198: backfilled %d organizations to legacy/operator/active",
         result.rowcount,
     )
 
@@ -118,7 +118,7 @@ def upgrade() -> None:
         ", ".join(f"{r[0]}/{r[1]}/legacy={r[2]}={r[3]}" for r in post_rows)
         or "(empty)"
     )
-    logger.info("Migration 196 AFTER: %s", post_summary)
+    logger.info("Migration 198 AFTER: %s", post_summary)
 
 
 def downgrade() -> None:

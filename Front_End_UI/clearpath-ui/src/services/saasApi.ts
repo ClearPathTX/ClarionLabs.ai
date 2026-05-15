@@ -302,6 +302,16 @@ export interface PortalSessionResponse {
   portal_url: string
 }
 
+/** Period-scoped usage snapshot returned alongside the subscription status.
+ *  `used` is the count since the current billing period started; `included`
+ *  mirrors the tier's bundled cap; `overage` is the chargeable difference
+ *  (zero while the org is within their bundle). */
+export interface UsageSnapshot {
+  used: number
+  included: number
+  overage: number
+}
+
 export interface SubscriptionStatus {
   subscription_tier: string
   subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'incomplete'
@@ -309,6 +319,32 @@ export interface SubscriptionStatus {
   cancel_at_period_end: boolean
   stripe_customer_id?: string
   stripe_subscription_id?: string
+  /** Grandfathered customer. Backfilled by migration 198. Frontend renders a
+   *  "Founding customer" badge instead of the upgrade prompt for these orgs. */
+  is_legacy: boolean
+  /** Display name for the tier (Pro / Business / Operator / Enterprise). */
+  tier_name: string
+  /** Monthly price in cents (0 for Enterprise / Contact sales). */
+  tier_monthly_price_cents: number
+  /** Annual price in cents — applied at the annual billing cadence; ~17% off. */
+  tier_annual_price_cents: number
+  /** VOB checks used this billing period vs included cap. */
+  vob_usage: UsageSnapshot
+  /** Analyst tokens used this billing period vs included cap. */
+  token_usage: UsageSnapshot
+}
+
+/** Plan in the public catalog returned by /saas/billing/plans. */
+export interface BillingPlan {
+  key: 'pro' | 'business' | 'operator' | 'enterprise'
+  name: string
+  tagline: string
+  monthly_price_cents: number
+  annual_price_cents: number
+  vob_checks_included: number
+  analyst_tokens_included: number
+  is_self_serve: boolean
+  features: string[]
 }
 
 export interface BillingEvent {
@@ -1994,7 +2030,14 @@ class SaaSApiService {
     return response.json()
   }
 
-  async getPlans(): Promise<any> {
+  async getPlans(): Promise<{
+    current_tier: string
+    current_status: string
+    is_legacy: boolean
+    plans: BillingPlan[]
+    trial: { duration_days: number; ends_at: string | null }
+    add_ons: Array<{ key: string; display_name: string; feature: string; active: boolean }>
+  }> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/plans`)
     if (!response.ok) throw new Error('Failed to fetch plans')
     return response.json()
