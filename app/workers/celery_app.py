@@ -461,10 +461,12 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
     },
-    # Demo data auto-reset (daily at 3:30 AM UTC)
-    'reset-demo-data-daily': {
+    # Demo data auto-reset every 6h. Demo user is shared across visitors; a
+    # periodic wipe-and-reseed keeps one visitor from clobbering another's
+    # session. Manual /saas/demo-reset stays as the escape hatch.
+    'reset-demo-data-periodic': {
         'task': 'app.workers.demo_tasks.reset_demo_data_task',
-        'schedule': crontab(hour=3, minute=30),
+        'schedule': crontab(hour='*/6', minute=30),
         'options': {'expires': 3600}
     },
     # Re-tag Google Ads + GA4 rows written by CPTS under the internal sentinel

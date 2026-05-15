@@ -59,6 +59,14 @@ async def refresh_meta_token(connection: OrganizationOAuthConnection, db: Sessio
     Raises:
         TokenRefreshError: If refresh fails
     """
+    # Demo connections have placeholder tokens — any refresh attempt would explode
+    # against Meta's API. Return empty string; demo routes serve data from the DB
+    # and check is_demo separately before using a token.
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(connection.organization_id):
+        logger.debug(f"Skipping Meta token refresh for demo connection {connection.id}")
+        return ""
+
     # Get current token (decrypt if encrypted)
     current_token = connection.access_token_encrypted
     if is_encrypted(current_token):
@@ -213,6 +221,11 @@ async def refresh_salesforce_token(connection: OrganizationOAuthConnection, db: 
     Raises:
         TokenRefreshError: If refresh fails
     """
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(connection.organization_id):
+        logger.debug(f"Skipping Salesforce token refresh for demo connection {connection.id}")
+        return ""
+
     # Get refresh token (decrypt if encrypted)
     refresh_token = connection.refresh_token_encrypted
     if not refresh_token:
@@ -306,6 +319,11 @@ async def refresh_google_token(connection: OrganizationOAuthConnection, db: Sess
     Raises:
         TokenRefreshError: If refresh fails
     """
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(connection.organization_id):
+        logger.debug(f"Skipping Google token refresh for demo connection {connection.id} (service={connection.service})")
+        return ""
+
     refresh_token = connection.refresh_token_encrypted
     if not refresh_token:
         logger.warning(f"Google connection {connection.id} has no refresh token")
@@ -391,6 +409,16 @@ async def get_valid_token(
     Raises:
         TokenRefreshError: If token is invalid and cannot be refreshed
     """
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(connection.organization_id):
+        # Demo connections have placeholder tokens; never attempt to refresh
+        # against the real provider. Callers that need a working token must
+        # check is_demo separately and serve seeded data from the DB.
+        logger.debug(
+            f"Skipping token dispatch for demo connection {connection.id} (service={connection.service})"
+        )
+        return ""
+
     service = connection.service
 
     if service == "meta_ads":

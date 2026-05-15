@@ -18,19 +18,24 @@ class GoogleAdsService:
     """
 
     @staticmethod
-    def is_keyword_paused(keyword_text: str, campaign_name: Optional[str] = None) -> Optional[bool]:
+    def is_keyword_paused(
+        keyword_text: str,
+        campaign_name: Optional[str] = None,
+        organization_id: Optional[str] = None,
+    ) -> Optional[bool]:
         """
         Check if a keyword is paused in Google Ads.
 
         Args:
             keyword_text: The keyword to check
             campaign_name: Optional campaign name to narrow search
+            organization_id: Pass to short-circuit for demo orgs
 
         Returns:
             True if paused, False if enabled, None if not found or error
         """
         try:
-            client = get_google_ads_client()
+            client = get_google_ads_client(organization_id=organization_id)
             if not client:
                 logger.warning("Google Ads client not configured, skipping pause check")
                 return None
@@ -49,19 +54,24 @@ class GoogleAdsService:
             return None
 
     @staticmethod
-    def get_keyword_status(keyword_text: str, campaign_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    def get_keyword_status(
+        keyword_text: str,
+        campaign_name: Optional[str] = None,
+        organization_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         """
         Get complete keyword status information from Google Ads.
 
         Args:
             keyword_text: The keyword to look up
             campaign_name: Optional campaign name to narrow search
+            organization_id: Pass to short-circuit for demo orgs
 
         Returns:
             Dictionary with keyword status info or None if not found/error
         """
         try:
-            client = get_google_ads_client()
+            client = get_google_ads_client(organization_id=organization_id)
             if not client:
                 logger.warning("Google Ads client not configured, skipping status check")
                 return None
@@ -84,7 +94,11 @@ class GoogleAdsService:
             return None
 
     @staticmethod
-    def validate_pause_recommendation(keyword_text: str, campaign_name: Optional[str] = None) -> Dict[str, Any]:
+    def validate_pause_recommendation(
+        keyword_text: str,
+        campaign_name: Optional[str] = None,
+        organization_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Validate whether a "pause keyword" recommendation should proceed.
 
@@ -93,6 +107,7 @@ class GoogleAdsService:
         Args:
             keyword_text: The keyword to validate
             campaign_name: Optional campaign name to narrow search
+            organization_id: Pass to short-circuit for demo orgs
 
         Returns:
             Dictionary with:
@@ -101,7 +116,9 @@ class GoogleAdsService:
             - current_status: str or None (current status in Google Ads if found)
         """
         try:
-            status_info = GoogleAdsService.get_keyword_status(keyword_text, campaign_name)
+            status_info = GoogleAdsService.get_keyword_status(
+                keyword_text, campaign_name, organization_id=organization_id
+            )
 
             if status_info is None:
                 # Keyword not found - can't validate, allow recommendation to proceed
@@ -146,7 +163,11 @@ class GoogleAdsService:
             }
 
     @staticmethod
-    def validate_bid_adjustment_recommendation(keyword_text: str, campaign_name: Optional[str] = None) -> Dict[str, Any]:
+    def validate_bid_adjustment_recommendation(
+        keyword_text: str,
+        campaign_name: Optional[str] = None,
+        organization_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Validate whether a "bid adjustment" recommendation should proceed.
 
@@ -155,6 +176,7 @@ class GoogleAdsService:
         Args:
             keyword_text: The keyword to validate
             campaign_name: Optional campaign name to narrow search
+            organization_id: Pass to short-circuit for demo orgs
 
         Returns:
             Dictionary with:
@@ -164,7 +186,9 @@ class GoogleAdsService:
             - current_status: str or None (current status in Google Ads if found)
         """
         try:
-            status_info = GoogleAdsService.get_keyword_status(keyword_text, campaign_name)
+            status_info = GoogleAdsService.get_keyword_status(
+                keyword_text, campaign_name, organization_id=organization_id
+            )
 
             if status_info is None:
                 # Keyword not found - can't adjust bid on non-existent keyword
@@ -205,18 +229,22 @@ class GoogleAdsService:
             }
 
     @staticmethod
-    def get_ad_group_keywords(ad_group_id: int) -> Optional[List[Dict[str, Any]]]:
+    def get_ad_group_keywords(
+        ad_group_id: int,
+        organization_id: Optional[str] = None,
+    ) -> Optional[List[Dict[str, Any]]]:
         """
         Get all keywords in an ad group from Google Ads.
 
         Args:
             ad_group_id: Google Ads ad group ID
+            organization_id: Pass to short-circuit for demo orgs
 
         Returns:
             List of keyword dicts with status/bid info, or None if error
         """
         try:
-            client = get_google_ads_client()
+            client = get_google_ads_client(organization_id=organization_id)
             if not client:
                 logger.warning("Google Ads client not configured, skipping ad group keywords fetch")
                 return None
@@ -230,15 +258,19 @@ class GoogleAdsService:
             return None
 
 
-def is_keyword_paused_in_google_ads(keyword_text: str) -> bool:
+def is_keyword_paused_in_google_ads(
+    keyword_text: str,
+    organization_id: Optional[str] = None,
+) -> bool:
     """
     Quick helper to check if a keyword is paused in Google Ads.
 
     Args:
         keyword_text: The keyword to check
+        organization_id: Pass to short-circuit for demo orgs
 
     Returns:
         True if paused, False otherwise (defaults to False on error)
     """
-    result = GoogleAdsService.is_keyword_paused(keyword_text)
+    result = GoogleAdsService.is_keyword_paused(keyword_text, organization_id=organization_id)
     return result is True
