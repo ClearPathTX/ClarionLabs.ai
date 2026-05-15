@@ -87,7 +87,7 @@ class SalesforceFetcherMixin:
                     fs = resolve_lead_funnel_stage(
                         sf_context.lead_value_to_funnel, lead.status, lead.stage_status,
                     )
-                    if fs:
+                    if fs and fs in funnel:
                         funnel[fs] += 1
                     group = sf_context.source_value_to_group.get(lead.lead_source, "other") if lead.lead_source else "other"
                     source_groups[group] += 1
@@ -195,7 +195,7 @@ class SalesforceFetcherMixin:
                 for opp in opps:
                     fs = sf_context.opp_value_to_funnel.get(opp.stage_name)
                     amt = float(opp.amount or 0)
-                    if fs and fs != "new":
+                    if fs and fs != "new" and fs in funnel_counts:
                         funnel_counts[fs] += 1
                         funnel_amounts[fs] += amt
 
@@ -587,7 +587,7 @@ class SalesforceFetcherMixin:
                 fs = resolve_lead_funnel_stage(
                     sf_context.lead_value_to_funnel, lead.status, lead.stage_status,
                 )
-                if fs:
+                if fs and fs in SYNTH_FUNNEL_STAGES:
                     groups[group][fs] += 1
 
             # Apply cumulative funnel per group.
