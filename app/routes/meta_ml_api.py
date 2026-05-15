@@ -175,7 +175,10 @@ async def predict_leads(
                     model.label_encoders = pkls.get("label_encoders", {})
                     version_loaded = True
         except Exception as route_err:
-            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+            # Per Fix #4: this fallback is how the 8-week creative outage
+            # went undetected — debug logs aren't shipped, so silent
+            # registry failures masqueraded as success. Surface as WARNING.
+            logger.warning(f"PredictionRouter unavailable, using legacy load: {route_err}")
         if not version_loaded:
             try:
                 model.load()
@@ -315,7 +318,10 @@ async def detect_fatigue(
                     detector.feature_columns = pkls.get("feature_columns", detector.feature_columns)
                     version_loaded = True
         except Exception as route_err:
-            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+            # Per Fix #4: this fallback is how the 8-week creative outage
+            # went undetected — debug logs aren't shipped, so silent
+            # registry failures masqueraded as success. Surface as WARNING.
+            logger.warning(f"PredictionRouter unavailable, using legacy load: {route_err}")
         if not version_loaded:
             try:
                 detector.load()
@@ -420,7 +426,10 @@ async def optimize_demographics(
                     optimizer.cluster_model = pkls.get("cluster_model")
                     version_loaded = True
         except Exception as route_err:
-            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+            # Per Fix #4: this fallback is how the 8-week creative outage
+            # went undetected — debug logs aren't shipped, so silent
+            # registry failures masqueraded as success. Surface as WARNING.
+            logger.warning(f"PredictionRouter unavailable, using legacy load: {route_err}")
         if not version_loaded:
             try:
                 optimizer.load()
@@ -531,7 +540,10 @@ async def predict_creative_performance(
                     model.feature_columns = pkls.get("feature_columns")
                     version_loaded = True
         except Exception as route_err:
-            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+            # Per Fix #4: this fallback is how the 8-week creative outage
+            # went undetected — debug logs aren't shipped, so silent
+            # registry failures masqueraded as success. Surface as WARNING.
+            logger.warning(f"PredictionRouter unavailable, using legacy load: {route_err}")
         if not version_loaded:
             try:
                 model.load()
@@ -645,7 +657,10 @@ async def detect_anomalies(
                     detector.dbscan_params = pkls.get("dbscan_params", {})
                     version_loaded = True
         except Exception as route_err:
-            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+            # Per Fix #4: this fallback is how the 8-week creative outage
+            # went undetected — debug logs aren't shipped, so silent
+            # registry failures masqueraded as success. Surface as WARNING.
+            logger.warning(f"PredictionRouter unavailable, using legacy load: {route_err}")
         if not version_loaded:
             try:
                 detector.load()
@@ -724,14 +739,41 @@ async def check_today_anomalies(
             MetaAnomalyAnalyzer
         )
 
+        # Route to correct version (mirrors POST /detect/anomalies).
+        # Without this, the quick-check served a stale 1.10.0-on-disk
+        # detector forever, ignoring registry activations and A/B tests.
         detector = MetaAnomalyDetector()
+        version_loaded = False
         try:
-            detector.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Anomaly detection model not trained"
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            router_inst = PredictionRouter(db)
+            version_id_used, _ab_test_id = router_inst.get_version_for_request(
+                "anomaly", account_id
             )
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("anomaly", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    detector.isolation_forest = pkls.get("isolation_forest")
+                    detector.scaler = pkls.get("scaler", detector.scaler)
+                    detector.baseline_stats = pkls.get("baseline_stats")
+                    detector.dbscan_params = pkls.get("dbscan_params", {})
+                    version_loaded = True
+        except Exception as route_err:
+            logger.warning(
+                f"PredictionRouter unavailable, using legacy load: {route_err}"
+            )
+
+        if not version_loaded:
+            try:
+                detector.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Anomaly detection model not trained"
+                )
 
         analyzer = MetaAnomalyAnalyzer(db, detector)
         result = analyzer.check_today(account_id)
