@@ -2030,15 +2030,15 @@ def seed_demo_calls(db: Session) -> None:
             campaign_idx += 1
             campaign_ids.append(DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx)
 
-    # Map tracking-number index -> a plausible campaign_id (round-robin within facility)
-    def _campaign_for_tn(fac_idx: int, source: str) -> int:
-        # 5 campaign templates per facility; pick a source-appropriate one
+    # Map tracking-number index -> a plausible campaign_id (round-robin within facility).
+    # campaign_id is BigInteger and references Google Ads numeric IDs in campaign_performance;
+    # Meta campaign IDs are strings (e.g. "DEMO_C_001") and live in meta_ads_campaigns, so
+    # Meta-sourced calls return None here and carry their attribution via utm_source/tracking_source.
+    def _campaign_for_tn(fac_idx: int, source: str):
+        if source != "Google Ads":
+            return None
         base = fac_idx * len(CAMPAIGN_TEMPLATES)
-        if source == "Google Ads":
-            return campaign_ids[base + rng.randint(0, 2)]  # detox/residential/insurance
-        if source == "Meta Ads":
-            return campaign_ids[base + rng.randint(3, 4)]  # brand/remarketing
-        return campaign_ids[base]
+        return campaign_ids[base + rng.randint(0, 2)]  # detox/residential/insurance
 
     for i in range(500):
         days_ago = rng.randint(0, 89)

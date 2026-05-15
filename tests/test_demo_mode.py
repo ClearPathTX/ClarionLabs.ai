@@ -737,6 +737,94 @@ class TestPhase2RowCounts:
             assert f.ctm_receiver_url is not None
             assert "FRT-DEMO-" in f.ctm_receiver_url
 
+    def test_ctm_call_attribution_to_campaign_performance(self, db_session):
+        """Google-Ads-sourced CTM calls must reference a campaign_id that
+        actually exists in campaign_performance. Meta-sourced calls have
+        no compatible numeric ID (Meta uses string IDs in a separate table),
+        so their campaign_id must be NULL — they carry attribution via
+        utm_source/tracking_source instead.
+
+        Regression guard for the bug where Meta-sourced calls were routed
+        to Google Brand/Remarketing campaign IDs."""
+        seed_all_demo_data(db_session)
+
+        # All Google-sourced calls join cleanly to campaign_performance
+        google_calls = db_session.query(CallLevelData).filter(
+            CallLevelData.organization_id == DEMO_ORG_ID,
+            CallLevelData.tracking_source == "Google Ads",
+        ).all()
+        assert len(google_calls) > 0, "expected at least some Google-sourced calls"
+
+        google_campaign_ids = {
+            c.campaign_id for c in
+            db_session.query(CampaignPerformance).filter(
+                CampaignPerformance.organization_id == DEMO_ORG_ID
+            ).all()
+        }
+        assert len(google_campaign_ids) > 0
+
+        for call in google_calls:
+            assert call.campaign_id is not None, \
+                f"Google-sourced call {call.call_id} missing campaign_id"
+            assert call.campaign_id in google_campaign_ids, \
+                f"Google-sourced call {call.call_id} references campaign_id " \
+                f"{call.campaign_id} that does not exist in campaign_performance"
+
+        # Meta-sourced calls have NULL campaign_id (the BigInteger column
+        # cannot hold Meta's string IDs). Attribution still works via
+        # utm_source / tracking_source.
+        meta_calls = db_session.query(CallLevelData).filter(
+            CallLevelData.organization_id == DEMO_ORG_ID,
+            CallLevelData.tracking_source == "Meta Ads",
+        ).all()
+        assert len(meta_calls) > 0, "expected at least some Meta-sourced calls"
+        for call in meta_calls:
+            assert call.campaign_id is None, \
+                f"Meta-sourced call {call.call_id} has campaign_id " \
+                f"{call.campaign_id} — should be NULL (Meta IDs are strings)"
+            assert call.utm_source in ("facebook", "instagram"), \
+                f"Meta-sourced call {call.call_id} has utm_source={call.utm_source}"
+
+
+# ---------------------------------------------------------------------------
+# Reset cadence — celery beat schedule must fire every 6h at :30 UTC.
+# A bare typo (e.g. crontab(minute=30) without hour) would silently ship
+# an hourly reset, clobbering visitors 24x more than intended.
+# ---------------------------------------------------------------------------
+
+class TestResetBeatSchedule:
+    def test_celery_app_schedule_every_6h_at_30(self):
+        """app/workers/celery_app.py must register reset-demo-data-periodic
+        on a 6h/:30 crontab."""
+        from app.workers.celery_app import celery_app
+        from celery.schedules import crontab
+
+        entry = celery_app.conf.beat_schedule.get("reset-demo-data-periodic")
+        assert entry is not None, \
+            "celery_app missing 'reset-demo-data-periodic' beat entry"
+        schedule = entry["schedule"]
+        assert isinstance(schedule, crontab), \
+            f"reset-demo-data-periodic schedule must be a crontab, got {type(schedule)}"
+        assert schedule._orig_minute == "30", \
+            f"expected minute='30', got minute={schedule._orig_minute!r}"
+        assert schedule._orig_hour == "*/6", \
+            f"expected hour='*/6' (every 6h), got hour={schedule._orig_hour!r}"
+
+    def test_task_manager_schedule_every_6h_at_30(self):
+        """app/core/task_manager.py must register the same 6h/:30 crontab
+        as celery_app — they coexist (prod vs local) and drift between
+        them would mean staging and prod reset at different cadences."""
+        from app.core.task_manager import celery_app as task_manager_app
+        from celery.schedules import crontab
+
+        entry = task_manager_app.conf.beat_schedule.get("reset-demo-data-periodic")
+        assert entry is not None, \
+            "task_manager missing 'reset-demo-data-periodic' beat entry"
+        schedule = entry["schedule"]
+        assert isinstance(schedule, crontab)
+        assert schedule._orig_minute == "30"
+        assert schedule._orig_hour == "*/6"
+
 
 # ---------------------------------------------------------------------------
 # is_demo guards — verify the three top-level is_demo_* helpers + that the

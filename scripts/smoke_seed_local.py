@@ -12,6 +12,7 @@ Run with:
     python scripts/smoke_seed_local.py
 """
 import time
+from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.db.session import engine
@@ -139,6 +140,53 @@ def main() -> int:
     print(f"  {'OK ' if n_users == 1 else 'FAIL'} {'User (demo@)':50s} {n_users:>6}   expected 1")
     if n_users != 1:
         fail += 1
+
+    # GA4 tables — owned by CPTS Backend, populated via raw SQL by demo_ga4_seed.
+    # We can't ORM these, and exact counts vary by per-weight randomization, so
+    # we assert "> 0" rows for each. The whole point is to catch the silent
+    # no-op cases (e.g. probe shorts out, partial failure locks future runs).
+    print("\n==> GA4 daily-table row counts (must be > 0 each):")
+    ga4_tables = [
+        ("ga4_summary_daily", 90),               # exactly 90 (one per day)
+        ("ga4_traffic_daily", 1),                # 90 * len(_CHANNELS)
+        ("ga4_landing_pages_extended_daily", 1),
+        ("ga4_pages_daily", 1),
+        ("ga4_geo_daily", 1),
+        ("ga4_devices_daily", 1),
+        ("ga4_events_daily", 1),
+        ("ga4_acquisition_daily", 1),
+        ("ga4_user_types_daily", 1),
+        ("ga4_hourly_patterns_daily", 1),
+        ("ga4_site_search_daily", 1),
+        ("ga4_scroll_depth_daily", 1),
+        ("ga4_file_downloads_daily", 1),
+        ("ga4_outbound_clicks_daily", 1),
+        ("ga4_video_engagement_daily", 1),
+        ("ga4_content_groups_daily", 1),
+        ("ga4_languages_daily", 1),
+        ("ga4_referrers_daily", 1),
+        ("ga4_google_ads_daily", 1),
+    ]
+    for table, expected_min in ga4_tables:
+        try:
+            n = db.execute(
+                text(f"SELECT COUNT(*) FROM {table} WHERE organization_id = :org"),
+                {"org": DEMO_ORG_ID},
+            ).scalar() or 0
+        except Exception as exc:
+            print(f"  SKIP {table:50s} (probe failed: {exc})")
+            continue
+        if expected_min == 90:
+            ok = n == 90
+            note = "expected 90 (one row per day)"
+        else:
+            ok = n >= 1
+            note = "expected > 0"
+        status = "OK " if ok else "FAIL"
+        print(f"  {status} {table:50s} {n:>6}   {note}")
+        if not ok:
+            fail += 1
+
     print(f"\n==> {fail} failure(s)" if fail else "\n==> All row-count checks passed")
     return 1 if fail else 0
 

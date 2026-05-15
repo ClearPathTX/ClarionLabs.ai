@@ -1039,19 +1039,6 @@ def seed_demo_ga4(
         db.rollback()
         return
 
-    # Idempotency check
-    try:
-        existing = db.execute(
-            text("SELECT COUNT(*) FROM ga4_summary_daily WHERE organization_id = :org_id"),
-            {"org_id": demo_org_id},
-        ).scalar() or 0
-        if existing > 0:
-            logger.info(f"Demo GA4 data already present ({existing} summary rows), skipping")
-            return
-    except Exception as exc:
-        logger.warning(f"GA4 idempotency probe failed, attempting seed anyway: {exc}")
-        db.rollback()
-
     mapping_id = _ensure_property_mapping(
         db, demo_org_id, ga4_property_id, google_customer_id
     )
@@ -1061,30 +1048,48 @@ def seed_demo_ga4(
     days = [end_date - timedelta(days=89 - i) for i in range(90)]
     envelopes = [_daily_envelope(rng, d, i) for i, d in enumerate(days)]
 
+    # (seeder_name, table_name, fn) — table_name follows the ga4_<name>_daily convention
     seeders = [
-        ("summary",          _seed_summary),
-        ("traffic",          _seed_traffic),
-        ("landing_pages",    _seed_landing_pages),
-        ("pages",            _seed_pages),
-        ("geo",              _seed_geo),
-        ("devices",          _seed_devices),
-        ("events",           _seed_events),
-        ("acquisition",      _seed_acquisition),
-        ("user_types",       _seed_user_types),
-        ("hourly_patterns",  _seed_hourly_patterns),
-        ("site_search",      _seed_site_search),
-        ("scroll_depth",     _seed_scroll_depth),
-        ("file_downloads",   _seed_file_downloads),
-        ("outbound_clicks",  _seed_outbound_clicks),
-        ("video_engagement", _seed_video_engagement),
-        ("content_groups",   _seed_content_groups),
-        ("languages",        _seed_languages),
-        ("referrers",        _seed_referrers),
+        ("summary",          "ga4_summary_daily",          _seed_summary),
+        ("traffic",          "ga4_traffic_daily",          _seed_traffic),
+        ("landing_pages",    "ga4_landing_pages_extended_daily", _seed_landing_pages),
+        ("pages",            "ga4_pages_daily",            _seed_pages),
+        ("geo",              "ga4_geo_daily",              _seed_geo),
+        ("devices",          "ga4_devices_daily",          _seed_devices),
+        ("events",           "ga4_events_daily",           _seed_events),
+        ("acquisition",      "ga4_acquisition_daily",      _seed_acquisition),
+        ("user_types",       "ga4_user_types_daily",       _seed_user_types),
+        ("hourly_patterns",  "ga4_hourly_patterns_daily",  _seed_hourly_patterns),
+        ("site_search",      "ga4_site_search_daily",      _seed_site_search),
+        ("scroll_depth",     "ga4_scroll_depth_daily",     _seed_scroll_depth),
+        ("file_downloads",   "ga4_file_downloads_daily",   _seed_file_downloads),
+        ("outbound_clicks",  "ga4_outbound_clicks_daily",  _seed_outbound_clicks),
+        ("video_engagement", "ga4_video_engagement_daily", _seed_video_engagement),
+        ("content_groups",   "ga4_content_groups_daily",   _seed_content_groups),
+        ("languages",        "ga4_languages_daily",        _seed_languages),
+        ("referrers",        "ga4_referrers_daily",        _seed_referrers),
     ]
 
     inserted: Dict[str, int] = {}
+    skipped: List[str] = []
     failed: List[str] = []
-    for name, fn in seeders:
+    for name, table, fn in seeders:
+        # Per-table idempotency: skip only this seeder if its table is already populated.
+        # Single-table probes against ga4_summary_daily used to lock out repair runs after
+        # a partial failure — every later table would silently never seed.
+        try:
+            existing = db.execute(
+                text(f"SELECT 1 FROM {table} WHERE organization_id = :org_id LIMIT 1"),
+                {"org_id": demo_org_id},
+            ).fetchone()
+        except Exception as exc:
+            db.rollback()
+            failed.append(name)
+            logger.warning(f"GA4 seed step '{name}' existence probe failed: {exc}")
+            continue
+        if existing is not None:
+            skipped.append(name)
+            continue
         try:
             n = fn(db, mapping_id, demo_org_id, days, envelopes, rng)
             db.commit()  # makes this seeder's rows durable
@@ -1095,27 +1100,43 @@ def seed_demo_ga4(
             logger.warning(f"GA4 seed step '{name}' failed: {exc}")
 
     # google_ads_bridge has a different signature (needs customer_id), runs last
+    bridge_state = "unknown"  # "missing" | "present" | "probe_failed"
     try:
-        n = _seed_google_ads_bridge(
-            db, mapping_id, demo_org_id, google_customer_id, days, envelopes, rng
-        )
-        db.commit()
-        inserted["google_ads_bridge"] = n
+        row = db.execute(
+            text("SELECT 1 FROM ga4_google_ads_daily WHERE organization_id = :org_id LIMIT 1"),
+            {"org_id": demo_org_id},
+        ).fetchone()
+        bridge_state = "present" if row is not None else "missing"
     except Exception as exc:
         db.rollback()
+        bridge_state = "probe_failed"
         failed.append("google_ads_bridge")
-        logger.warning(f"GA4 seed step 'google_ads_bridge' failed: {exc}")
+        logger.warning(f"GA4 seed step 'google_ads_bridge' existence probe failed: {exc}")
+
+    if bridge_state == "missing":
+        try:
+            n = _seed_google_ads_bridge(
+                db, mapping_id, demo_org_id, google_customer_id, days, envelopes, rng
+            )
+            db.commit()
+            inserted["google_ads_bridge"] = n
+        except Exception as exc:
+            db.rollback()
+            failed.append("google_ads_bridge")
+            logger.warning(f"GA4 seed step 'google_ads_bridge' failed: {exc}")
+    elif bridge_state == "present":
+        skipped.append("google_ads_bridge")
 
     total = sum(inserted.values())
     if failed:
         logger.warning(
             f"GA4 demo seed complete with {len(failed)} failures: {failed}. "
-            f"Inserted {total} rows across {len(inserted)} tables."
+            f"Inserted {total} rows across {len(inserted)} tables. Skipped (already seeded): {skipped}."
         )
     else:
         logger.info(
-            f"GA4 demo seed complete: {total} rows across {len(inserted)} tables. "
-            f"Counts: {inserted}"
+            f"GA4 demo seed complete: {total} rows across {len(inserted)} tables seeded, "
+            f"{len(skipped)} already present. Counts: {inserted}"
         )
 
 
