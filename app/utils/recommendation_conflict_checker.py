@@ -141,7 +141,8 @@ class RecommendationConflictChecker:
         recommendation_text: str,
         recommendation_data: Optional[Dict] = None,
         lookback_days: int = DEFAULT_LOOKBACK_DAYS,
-        check_google_ads: bool = True
+        check_google_ads: bool = True,
+        organization_id: Optional[str] = None,
     ) -> Dict:
         """
         Check for conflicts with a proposed recommendation.
@@ -155,6 +156,7 @@ class RecommendationConflictChecker:
             recommendation_data: Structured data with keywords, amounts, etc.
             lookback_days: Lookback period in days
             check_google_ads: Whether to check Google Ads for actual status (default: True)
+            organization_id: Pass to short-circuit Google Ads checks for demo orgs
 
         Returns:
             Dictionary with:
@@ -184,7 +186,7 @@ class RecommendationConflictChecker:
         # Check Google Ads for actual keyword status (for pause/bid adjustment recommendations)
         if check_google_ads and keywords and recommendation_type in ['Pause Keyword', 'Bid Adjustment']:
             google_ads_conflict = RecommendationConflictChecker._check_google_ads_status(
-                recommendation_type, keywords
+                recommendation_type, keywords, organization_id=organization_id
             )
             if google_ads_conflict and google_ads_conflict.get('has_conflict'):
                 # Add Google Ads conflict to conflicts list
@@ -249,13 +251,18 @@ class RecommendationConflictChecker:
         }
 
     @staticmethod
-    def _check_google_ads_status(recommendation_type: str, keywords: List[str]) -> Optional[Dict]:
+    def _check_google_ads_status(
+        recommendation_type: str,
+        keywords: List[str],
+        organization_id: Optional[str] = None,
+    ) -> Optional[Dict]:
         """
         Check Google Ads for actual keyword status.
 
         Args:
             recommendation_type: Type of recommendation (e.g., 'Pause Keyword')
             keywords: List of keywords to check
+            organization_id: Pass to short-circuit for demo orgs
 
         Returns:
             Dict with conflict info or None if no conflict
@@ -267,7 +274,9 @@ class RecommendationConflictChecker:
                 # Check if keywords are already paused
                 paused_keywords = []
                 for keyword in keywords:
-                    is_paused = GoogleAdsService.is_keyword_paused(keyword)
+                    is_paused = GoogleAdsService.is_keyword_paused(
+                        keyword, organization_id=organization_id
+                    )
                     if is_paused is True:
                         paused_keywords.append(keyword)
 
@@ -282,7 +291,9 @@ class RecommendationConflictChecker:
                 # Check if keywords exist in Google Ads
                 not_found = []
                 for keyword in keywords:
-                    status = GoogleAdsService.get_keyword_status(keyword)
+                    status = GoogleAdsService.get_keyword_status(
+                        keyword, organization_id=organization_id
+                    )
                     if status is None:
                         not_found.append(keyword)
 
@@ -419,7 +430,8 @@ class RecommendationConflictChecker:
         recommendation_type: str,
         recommendation_text: str,
         recommendation_data: Optional[Dict] = None,
-        min_severity: str = 'medium'
+        min_severity: str = 'medium',
+        organization_id: Optional[str] = None,
     ) -> Tuple[bool, Optional[str]]:
         """
         Determine if a recommendation should be filtered out (not shown to user).
@@ -443,7 +455,8 @@ class RecommendationConflictChecker:
 
         result = RecommendationConflictChecker.check_conflicts(
             db, user_id, campaign_id, recommendation_type,
-            recommendation_text, recommendation_data
+            recommendation_text, recommendation_data,
+            organization_id=organization_id,
         )
 
         if result['severity'] == 'none':
@@ -463,7 +476,8 @@ def has_conflicting_recommendation(
     campaign_id: int,
     recommendation_type: str,
     recommendation_text: str,
-    recommendation_data: Optional[Dict] = None
+    recommendation_data: Optional[Dict] = None,
+    organization_id: Optional[str] = None,
 ) -> bool:
     """
     Quick helper to check if a recommendation has conflicts.
@@ -475,12 +489,14 @@ def has_conflicting_recommendation(
         recommendation_type: Type of recommendation
         recommendation_text: Text of recommendation
         recommendation_data: Structured recommendation data
+        organization_id: Pass to short-circuit Google Ads checks for demo orgs
 
     Returns:
         True if conflicts exist
     """
     result = RecommendationConflictChecker.check_conflicts(
         db, user_id, campaign_id, recommendation_type,
-        recommendation_text, recommendation_data
+        recommendation_text, recommendation_data,
+        organization_id=organization_id,
     )
     return result['has_conflict']

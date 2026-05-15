@@ -368,9 +368,19 @@ class GoogleAdsClient:
             return status_str
 
 
-def get_google_ads_client() -> Optional[GoogleAdsClient]:
+def get_google_ads_client(
+    organization_id: Optional[str] = None,
+    customer_id: Optional[str] = None,
+) -> Optional[GoogleAdsClient]:
     """
     Factory function to create Google Ads client from environment variables.
+
+    Args:
+        organization_id: If supplied and the org is the demo org, returns None
+            without initializing a client — demo sessions must never trigger
+            real Google Ads API calls.
+        customer_id: If supplied and matches the demo customer ID, returns None.
+            Use when org context isn't plumbed but the customer ID is known.
 
     Required environment variables:
     - GOOGLE_ADS_DEVELOPER_TOKEN
@@ -381,8 +391,18 @@ def get_google_ads_client() -> Optional[GoogleAdsClient]:
     - GOOGLE_ADS_LOGIN_CUSTOMER_ID (optional, for MCC accounts)
 
     Returns:
-        GoogleAdsClient instance or None if credentials not configured
+        GoogleAdsClient instance or None if credentials not configured or org is demo
     """
+    # Import locally to avoid a circular import at module load time
+    from app.services.demo_service import is_demo_org, is_demo_customer_id
+
+    if organization_id and is_demo_org(organization_id):
+        logger.info("Skipping Google Ads client init: demo organization")
+        return None
+    if is_demo_customer_id(customer_id):
+        logger.info("Skipping Google Ads client init: demo customer_id")
+        return None
+
     try:
         developer_token = os.getenv("GOOGLE_ADS_DEVELOPER_TOKEN")
         client_id = os.getenv("GOOGLE_ADS_CLIENT_ID")

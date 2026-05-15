@@ -72,6 +72,16 @@ async def _get_org_meta_token(user_id: int, db: Session, ad_account_id_override:
     if not org_id:
         raise HTTPException(status_code=404, detail="No organization found for user.")
 
+    # Demo orgs must never reach Meta. Without this guard the function would
+    # fall through to the env-level META_ACCESS_TOKEN fallback since demo
+    # connections have placeholder tokens.
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(org_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Meta campaign builder is not available in demo mode.",
+        )
+
     # Resolve which ad account to use
     if ad_account_id_override:
         raw_id = ad_account_id_override.replace("act_", "")
@@ -127,6 +137,13 @@ async def _get_org_meta_token(user_id: int, db: Session, ad_account_id_override:
 
 async def _get_page_token(db: Session, org_id: str, page_id: str) -> str:
     """Get the page access token for a specific page."""
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(org_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Meta page tokens are not available in demo mode.",
+        )
+
     page = db.query(OrganizationMetaPage).filter(
         OrganizationMetaPage.organization_id == org_id,
         OrganizationMetaPage.page_id == page_id,

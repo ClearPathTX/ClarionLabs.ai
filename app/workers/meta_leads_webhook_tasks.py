@@ -50,6 +50,11 @@ def fetch_and_store_meta_lead(
         organization_id: The organization that owns this page
         page_record_id: The OrganizationMetaPage record ID
     """
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(organization_id):
+        logger.info(f"Skipping fetch_and_store_meta_lead for demo organization {organization_id}")
+        return
+
     db = get_unscoped_session()
     try:
         # Get page record for the access token
@@ -383,6 +388,11 @@ def backfill_meta_leads_for_page(
         until_timestamp: Unix timestamp — fetch leads created before this time.
                         If None, defaults to now.
     """
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(organization_id):
+        logger.info(f"Skipping backfill_meta_leads_for_page for demo organization {organization_id}")
+        return {"skipped": "demo_org"}
+
     db = get_unscoped_session()
     total_synced = 0
     total_skipped = 0

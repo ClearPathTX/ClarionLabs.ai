@@ -207,7 +207,7 @@ def lookup_keyword_from_google_ads(customer_id: str, change_resource_name: str) 
         Dictionary with keyword_text, match_type, etc. or None
     """
     try:
-        client = get_google_ads_client()
+        client = get_google_ads_client(customer_id=customer_id)
         if not client:
             logger.debug("Google Ads client not configured, skipping API lookup")
             return None

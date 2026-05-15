@@ -511,10 +511,13 @@ celery_app.conf.beat_schedule = {
     },
     # =========================================================================
     # DEMO DATA RESET
+    # Every 6h: demo user is shared across visitors, so a periodic
+    # wipe-and-reseed keeps one visitor from clobbering another's session.
+    # Manual /saas/demo-reset stays as the escape hatch.
     # =========================================================================
-    'reset-demo-data-daily': {
+    'reset-demo-data-periodic': {
         'task': 'app.workers.demo_tasks.reset_demo_data_task',
-        'schedule': crontab(hour=3, minute=30),
+        'schedule': crontab(hour='*/6', minute=30),
         'options': {'expires': 3600}
     },
     # =========================================================================

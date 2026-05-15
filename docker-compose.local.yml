@@ -14,8 +14,9 @@ version: '3.8'
 
 services:
   # PostgreSQL - Single consolidated database
+  # pgvector image required: app models use Vector(1536) columns for call_chunks embeddings
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: clarion-postgres-local
     ports:
       - "5433:5432"
