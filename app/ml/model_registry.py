@@ -521,7 +521,7 @@ class ABTestManager:
 
     def log_prediction(
         self,
-        ab_test_id: int,
+        ab_test_id: Optional[int],
         model_version_id: int,
         model_type: str,
         prediction_value: float,

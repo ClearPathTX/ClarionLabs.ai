@@ -217,7 +217,7 @@ async def predict_leads(
         # Log aggregate prediction for A/B test tracking
         # Use sum of model's predicted_leads (ML output), not actual historical total.
         # Back-fill task will populate actual_value 7 days later for MAE comparison.
-        if ab_test_id_used and version_id_used:
+        if version_id_used:
             try:
                 from app.ml.model_registry import ABTestManager
                 predicted_total = sum(
@@ -347,7 +347,7 @@ async def detect_fatigue(
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
 
         # Log aggregate prediction for A/B test tracking
-        if ab_test_id_used and version_id_used:
+        if version_id_used:
             try:
                 from app.ml.model_registry import ABTestManager
                 fatigued = sum(
@@ -451,7 +451,7 @@ async def optimize_demographics(
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
 
         # Log aggregate prediction for A/B test tracking
-        if ab_test_id_used and version_id_used:
+        if version_id_used:
             try:
                 from app.ml.model_registry import ABTestManager
                 n_segments = len(result.get("allocation", {}).get("allocations", []))
@@ -564,7 +564,7 @@ async def predict_creative_performance(
                 lookback_days=request.lookback_days
             )
             # Log aggregate prediction for A/B test tracking
-            if ab_test_id_used and version_id_used:
+            if version_id_used:
                 try:
                     from app.ml.model_registry import ABTestManager
                     avg_ctr = result.get("summary", {}).get("avg_ctr", 0)
@@ -677,7 +677,7 @@ async def detect_anomalies(
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
 
         # Log aggregate prediction for A/B test tracking
-        if ab_test_id_used and version_id_used:
+        if version_id_used:
             try:
                 from app.ml.model_registry import ABTestManager
                 anomaly_count = len(result.get("recent_anomalies", result.get("anomalies", [])))

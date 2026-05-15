@@ -209,9 +209,15 @@ def _legacy_load_from_disk() -> CallPredictionModel:
     return _model
 
 
-def _load_call_model(db: Session, routing_key: str) -> CallPredictionModel:
+def _load_call_model(
+    db: Session, routing_key: str
+) -> tuple[CallPredictionModel, Optional[int], Optional[int]]:
     """
     Resolve which call_prediction version to serve, then load it.
+
+    Returns (model, version_id_used, ab_test_id_used). version_id_used is
+    None when we fall back to the legacy disk path; callers gate
+    log_prediction on that being non-None (Fix #3).
 
     Flow:
       1. Ask PredictionRouter which version_id this request should hit
@@ -228,7 +234,7 @@ def _load_call_model(db: Session, routing_key: str) -> CallPredictionModel:
         from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
         from app.models.sqlalchemy_models import MLModelVersion
 
-        version_id_used, _ab_test_id = PredictionRouter(db).get_version_for_request(
+        version_id_used, ab_test_id_used = PredictionRouter(db).get_version_for_request(
             "call_prediction", routing_key
         )
         if version_id_used:
@@ -241,7 +247,7 @@ def _load_call_model(db: Session, routing_key: str) -> CallPredictionModel:
                 model.regressor = pkls.get("regressor")
                 model.feature_columns = pkls.get("feature_columns") or model.feature_columns
                 if model.classifier is not None:
-                    return model
+                    return model, version_id_used, ab_test_id_used
                 logger.warning(
                     f"call_prediction v{vrow.version_string} (id={vrow.id}) "
                     f"loaded without a classifier — falling back to disk"
@@ -254,7 +260,8 @@ def _load_call_model(db: Session, routing_key: str) -> CallPredictionModel:
             f"falling back to disk: {route_err}"
         )
 
-    return _legacy_load_from_disk()
+    # Fallback path: no version_id to log against.
+    return _legacy_load_from_disk(), None, None
 
 
 def get_ml_model() -> CallPredictionModel:
@@ -277,7 +284,7 @@ async def analyze_campaign_performance(
     Returns detailed analysis of what's working and what's not
     """
     try:
-        model = _load_call_model(db, routing_key=str(request.campaign_id))
+        model, _, _ = _load_call_model(db, routing_key=str(request.campaign_id))
         engine = CallOptimizationEngine(db, model)
 
         analysis = engine.analyze_campaign_performance(
@@ -312,7 +319,7 @@ async def compare_periods(
     Returns metrics comparison showing what improved and what declined
     """
     try:
-        model = _load_call_model(db, routing_key=str(request.campaign_id))
+        model, _, _ = _load_call_model(db, routing_key=str(request.campaign_id))
         engine = CallOptimizationEngine(db, model)
 
         comparison = engine.compare_periods(
@@ -345,7 +352,9 @@ async def get_recommendations(
     Returns actionable recommendations ranked by priority
     """
     try:
-        model = _load_call_model(db, routing_key=str(request.campaign_id))
+        model, version_id_used, ab_test_id_used = _load_call_model(
+            db, routing_key=str(request.campaign_id)
+        )
         engine = CallOptimizationEngine(db, model)
 
         result = engine.generate_recommendations(
@@ -355,6 +364,30 @@ async def get_recommendations(
 
         if result['status'] != 'success':
             raise HTTPException(status_code=404, detail="No data available for recommendations")
+
+        # Log the prediction for A/B + version-perf tracking (Fix #3).
+        # prediction_value = mean call_probability across the returned
+        # recommendations, since that's the ML signal driving this
+        # endpoint's output. Back-fill comes from the call-outcome loop.
+        if version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                probs = [
+                    float(r.get("call_probability", 0))
+                    for r in result.get("recommendations", [])
+                    if r.get("call_probability") is not None
+                ]
+                mean_prob = sum(probs) / len(probs) if probs else 0.0
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="call_prediction",
+                    prediction_value=mean_prob,
+                    user_id=current_user.id,
+                    campaign_id=str(request.campaign_id),
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         return RecommendationResponse(
             status="success",
@@ -397,7 +430,7 @@ async def chat_analysis(
         ml_available = False
         try:
             chat_routing_key = str(request.campaign_id or current_user.id)
-            model = _load_call_model(db, routing_key=chat_routing_key)
+            model, _, _ = _load_call_model(db, routing_key=chat_routing_key)
             engine = CallOptimizationEngine(db, model)
             ml_available = True
         except HTTPException as e:

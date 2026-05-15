@@ -95,12 +95,15 @@ def test_router_hit_returns_loaded_model(fake_db, stub_legacy_loader, monkeypatc
     monkeypatch.setattr("app.ml.model_registry.PredictionRouter", fake_router_cls)
     monkeypatch.setattr("app.ml.model_registry.UnifiedModelVersionManager", fake_mgr_cls)
 
-    model = _load_call_model(fake_db, routing_key="campaign-7")
+    model, version_id, ab_test_id = _load_call_model(fake_db, routing_key="campaign-7")
 
     # Critically: it must NOT be the legacy singleton.
     assert not getattr(model, "_is_legacy", False)
     assert model.classifier is classifier
     assert model.feature_columns == ["a", "b"]
+    # Fix #3: surface version + ab_test ids so the route can log_prediction.
+    assert version_id == 42
+    assert ab_test_id is None
 
     fake_router_cls.return_value.get_version_for_request.assert_called_once_with(
         "call_prediction", "campaign-7"
@@ -123,9 +126,12 @@ def test_router_miss_falls_back_to_disk(fake_db, stub_legacy_loader, monkeypatch
     monkeypatch.setattr("app.ml.model_registry.PredictionRouter", fake_router_cls)
     monkeypatch.setattr("app.ml.model_registry.UnifiedModelVersionManager", fake_mgr_cls)
 
-    model = _load_call_model(fake_db, routing_key="campaign-7")
+    model, version_id, ab_test_id = _load_call_model(fake_db, routing_key="campaign-7")
 
     assert model is stub_legacy_loader
+    # Fix #3: fallback path has nothing valid to log against.
+    assert version_id is None
+    assert ab_test_id is None
     fake_mgr_cls.return_value.load_version.assert_not_called()
 
 
@@ -150,9 +156,10 @@ def test_router_raises_falls_back_to_disk_with_warning(
 
     monkeypatch.setattr(call_analysis_api.logger, "warning", _warn)
 
-    model = _load_call_model(fake_db, routing_key="campaign-7")
+    model, version_id, ab_test_id = _load_call_model(fake_db, routing_key="campaign-7")
 
     assert model is stub_legacy_loader
+    assert version_id is None and ab_test_id is None
     # Per ticket: fallback emits WARNING (not debug). Surface the failing
     # router error in the message so on-call sees why we fell back.
     assert any("DB connection refused" in m for m in warnings), warnings
@@ -189,7 +196,8 @@ def test_router_hit_without_classifier_falls_back(
         lambda msg, *a, **kw: warnings.append(str(msg)),
     )
 
-    model = _load_call_model(fake_db, routing_key="campaign-7")
+    model, version_id, ab_test_id = _load_call_model(fake_db, routing_key="campaign-7")
 
     assert model is stub_legacy_loader
+    assert version_id is None and ab_test_id is None
     assert any("without a classifier" in m for m in warnings), warnings
