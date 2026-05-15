@@ -126,6 +126,8 @@ import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
 import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
+const Landing = lazyNamed(() => import('./pages/Landing'), 'Landing')
+const Pricing = lazyNamed(() => import('./pages/Pricing'), 'Pricing')
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
@@ -267,6 +269,39 @@ const SalesforceMappingLanding = () => {
   return <Navigate to="/saas/settings?tab=mappings&salesforce=connected" replace />
 }
 
+// Public landing redirect: if the visitor already has a live session, send them
+// to their dashboard instead of the marketing page. JWT-decode mirrors the
+// pattern used by <ProtectedRoute> (ProtectedRoute.tsx). Anonymous or expired-
+// token visitors fall through to <Landing />.
+const RootRoute = () => {
+  try {
+    const saasToken = localStorage.getItem('saas_token')
+    if (saasToken) {
+      const parts = saasToken.split('.')
+      if (parts.length === 3) {
+        const payload = JSON.parse(atob(parts[1]))
+        if (payload.exp && payload.exp * 1000 > Date.now()) {
+          return <Navigate to="/saas/dashboard" replace />
+        }
+      }
+    }
+    const authToken = localStorage.getItem('auth_token')
+    if (authToken) {
+      const parts = authToken.split('.')
+      if (parts.length === 3) {
+        const payload = JSON.parse(atob(parts[1]))
+        if (payload.exp && payload.exp * 1000 > Date.now()) {
+          if (payload.type === 'saas_access') {
+            return <Navigate to="/saas/dashboard" replace />
+          }
+          return <Navigate to="/home" replace />
+        }
+      }
+    }
+  } catch { /* fall through to landing */ }
+  return <Landing />
+}
+
 function App() {
   // One-shot legacy-session repair on app boot. If the user is signed in
   // with a pre-`user_type` cached profile (so the rest of the app falls
@@ -299,7 +334,8 @@ function App() {
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
-        <Route path="/" element={<Login />} />
+        <Route path="/" element={<RootRoute />} />
+        <Route path="/pricing" element={<Pricing />} />
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/reset-password" element={<ResetPassword />} />

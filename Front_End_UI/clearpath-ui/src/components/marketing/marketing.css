@@ -1,0 +1,215 @@
+/* ============================================================
+ * ClarionLabs · Marketing surface stylesheet
+ * ------------------------------------------------------------
+ * Editorial-grade animations and atmospheric primitives shared
+ * by every component under src/components/marketing/. Imported
+ * once from Landing.tsx.
+ *
+ * Rules:
+ *   - One signature gradient recipe (.aurora), reused — no
+ *     decorative gradients beyond it.
+ *   - All entrance animations are skip-on-mount-safe via the
+ *     reduced-motion guard at the bottom.
+ *   - Scroll-reveals use a single .reveal pattern driven by an
+ *     IntersectionObserver in JS; the CSS only owns the keyframes.
+ * ============================================================ */
+
+/* ---------- Aurora — the only decorative gradient ---------- */
+/* Two soft blobs drifting on a long loop. Polarity is theme-
+ * aware via the .mode-* body class, which adjusts opacity. */
+@keyframes clarion-aurora-drift {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(4%, -3%, 0) scale(1.08); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.clarion-aurora {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.clarion-aurora::before,
+.clarion-aurora::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  will-change: transform;
+  animation: clarion-aurora-drift 24s ease-in-out infinite;
+}
+
+.clarion-aurora::before {
+  width: 56vw;
+  height: 56vw;
+  right: -16vw;
+  bottom: -18vw;
+  background: radial-gradient(circle, var(--accent) 0%, transparent 60%);
+  opacity: 0.22;
+}
+
+.clarion-aurora::after {
+  width: 44vw;
+  height: 44vw;
+  left: -10vw;
+  top: -12vw;
+  background: radial-gradient(circle, var(--accent-2) 0%, transparent 60%);
+  opacity: 0.14;
+  animation-delay: -8s;
+}
+
+.mode-light .clarion-aurora::before { opacity: 0.18; }
+.mode-light .clarion-aurora::after  { opacity: 0.10; }
+
+/* ---------- Hero headline — mask reveal ---------- */
+/* Important: this only animates clip-path, never opacity. If the
+ * animation fails to fire for any reason (CSS chunk arriving after
+ * JSX paint, browser quirk, etc.) the text remains fully visible
+ * — the worst-case is "no reveal animation," not "blank hero". */
+@keyframes clarion-mask-reveal {
+  0%   { clip-path: inset(0 100% 0 0); }
+  100% { clip-path: inset(0 0 0 0);    }
+}
+
+.clarion-headline-line {
+  display: block;
+  animation: clarion-mask-reveal 900ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* ---------- Scroll-reveal — section headings + bodies ---------- */
+.clarion-reveal {
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 700ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: opacity, transform;
+}
+
+.clarion-reveal.is-revealed {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ---------- Kinetic underline — section headings ---------- */
+/* A 2px accent rule that scales-in left-to-right when its parent
+ * section becomes visible. Applied to <h2> via inline JSX wrapper. */
+.clarion-rule {
+  display: block;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms;
+}
+
+.is-revealed .clarion-rule,
+.clarion-rule.is-revealed {
+  transform: scaleX(1);
+}
+
+/* ---------- Issue meta — mono micro-detail ---------- */
+.clarion-issue {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+/* ---------- Connectivity diagram — line draw + pulse ---------- */
+@keyframes clarion-line-draw {
+  0%   { stroke-dashoffset: 100; }
+  100% { stroke-dashoffset: 0;   }
+}
+
+@keyframes clarion-node-pulse {
+  0%, 100% { transform: scale(1);   opacity: 0.85; }
+  50%      { transform: scale(1.18); opacity: 1;    }
+}
+
+@keyframes clarion-signal-pulse {
+  0%   { transform: scale(1);   opacity: 0.55; }
+  100% { transform: scale(2.6); opacity: 0;    }
+}
+
+/* ---------- Cursor — caret blink for the analyst input ---------- */
+@keyframes clarion-caret-blink {
+  0%, 50%   { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
+
+/* ---------- Fade in — animated chat blocks appearing ---------- */
+@keyframes clarion-fadein {
+  0%   { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------- Brand artifact — slow rotation for the outer ring ---------- */
+@keyframes clarion-orbit {
+  0%   { transform: rotate(0deg);   }
+  100% { transform: rotate(360deg); }
+}
+
+/* ---------- Brand artifact — gentle vertical float for the mark ---------- */
+@keyframes clarion-float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-8px); }
+}
+
+/* ---------- Section rule — editorial hairline + caption ---------- */
+.clarion-section-rule {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.clarion-section-rule::before,
+.clarion-section-rule::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--hairline);
+}
+
+/* ---------- Reduced motion guard ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .clarion-aurora::before,
+  .clarion-aurora::after {
+    animation: none !important;
+  }
+  .clarion-headline-line {
+    animation: none !important;
+    clip-path: none;
+  }
+  .clarion-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .clarion-rule {
+    transform: scaleX(1);
+    transition: none;
+  }
+  .clarion-line,
+  .clarion-node,
+  .clarion-signal,
+  .clarion-caret {
+    animation: none !important;
+  }
+  /* Hero artifact — kill orbit + float under reduced motion. The
+   * elements are still rendered, just static. */
+  [style*="clarion-orbit"],
+  [style*="clarion-float"] {
+    animation: none !important;
+  }
+}
