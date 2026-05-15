@@ -431,6 +431,31 @@ export interface SubProcessorItem {
   last_reviewed_at: string | null
 }
 
+export interface BAATemplateSection {
+  heading: string
+  body_markdown: string
+}
+
+export interface BAATemplate {
+  version: string
+  effective_date_label: string
+  counsel_review_notice: string
+  checkbox_text: string
+  sections: BAATemplateSection[]
+}
+
+export interface BAAAcceptRequest {
+  title: string
+  checkbox_text: string
+}
+
+export interface BAAAcceptResponse {
+  has_document: boolean
+  version: string
+  effective_at: string | null
+  next_review_at: string | null
+}
+
 // Sync Dashboard types
 export interface SyncJobSummary {
   id: string
@@ -1871,6 +1896,30 @@ class SaaSApiService {
   async getBaaSubProcessors(): Promise<SubProcessorItem[]> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/sub-processors`)
     if (!response.ok) throw new Error('Failed to load sub-processors')
+    return response.json()
+  }
+
+  async getBaaTemplate(): Promise<BAATemplate> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/template`)
+    if (!response.ok) throw new Error('Failed to load BAA template')
+    return response.json()
+  }
+
+  async acceptBaaClickthrough(body: BAAAcceptRequest): Promise<BAAAcceptResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/clickthrough`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to accept BAA' }))
+      const detail = typeof err?.detail === 'string'
+        ? err.detail
+        : (err?.detail?.error ?? 'Failed to accept BAA')
+      const e = new Error(detail) as Error & { status?: number; raw?: unknown }
+      e.status = response.status
+      e.raw = err
+      throw e
+    }
     return response.json()
   }
 

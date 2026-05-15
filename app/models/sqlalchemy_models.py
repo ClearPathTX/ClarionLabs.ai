@@ -186,6 +186,7 @@ class CRMEnhancement(Base):
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     lead_id = Column(String, index=True)
+    salesforce_id = Column(String(18), nullable=True, index=True)  # SF 18-char Id; UPSERT key for historical imports (migration 200)
     gclid = Column(String, index=True)  # Google Click ID - key for call matching
 
     # Campaign/Ad Group attribution
@@ -7380,7 +7381,10 @@ class BAADocument(Base):
         nullable=False, index=True,
     )
     version = Column(String(40), nullable=False)
-    s3_key = Column(String(500), nullable=False)
+    # Nullable: click-through acceptance has no S3 PDF. The DB row IS the
+    # executed instrument (signer + timestamp + IP in baa_signatories).
+    # The PDF upload path remains available as a follow-up.
+    s3_key = Column(String(500), nullable=True)
     issued_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     effective_at = Column(DateTime, nullable=True)
     next_review_at = Column(DateTime, nullable=True)
@@ -7423,6 +7427,26 @@ class SubProcessor(Base):
     last_reviewed_at = Column(DateTime, nullable=True)
     display_order = Column(Integer, nullable=False, default=100)
     is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class BAAPostureItem(Base):
+    """
+    HIPAA posture checklist item. Promoted from a hardcoded constant in
+    saas_baa_api.py so legal/compliance can update controls without a code
+    deploy and changes are captured in the audit trail.
+    """
+    __tablename__ = "baa_posture_items"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    label = Column(String(160), nullable=False, unique=True)
+    value = Column(String(400), nullable=False)
+    icon = Column(String(40), nullable=False, default='shield')
+    display_order = Column(Integer, nullable=False, default=100)
+    version = Column(String(40), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    last_reviewed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 

@@ -2105,6 +2105,115 @@
   letter-spacing: 0.18em; color: var(--ink-mute); text-transform: uppercase;
 }
 
+/* ============= BAA DOC + ACCEPT ============= */
+.settings-shell .baa-doc { display: flex; flex-direction: column; gap: 4px; }
+.settings-shell .baa-doc-notice {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 10px 14px;
+  background: var(--warn-soft, var(--accent-soft));
+  border: 1px solid var(--warn-line, var(--accent-line));
+  border-radius: var(--r-md);
+  color: var(--ink);
+  font-size: 12.5px; line-height: 1.5;
+  margin-bottom: 8px;
+}
+.settings-shell .baa-doc-section {
+  border-bottom: 1px solid var(--hairline);
+  padding: 0;
+}
+.settings-shell .baa-doc-section:last-child { border-bottom: none; }
+.settings-shell .baa-doc-summary {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.settings-shell .baa-doc-summary::-webkit-details-marker { display: none; }
+.settings-shell .baa-doc-heading {
+  font-family: var(--f-display); font-weight: 700; font-size: 14.5px;
+  color: var(--ink);
+}
+.settings-shell .baa-doc-chevron {
+  font-size: 12px; color: var(--ink-mute);
+  transition: transform 120ms ease;
+}
+.settings-shell .baa-doc-section[open] .baa-doc-chevron { transform: rotate(180deg); }
+.settings-shell .baa-doc-body {
+  padding: 4px 4px 16px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  line-height: 1.65;
+  max-width: 780px;
+}
+
+.settings-shell .baa-accept {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 4px 4px 4px;
+}
+.settings-shell .baa-accept-title {
+  display: flex; flex-direction: column; gap: 6px;
+  max-width: 420px;
+}
+.settings-shell .baa-accept-eye {
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.settings-shell .baa-accept-title .input {
+  padding: 9px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  font-size: 14px; color: var(--ink);
+  font-family: var(--f-body);
+}
+.settings-shell .baa-accept-title .input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.settings-shell .baa-accept-checkbox {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.settings-shell .baa-accept-checkbox input[type="checkbox"] {
+  width: 18px; height: 18px;
+  margin-top: 1px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.settings-shell .baa-accept-actions {
+  display: flex; justify-content: flex-end; gap: 10px;
+  margin-top: 4px;
+}
+.settings-shell .baa-accept-disabled {
+  display: flex; align-items: center; gap: 10px;
+  padding: 14px 16px;
+  background: var(--surface-2);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--r-md);
+  color: var(--ink-mute);
+  font-size: 13px;
+}
+.settings-shell .baa-accept-disabled code {
+  font-family: var(--f-mono); font-size: 11.5px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 1px 6px;
+  color: var(--ink-soft);
+}
+
 /* ============= ORGANIZATION ============= */
 .settings-shell .org-identity {
   display: grid;
