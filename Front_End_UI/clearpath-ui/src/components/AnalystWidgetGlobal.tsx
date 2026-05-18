@@ -24,10 +24,12 @@ const EXCLUDED_PATHS = [
   '/saas/dashboard',
   // Public marketing surfaces — keep the floating widget off the
   // sales pages even for authenticated demo users.
+  '/product',
   '/product/analyst',
   '/product/pulse',
   '/product/synth-report',
   '/product/connected-systems',
+  '/solutions',
   '/solutions/marketing-teams',
   '/solutions/admissions-teams',
   '/security',

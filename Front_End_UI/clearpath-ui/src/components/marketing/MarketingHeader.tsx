@@ -38,9 +38,9 @@ interface NavEntry {
  * Pricing carries no number — it's a checkout-adjacent action, not a
  * narrative section. */
 const NAV: NavEntry[] = [
-  { num: '01', label: 'Product',  route: '/product/analyst' },
-  { num: '02', label: 'Solutions', route: '/solutions/marketing-teams' },
-  { num: '03', label: 'Security', route: '/security' },
+  { num: '01', label: 'Product',   route: '/product' },
+  { num: '02', label: 'Solutions', route: '/solutions' },
+  { num: '03', label: 'Security',  route: '/security' },
   { num: '04', label: 'Customers', route: '/customers' },
   { label: 'Pricing',              route: '/pricing' },
 ]
@@ -101,12 +101,16 @@ export function MarketingHeader({ onDemoClick, isDemoLoading }: MarketingHeaderP
           gap: 24,
         }}
       >
-        {/* Brand lockup */}
+        {/* Brand lockup — navigates home, or scrolls to top when already there. */}
         <a
           href="/"
           onClick={(e) => {
             e.preventDefault()
-            window.scrollTo({ top: 0, behavior: 'smooth' })
+            if (typeof window !== 'undefined' && window.location.pathname === '/') {
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            } else {
+              navigate('/')
+            }
           }}
           style={{
             display: 'inline-flex',

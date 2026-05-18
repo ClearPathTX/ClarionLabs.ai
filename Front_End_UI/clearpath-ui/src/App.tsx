@@ -126,15 +126,21 @@ const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioni
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 const Landing = lazyNamed(() => import('./pages/Landing'), 'Landing')
 const Pricing = lazyNamed(() => import('./pages/Pricing'), 'Pricing')
+const ProductIndex = lazyNamed(() => import('./pages/product/ProductIndex'), 'ProductIndex')
 const ProductAnalyst = lazyNamed(() => import('./pages/product/ProductAnalyst'), 'ProductAnalyst')
 const ProductPulse = lazyNamed(() => import('./pages/product/ProductPulse'), 'ProductPulse')
 const ProductSynthReport = lazyNamed(() => import('./pages/product/ProductSynthReport'), 'ProductSynthReport')
 const ProductConnectedSystems = lazyNamed(() => import('./pages/product/ProductConnectedSystems'), 'ProductConnectedSystems')
+const SolutionsIndex = lazyNamed(() => import('./pages/solutions/SolutionsIndex'), 'SolutionsIndex')
 const SolutionMarketingTeams = lazyNamed(() => import('./pages/solutions/SolutionMarketingTeams'), 'SolutionMarketingTeams')
 const SolutionAdmissionsTeams = lazyNamed(() => import('./pages/solutions/SolutionAdmissionsTeams'), 'SolutionAdmissionsTeams')
 const Security = lazyNamed(() => import('./pages/Security'), 'Security')
 const Customers = lazyNamed(() => import('./pages/Customers'), 'Customers')
 const CompanyContact = lazyNamed(() => import('./pages/company/CompanyContact'), 'CompanyContact')
+const LegalBAA = lazyNamed(() => import('./pages/legal/LegalBAA'), 'LegalBAA')
+const ResourcesChangelog = lazyNamed(() => import('./pages/resources/ResourcesChangelog'), 'ResourcesChangelog')
+const ResourcesBlog = lazyNamed(() => import('./pages/resources/ResourcesBlog'), 'ResourcesBlog')
+const ResourcesDocs = lazyNamed(() => import('./pages/resources/ResourcesDocs'), 'ResourcesDocs')
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
@@ -344,15 +350,21 @@ function App() {
         <Route path="/" element={<RootRoute />} />
         <Route path="/pricing" element={<Pricing />} />
         {/* Public marketing deep pages (Phase 1 + 2) */}
+        <Route path="/product" element={<ProductIndex />} />
         <Route path="/product/analyst" element={<ProductAnalyst />} />
         <Route path="/product/pulse" element={<ProductPulse />} />
         <Route path="/product/synth-report" element={<ProductSynthReport />} />
         <Route path="/product/connected-systems" element={<ProductConnectedSystems />} />
+        <Route path="/solutions" element={<SolutionsIndex />} />
         <Route path="/solutions/marketing-teams" element={<SolutionMarketingTeams />} />
         <Route path="/solutions/admissions-teams" element={<SolutionAdmissionsTeams />} />
         <Route path="/security" element={<Security />} />
         <Route path="/customers" element={<Customers />} />
         <Route path="/company/contact" element={<CompanyContact />} />
+        <Route path="/legal/baa" element={<LegalBAA />} />
+        <Route path="/resources/changelog" element={<ResourcesChangelog />} />
+        <Route path="/resources/blog" element={<ResourcesBlog />} />
+        <Route path="/resources/docs" element={<ResourcesDocs />} />
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/reset-password" element={<ResetPassword />} />

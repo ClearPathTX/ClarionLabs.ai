@@ -337,7 +337,25 @@ function ComplianceCard({ card }: { card: (typeof COMPLIANCE)[number] }) {
   )
 }
 
-/* ─────────────── 03 · RLS explainer ─────────────── */
+/* ─────────────── 03 · Isolation ─────────────── */
+const ISOLATION_PROMISES = [
+  {
+    num: '01',
+    title: 'Your data is yours alone.',
+    body: 'Every record — leads, calls, admissions, ad spend — is tagged to your facility. Another facility on Clarion cannot see, query, or be shown a single row of yours.',
+  },
+  {
+    num: '02',
+    title: 'No cross-tenant mixing in our AI.',
+    body: 'Pulse, the Analyst, and our anomaly detection run on your data alone. Insights you read are about your facility — not industry averages, not a competitor\'s campaigns.',
+  },
+  {
+    num: '03',
+    title: 'Built in, not bolted on.',
+    body: 'Separation is enforced at the deepest layer of our database, not by a checkbox in our application. Our own engineers cannot bypass it.',
+  },
+]
+
 function RLSExplainer() {
   const { COLOR } = useAuthPalette()
   const [headRef, headRevealed] = useReveal<HTMLDivElement>()
@@ -353,108 +371,131 @@ function RLSExplainer() {
         style={{
           maxWidth: 1280,
           margin: '0 auto',
-          display: 'grid',
-          gridTemplateColumns: 'minmax(80px, 120px) 1fr',
-          gap: 'clamp(20px, 4vw, 56px)',
-          alignItems: 'baseline',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'clamp(48px, 6vw, 88px)',
         }}
       >
         <div
           ref={headRef}
           className={`clarion-reveal${headRevealed ? ' is-revealed' : ''}`}
           style={{
-            fontFamily: FONT.mono,
-            fontSize: 11,
-            fontWeight: 700,
-            letterSpacing: '0.26em',
-            textTransform: 'uppercase',
-            color: COLOR.inkMute,
-            lineHeight: 1.4,
+            display: 'grid',
+            gridTemplateColumns: 'minmax(80px, 120px) 1fr',
+            gap: 'clamp(20px, 4vw, 56px)',
+            alignItems: 'baseline',
           }}
         >
-          03 /<br />Isolation
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 760 }}>
-          <h2
+          <div
             style={{
-              margin: 0,
-              fontFamily: FONT.display,
-              fontSize: 'clamp(32px, 4.6vw, 64px)',
-              fontWeight: 700,
-              letterSpacing: '-0.03em',
-              lineHeight: 1.05,
-              color: COLOR.ink,
-            }}
-          >
-            Tenant isolation, enforced by Postgres.
-          </h2>
-          <p
-            style={{
-              margin: 0,
-              fontFamily: FONT.body,
-              fontSize: 'clamp(16px, 1.4vw, 20px)',
-              lineHeight: 1.55,
-              color: COLOR.inkSoft,
-            }}
-          >
-            Most multi-tenant SaaS enforces tenant boundaries in application
-            code — a layer of <code>WHERE org_id = ?</code> clauses sprinkled
-            through the API. Miss one and you have a data leak.
-          </p>
-          <p
-            style={{
-              margin: 0,
-              fontFamily: FONT.body,
-              fontSize: 'clamp(16px, 1.4vw, 20px)',
-              lineHeight: 1.55,
-              color: COLOR.inkSoft,
-            }}
-          >
-            Clarion enforces isolation at the database. Every connection runs as
-            a restricted Postgres role (<code>app_user</code>) under row-level
-            security policies. The application can't read another organization's
-            rows even if a developer forgot a WHERE clause. The protection is
-            structural, not procedural.
-          </p>
-          <pre
-            aria-hidden
-            style={{
-              margin: 0,
-              padding: '20px 24px',
-              background: COLOR.surface,
-              border: `1px solid ${COLOR.hairline}`,
-              borderRadius: 12,
               fontFamily: FONT.mono,
-              fontSize: 13,
-              lineHeight: 1.6,
-              color: COLOR.inkSoft,
-              overflow: 'auto',
-            }}
-          >
-            <code>
-              {`-- Every request begins by activating the tenant role.
-SET ROLE app_user;
-SET LOCAL app.org_id = '<caller-org-uuid>';
-
--- The policy on each PHI table enforces:
-CREATE POLICY org_isolation ON leads
-  USING (organization_id = current_setting('app.org_id')::uuid);`}
-            </code>
-          </pre>
-          <p
-            style={{
-              margin: 0,
-              fontFamily: FONT.body,
-              fontSize: 14,
+              fontSize: 11,
+              fontWeight: 700,
+              letterSpacing: '0.26em',
+              textTransform: 'uppercase',
               color: COLOR.inkMute,
-              fontStyle: 'italic',
+              lineHeight: 1.4,
             }}
           >
-            See app/db/session.py for the activation logic.
-          </p>
+            03 /<br />Isolation
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 900 }}>
+            <h2
+              style={{
+                margin: 0,
+                fontFamily: FONT.display,
+                fontSize: 'clamp(32px, 4.6vw, 64px)',
+                fontWeight: 700,
+                letterSpacing: '-0.03em',
+                lineHeight: 1.05,
+                color: COLOR.ink,
+              }}
+            >
+              Your facility's data, separate from every other.
+            </h2>
+            <p
+              style={{
+                margin: 0,
+                fontFamily: FONT.body,
+                fontSize: 'clamp(16px, 1.3vw, 19px)',
+                lineHeight: 1.55,
+                color: COLOR.inkSoft,
+                maxWidth: '64ch',
+              }}
+            >
+              Three guarantees about what happens to the leads, calls,
+              admissions, and spend records you bring into Clarion.
+            </p>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gap: 'clamp(20px, 2vw, 32px)',
+          }}
+        >
+          {ISOLATION_PROMISES.map((p) => (
+            <IsolationCard key={p.num} card={p} />
+          ))}
         </div>
       </div>
     </section>
+  )
+}
+
+function IsolationCard({ card }: { card: (typeof ISOLATION_PROMISES)[number] }) {
+  const { COLOR } = useAuthPalette()
+  const [ref, revealed] = useReveal<HTMLDivElement>()
+  return (
+    <div
+      ref={ref}
+      className={`clarion-reveal${revealed ? ' is-revealed' : ''}`}
+      style={{
+        background: COLOR.surface,
+        border: `1px solid ${COLOR.hairline}`,
+        borderRadius: 14,
+        padding: 'clamp(20px, 2vw, 28px)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+      }}
+    >
+      <span
+        style={{
+          fontFamily: FONT.mono,
+          fontSize: 10.5,
+          fontWeight: 700,
+          letterSpacing: '0.24em',
+          color: 'var(--accent)',
+        }}
+      >
+        {card.num}
+      </span>
+      <div
+        style={{
+          fontFamily: FONT.sans,
+          fontSize: 17,
+          fontWeight: 600,
+          color: COLOR.ink,
+          letterSpacing: '-0.01em',
+        }}
+      >
+        {card.title}
+      </div>
+      <p
+        style={{
+          margin: 0,
+          fontFamily: FONT.body,
+          fontSize: 14,
+          lineHeight: 1.55,
+          color: COLOR.inkSoft,
+        }}
+      >
+        {card.body}
+      </p>
+    </div>
   )
 }
 
@@ -521,10 +562,10 @@ function PerTenantML() {
               color: COLOR.inkSoft,
             }}
           >
-            Every ML model in Clarion — anomaly detection, conversion-likelihood
-            scoring, call-outcome classification — is trained per organization.
-            Your data is not used to train models for other tenants. Their data
-            doesn't influence the predictions you see.
+            Every model in Clarion — anomaly detection, conversion-likelihood
+            scoring, call-outcome classification — is trained on your facility's
+            data alone. Your data is not used to improve another facility's
+            predictions, and theirs is not used to improve yours.
           </p>
           <p
             style={{
@@ -535,10 +576,9 @@ function PerTenantML() {
               color: COLOR.inkSoft,
             }}
           >
-            The model registry stores artefacts keyed by{' '}
-            <code>organization_id</code> and the feedback-driven training loop
-            filters every batch by tenant before it ever reaches a training
-            step. This isn't policy — it's how the code is written.
+            What you see when Pulse flags an anomaly or the Analyst suggests a
+            shift is a read on your account, not an industry average. The
+            signal you act on is yours.
           </p>
         </div>
       </div>

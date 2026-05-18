@@ -44,6 +44,12 @@ export function MarketingFooter({ onDemoClick }: MarketingFooterProps) {
     { label: 'Contact',            routerTo: '/company/contact' },
   ]
 
+  const resourcesLinks: FooterLink[] = [
+    { label: 'Changelog',          routerTo: '/resources/changelog' },
+    { label: 'Blog',               routerTo: '/resources/blog' },
+    { label: 'Docs',               routerTo: '/resources/docs' },
+  ]
+
   const accountLinks: FooterLink[] = [
     { label: 'Interactive demo', onClick: onDemoClick },
     { label: 'Sign in',          routerTo: '/login' },
@@ -51,8 +57,9 @@ export function MarketingFooter({ onDemoClick }: MarketingFooterProps) {
   ]
 
   const legalLinks: FooterLink[] = [
-    { label: 'Privacy policy', routerTo: '/privacy' },
-    { label: 'Cookie policy',  routerTo: '/cookie-policy' },
+    { label: 'Business Associate Agreement', routerTo: '/legal/baa' },
+    { label: 'Privacy policy',               routerTo: '/privacy' },
+    { label: 'Cookie policy',                routerTo: '/cookie-policy' },
   ]
 
   const linkStyle: React.CSSProperties = {
@@ -145,6 +152,7 @@ export function MarketingFooter({ onDemoClick }: MarketingFooterProps) {
           <FooterColumn heading="Product"   links={productLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
           <FooterColumn heading="Solutions" links={solutionsLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
           <FooterColumn heading="Company"   links={companyLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Resources" links={resourcesLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
           <FooterColumn heading="Account"   links={accountLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
           <FooterColumn heading="Legal"     links={legalLinks}     navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
         </div>
