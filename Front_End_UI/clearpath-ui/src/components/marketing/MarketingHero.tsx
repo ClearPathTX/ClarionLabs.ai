@@ -2,19 +2,29 @@ import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { FONT, useAuthPalette } from '../../lib/clarion-tokens'
 import { Btn } from '../auth/AuthPrimitives'
-import { ClarionMarkGradient } from '../brand/ClarionMark'
+import { CLARION_GEOMETRY } from '../brand/ClarionMark'
 
 /* ============================================================
- * ClarionLabs · Marketing Hero — Editorial v3
+ * ClarionLabs · Marketing Hero — Editorial v5
  * ------------------------------------------------------------
- * Quiet-luminescence direction with a brand artifact on the
- * right. Left column: issue line, oversized stacked headline,
- * hairline-led lede, two CTAs, trust line. Right column: an
- * animated brand artifact (gradient ClarionMark, slowly
- * rotating outer ring, mono spec labels). Aurora drifts behind
- * the entire section.
+ * The hero pairs the editorial copy column with a custom
+ * animated rendering of the Clarion Mark. The artifact uses
+ * the brand-locked geometry (CLARION_GEOMETRY from
+ * components/brand/ClarionMark.tsx) but choreographs it
+ * uniquely for the hero — different motion language from the
+ * stitch diagram in the section below, so the page doesn't
+ * repeat itself.
  *
- * Below 1100px the brand artifact moves below the copy.
+ *   - LEFT  copy column (unchanged: issue line, oversized
+ *           headline, lede, two CTAs, trust strip)
+ *   - RIGHT animated logo composition:
+ *              1.  outer gradient aperture (counter-rotating)
+ *              2.  four ring arcs (alternating drift)
+ *              3.  six gradient blades (subtle breathing)
+ *              4.  pulsing pupil with glow
+ *              5.  four corner spec labels with hairline ticks
+ *
+ * Below 1100px the artifact reflows below the copy.
  * ============================================================ */
 
 interface MarketingHeroProps {
@@ -41,18 +51,9 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
     return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void)
   }, [])
 
-  // Per-line animation delays so the three headline lines reveal
-  // in sequence on first paint. Clip-path mask; content stays
-  // visible if the animation fails.
-  //
-  // Copy frames the operator's real reality: a 14-day window from
-  // ad-impression to admission, the call as the actual conversion,
-  // and the channel sprawl Clarion unifies. Pulled forward from
-  // IndustrySection's propositions so readers see themselves in
-  // the hero instead of section 11.
   const lines: { text: string; delay: number; emphasis?: boolean }[] = [
     { text: 'Fourteen days.', delay: 80 },
-    { text: 'One call.',      delay: 260, emphasis: true },
+    { text: 'One call.', delay: 260, emphasis: true },
     { text: 'Every channel.', delay: 440 },
   ]
 
@@ -62,7 +63,7 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
       style={{
         position: 'relative',
         width: '100%',
-        minHeight: 'clamp(560px, 82vh, 820px)',
+        minHeight: 'clamp(640px, 88vh, 920px)',
         display: 'flex',
         alignItems: 'center',
         overflow: 'hidden',
@@ -82,11 +83,11 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
           padding: '0 clamp(20px, 4vw, 56px)',
           display: 'grid',
           gridTemplateColumns: isWide ? '1fr 1fr' : '1fr',
-          gap: 'clamp(48px, 6vw, 112px)',
+          gap: 'clamp(48px, 5vw, 96px)',
           alignItems: 'center',
         }}
       >
-        {/* LEFT — copy column */}
+        {/* ─────────── LEFT: copy column ─────────── */}
         <div
           style={{
             display: 'flex',
@@ -147,7 +148,7 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
             ))}
           </h1>
 
-          {/* Lede */}
+          {/* Lede + CTAs + trust strip */}
           <div
             style={{
               display: 'flex',
@@ -235,34 +236,44 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
           </div>
         </div>
 
-        {/* RIGHT — brand artifact */}
-        <HeroArtifact />
+        {/* ─────────── RIGHT: animated Clarion logo ─────────── */}
+        <LogoArtifact />
       </div>
     </section>
   )
 }
 
 /* ============================================================
- * HeroArtifact — animated brand piece
+ * LogoArtifact
  * ------------------------------------------------------------
- * Composition:
- *   - Outer dashed ring slowly rotates (60s)
- *   - Inner gradient ClarionMark gently floats up/down (4s)
- *   - 4 corner mono spec labels anchor the composition with
- *     a "technical drawing" feel (Issue · Channels · Tenants · Live)
- * Theme-aware: tokens stay legal, no hardcoded inks except the
- * mark's gradient (which is intentional per its spec).
+ * A choreographed, brand-locked rendering of the Clarion Mark.
+ *
+ * Motion layers (all gated by prefers-reduced-motion):
+ *   - Outer dashed aperture rotates clockwise on a 90s loop
+ *   - Inner dashed ring drifts counter-clockwise on a 140s loop
+ *   - Ring arcs (the 4 strokes that form the mark's frame) pop
+ *     in on entrance via a stroke-dasharray draw, then settle
+ *   - Six blades fade in sequentially, then breathe with a
+ *     subtle scale (one full breath every 8s)
+ *   - Pupil pulses a teal glow on a slow heartbeat (3.2s)
+ *   - 4 corner spec labels anchor the composition
+ *
+ * Geometry is imported from components/brand/ClarionMark.tsx —
+ * the mark is brand-locked and never modified, only animated
+ * around. The accent blade (index 0) keeps the rose colour to
+ * preserve brand identity.
  * ============================================================ */
-
-function HeroArtifact() {
+function LogoArtifact() {
   const { COLOR } = useAuthPalette()
+  const gid = React.useId().replace(/:/g, '')
+
   return (
     <div
       aria-hidden
       style={{
         position: 'relative',
         width: '100%',
-        maxWidth: 560,
+        maxWidth: 600,
         aspectRatio: '1 / 1',
         justifySelf: 'center',
         display: 'flex',
@@ -270,7 +281,7 @@ function HeroArtifact() {
         justifyContent: 'center',
       }}
     >
-      {/* Outer rotating dashed ring */}
+      {/* Outer dashed aperture — rotates slowly clockwise */}
       <svg
         viewBox="0 0 400 400"
         style={{
@@ -278,50 +289,75 @@ function HeroArtifact() {
           inset: 0,
           width: '100%',
           height: '100%',
-          animation: 'clarion-orbit 120s linear infinite',
+          animation: 'clarion-orbit 90s linear infinite',
+          pointerEvents: 'none',
         }}
       >
         <defs>
-          <linearGradient id="hero-ring-grad" x1="0" y1="0" x2="400" y2="400" gradientUnits="userSpaceOnUse">
-            <stop offset="0%"  stopColor="var(--accent)"   stopOpacity="0.6" />
-            <stop offset="60%" stopColor="var(--accent-2)" stopOpacity="0.4" />
-            <stop offset="100%" stopColor="var(--accent)"  stopOpacity="0.1" />
+          <linearGradient id={`hero-aperture-${gid}`} x1="0" y1="0" x2="400" y2="400" gradientUnits="userSpaceOnUse">
+            <stop offset="0%"  stopColor="var(--accent)"   stopOpacity="0.65" />
+            <stop offset="55%" stopColor="var(--accent-2)" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="var(--accent)"  stopOpacity="0.10" />
           </linearGradient>
         </defs>
+
+        {/* Outer dashed circle */}
         <circle
           cx="200"
           cy="200"
-          r="180"
+          r="186"
           fill="none"
-          stroke="url(#hero-ring-grad)"
+          stroke={`url(#hero-aperture-${gid})`}
           strokeWidth="1"
-          strokeDasharray="2 6"
+          strokeDasharray="2 7"
         />
-        {/* 4 tick marks at cardinal points */}
-        {[0, 90, 180, 270].map((deg) => {
+
+        {/* 12 hairline tick marks every 30° */}
+        {Array.from({ length: 12 }).map((_, idx) => {
+          const deg = idx * 30
           const rad = (deg * Math.PI) / 180
-          const x1 = 200 + Math.cos(rad) * 178
-          const y1 = 200 + Math.sin(rad) * 178
-          const x2 = 200 + Math.cos(rad) * 168
-          const y2 = 200 + Math.sin(rad) * 168
+          const r1 = 184
+          const r2 = idx % 3 === 0 ? 168 : 176
+          const x1 = 200 + Math.cos(rad) * r1
+          const y1 = 200 + Math.sin(rad) * r1
+          const x2 = 200 + Math.cos(rad) * r2
+          const y2 = 200 + Math.sin(rad) * r2
           return (
-            <line key={deg} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" />
+            <line
+              key={idx}
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke={idx % 3 === 0 ? 'var(--accent)' : COLOR.hairline}
+              strokeWidth={idx % 3 === 0 ? 1.5 : 1}
+              strokeLinecap="round"
+              opacity={idx % 3 === 0 ? 0.85 : 0.55}
+            />
           )
         })}
       </svg>
 
-      {/* Inner static dashed ring */}
+      {/* Inner dashed ring — counter-rotates */}
       <svg
         viewBox="0 0 400 400"
-        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          animation: 'clarion-orbit-reverse 140s linear infinite',
+          pointerEvents: 'none',
+        }}
       >
         <circle
           cx="200"
           cy="200"
-          r="130"
+          r="148"
           fill="none"
           stroke={COLOR.divider}
           strokeWidth="1"
+          strokeDasharray="1 5"
         />
       </svg>
 
@@ -330,32 +366,92 @@ function HeroArtifact() {
         aria-hidden
         style={{
           position: 'absolute',
-          width: '38%',
+          width: '46%',
           aspectRatio: '1 / 1',
           borderRadius: '50%',
-          background: 'radial-gradient(circle, var(--accent) 0%, transparent 65%)',
+          background: 'radial-gradient(circle, var(--accent) 0%, transparent 60%)',
           opacity: 0.28,
-          filter: 'blur(40px)',
+          filter: 'blur(56px)',
           pointerEvents: 'none',
         }}
       />
 
-      {/* Floating gradient ClarionMark */}
-      <div
+      {/* The mark itself — 240px viewBox 64, scaled to fit ~58% of the artifact.
+       * Slowly rotates around its own center on a long loop. The
+       * outer aperture / inner dashed ring above already counter-
+       * rotate independently, so the mark itself adds a third motion
+       * layer that's tied directly to the brand. */}
+      <svg
+        viewBox="0 0 64 64"
         style={{
           position: 'relative',
-          animation: 'clarion-float 7s ease-in-out infinite',
           zIndex: 2,
+          width: '58%',
+          height: '58%',
+          overflow: 'visible',
+          transformOrigin: '50% 50%',
+          animation: 'hero-mark-spin 60s linear infinite',
         }}
       >
-        <ClarionMarkGradient size={170} />
-      </div>
+        <defs>
+          <linearGradient id={`hero-blades-${gid}`} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+            <stop offset="0%"  stopColor="var(--accent)" />
+            <stop offset="100%" stopColor="var(--accent-2)" />
+          </linearGradient>
+          <linearGradient id={`hero-rings-${gid}`} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+            <stop offset="0%"  stopColor="var(--accent)" stopOpacity="0.95" />
+            <stop offset="100%" stopColor="var(--accent-2)" stopOpacity="0.75" />
+          </linearGradient>
+        </defs>
+
+        {/* The 4 ring-arcs — draw in on mount, then breathe.
+         * The breathing scale runs continuously while the whole logo
+         * rotates (see <g> below): the rings appear to expand and
+         * contract slightly as the mark turns. */}
+        <g fill="none" stroke={`url(#hero-rings-${gid})`} strokeWidth="6.5" strokeLinecap="round">
+          {CLARION_GEOMETRY.rings.map((r, i) => (
+            <path
+              key={i}
+              className="hero-mark-ring"
+              d={r.d}
+              opacity={r.op}
+              pathLength="35"
+              strokeDasharray="35"
+              style={{
+                transformOrigin: '32px 32px',
+                transformBox: 'fill-box',
+                animation: `hero-mark-ring-draw 1100ms cubic-bezier(0.2, 0.8, 0.2, 1) ${200 + i * 130}ms both, hero-mark-ring-breathe 5s ease-in-out ${1500 + i * 130}ms infinite`,
+              }}
+            />
+          ))}
+        </g>
+
+        {/* The 6 blades — sequenced pop-in, then breathing scale */}
+        <g style={{ transformOrigin: '32px 32px', transformBox: 'fill-box' }}>
+          {CLARION_GEOMETRY.blades.map((b) => (
+            <path
+              key={b.i}
+              d={b.d}
+              fill={b.isAccent ? 'var(--accent-2)' : `url(#hero-blades-${gid})`}
+              opacity={b.op}
+              style={{
+                transformOrigin: '32px 32px',
+                transformBox: 'fill-box',
+                animation: `hero-mark-blade-in 700ms cubic-bezier(0.34, 1.56, 0.64, 1) ${260 + b.i * 100}ms both, hero-mark-blade-breathe 8s ease-in-out ${1200 + b.i * 90}ms infinite`,
+              }}
+            />
+          ))}
+        </g>
+
+        {/* Pupil — static, the still center of the aperture */}
+        <circle cx="32" cy="32" r="5.5" fill={COLOR.canvas} />
+      </svg>
 
       {/* Corner spec labels */}
-      <SpecLabel position="top-left"     prefix="01" label="Issue · 002" />
-      <SpecLabel position="top-right"    prefix="02" label="Channels · 5" />
-      <SpecLabel position="bottom-left"  prefix="03" label="Tenants · isolated" />
-      <SpecLabel position="bottom-right" prefix="04" label="Live · per-tenant" />
+      <SpecLabel position="top-left"     prefix="01" label="Mark · Locked" />
+      <SpecLabel position="top-right"    prefix="02" label="Six · Blades" />
+      <SpecLabel position="bottom-left"  prefix="03" label="Aperture · Live" />
+      <SpecLabel position="bottom-right" prefix="04" label="Identity · Clarion" />
     </div>
   )
 }
@@ -382,16 +478,18 @@ function SpecLabel({
     textTransform: 'uppercase',
     color: COLOR.inkMute,
     whiteSpace: 'nowrap',
+    zIndex: 3,
+    pointerEvents: 'none',
   }
   const placement: Record<typeof position, React.CSSProperties> = {
-    'top-left':     { top: '6%',  left: '4%' },
-    'top-right':    { top: '6%',  right: '4%' },
-    'bottom-left':  { bottom: '6%', left: '4%' },
-    'bottom-right': { bottom: '6%', right: '4%' },
+    'top-left':     { top: '4%',  left: '2%' },
+    'top-right':    { top: '4%',  right: '2%' },
+    'bottom-left':  { bottom: '4%', left: '2%' },
+    'bottom-right': { bottom: '4%', right: '2%' },
   }
   return (
     <span style={{ ...base, ...placement[position] }}>
-      <span style={{ color: 'var(--accent)' }}>{prefix}</span>
+      <span style={{ color: 'var(--accent)', fontWeight: 700 }}>{prefix}</span>
       <span style={{ width: 14, height: 1, background: COLOR.hairline }} />
       <span>{label}</span>
     </span>

@@ -160,6 +160,90 @@
   50%      { transform: translateY(-8px); }
 }
 
+/* ---------- Hero logo artifact — counter-rotating aperture ---------- */
+@keyframes clarion-orbit-reverse {
+  0%   { transform: rotate(0deg);    }
+  100% { transform: rotate(-360deg); }
+}
+
+
+
+/* ---------- Hero logo — whole-mark slow rotation ---------- */
+/* The entire Clarion Mark turns slowly around its own center on a
+ * 60-second loop. Combined with the outer aperture's clockwise
+ * orbit (90s) and the inner dashed ring's counter-orbit (140s),
+ * the three layers move at different speeds so they never lock up. */
+@keyframes hero-mark-spin {
+  0%   { transform: rotate(0deg);   }
+  100% { transform: rotate(360deg); }
+}
+
+/* ---------- Hero logo — ring arc stroke-draw on mount ---------- */
+@keyframes hero-mark-ring-draw {
+  0%   { stroke-dashoffset: 35; opacity: 0; }
+  60%  { opacity: 1; }
+  100% { stroke-dashoffset: 0;  opacity: 1; }
+}
+
+/* ---------- Hero logo — ring arc breathing scale ---------- */
+/* While the parent <svg> rotates the whole mark, each ring arc
+ * independently expands and contracts ~4.5% around its own center.
+ * The effect reads as a quietly breathing aperture rotating in
+ * place: the rings inhale outward, then exhale back. */
+@keyframes hero-mark-ring-breathe {
+  0%, 100% { transform: scale(1);     }
+  50%      { transform: scale(1.045); }
+}
+
+/* ---------- Hero logo — blade pop-in (springy entrance) ---------- */
+@keyframes hero-mark-blade-in {
+  0%   { transform: scale(0.4); opacity: 0; }
+  70%  { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1);    opacity: 1; }
+}
+
+/* ---------- Hero logo — blade breathing (very subtle) ---------- */
+@keyframes hero-mark-blade-breathe {
+  0%, 100% { transform: scale(1);     }
+  50%      { transform: scale(1.018); }
+}
+
+
+
+/* ---------- Teaser pulse ring — radial expanding ring under a dot ---------- */
+@keyframes clarion-pulse-ring {
+  0%   { transform: scale(0.9); opacity: 0.55; }
+  100% { transform: scale(2.4); opacity: 0;    }
+}
+
+/* ---------- Teaser window hover ---------- */
+/* The whole panel is the CTA. On hover we lift the panel 2px,
+ * brighten the border to the accent, deepen the shadow, and
+ * nudge the arrow forward. */
+.clarion-teaser-window:hover,
+.clarion-teaser-window:focus-visible {
+  transform: translateY(-2px);
+  border-color: color-mix(in oklab, var(--accent) 60%, transparent) !important;
+  box-shadow: var(--shadow-lg),
+    0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent) !important;
+  outline: none;
+}
+
+.clarion-teaser-window:hover .clarion-teaser-arrow,
+.clarion-teaser-window:focus-visible .clarion-teaser-arrow {
+  transform: translateX(3px);
+}
+
+/* Stack the analyst chat panes on narrow viewports */
+@media (max-width: 760px) {
+  .clarion-teaser-panes {
+    grid-template-columns: 1fr !important;
+  }
+  .clarion-teaser-grid-2 {
+    grid-template-columns: 1fr !important;
+  }
+}
+
 /* ---------- Section rule — editorial hairline + caption ---------- */
 .clarion-section-rule {
   display: flex;
@@ -202,10 +286,23 @@
   .clarion-caret {
     animation: none !important;
   }
-  /* Hero artifact — kill orbit + float under reduced motion. The
-   * elements are still rendered, just static. */
+  /* Hero artifact — kill orbits, float, pulses, breathes, and the
+   * new logo-artifact animations under reduced motion. The elements
+   * are still rendered, just static. */
   [style*="clarion-orbit"],
-  [style*="clarion-float"] {
+  [style*="clarion-orbit-reverse"],
+  [style*="clarion-float"],
+  [style*="clarion-pulse-ring"],
+  [style*="hero-mark-ring-draw"],
+  [style*="hero-mark-ring-breathe"],
+  [style*="hero-mark-blade-in"],
+  [style*="hero-mark-blade-breathe"],
+  [style*="hero-mark-spin"] {
     animation: none !important;
+  }
+  /* Teaser hover lift — disable under reduced motion */
+  .clarion-teaser-window:hover,
+  .clarion-teaser-window:focus-visible {
+    transform: none !important;
   }
 }

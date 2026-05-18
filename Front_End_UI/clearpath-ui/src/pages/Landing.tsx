@@ -5,7 +5,10 @@ import { LoginSplash } from '../components/auth/LoginSplash'
 import { MarketingHeader } from '../components/marketing/MarketingHeader'
 import { MarketingHero } from '../components/marketing/MarketingHero'
 import { HowItWorks } from '../components/marketing/HowItWorks'
-import { SectionTeaser } from '../components/marketing/SectionTeaser'
+import { ConnectedSystemsTeaser } from '../components/marketing/teasers/ConnectedSystemsTeaser'
+import { AnalystTeaser } from '../components/marketing/teasers/AnalystTeaser'
+import { PulseTeaser } from '../components/marketing/teasers/PulseTeaser'
+import { SynthReportTeaser } from '../components/marketing/teasers/SynthReportTeaser'
 import { ProofStrip } from '../components/marketing/ProofStrip'
 import { DualAudience } from '../components/marketing/DualAudience'
 import { IndustrySection } from '../components/marketing/IndustrySection'
@@ -86,67 +89,11 @@ export const Landing = () => {
           isDemoLoading={isDemoLoading}
           errorMsg={errorMsg}
         />
-        <SectionTeaser
-          num="03"
-          kicker="Connected Systems"
-          anchorId="connected"
-          headline="Six platforms."
-          headlineEm="One source of truth."
-          body="Google Ads, Meta, GA4, CTM, Salesforce — connected once, reconciled into a single lead-level view your marketing and admissions teams share."
-          bullets={[
-            'Live data, not nightly exports',
-            'Lead-level identity stitched across sources',
-            'Six integrations shipping today',
-          ]}
-          ctaLabel="See every integration"
-          ctaTo="/product/connected-systems"
-        />
+        <ConnectedSystemsTeaser />
         <HowItWorks />
-        <SectionTeaser
-          num="05"
-          kicker="AI Analyst"
-          anchorId="analyst"
-          headline="Ask the data anything."
-          headlineEm="Get a cited answer."
-          body="Claude reads your question, picks the right tools, runs the queries, and answers takeaway-first — with the source rows it pulled to back the claim."
-          bullets={[
-            'Tool-using agent, not a chatbot over a dashboard',
-            'Six live data sources',
-            'Inverted-pyramid output with inline citations',
-          ]}
-          ctaLabel="See how it thinks"
-          ctaTo="/product/analyst"
-        />
-        <SectionTeaser
-          num="06"
-          kicker="Pulse"
-          anchorId="pulse"
-          headline="The standup,"
-          headlineEm="written overnight."
-          body="What changed in the last 24 hours, paired with the recommended action. Four to six insights, two minutes to read, one tap to ask Clarion why."
-          bullets={[
-            'Overnight insights and recommended actions',
-            'One-tap "Ask Clarion" handle on every card',
-            'Anomaly detection before the morning huddle',
-          ]}
-          ctaLabel="See a sample Pulse"
-          ctaTo="/product/pulse"
-        />
-        <SectionTeaser
-          num="07"
-          kicker="SynthReport"
-          anchorId="synth"
-          headline="The board deck,"
-          headlineEm="written for you."
-          body="Monthly performance across every channel, every funnel stage. Spend, leads, admits, cost per admit, and the transitions between them — captioned, cited, PDF-ready."
-          bullets={[
-            'Headline KPIs with month-over-month deltas',
-            'Cross-channel trend + admissions funnel',
-            'PDF export, branded for your facility',
-          ]}
-          ctaLabel="See what's in every report"
-          ctaTo="/product/synth-report"
-        />
+        <AnalystTeaser />
+        <PulseTeaser />
+        <SynthReportTeaser />
         <ProofStrip />
         <DualAudience />
         <IndustrySection />
