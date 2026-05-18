@@ -42,9 +42,7 @@ const RouteLoadingFallback = () => (
 )
 
 const Database = lazyNamed(() => import('./pages/Database'), 'Database')
-const Dashboard = lazyNamed(() => import('./pages/Dashboard'), 'Dashboard')
 const ClientDashboard = lazyNamed(() => import('./pages/ClientDashboard'), 'ClientDashboard')
-const CampaignDetail = lazyNamed(() => import('./pages/CampaignDetail'), 'CampaignDetail')
 const Analyst = lazyNamed(() => import('./pages/Analyst'), 'Analyst')
 const AnalystV3 = lazy(() => import('./pages/analyst/AnalystV3'))
 const TemplatesPage = lazy(() => import('./pages/analyst/TemplatesPage'))
@@ -350,9 +348,9 @@ function App() {
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
         <Route path="/database" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Database /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Dashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/dashboard" element={<Navigate to="/google-ads-dashboard" replace />} />
+        <Route path="/dashboard/campaign/:campaignId" element={<Navigate to="/google-ads-dashboard" replace />} />
         <Route path="/client-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><ClientDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* AI Analyst - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
         <Route path="/analyst/templates" element={<ProtectedRoute><RepGuard><TemplatesPage /></RepGuard></ProtectedRoute>} />
@@ -513,7 +511,6 @@ function App() {
         <Route path="/saas/analytics/landing-page" element={<SaaSProtectedRoute><GoogleAdsLandingPageDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />

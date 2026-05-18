@@ -193,7 +193,7 @@ export const ClientDashboard = () => {
                       <tr
                         key={campaign.campaign_id}
                         className="hover:bg-navy-700/30 cursor-pointer transition-colors"
-                        onClick={() => navigate(`/dashboard/campaign/${campaign.campaign_id}`)}
+                        onClick={() => navigate(`/google-ads-dashboard/campaign/${campaign.campaign_id}`)}
                       >
                         <td className="px-4 py-3 text-sm text-white font-medium">{campaign.campaign_name}</td>
                         <td className="px-4 py-3">
