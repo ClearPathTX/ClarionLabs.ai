@@ -32,7 +32,13 @@ class DataCompleteness(BaseModel):
 class LeadListItem(BaseModel):
     """Lead item for list view"""
     id: int
-    lead_id: str
+    # `lead_id` is the external campaign/source identifier (GCLID, CTM call ID,
+    # Meta lead form submission ID, etc.). Nullable in the DB — manually-entered
+    # leads and some legacy imports have no external ID. Must match reality or
+    # the entire `/crm/leads` response 500s on a single null row, surfacing in
+    # the iOS toast as "Error fetching prospects: 1 validation error for
+    # LeadListItem...".
+    lead_id: Optional[str] = None
     status: Optional[str]
     campaign_name: Optional[str]
     ad_group_name: Optional[str]
