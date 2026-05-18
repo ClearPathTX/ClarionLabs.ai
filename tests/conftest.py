@@ -164,6 +164,9 @@ from app.models.sqlalchemy_models import (
     Capability, RoleCapability,
     OrganizationUserGroup, OrganizationUserGroupMember,
     UserGroupCapabilityOverride,
+    # SF mapping schema — needed for sf_transfer_bootstrap tests; INSERTs
+    # under SQLite fail without these tables even when FKs are nullable.
+    OrganizationSalesforceObject, OrganizationSalesforceField,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.models.saas_models import SaaSRefreshToken
@@ -227,6 +230,9 @@ _TEST_TABLES = [
     BenEligibilityCheck.__table__,
     # --- SaaS refresh tokens (FK → users) ---
     SaaSRefreshToken.__table__,
+    # --- SF mapping schema (object before field; field.object_id → object.id) ---
+    OrganizationSalesforceObject.__table__,
+    OrganizationSalesforceField.__table__,
     # --- Phase 6 — anomaly detector deps ---
     UserPreferences.__table__,
     MetaAdsInsightsDaily.__table__,
