@@ -296,7 +296,7 @@ export function ConnectedSystems() {
                   borderRadius: '50%',
                   background: 'var(--accent)',
                   animation: diagramRevealed
-                    ? 'clarion-signal-pulse 2.2s ease-out infinite'
+                    ? 'clarion-signal-pulse 2.2s ease-out 3'
                     : 'none',
                 }}
               />
@@ -320,7 +320,7 @@ export function ConnectedSystems() {
                   background: 'var(--accent)',
                   boxShadow: '0 0 14px var(--accent)',
                   animation: diagramRevealed
-                    ? 'clarion-node-pulse 2.2s ease-in-out infinite'
+                    ? 'clarion-node-pulse 2.2s ease-in-out 3'
                     : 'none',
                 }}
               />

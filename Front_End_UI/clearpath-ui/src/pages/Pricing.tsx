@@ -1,7 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { useAuthPalette } from '../lib/clarion-tokens'
-import { saasApi } from '../services/saasApi'
+import { useDemoLogin } from '../hooks/useDemoLogin'
 import { LoginSplash } from '../components/auth/LoginSplash'
 import { MarketingHeader } from '../components/marketing/MarketingHeader'
 import { PricingSection } from '../components/marketing/PricingSection'
@@ -23,35 +21,7 @@ import '../components/marketing/marketing.css'
 
 export const Pricing = () => {
   const { COLOR } = useAuthPalette()
-  const navigate = useNavigate()
-  const [isDemoLoading, setIsDemoLoading] = useState(false)
-  const [showSplash, setShowSplash] = useState(false)
-
-  const handleDemoClick = async () => {
-    setIsDemoLoading(true)
-    try {
-      const result = await saasApi.demoLogin()
-      localStorage.setItem('saas_token', result.access_token)
-      localStorage.setItem(
-        'saas_user',
-        JSON.stringify({
-          user_id: result.user_id,
-          email: 'demo@clarionlabs.ai',
-          first_name: 'Demo',
-          last_name: 'User',
-          company_name: 'Serenity Springs Recovery',
-          subscription_tier: 'professional',
-          subscription_status: 'active',
-        }),
-      )
-      localStorage.setItem('is_saas_user', 'true')
-      localStorage.setItem('is_demo_user', 'true')
-      setShowSplash(true)
-      setTimeout(() => navigate('/saas/dashboard'), 2400)
-    } catch {
-      setIsDemoLoading(false)
-    }
-  }
+  const { handleDemoClick, isDemoLoading, showSplash } = useDemoLogin()
 
   return (
     <>

@@ -44,10 +44,16 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
   // Per-line animation delays so the three headline lines reveal
   // in sequence on first paint. Clip-path mask; content stays
   // visible if the animation fails.
+  //
+  // Copy frames the operator's real reality: a 14-day window from
+  // ad-impression to admission, the call as the actual conversion,
+  // and the channel sprawl Clarion unifies. Pulled forward from
+  // IndustrySection's propositions so readers see themselves in
+  // the hero instead of section 11.
   const lines: { text: string; delay: number; emphasis?: boolean }[] = [
-    { text: 'One signal.',        delay: 80 },
-    { text: 'Every channel.',     delay: 260, emphasis: true },
-    { text: 'Every facility.',    delay: 440 },
+    { text: 'Fourteen days.', delay: 80 },
+    { text: 'One call.',      delay: 260, emphasis: true },
+    { text: 'Every channel.', delay: 440 },
   ]
 
   return (
@@ -56,12 +62,12 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
       style={{
         position: 'relative',
         width: '100%',
-        minHeight: 'clamp(640px, 92vh, 980px)',
+        minHeight: 'clamp(560px, 82vh, 820px)',
         display: 'flex',
         alignItems: 'center',
         overflow: 'hidden',
-        paddingTop: 'clamp(80px, 12vw, 160px)',
-        paddingBottom: 'clamp(80px, 10vw, 140px)',
+        paddingTop: 'clamp(72px, 9vw, 128px)',
+        paddingBottom: 'clamp(64px, 8vw, 112px)',
       }}
     >
       <div className="clarion-aurora" aria-hidden />
@@ -75,8 +81,8 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
           margin: '0 auto',
           padding: '0 clamp(20px, 4vw, 56px)',
           display: 'grid',
-          gridTemplateColumns: isWide ? '1.15fr 1fr' : '1fr',
-          gap: 'clamp(48px, 6vw, 96px)',
+          gridTemplateColumns: isWide ? '1fr 1fr' : '1fr',
+          gap: 'clamp(48px, 6vw, 112px)',
           alignItems: 'center',
         }}
       >
@@ -85,7 +91,7 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
           style={{
             display: 'flex',
             flexDirection: 'column',
-            gap: 'clamp(28px, 4vw, 56px)',
+            gap: 'clamp(24px, 2.6vw, 40px)',
           }}
         >
           {/* Issue line */}
@@ -99,9 +105,9 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
                 opacity: 0.5,
               }}
             />
-            <span className="clarion-issue">CLAR · 002 / EST · 2025</span>
+            <span className="clarion-issue">Behavioral Health · 2025</span>
             <span aria-hidden style={{ opacity: 0.45, color: COLOR.inkMute }}>·</span>
-            <span className="clarion-issue">For behavioral health</span>
+            <span className="clarion-issue">Built for treatment centers</span>
           </div>
 
           {/* Headline */}
@@ -110,11 +116,12 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
             style={{
               margin: 0,
               fontFamily: FONT.display,
-              fontSize: 'clamp(44px, 8.5vw, 120px)',
+              fontSize: 'clamp(40px, 5.6vw, 84px)',
               fontWeight: 700,
-              letterSpacing: '-0.045em',
-              lineHeight: 0.94,
+              letterSpacing: '-0.035em',
+              lineHeight: 1.02,
               color: COLOR.ink,
+              maxWidth: '11ch',
             }}
           >
             {lines.map((l) => (
@@ -145,7 +152,7 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
             style={{
               display: 'flex',
               flexDirection: 'column',
-              gap: 28,
+              gap: 22,
               animation: 'clarion-mask-reveal 800ms cubic-bezier(0.2, 0.8, 0.2, 1) 620ms both',
             }}
           >
@@ -173,8 +180,10 @@ export function MarketingHero({ onDemoClick, isDemoLoading, errorMsg }: Marketin
                   letterSpacing: '-0.005em',
                 }}
               >
-                The operating system for behavioral-health marketing. Built for treatment
-                centers ready to stop reconciling dashboards and start moving on what matters.
+                From first ad impression to admission is two weeks. The phone, not the
+                form, is the conversion. Clarion stitches Google Ads, Meta, GA4, CTM, and
+                Salesforce into one signal your marketing and admissions teams act on
+                together — so nothing is lost between the click and the bed.
               </p>
             </div>
 
@@ -269,7 +278,7 @@ function HeroArtifact() {
           inset: 0,
           width: '100%',
           height: '100%',
-          animation: 'clarion-orbit 60s linear infinite',
+          animation: 'clarion-orbit 120s linear infinite',
         }}
       >
         <defs>
@@ -335,7 +344,7 @@ function HeroArtifact() {
       <div
         style={{
           position: 'relative',
-          animation: 'clarion-float 4.2s ease-in-out infinite',
+          animation: 'clarion-float 7s ease-in-out infinite',
           zIndex: 2,
         }}
       >

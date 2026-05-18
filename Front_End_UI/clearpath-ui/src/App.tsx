@@ -126,6 +126,10 @@ const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioni
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 const Landing = lazyNamed(() => import('./pages/Landing'), 'Landing')
 const Pricing = lazyNamed(() => import('./pages/Pricing'), 'Pricing')
+const ProductAnalyst = lazyNamed(() => import('./pages/product/ProductAnalyst'), 'ProductAnalyst')
+const Security = lazyNamed(() => import('./pages/Security'), 'Security')
+const Customers = lazyNamed(() => import('./pages/Customers'), 'Customers')
+const CompanyContact = lazyNamed(() => import('./pages/company/CompanyContact'), 'CompanyContact')
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
@@ -334,6 +338,11 @@ function App() {
         {/* Public routes - no authentication required */}
         <Route path="/" element={<RootRoute />} />
         <Route path="/pricing" element={<Pricing />} />
+        {/* Public marketing deep pages (Phase 1) */}
+        <Route path="/product/analyst" element={<ProductAnalyst />} />
+        <Route path="/security" element={<Security />} />
+        <Route path="/customers" element={<Customers />} />
+        <Route path="/company/contact" element={<CompanyContact />} />
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/reset-password" element={<ResetPassword />} />

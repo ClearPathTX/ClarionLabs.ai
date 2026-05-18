@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useEffect } from 'react'
 import { useAuthPalette } from '../lib/clarion-tokens'
-import { saasApi } from '../services/saasApi'
+import { useDemoLogin } from '../hooks/useDemoLogin'
 import { LoginSplash } from '../components/auth/LoginSplash'
 import { MarketingHeader } from '../components/marketing/MarketingHeader'
 import { MarketingHero } from '../components/marketing/MarketingHero'
@@ -44,52 +43,31 @@ import '../components/marketing/marketing.css'
 
 export const Landing = () => {
   const { COLOR } = useAuthPalette()
-  const navigate = useNavigate()
-  const location = useLocation()
-  const [isDemoLoading, setIsDemoLoading] = useState(false)
-  const [showSplash, setShowSplash] = useState(false)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const { handleDemoClick, isDemoLoading, showSplash, errorMsg } = useDemoLogin()
 
-  // If the visitor arrived with a hash (e.g. /#analyst from another
-  // page's footer link), scroll to that section after the page mounts.
+  // Disable the browser's scroll-restoration on this page so refreshes
+  // always land the visitor at the top of the marketing surface — never
+  // mid-page, never on whatever section happens to match a stale URL
+  // hash. We also strip any hash that came in with the URL so the
+  // refresh genuinely resets state. After mount, intra-app hash links
+  // (header nav, footer jump links) still work because they call
+  // scrollIntoView directly, not through this effect.
   useEffect(() => {
-    if (location.hash) {
-      const id = location.hash.replace(/^#/, '')
-      // Defer so the section has mounted before we measure its position.
-      const t = setTimeout(() => {
-        document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
-      }, 60)
-      return () => clearTimeout(t)
+    if (typeof window === 'undefined') return
+    const prev = window.history.scrollRestoration
+    window.history.scrollRestoration = 'manual'
+    window.scrollTo(0, 0)
+    if (window.location.hash) {
+      // Clear the hash without adding a new history entry.
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
     }
-  }, [location.hash])
-
-  const handleDemoClick = async () => {
-    setIsDemoLoading(true)
-    setErrorMsg(null)
-    try {
-      const result = await saasApi.demoLogin()
-      localStorage.setItem('saas_token', result.access_token)
-      localStorage.setItem(
-        'saas_user',
-        JSON.stringify({
-          user_id: result.user_id,
-          email: 'demo@clarionlabs.ai',
-          first_name: 'Demo',
-          last_name: 'User',
-          company_name: 'Serenity Springs Recovery',
-          subscription_tier: 'professional',
-          subscription_status: 'active',
-        }),
-      )
-      localStorage.setItem('is_saas_user', 'true')
-      localStorage.setItem('is_demo_user', 'true')
-      setShowSplash(true)
-      setTimeout(() => navigate('/saas/dashboard'), 2400)
-    } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : 'Demo unavailable')
-      setIsDemoLoading(false)
+    return () => {
+      window.history.scrollRestoration = prev
     }
-  }
+    // Run once on mount only — we deliberately don't react to later
+    // hash changes here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   return (
     <>

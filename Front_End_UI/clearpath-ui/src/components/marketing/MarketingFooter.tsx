@@ -25,18 +25,34 @@ export function MarketingFooter({ onDemoClick }: MarketingFooterProps) {
   const { COLOR } = useAuthPalette()
   const navigate = useNavigate()
 
+  // Cross-page hash nav: on the landing page, scroll to the in-page
+  // anchor; from any deep page, route home with the hash so the
+  // Landing mount-effect honours it.
+  const jumpToSection = (id: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname === '/') {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
+    } else {
+      navigate(`/#${id}`)
+    }
+  }
+
   const productLinks: FooterLink[] = [
-    { label: 'Interactive demo', onClick: onDemoClick },
-    { label: 'Sign in', routerTo: '/login' },
-    { label: 'Create account', routerTo: '/saas/register' },
+    { label: 'AI Analyst',       routerTo: '/product/analyst' },
+    { label: 'Pulse',            onClick: () => jumpToSection('pulse') },
+    { label: 'SynthReport',      onClick: () => jumpToSection('synth') },
+    { label: 'Pricing',          routerTo: '/pricing' },
   ]
 
-  const sectionLinks: FooterLink[] = [
-    { label: 'Analyst',     onClick: () => document.getElementById('analyst')?.scrollIntoView({ behavior: 'smooth' }) },
-    { label: 'Pulse',       onClick: () => document.getElementById('pulse')?.scrollIntoView({ behavior: 'smooth' }) },
-    { label: 'SynthReport', onClick: () => document.getElementById('synth')?.scrollIntoView({ behavior: 'smooth' }) },
-    { label: 'Trust',       onClick: () => document.getElementById('evidence')?.scrollIntoView({ behavior: 'smooth' }) },
-    { label: 'Pricing',     routerTo: '/pricing' },
+  const companyLinks: FooterLink[] = [
+    { label: 'Customers',        routerTo: '/customers' },
+    { label: 'Security',         routerTo: '/security' },
+    { label: 'Contact',          routerTo: '/company/contact' },
+  ]
+
+  const accountLinks: FooterLink[] = [
+    { label: 'Interactive demo', onClick: onDemoClick },
+    { label: 'Sign in',          routerTo: '/login' },
+    { label: 'Create account',   routerTo: '/saas/register' },
   ]
 
   const legalLinks: FooterLink[] = [
@@ -127,13 +143,14 @@ export function MarketingFooter({ onDemoClick }: MarketingFooterProps) {
                 marginTop: 6,
               }}
             >
-              EST · 2025 / Austin, TX
+              EST · 2025 / Miami, FL
             </span>
           </div>
 
-          <FooterColumn heading="Product"  links={productLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
-          <FooterColumn heading="Sections" links={sectionLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
-          <FooterColumn heading="Legal"    links={legalLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Product" links={productLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Company" links={companyLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Account" links={accountLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Legal"   links={legalLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
         </div>
 
         {/* Colophon strip — typesetting note + tagline echo */}

@@ -200,14 +200,16 @@ function Row({ bullet, delay }: { bullet: Bullet; delay: number }) {
  * ============================================================ */
 
 function SynthReportMock({ mockRef, revealed }: { mockRef: React.RefObject<HTMLDivElement | null>; revealed: boolean }) {
-  const bg = '#0a1628'
-  const panel = 'rgba(17,31,51,0.6)'
-  const hairline = 'rgba(255,255,255,0.08)'
-  const hairline2 = 'rgba(255,255,255,0.14)'
-  const ink = 'rgba(240,246,255,0.92)'
-  const inkSoft = 'rgba(240,246,255,0.62)'
-  const inkMute = 'rgba(240,246,255,0.36)'
-  const teal = '#00c3b4'
+  // Theme-aware palette so the mock looks intentional in both themes.
+  const { COLOR } = useAuthPalette()
+  const bg        = COLOR.canvas
+  const panel     = COLOR.surface
+  const hairline  = COLOR.hairline
+  const hairline2 = COLOR.divider
+  const ink       = COLOR.ink
+  const inkSoft   = COLOR.inkSoft
+  const inkMute   = COLOR.inkMute
+  const teal      = 'var(--accent)'
   const googleBlue = '#4285f4'
   const metaPurple = '#a855f7'
 
@@ -262,9 +264,9 @@ function SynthReportMock({ mockRef, revealed }: { mockRef: React.RefObject<HTMLD
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <div style={{ display: 'flex', gap: 6 }}>
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: 'rgba(255,255,255,0.18)' }} />
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: 'rgba(255,255,255,0.18)' }} />
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: 'rgba(255,255,255,0.18)' }} />
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: hairline2 }} />
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: hairline2 }} />
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: hairline2 }} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <span
@@ -424,7 +426,7 @@ function SynthReportMock({ mockRef, revealed }: { mockRef: React.RefObject<HTMLD
             </linearGradient>
           </defs>
           {[0.25, 0.5, 0.75, 1].map((p) => (
-            <line key={p} x1="0" y1={chartH * p} x2={chartW} y2={chartH * p} stroke="rgba(255,255,255,0.06)" strokeDasharray="2 4" />
+            <line key={p} x1="0" y1={chartH * p} x2={chartW} y2={chartH * p} stroke={hairline} strokeDasharray="2 4" />
           ))}
           <path d={fillG} fill="url(#synth2-google-fill)" />
           <path d={pathG} fill="none" stroke={googleBlue} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />

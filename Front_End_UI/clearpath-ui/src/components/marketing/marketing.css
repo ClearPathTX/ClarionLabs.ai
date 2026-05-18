@@ -15,14 +15,11 @@
  * ============================================================ */
 
 /* ---------- Aurora — the only decorative gradient ---------- */
-/* Two soft blobs drifting on a long loop. Polarity is theme-
- * aware via the .mode-* body class, which adjusts opacity. */
-@keyframes clarion-aurora-drift {
-  0%   { transform: translate3d(0, 0, 0) scale(1); }
-  50%  { transform: translate3d(4%, -3%, 0) scale(1.08); }
-  100% { transform: translate3d(0, 0, 0) scale(1); }
-}
-
+/* Two soft blobs that settle into position once and stay there.
+ * The previous 24s infinite drift was visually distracting on a
+ * page already dense with mocks and chat loops; the static
+ * composition reads as atmospheric without competing for
+ * attention. Theme polarity is via the .mode-* body class. */
 .clarion-aurora {
   position: absolute;
   inset: 0;
@@ -37,8 +34,6 @@
   position: absolute;
   border-radius: 50%;
   filter: blur(80px);
-  will-change: transform;
-  animation: clarion-aurora-drift 24s ease-in-out infinite;
 }
 
 .clarion-aurora::before {
@@ -47,7 +42,7 @@
   right: -16vw;
   bottom: -18vw;
   background: radial-gradient(circle, var(--accent) 0%, transparent 60%);
-  opacity: 0.22;
+  opacity: 0.18;
 }
 
 .clarion-aurora::after {
@@ -56,12 +51,11 @@
   left: -10vw;
   top: -12vw;
   background: radial-gradient(circle, var(--accent-2) 0%, transparent 60%);
-  opacity: 0.14;
-  animation-delay: -8s;
+  opacity: 0.12;
 }
 
-.mode-light .clarion-aurora::before { opacity: 0.18; }
-.mode-light .clarion-aurora::after  { opacity: 0.10; }
+.mode-light .clarion-aurora::before { opacity: 0.14; }
+.mode-light .clarion-aurora::after  { opacity: 0.08; }
 
 /* ---------- Hero headline — mask reveal ---------- */
 /* Important: this only animates clip-path, never opacity. If the
@@ -75,6 +69,12 @@
 
 .clarion-headline-line {
   display: block;
+  /* Descender glyphs (g, y, p) sit below the line-box when line-height
+   * < 1. Pad the bottom and offset with a negative margin so the
+   * clip-path inset covers them — otherwise the descender of "signal"
+   * gets sliced off on tight line-height heroes. */
+  padding-bottom: 0.08em;
+  margin-bottom: -0.08em;
   animation: clarion-mask-reveal 900ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
@@ -183,10 +183,6 @@
 
 /* ---------- Reduced motion guard ---------- */
 @media (prefers-reduced-motion: reduce) {
-  .clarion-aurora::before,
-  .clarion-aurora::after {
-    animation: none !important;
-  }
   .clarion-headline-line {
     animation: none !important;
     clip-path: none;

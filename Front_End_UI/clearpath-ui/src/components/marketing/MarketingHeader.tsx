@@ -21,7 +21,9 @@ interface MarketingHeaderProps {
 }
 
 interface NavEntry {
-  num: string
+  /** Two-digit section number, in lock-step with the page composition.
+   *  Omit for items that aren't anchored sections (e.g. external routes). */
+  num?: string
   label: string
   /** Anchor id on the landing page (e.g. 'analyst'). If the visitor is
    *  not on the landing page, the click navigates to "/#{href}". */
@@ -30,11 +32,16 @@ interface NavEntry {
   route?: string
 }
 
+/* Numbers correspond to the section's position in the page composition
+ * (see Landing.tsx). Keep them in lock-step with the page order — the
+ * "editorial issue" frame falls apart if the header promises 01 but the
+ * page shows 05. Pricing is a separate route, so it carries no number. */
 const NAV: NavEntry[] = [
-  { num: '01', label: 'Analyst', href: 'analyst' },
-  { num: '02', label: 'Pulse',   href: 'pulse' },
-  { num: '03', label: 'Trust',   href: 'evidence' },
-  { num: '04', label: 'Pricing', route: '/pricing' },
+  { num: '05', label: 'Analyst',     href: 'analyst' },
+  { num: '06', label: 'Pulse',       href: 'pulse' },
+  { num: '07', label: 'SynthReport', href: 'synth' },
+  { num: '08', label: 'Trust',       href: 'evidence' },
+  { label: 'Pricing',                route: '/pricing' },
 ]
 
 export function MarketingHeader({ onDemoClick, isDemoLoading }: MarketingHeaderProps) {
@@ -159,17 +166,19 @@ export function MarketingHeader({ onDemoClick, isDemoLoading }: MarketingHeaderP
                 onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = COLOR.ink }}
                 onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = COLOR.inkSoft }}
               >
-                <span
-                  style={{
-                    fontFamily: FONT.mono,
-                    fontSize: 10,
-                    fontWeight: 700,
-                    letterSpacing: '0.22em',
-                    color: COLOR.inkMute,
-                  }}
-                >
-                  {n.num}
-                </span>
+                {n.num && (
+                  <span
+                    style={{
+                      fontFamily: FONT.mono,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      letterSpacing: '0.22em',
+                      color: COLOR.inkMute,
+                    }}
+                  >
+                    {n.num}
+                  </span>
+                )}
                 <span style={{ fontSize: 13, fontWeight: 500 }}>{n.label}</span>
               </button>
             ))}

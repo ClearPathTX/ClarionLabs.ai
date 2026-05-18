@@ -12,8 +12,9 @@ import { useReveal } from './useReveal'
  * source tabs with count chips, then a two-column Insights vs
  * Recommended Actions grid with two cards each.
  *
- * The mock renders on a dark canvas regardless of theme so it
- * reads as a captured screenshot. No reuse of LiveProductStage.
+ * The mock pulls its surface/ink colors from the active theme so
+ * it adapts to light or dark — a fixed dark canvas read as a
+ * broken theme in light mode rather than as a screenshot.
  * ============================================================ */
 
 interface Bullet {
@@ -264,15 +265,17 @@ const ACTIONS: ActionCardData[] = [
 ]
 
 function PulseMock({ cardRef, revealed }: { cardRef: React.RefObject<HTMLDivElement | null>; revealed: boolean }) {
-  // Dark in-product palette
-  const bg = '#0a1628'
-  const panel = 'rgba(17,31,51,0.6)'
-  const hairline = 'rgba(255,255,255,0.08)'
-  const hairline2 = 'rgba(255,255,255,0.14)'
-  const ink = 'rgba(240,246,255,0.92)'
-  const inkSoft = 'rgba(240,246,255,0.62)'
-  const inkMute = 'rgba(240,246,255,0.36)'
-  const teal = '#00c3b4'
+  // Theme-aware in-product palette so the mock looks intentional
+  // in both light and dark themes.
+  const { COLOR } = useAuthPalette()
+  const bg        = COLOR.canvas
+  const panel     = COLOR.surface
+  const hairline  = COLOR.hairline
+  const hairline2 = COLOR.divider
+  const ink       = COLOR.ink
+  const inkSoft   = COLOR.inkSoft
+  const inkMute   = COLOR.inkMute
+  const teal      = 'var(--accent)'
 
   return (
     <div
@@ -296,9 +299,9 @@ function PulseMock({ cardRef, revealed }: { cardRef: React.RefObject<HTMLDivElem
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <div style={{ display: 'flex', gap: 6 }}>
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: 'rgba(255,255,255,0.18)' }} />
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: 'rgba(255,255,255,0.18)' }} />
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: 'rgba(255,255,255,0.18)' }} />
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: hairline2 }} />
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: hairline2 }} />
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: hairline2 }} />
           </div>
           <span
             style={{
@@ -386,8 +389,14 @@ function PulseMock({ cardRef, revealed }: { cardRef: React.RefObject<HTMLDivElem
                   letterSpacing: '0.08em',
                   color: t.active ? teal : inkMute,
                   padding: '2px 7px',
-                  background: t.active ? `${teal}22` : 'rgba(255,255,255,0.04)',
-                  border: `1px solid ${t.active ? `${teal}55` : hairline}`,
+                  background: t.active
+                    ? 'color-mix(in oklab, var(--accent) 14%, transparent)'
+                    : panel,
+                  border: `1px solid ${
+                    t.active
+                      ? 'color-mix(in oklab, var(--accent) 36%, transparent)'
+                      : hairline
+                  }`,
                   borderRadius: 4,
                   lineHeight: 1.4,
                 }}
@@ -465,7 +474,7 @@ function InsightCard({
     <div
       style={{
         display: 'flex',
-        background: 'rgba(255,255,255,0.025)',
+        background: 'color-mix(in oklab, var(--ink) 3%, transparent)',
         borderRadius: 8,
         overflow: 'hidden',
         border: `1px solid ${hairline}`,
@@ -557,7 +566,7 @@ function ActionCard({
     <div
       style={{
         display: 'flex',
-        background: 'rgba(255,255,255,0.025)',
+        background: 'color-mix(in oklab, var(--ink) 3%, transparent)',
         borderRadius: 8,
         overflow: 'hidden',
         border: `1px solid ${hairline}`,

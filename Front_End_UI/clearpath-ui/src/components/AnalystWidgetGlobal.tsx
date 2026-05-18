@@ -10,6 +10,7 @@ import { AnalystWidget } from './AnalystWidget'
  *    floating slide-out would compete with it. */
 const EXCLUDED_PATHS = [
   '/',
+  '/pricing',
   '/login',
   '/client-login',
   '/reset-password',
@@ -21,6 +22,21 @@ const EXCLUDED_PATHS = [
   '/verify-email',
   '/home',
   '/saas/dashboard',
+  // Public marketing surfaces — keep the floating widget off the
+  // sales pages even for authenticated demo users.
+  '/product/analyst',
+  '/product/pulse',
+  '/product/synth-report',
+  '/product/connected-systems',
+  '/solutions/marketing-teams',
+  '/solutions/admissions-teams',
+  '/security',
+  '/customers',
+  '/company/contact',
+  '/resources/changelog',
+  '/resources/blog',
+  '/resources/docs',
+  '/legal/baa',
 ]
 
 export function AnalystWidgetGlobal() {
