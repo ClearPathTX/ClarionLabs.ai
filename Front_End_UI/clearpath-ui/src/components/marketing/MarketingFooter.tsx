@@ -25,28 +25,23 @@ export function MarketingFooter({ onDemoClick }: MarketingFooterProps) {
   const { COLOR } = useAuthPalette()
   const navigate = useNavigate()
 
-  // Cross-page hash nav: on the landing page, scroll to the in-page
-  // anchor; from any deep page, route home with the hash so the
-  // Landing mount-effect honours it.
-  const jumpToSection = (id: string) => {
-    if (typeof window !== 'undefined' && window.location.pathname === '/') {
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
-    } else {
-      navigate(`/#${id}`)
-    }
-  }
-
   const productLinks: FooterLink[] = [
-    { label: 'AI Analyst',       routerTo: '/product/analyst' },
-    { label: 'Pulse',            onClick: () => jumpToSection('pulse') },
-    { label: 'SynthReport',      onClick: () => jumpToSection('synth') },
-    { label: 'Pricing',          routerTo: '/pricing' },
+    { label: 'AI Analyst',         routerTo: '/product/analyst' },
+    { label: 'Pulse',              routerTo: '/product/pulse' },
+    { label: 'SynthReport',        routerTo: '/product/synth-report' },
+    { label: 'Connected Systems',  routerTo: '/product/connected-systems' },
+    { label: 'Pricing',            routerTo: '/pricing' },
+  ]
+
+  const solutionsLinks: FooterLink[] = [
+    { label: 'For marketing',      routerTo: '/solutions/marketing-teams' },
+    { label: 'For admissions',     routerTo: '/solutions/admissions-teams' },
   ]
 
   const companyLinks: FooterLink[] = [
-    { label: 'Customers',        routerTo: '/customers' },
-    { label: 'Security',         routerTo: '/security' },
-    { label: 'Contact',          routerTo: '/company/contact' },
+    { label: 'Customers',          routerTo: '/customers' },
+    { label: 'Security',           routerTo: '/security' },
+    { label: 'Contact',            routerTo: '/company/contact' },
   ]
 
   const accountLinks: FooterLink[] = [
@@ -147,10 +142,11 @@ export function MarketingFooter({ onDemoClick }: MarketingFooterProps) {
             </span>
           </div>
 
-          <FooterColumn heading="Product" links={productLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
-          <FooterColumn heading="Company" links={companyLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
-          <FooterColumn heading="Account" links={accountLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
-          <FooterColumn heading="Legal"   links={legalLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Product"   links={productLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Solutions" links={solutionsLinks} navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Company"   links={companyLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Account"   links={accountLinks}   navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
+          <FooterColumn heading="Legal"     links={legalLinks}     navigate={navigate} linkStyle={linkStyle} colHeading={colHeading} hoverColor={COLOR.ink} />
         </div>
 
         {/* Colophon strip — typesetting note + tagline echo */}

@@ -32,16 +32,17 @@ interface NavEntry {
   route?: string
 }
 
-/* Numbers correspond to the section's position in the page composition
- * (see Landing.tsx). Keep them in lock-step with the page order — the
- * "editorial issue" frame falls apart if the header promises 01 but the
- * page shows 05. Pricing is a separate route, so it carries no number. */
+/* Top-level nav. Numbered prefixes echo the editorial frame the rest
+ * of the site carries; each entry routes to the matching deep page so
+ * the header stays useful from every surface, not just the landing.
+ * Pricing carries no number — it's a checkout-adjacent action, not a
+ * narrative section. */
 const NAV: NavEntry[] = [
-  { num: '05', label: 'Analyst',     href: 'analyst' },
-  { num: '06', label: 'Pulse',       href: 'pulse' },
-  { num: '07', label: 'SynthReport', href: 'synth' },
-  { num: '08', label: 'Trust',       href: 'evidence' },
-  { label: 'Pricing',                route: '/pricing' },
+  { num: '01', label: 'Product',  route: '/product/analyst' },
+  { num: '02', label: 'Solutions', route: '/solutions/marketing-teams' },
+  { num: '03', label: 'Security', route: '/security' },
+  { num: '04', label: 'Customers', route: '/customers' },
+  { label: 'Pricing',              route: '/pricing' },
 ]
 
 export function MarketingHeader({ onDemoClick, isDemoLoading }: MarketingHeaderProps) {

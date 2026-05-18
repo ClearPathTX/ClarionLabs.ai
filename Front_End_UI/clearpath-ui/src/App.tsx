@@ -127,6 +127,11 @@ const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage'
 const Landing = lazyNamed(() => import('./pages/Landing'), 'Landing')
 const Pricing = lazyNamed(() => import('./pages/Pricing'), 'Pricing')
 const ProductAnalyst = lazyNamed(() => import('./pages/product/ProductAnalyst'), 'ProductAnalyst')
+const ProductPulse = lazyNamed(() => import('./pages/product/ProductPulse'), 'ProductPulse')
+const ProductSynthReport = lazyNamed(() => import('./pages/product/ProductSynthReport'), 'ProductSynthReport')
+const ProductConnectedSystems = lazyNamed(() => import('./pages/product/ProductConnectedSystems'), 'ProductConnectedSystems')
+const SolutionMarketingTeams = lazyNamed(() => import('./pages/solutions/SolutionMarketingTeams'), 'SolutionMarketingTeams')
+const SolutionAdmissionsTeams = lazyNamed(() => import('./pages/solutions/SolutionAdmissionsTeams'), 'SolutionAdmissionsTeams')
 const Security = lazyNamed(() => import('./pages/Security'), 'Security')
 const Customers = lazyNamed(() => import('./pages/Customers'), 'Customers')
 const CompanyContact = lazyNamed(() => import('./pages/company/CompanyContact'), 'CompanyContact')
@@ -338,8 +343,13 @@ function App() {
         {/* Public routes - no authentication required */}
         <Route path="/" element={<RootRoute />} />
         <Route path="/pricing" element={<Pricing />} />
-        {/* Public marketing deep pages (Phase 1) */}
+        {/* Public marketing deep pages (Phase 1 + 2) */}
         <Route path="/product/analyst" element={<ProductAnalyst />} />
+        <Route path="/product/pulse" element={<ProductPulse />} />
+        <Route path="/product/synth-report" element={<ProductSynthReport />} />
+        <Route path="/product/connected-systems" element={<ProductConnectedSystems />} />
+        <Route path="/solutions/marketing-teams" element={<SolutionMarketingTeams />} />
+        <Route path="/solutions/admissions-teams" element={<SolutionAdmissionsTeams />} />
         <Route path="/security" element={<Security />} />
         <Route path="/customers" element={<Customers />} />
         <Route path="/company/contact" element={<CompanyContact />} />
