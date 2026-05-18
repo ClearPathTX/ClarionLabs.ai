@@ -17,6 +17,7 @@ import {
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { metaFormsApi, type MetaForm, type CtmReactor } from '../services/metaFormsApi'
+import { MetaLeadsAccessBanner } from '../components/saas/MetaLeadsAccessBanner'
 
 interface TestState {
   formId: string
@@ -969,6 +970,7 @@ export const MetaFormsSettings = ({
   // ==========================================================================
   return (
     <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
+      <MetaLeadsAccessBanner />
       <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">

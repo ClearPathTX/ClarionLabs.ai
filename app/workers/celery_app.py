@@ -48,6 +48,7 @@ INCLUDE_MODULES = [
     'app.workers.meta_forms_discovery_tasks',
     'app.workers.ctm_forward_tasks',
     'app.workers.connection_health_tasks',
+    'app.workers.meta_leads_health_tasks',
     'app.workers.meta_sync_health_tasks',
     'app.workers.insight_digest_tasks',
     'app.workers.synth_takeaway_tasks',
@@ -416,6 +417,15 @@ celery_app.conf.beat_schedule = {
     'notify-failing-connections': {
         'task': 'app.workers.connection_health_tasks.notify_failing_connections',
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Probe Meta Leads Access assignment (Business Manager step) every 6h.
+    # Detects orgs whose admin hasn't assigned ClarionLabs as a CRM in
+    # Business Settings → Integrations → Leads Access — webhook subscription
+    # alone is necessary but not sufficient for lead delivery.
+    'probe-meta-leads-access': {
+        'task': 'app.workers.meta_leads_health_tasks.probe_meta_leads_access',
+        'schedule': crontab(hour='*/6', minute=25),  # 6h, offset from :15
         'options': {'expires': 3600}
     },
     # =========================================================================

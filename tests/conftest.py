@@ -167,6 +167,10 @@ from app.models.sqlalchemy_models import (
     # SF mapping schema — needed for sf_transfer_bootstrap tests; INSERTs
     # under SQLite fail without these tables even when FKs are nullable.
     OrganizationSalesforceObject, OrganizationSalesforceField,
+    # Meta Pages — needed for meta_leads_health_tasks tests.
+    # OrganizationOAuthConnection is the target of OrganizationMetaPage's
+    # nullable oauth_connection_id FK; SQLite needs the table present.
+    OrganizationMetaPage, OrganizationOAuthConnection,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.models.saas_models import SaaSRefreshToken
@@ -233,6 +237,9 @@ _TEST_TABLES = [
     # --- SF mapping schema (object before field; field.object_id → object.id) ---
     OrganizationSalesforceObject.__table__,
     OrganizationSalesforceField.__table__,
+    # --- Meta Pages (FK → organizations + organization_oauth_connections) ---
+    OrganizationOAuthConnection.__table__,
+    OrganizationMetaPage.__table__,
     # --- Phase 6 — anomaly detector deps ---
     UserPreferences.__table__,
     MetaAdsInsightsDaily.__table__,

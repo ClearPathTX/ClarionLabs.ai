@@ -5979,6 +5979,13 @@ class OrganizationMetaPage(Base):
     last_lead_received_at = Column(DateTime, nullable=True)
     leads_count = Column(Integer, default=0)
 
+    # Leads Access health probe (Meta requires manual CRM assignment in
+    # Business Manager → Leads Access; webhook subscription alone doesn't
+    # deliver leads). Populated by app/workers/meta_leads_health_tasks.py.
+    lead_access_status = Column(String(32), nullable=True)  # healthy | revoked | stale | unchecked
+    lead_access_last_checked_at = Column(DateTime(timezone=True), nullable=True)
+    lead_access_last_error = Column(Text, nullable=True)
+
     # Relationships
     organization = relationship("Organization", back_populates="meta_pages")
     oauth_connection = relationship("OrganizationOAuthConnection", back_populates="meta_pages", foreign_keys=[oauth_connection_id])

@@ -1137,6 +1137,47 @@ class SaaSApiService {
   }
 
   // ===========================================================================
+  // Meta Leads Access Health (Business Manager assignment status)
+  // ===========================================================================
+
+  /**
+   * Returns Meta Pages whose Leads Access assignment is missing/revoked/stale.
+   * Banner uses this to decide whether to render.
+   */
+  async getMetaLeadsAccessStatus(): Promise<{
+    needs_attention: boolean
+    pages: Array<{
+      page_id: string
+      page_name: string | null
+      status: 'revoked' | 'stale'
+      last_checked_at: string | null
+      last_lead_received_at: string | null
+    }>
+  }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/meta/leads-access-status`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch status' }))
+      throw new Error(error.detail || 'Failed to fetch status')
+    }
+    return response.json()
+  }
+
+  /**
+   * Dispatches an on-demand probe for the current org. The banner polls
+   * getMetaLeadsAccessStatus afterward to pick up updated state.
+   */
+  async recheckMetaLeadsAccess(): Promise<{ status: string; org_id: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/meta/leads-access-status/recheck`, {
+      method: 'POST',
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to dispatch recheck' }))
+      throw new Error(error.detail || 'Failed to dispatch recheck')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
   // Meta Leads — Organization Lead Management
   // ===========================================================================
 
