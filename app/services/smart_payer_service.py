@@ -26,8 +26,13 @@ MEMBER_ID_PATTERNS: List[Tuple[str, str, int]] = [
     # Medicare MBI: 1 digit, 1 alpha (not S/L/O/I/B/Z), 1 digit, 1 alpha-or-digit, 1 alpha, 1 digit,
     #               1 alpha-or-digit, 1 alpha-or-digit, 2 digits  (e.g. 1EG4-TE5-MK72)
     (r"^[1-9][AC-HJ-NP-RT-Y]\d[AC-HJ-NP-RT-Y0-9][AC-HJ-NP-RT-Y]\d[AC-HJ-NP-RT-Y0-9]{2}\d{2}$", "medicare", 60),
-    # UnitedHealthcare: 9-digit all-numeric OR starts with U + alphanumeric
-    (r"^\d{9}$", "united", 40),
+    # UnitedHealthcare: 9-digit all-numeric OR starts with U + alphanumeric.
+    # The bare 9-digit pattern is intentionally low-confidence: Ambetter (Centene
+    # markets), some Medicaid plans, and a handful of TPAs also issue 9-digit
+    # numeric IDs. Keep the suggestion (so member-ID-only flows still surface
+    # UHC) but don't let it dominate state/name signals or out-score a
+    # normalizer-matched canonical brand (which lands at confidence 90).
+    (r"^\d{9}$", "united", 15),
     (r"^U[A-Z0-9]{6,11}$", "united", 50),
     # Aetna: starts with W
     (r"^W[A-Z0-9]{7,11}$", "aetna", 55),
@@ -40,8 +45,12 @@ MEMBER_ID_PATTERNS: List[Tuple[str, str, int]] = [
     (r"^[A-Z]{1,5}\d{6,12}$", "blue cross", 45),
     # Humana: starts with H
     (r"^H[0-9]{8,10}$", "humana", 50),
-    # Medicaid: typically all-numeric, 8-14 digits
-    (r"^\d{8,14}$", "medicaid", 25),
+    # Medicaid: typically all-numeric, 8-14 digits. Same low-confidence tier
+    # as bare 9-digit UHC — the shape is broad (TPAs, Ambetter, ASO trust
+    # plans, marketplace carriers all issue IDs in this range), so the boost
+    # is just a faint nudge that lets a state-match (+40) or a normalizer-
+    # matched canonical brand (90) win cleanly.
+    (r"^\d{8,14}$", "medicaid", 15),
 ]
 
 # BlueCard alpha prefix → BCBS home plan (Stedi trading partner ID, display name, state).
@@ -74,9 +83,13 @@ BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
     "TXC": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
     "TXD": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
     # BCBS of Illinois (also Anthem IL)
-    "BCX": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL"},
-    "VNS": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL"},
-    "BCB": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL"},
+    # Direct stedi_id="DTQAZ" so the verification skips the BlueCard hub
+    # (QDTRP), which only returns a thin "Active + contact home plan" 271
+    # without copays/deductibles/OON. Routing direct yields the full 271.
+    "BCX": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL", "stedi_id": "DTQAZ"},
+    "VNS": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL", "stedi_id": "DTQAZ"},
+    "BCB": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL", "stedi_id": "DTQAZ"},
+    "SMW": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL", "stedi_id": "DTQAZ"},
     # BCBS of North Carolina
     "YYY": {"name": "Blue Cross Blue Shield of North Carolina", "state": "NC"},
     "YRA": {"name": "Blue Cross Blue Shield of North Carolina", "state": "NC"},
@@ -379,9 +392,11 @@ class SmartPayerService:
         Score and sort payers by confidence. Higher score = better match.
 
         Scoring:
-          +40  payer operates in the patient's state
-          +25  payer is the only state-specific result (unambiguous)
-          +50  member ID matches payer's known pattern
+          +40       payer operates in the patient's state
+          +25       payer is the only state-specific result (unambiguous)
+          +15..+65  member ID matches payer's known pattern (boost varies per
+                    pattern — distinctive prefixes like W/H/A get high boosts;
+                    ambiguous shapes like bare 9-digit numeric get low)
         """
         if not state and not member_id:
             return payers

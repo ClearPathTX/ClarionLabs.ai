@@ -16,7 +16,7 @@ describe('filterBehavioralHealthBenefits', () => {
     expect(result).toHaveLength(2)
   })
 
-  it('prefers service_codes_used when provided and ignores keyword fallback', () => {
+  it('prefers service_codes_used when the strict intersect returns results', () => {
     const benefits = [
       b({ service_type_codes: ['MH'], name: 'Co-Payment' }),               // matches requested ['MH']
       b({ service_type_codes: ['98'], name: 'Professional visit' }),        // does not match requested
@@ -25,6 +25,21 @@ describe('filterBehavioralHealthBenefits', () => {
     const result = filterBehavioralHealthBenefits(benefits, ['MH'])
     expect(result).toHaveLength(1)
     expect(result[0].service_type_codes).toEqual(['MH'])
+  })
+
+  it('falls back to keyword/STC allowlist when service_codes_used is set but strict intersect is empty', () => {
+    // Regression for the "Active but no benefits" trap. Facility configured for
+    // ["MH"] only, payer returned BH benefits tagged ["AI"]/["AK"] — strict
+    // intersect was empty, so the detail page showed "Coverage Status Unknown"
+    // even though the response contained usable substance-abuse coverage.
+    const benefits = [
+      b({ service_type_codes: ['98'], name: 'Professional visit' }),       // no BH signal
+      b({ service_type_codes: ['AI'], name: 'Substance Abuse' }),          // BEHAVIORAL_HEALTH_STCS hit
+      b({ service_type_codes: ['AK'], service_types: ['Substance Abuse'] }), // keyword hit
+    ]
+    const result = filterBehavioralHealthBenefits(benefits, ['MH'])
+    expect(result).toHaveLength(2)
+    expect(result.map(r => r.service_type_codes?.[0])).toEqual(['AI', 'AK'])
   })
 
   it('falls back to STC allowlist when no service_codes_used and no keyword match', () => {

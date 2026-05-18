@@ -579,14 +579,31 @@ async def check_eligibility(
         db_check.payer_contact_info = parsed.get("payer_contact_info")
 
         # If Stedi returned a payer name that differs from what was stored on the policy,
-        # update the policy — Stedi's 271 response is authoritative (e.g. corrects
-        # "Blue Cross Blue Shield" generic → "Florida Blue (BCBS of Florida)")
+        # update the policy — Stedi's 271 response is authoritative for *generic*
+        # entries (e.g. corrects "Blue Cross Blue Shield" generic → "Florida Blue
+        # (BCBS of Florida)"). Skip the overwrite when the stored payer_name is
+        # already a canonical brand the normalizer recognizes — otherwise we'd
+        # downgrade "Ambetter" → "Centene Corporation" or "BCBS of Illinois" →
+        # whatever Stedi's raw displayName is, losing brand identity the user
+        # explicitly selected.
         payer_name_from_stedi = parsed.get("payer_name_from_response")
         if payer_name_from_stedi and payer_name_from_stedi != policy.payer_name:
-            logger.info(
-                f"Updating policy {policy.id} payer_name: '{policy.payer_name}' → '{payer_name_from_stedi}'"
+            current_norm = normalize_insurance(policy.payer_name or "")
+            current_is_canonical = (
+                current_norm.canonical_name is not None
+                and current_norm.stedi_payer_id is not None
+                and (policy.payer_name or "").strip().lower() == (current_norm.canonical_name or "").lower()
             )
-            policy.payer_name = payer_name_from_stedi
+            if current_is_canonical:
+                logger.info(
+                    f"Keeping canonical payer_name on policy {policy.id}: '{policy.payer_name}' "
+                    f"(Stedi 271 returned '{payer_name_from_stedi}' — not overwriting)"
+                )
+            else:
+                logger.info(
+                    f"Updating policy {policy.id} payer_name: '{policy.payer_name}' → '{payer_name_from_stedi}'"
+                )
+                policy.payer_name = payer_name_from_stedi
 
         # Additional plan details
         db_check.plan_number = parsed.get("plan_number")
@@ -1394,16 +1411,28 @@ async def smart_verify(
         confidence = 100
         logger.info(f"Smart verify: payer Stedi ID provided by caller → {identified_payer_name}")
     elif request.payer_name:
-        # Caller knows the payer name but not the Stedi ID — look it up
-        name_results = payer_service.search_payers(
-            request.payer_name, state=request.state, limit=3
-        )
-        if name_results:
-            identified_payer_id = name_results[0].id
-            identified_payer_name = name_results[0].name
+        # Caller knows the payer name but not the Stedi ID — try the normalizer
+        # first because Stedi's payer search can mis-rank multi-state brands
+        # (e.g. payer_name="Ambetter" + state="FL" returns Florida Blue at the
+        # top, not Centene Medical / IMJGY). normalize_insurance has the
+        # hardcoded canonical Stedi IDs for these brands and is authoritative.
+        norm = normalize_insurance(request.payer_name, state_hint=request.state)
+        if norm.stedi_payer_id:
+            identified_payer_id = norm.stedi_payer_id
+            identified_payer_name = norm.canonical_name or request.payer_name
             identification_method = "provided"
             confidence = 95
-            logger.info(f"Smart verify: payer name resolved to Stedi ID → {identified_payer_name} ({identified_payer_id})")
+            logger.info(f"Smart verify: payer name resolved via normalizer → {identified_payer_name} ({identified_payer_id})")
+        else:
+            name_results = payer_service.search_payers(
+                request.payer_name, state=request.state, limit=3
+            )
+            if name_results:
+                identified_payer_id = name_results[0].id
+                identified_payer_name = name_results[0].name
+                identification_method = "provided"
+                confidence = 95
+                logger.info(f"Smart verify: payer name resolved to Stedi ID → {identified_payer_name} ({identified_payer_id})")
 
     # Try BCBS alpha prefix — uses member ID prefix, no state needed
     if not identified_payer_id:
