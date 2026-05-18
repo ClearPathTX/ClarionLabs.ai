@@ -265,37 +265,27 @@ const parseAndSaveRecommendations = async (
     const numberMatch = recText.match(/(?:top\s+)?(?:those\s+)?(\d+)\s+(?:major\s+)?(underperformers?|underperforming\s+keywords?|keywords?)/i)
     if (numberMatch) {
       const count = parseInt(numberMatch[1])
-      console.log(`Found recommendation mentioning ${count} keywords/underperformers in: "${recText}"`)
-
       // Look for "Top X Budget Drains" section in the full response
       const budgetDrainsPattern = new RegExp(`Top\\s+${count}\\s+Budget\\s+Drains[^:]*:([\\s\\S]*?)(?=\\n\\n|🎯|❌|✅|$)`, 'i')
       const budgetDrainsMatch = responseText.match(budgetDrainsPattern)
 
       if (budgetDrainsMatch) {
-        console.log('Found Budget Drains section:', budgetDrainsMatch[0].substring(0, 100) + '...')
         // Extract keyword names from the budget drains section
         const keywordSection = budgetDrainsMatch[1]
 
         // Match keywords in brackets or quotes
         const keywordMatches = [...keywordSection.matchAll(/["'\[]([^\]"']+)["'\]]/g)]
-        console.log(`Found ${keywordMatches.length} keyword matches:`, keywordMatches.map(m => m[0]))
 
         if (keywordMatches.length >= count) {
           // Get the full matched strings (with brackets/quotes)
           const keywordList = keywordMatches.slice(0, count).map(m => m[0]).join(', ')
-          console.log(`Replacing vague reference with: ${keywordList}`)
 
           // Replace the vague reference with specific keywords
           recText = recText.replace(
             /(?:the\s+)?(?:top\s+)?(?:those\s+)?(\d+)\s+(?:major\s+)?(underperformers?|underperforming\s+keywords?|keywords?)/gi,
             `these keywords: ${keywordList}`
           )
-          console.log('Updated recommendation text:', recText)
-        } else {
-          console.log(`Not enough keywords found (${keywordMatches.length} < ${count})`)
         }
-      } else {
-        console.log('Could not find Budget Drains section')
       }
     }
 
@@ -320,11 +310,8 @@ const parseAndSaveRecommendations = async (
   const finalRecs = recommendations.slice(0, 10)
 
   if (finalRecs.length === 0) {
-    console.log('No recommendations found in response')
     return { count: 0, recommendations: [], savedIds: [] }
   }
-
-  console.log(`📋 Found ${finalRecs.length} recommendations to save`)
 
   // Save each recommendation
   for (const rec of finalRecs) {
@@ -373,8 +360,6 @@ const parseAndSaveRecommendations = async (
         campaignName: campaignName || undefined,
         status: 'pending'
       })
-
-      console.log('Saved:', rec.text.substring(0, 60) + '...')
     } catch (error: any) {
       console.error('Failed to save:', error.response?.data?.detail || error.message)
       // Still add to parsed recommendations even if save failed
@@ -386,10 +371,6 @@ const parseAndSaveRecommendations = async (
         status: 'pending'
       })
     }
-  }
-
-  if (savedCount > 0) {
-    console.log(`Successfully saved ${savedCount} recommendations to database`)
   }
 
   return { count: savedCount, recommendations: parsedRecommendations, savedIds }
@@ -810,7 +791,6 @@ export const Analyst = () => {
       if (USE_AGENTIC_ANALYST) {
         // Agentic path: Claude decides when to fetch data via tools.
         // No platform detection needed — single unified endpoint.
-        console.log('Agentic analyst — Claude decides tool usage')
         const streamId = (Date.now() + 1).toString()
         let streamedContent = ''
         let streamDataSummary: AnalystDataSummary | undefined
@@ -906,7 +886,6 @@ export const Analyst = () => {
         }
       } else if (isCallNotesQuestion) {
         // Use RAG-powered call notes analyzer for barriers and admission insights
-        console.log('Call notes/barriers question detected - using RAG')
         const response = await metaAnalystApi.generateSmartInsight({
           message: messageText,
           days: lookbackDays,
@@ -936,7 +915,6 @@ export const Analyst = () => {
         }
       } else if (platform === 'both') {
         // Cross-platform comparison (Google vs Meta)
-        console.log('🔄 Cross-platform comparison detected')
         const response = await metaAnalystApi.comparePlatforms({
           message: messageText,
           days: lookbackDays,
@@ -964,7 +942,6 @@ export const Analyst = () => {
         }
       } else if (platform === 'meta') {
         // Meta (Facebook/Instagram) Ads analysis — streaming smart endpoint
-        console.log('Meta Ads query detected — streaming')
         const streamId = (Date.now() + 1).toString()
         let streamedContent = ''
         let streamDataSummary: SmartMetaInsightResponse['data_summary'] | undefined
@@ -999,7 +976,6 @@ export const Analyst = () => {
             },
             onEarlyReturn: (data) => {
               if (data.needs_clarification && data.clarification) {
-                console.log('🤔 Meta clarification needed:', data.clarification.question)
                 setPendingClarification(data.clarification)
                 setPendingQuery(messageText)
                 streamedContent = data.clarification.question
@@ -1089,7 +1065,6 @@ export const Analyst = () => {
             },
             onEarlyReturn: (data) => {
               if (data.needs_clarification && data.clarification) {
-                console.log('🤔 Clarification needed:', data.clarification.question)
                 setPendingClarification(data.clarification)
                 setPendingQuery(messageText)
                 streamedContent = data.clarification.question
@@ -1178,7 +1153,6 @@ export const Analyst = () => {
     } catch (err) {
       // Check if the request was aborted
       if (err instanceof Error && err.name === 'AbortError') {
-        console.log('Request was stopped by user')
         // Don't show error message, just stop typing
       } else {
         console.error('Error getting insight:', err)
@@ -1764,7 +1738,6 @@ export const Analyst = () => {
                               recommendation={rec}
                               onStatusChange={() => {
                                 // Refresh recommendations if needed
-                                console.log('Recommendation status changed')
                               }}
                             />
                           ))}
