@@ -1263,7 +1263,7 @@ class AnalystToolExecutor:
             fs = resolve_lead_funnel_stage(
                 ctx.lead_value_to_funnel, lead.status, lead.stage_status,
             )
-            if fs and fs != "new":
+            if fs and fs != "new" and fs in SYNTH_FUNNEL_STAGES:
                 owner_funnel[owner][fs] += 1
 
         _div = lambda n, d: round(n / d * 100, 2) if d else 0.0

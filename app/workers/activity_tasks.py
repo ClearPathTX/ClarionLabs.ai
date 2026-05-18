@@ -206,19 +206,59 @@ def cleanup_old_security_events(retention_days: int = 365) -> Dict[str, Any]:
     try:
         cutoff_date = datetime.utcnow() - timedelta(days=retention_days)
 
-        # Only delete resolved events
-        deleted = (
+        # Count resolved events past cutoff
+        to_delete = (
             db.query(SecurityEvent)
             .filter(
                 SecurityEvent.created_at < cutoff_date,
-                SecurityEvent.is_resolved == True,
+                SecurityEvent.is_resolved == True,  # noqa: E712
             )
-            .delete(synchronize_session=False)
+            .count()
         )
-        db.commit()
 
-        logger.info(f"Security event cleanup complete: {deleted} records deleted")
-        return {"status": "success", "deleted": deleted}
+        if to_delete == 0:
+            logger.info("No old security events to clean up")
+            return {"status": "success", "deleted": 0}
+
+        logger.info(
+            f"Found {to_delete} resolved security events to delete "
+            f"(older than {cutoff_date})"
+        )
+
+        # Batch to avoid long table-level locks once security_events grows
+        # past a few hundred thousand rows. Mirrors cleanup_old_activities.
+        batch_size = 10000
+        total_deleted = 0
+
+        while total_deleted < to_delete:
+            ids_to_delete = [
+                row[0]
+                for row in db.query(SecurityEvent.id)
+                .filter(
+                    SecurityEvent.created_at < cutoff_date,
+                    SecurityEvent.is_resolved == True,  # noqa: E712
+                )
+                .limit(batch_size)
+                .all()
+            ]
+            if not ids_to_delete:
+                break
+
+            deleted = (
+                db.query(SecurityEvent)
+                .filter(SecurityEvent.id.in_(ids_to_delete))
+                .delete(synchronize_session=False)
+            )
+            db.commit()
+            total_deleted += deleted
+
+            if deleted < batch_size:
+                break
+
+            logger.info(f"Deleted batch: {total_deleted}/{to_delete}")
+
+        logger.info(f"Security event cleanup complete: {total_deleted} records deleted")
+        return {"status": "success", "deleted": total_deleted}
 
     except Exception as e:
         logger.error(f"Security event cleanup failed: {e}")

@@ -72,7 +72,12 @@ export interface McPulseViewProps {
 export function McPulseView({ analystPath }: McPulseViewProps) {
   const navigate = useNavigate()
 
-  const [windowSel, setWindowSel] = useState<TakeawayWindow>('30d')
+  // 7d default matches the cadence of the upstream weekly takeaway job;
+  // 30d refreshes monthly so it can read empty for ~28 days of any given
+  // month. Defaulting to 7d means users land on the surface that's most
+  // likely to have content (also the surface tied to weekly tactical
+  // planning, not strategic monthly review).
+  const [windowSel, setWindowSel] = useState<TakeawayWindow>('7d')
   const [activeSource, setActiveSource] = useState<PulseSource>('google_ads')
 
   const [takeaways30d, setTakeaways30d] = useState<TakeawayMap>(
@@ -157,6 +162,23 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
     }
     return out
   }, [currentMap])
+
+  // Per-window totals — sum insights + actions across all sources for
+  // each horizon. Surfaced on the horizon toggle so users can see at a
+  // glance whether the other horizon has content before clicking.
+  // Without this, a user landing on a horizon that genuinely has zero
+  // takeaways assumes Pulse is broken.
+  const horizonCounts = useMemo(() => {
+    const tally = (map: TakeawayMap) => {
+      let n = 0
+      for (const src of SOURCES) {
+        const t = map[src]
+        n += (t?.insights.length ?? 0) + (t?.recommended_actions.length ?? 0)
+      }
+      return n
+    }
+    return { '7d': tally(takeaways7d), '30d': tally(takeaways30d) }
+  }, [takeaways7d, takeaways30d])
 
   const generatedAgo = formatGenerated(activeData?.generated_at ?? null)
   const synthPath = analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
@@ -253,19 +275,25 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
           <div className="pulse-horizon" role="group" aria-label="Time horizon">
             <button
               type="button"
-              className={`pulse-horizon-btn${windowSel === '30d' ? ' on' : ''}`}
-              aria-pressed={windowSel === '30d'}
-              onClick={() => setWindowSel('30d')}
-            >
-              30 days
-            </button>
-            <button
-              type="button"
               className={`pulse-horizon-btn${windowSel === '7d' ? ' on' : ''}`}
               aria-pressed={windowSel === '7d'}
               onClick={() => setWindowSel('7d')}
             >
               7 days
+              <span className="pulse-horizon-count" aria-label={`${horizonCounts['7d']} items in 7-day window`}>
+                {horizonCounts['7d']}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`pulse-horizon-btn${windowSel === '30d' ? ' on' : ''}`}
+              aria-pressed={windowSel === '30d'}
+              onClick={() => setWindowSel('30d')}
+            >
+              30 days
+              <span className="pulse-horizon-count" aria-label={`${horizonCounts['30d']} items in 30-day window`}>
+                {horizonCounts['30d']}
+              </span>
             </button>
           </div>
         </div>

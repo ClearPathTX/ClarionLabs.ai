@@ -4028,6 +4028,73 @@ async def select_meta_pages(
 
 
 # =============================================================================
+# Meta Leads Access health (Business Manager → Leads Access assignment)
+# =============================================================================
+# Surfaces the per-Page status written by
+# app/workers/meta_leads_health_tasks.py so the frontend banner can prompt
+# the org admin to (re-)assign ClarionLabs as a CRM in Meta Business Manager
+# when leads stop flowing.
+
+
+@router.get("/meta/leads-access-status")
+async def get_meta_leads_access_status(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Return the org's Meta Pages whose Leads Access assignment looks
+    broken or stale, so the banner can render. `needs_attention` is True
+    iff at least one Page is in a non-healthy state."""
+    org_id = _get_user_org_id(current_user.id, db)
+
+    pages = (
+        db.query(OrganizationMetaPage)
+        .filter(
+            OrganizationMetaPage.organization_id == org_id,
+            OrganizationMetaPage.is_active.is_(True),
+            OrganizationMetaPage.is_subscribed.is_(True),
+            OrganizationMetaPage.lead_access_status.in_(("revoked", "stale")),
+        )
+        .all()
+    )
+    return {
+        "needs_attention": len(pages) > 0,
+        "pages": [
+            {
+                "page_id": p.page_id,
+                "page_name": p.page_name,
+                "status": p.lead_access_status,
+                "last_checked_at": (
+                    p.lead_access_last_checked_at.isoformat()
+                    if p.lead_access_last_checked_at
+                    else None
+                ),
+                "last_lead_received_at": (
+                    p.last_lead_received_at.isoformat()
+                    if p.last_lead_received_at
+                    else None
+                ),
+            }
+            for p in pages
+        ],
+    }
+
+
+@router.post("/meta/leads-access-status/recheck")
+async def recheck_meta_leads_access(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Dispatch an on-demand probe for this org's Meta Pages (banner
+    'Re-check Leads Access' button). Returns immediately; the banner polls
+    `/meta/leads-access-status` to pick up the updated state."""
+    org_id = _get_user_org_id(current_user.id, db)
+    from app.workers.meta_leads_health_tasks import probe_org_meta_leads_access
+
+    probe_org_meta_leads_access.delay(str(org_id))
+    return {"status": "dispatched", "org_id": str(org_id)}
+
+
+# =============================================================================
 # Background Discovery Tasks (Google Ads MCC + GA4 Properties)
 # =============================================================================
 

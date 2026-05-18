@@ -48,6 +48,7 @@ INCLUDE_MODULES = [
     'app.workers.meta_forms_discovery_tasks',
     'app.workers.ctm_forward_tasks',
     'app.workers.connection_health_tasks',
+    'app.workers.meta_leads_health_tasks',
     'app.workers.meta_sync_health_tasks',
     'app.workers.insight_digest_tasks',
     'app.workers.synth_takeaway_tasks',
@@ -59,6 +60,11 @@ INCLUDE_MODULES = [
     # topic labels. Nightly orchestrator queues per-project workers.
     'app.workers.project_memory_tasks',
     'app.workers.queue_depth_tasks',
+    # Epic 11 ops hardening, Item 1: probe MAX(write_timestamp) for the
+    # 6 silent-failure-prone tables every 30 min and publish staleness
+    # age (seconds) to CloudWatch. Alarms fire on threshold > 2× the
+    # source task's expected interval.
+    'app.workers.staleness_probe_tasks',
     'app.workers.trial_tasks',
     'app.workers.org_data_backfill_tasks',
     'app.workers.onboarding_email_tasks',
@@ -413,6 +419,15 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
     },
+    # Probe Meta Leads Access assignment (Business Manager step) every 6h.
+    # Detects orgs whose admin hasn't assigned ClarionLabs as a CRM in
+    # Business Settings → Integrations → Leads Access — webhook subscription
+    # alone is necessary but not sufficient for lead delivery.
+    'probe-meta-leads-access': {
+        'task': 'app.workers.meta_leads_health_tasks.probe_meta_leads_access',
+        'schedule': crontab(hour='*/6', minute=25),  # 6h, offset from :15
+        'options': {'expires': 3600}
+    },
     # =========================================================================
     # META LEADS SYNC HEALTH MONITORING
     # =========================================================================
@@ -429,6 +444,17 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
         'schedule': _jitter(60.0),
         'options': {'expires': 55}
+    },
+    # =========================================================================
+    # DATA FRESHNESS STALENESS PROBE (Epic 11 ops hardening, Item 1)
+    # =========================================================================
+    # Every 30 min, query MAX(write_timestamp) for 6 critical tables and
+    # publish age-in-seconds to CloudWatch. Alarms fire when a table goes
+    # stale past 2x its source task's interval.
+    'publish-staleness-metrics': {
+        'task': 'app.workers.staleness_probe_tasks.publish_staleness_metrics',
+        'schedule': _jitter(60.0 * 30),  # every 30 min
+        'options': {'expires': 60 * 25}
     },
     # =========================================================================
     # TRIAL ENFORCEMENT

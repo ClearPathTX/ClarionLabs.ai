@@ -42,9 +42,7 @@ const RouteLoadingFallback = () => (
 )
 
 const Database = lazyNamed(() => import('./pages/Database'), 'Database')
-const Dashboard = lazyNamed(() => import('./pages/Dashboard'), 'Dashboard')
 const ClientDashboard = lazyNamed(() => import('./pages/ClientDashboard'), 'ClientDashboard')
-const CampaignDetail = lazyNamed(() => import('./pages/CampaignDetail'), 'CampaignDetail')
 const Analyst = lazyNamed(() => import('./pages/Analyst'), 'Analyst')
 const AnalystV3 = lazy(() => import('./pages/analyst/AnalystV3'))
 const TemplatesPage = lazy(() => import('./pages/analyst/TemplatesPage'))
@@ -126,6 +124,23 @@ import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
 import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
+const Landing = lazyNamed(() => import('./pages/Landing'), 'Landing')
+const Pricing = lazyNamed(() => import('./pages/Pricing'), 'Pricing')
+const ProductIndex = lazyNamed(() => import('./pages/product/ProductIndex'), 'ProductIndex')
+const ProductAnalyst = lazyNamed(() => import('./pages/product/ProductAnalyst'), 'ProductAnalyst')
+const ProductPulse = lazyNamed(() => import('./pages/product/ProductPulse'), 'ProductPulse')
+const ProductSynthReport = lazyNamed(() => import('./pages/product/ProductSynthReport'), 'ProductSynthReport')
+const ProductConnectedSystems = lazyNamed(() => import('./pages/product/ProductConnectedSystems'), 'ProductConnectedSystems')
+const SolutionsIndex = lazyNamed(() => import('./pages/solutions/SolutionsIndex'), 'SolutionsIndex')
+const SolutionMarketingTeams = lazyNamed(() => import('./pages/solutions/SolutionMarketingTeams'), 'SolutionMarketingTeams')
+const SolutionAdmissionsTeams = lazyNamed(() => import('./pages/solutions/SolutionAdmissionsTeams'), 'SolutionAdmissionsTeams')
+const Security = lazyNamed(() => import('./pages/Security'), 'Security')
+const Customers = lazyNamed(() => import('./pages/Customers'), 'Customers')
+const CompanyContact = lazyNamed(() => import('./pages/company/CompanyContact'), 'CompanyContact')
+const LegalBAA = lazyNamed(() => import('./pages/legal/LegalBAA'), 'LegalBAA')
+const ResourcesChangelog = lazyNamed(() => import('./pages/resources/ResourcesChangelog'), 'ResourcesChangelog')
+const ResourcesBlog = lazyNamed(() => import('./pages/resources/ResourcesBlog'), 'ResourcesBlog')
+const ResourcesDocs = lazyNamed(() => import('./pages/resources/ResourcesDocs'), 'ResourcesDocs')
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
@@ -267,6 +282,39 @@ const SalesforceMappingLanding = () => {
   return <Navigate to="/saas/settings?tab=mappings&salesforce=connected" replace />
 }
 
+// Public landing redirect: if the visitor already has a live session, send them
+// to their dashboard instead of the marketing page. JWT-decode mirrors the
+// pattern used by <ProtectedRoute> (ProtectedRoute.tsx). Anonymous or expired-
+// token visitors fall through to <Landing />.
+const RootRoute = () => {
+  try {
+    const saasToken = localStorage.getItem('saas_token')
+    if (saasToken) {
+      const parts = saasToken.split('.')
+      if (parts.length === 3) {
+        const payload = JSON.parse(atob(parts[1]))
+        if (payload.exp && payload.exp * 1000 > Date.now()) {
+          return <Navigate to="/saas/dashboard" replace />
+        }
+      }
+    }
+    const authToken = localStorage.getItem('auth_token')
+    if (authToken) {
+      const parts = authToken.split('.')
+      if (parts.length === 3) {
+        const payload = JSON.parse(atob(parts[1]))
+        if (payload.exp && payload.exp * 1000 > Date.now()) {
+          if (payload.type === 'saas_access') {
+            return <Navigate to="/saas/dashboard" replace />
+          }
+          return <Navigate to="/home" replace />
+        }
+      }
+    }
+  } catch { /* fall through to landing */ }
+  return <Landing />
+}
+
 function App() {
   // One-shot legacy-session repair on app boot. If the user is signed in
   // with a pre-`user_type` cached profile (so the rest of the app falls
@@ -299,7 +347,24 @@ function App() {
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
-        <Route path="/" element={<Login />} />
+        <Route path="/" element={<RootRoute />} />
+        <Route path="/pricing" element={<Pricing />} />
+        {/* Public marketing deep pages (Phase 1 + 2) */}
+        <Route path="/product" element={<ProductIndex />} />
+        <Route path="/product/analyst" element={<ProductAnalyst />} />
+        <Route path="/product/pulse" element={<ProductPulse />} />
+        <Route path="/product/synth-report" element={<ProductSynthReport />} />
+        <Route path="/product/connected-systems" element={<ProductConnectedSystems />} />
+        <Route path="/solutions" element={<SolutionsIndex />} />
+        <Route path="/solutions/marketing-teams" element={<SolutionMarketingTeams />} />
+        <Route path="/solutions/admissions-teams" element={<SolutionAdmissionsTeams />} />
+        <Route path="/security" element={<Security />} />
+        <Route path="/customers" element={<Customers />} />
+        <Route path="/company/contact" element={<CompanyContact />} />
+        <Route path="/legal/baa" element={<LegalBAA />} />
+        <Route path="/resources/changelog" element={<ResourcesChangelog />} />
+        <Route path="/resources/blog" element={<ResourcesBlog />} />
+        <Route path="/resources/docs" element={<ResourcesDocs />} />
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/reset-password" element={<ResetPassword />} />
@@ -314,9 +379,9 @@ function App() {
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
         <Route path="/database" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Database /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Dashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/dashboard" element={<Navigate to="/google-ads-dashboard" replace />} />
+        <Route path="/dashboard/campaign/:campaignId" element={<Navigate to="/google-ads-dashboard" replace />} />
         <Route path="/client-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><ClientDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* AI Analyst - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
         <Route path="/analyst/templates" element={<ProtectedRoute><RepGuard><TemplatesPage /></RepGuard></ProtectedRoute>} />
@@ -477,7 +542,6 @@ function App() {
         <Route path="/saas/analytics/landing-page" element={<SaaSProtectedRoute><GoogleAdsLandingPageDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />

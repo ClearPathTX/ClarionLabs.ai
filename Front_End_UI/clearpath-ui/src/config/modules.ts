@@ -91,14 +91,11 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         requiresAdmin: true,
       },
       {
-        // The real Google Ads dashboard — KPIs, campaigns, landing pages.
-        // Lives at /dashboard (the legacy main analytics page from before
-        // Mission Control became the home surface).
         id: 'googleads',
         title: 'Google Ads',
         description: 'Search + PMax performance',
         icon: Megaphone,
-        path: '/dashboard',
+        path: '/google-ads-dashboard',
         gradient: 'from-orange-500 to-amber-500',
         requiresAdmin: true,
       },

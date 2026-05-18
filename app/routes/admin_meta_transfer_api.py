@@ -20,6 +20,7 @@ from app.models.sqlalchemy_models import Organization, OrganizationSalesforceLea
 from app.core.tenant import TenantContext, get_tenant_context
 from app.core.feature_gate import require_admin_role
 from app.services.org_resolver import CLEARPATH_ORG_ID
+from app.services.sf_transfer_bootstrap import bootstrap_sf_mapping_schema_for_transfer
 from app.workers.meta_lead_transfer_tasks import (
     transfer_sf_leads_to_org,
     sync_all_sf_lead_transfers,
@@ -123,10 +124,20 @@ async def create_transfer_config(
         }
         org.settings = settings
         flag_modified(org, "settings")
+
+        # Bootstrap SF mapping schema for transfer-only orgs. No-op for orgs
+        # that already have their own SF OAuth-discovered schema rows.
+        bootstrap_result = bootstrap_sf_mapping_schema_for_transfer(db, str(org.id))
+
         db.commit()
 
         logger.info(f"SF lead transfer config created for org {org.name} ({org.id})")
-        return {"status": "created", "org_id": str(org.id), "org_name": org.name}
+        return {
+            "status": "created",
+            "org_id": str(org.id),
+            "org_name": org.name,
+            "sf_mapping_bootstrap": bootstrap_result,
+        }
     except HTTPException:
         raise
     except Exception as e:
@@ -155,6 +166,8 @@ async def update_transfer_config(
         if not transfer_config:
             raise HTTPException(status_code=404, detail="No transfer config for this org")
 
+        was_enabled = bool(transfer_config.get("enabled"))
+
         if body.source_lead_sources is not None:
             transfer_config["source_lead_sources"] = body.source_lead_sources
         if body.enabled is not None:
@@ -163,10 +176,22 @@ async def update_transfer_config(
         settings["sf_lead_transfer"] = transfer_config
         org.settings = settings
         flag_modified(org, "settings")
+
+        # Re-enabling transfer? Run the bootstrap. The function's own C-1 guard
+        # makes it a no-op when schema rows already exist, but the outer check
+        # avoids the count() query on every settings update.
+        bootstrap_result = None
+        if body.enabled is True and not was_enabled:
+            bootstrap_result = bootstrap_sf_mapping_schema_for_transfer(db, str(org.id))
+
         db.commit()
 
         logger.info(f"SF lead transfer config updated for org {org.name} ({org.id})")
-        return {"status": "updated", "org_id": str(org.id)}
+        return {
+            "status": "updated",
+            "org_id": str(org.id),
+            "sf_mapping_bootstrap": bootstrap_result,
+        }
     except HTTPException:
         raise
     except Exception as e:

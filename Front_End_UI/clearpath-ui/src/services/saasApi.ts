@@ -302,6 +302,16 @@ export interface PortalSessionResponse {
   portal_url: string
 }
 
+/** Period-scoped usage snapshot returned alongside the subscription status.
+ *  `used` is the count since the current billing period started; `included`
+ *  mirrors the tier's bundled cap; `overage` is the chargeable difference
+ *  (zero while the org is within their bundle). */
+export interface UsageSnapshot {
+  used: number
+  included: number
+  overage: number
+}
+
 export interface SubscriptionStatus {
   subscription_tier: string
   subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'incomplete'
@@ -309,6 +319,32 @@ export interface SubscriptionStatus {
   cancel_at_period_end: boolean
   stripe_customer_id?: string
   stripe_subscription_id?: string
+  /** Grandfathered customer. Backfilled by migration 198. Frontend renders a
+   *  "Founding customer" badge instead of the upgrade prompt for these orgs. */
+  is_legacy: boolean
+  /** Display name for the tier (Pro / Business / Operator / Enterprise). */
+  tier_name: string
+  /** Monthly price in cents (0 for Enterprise / Contact sales). */
+  tier_monthly_price_cents: number
+  /** Annual price in cents — applied at the annual billing cadence; ~17% off. */
+  tier_annual_price_cents: number
+  /** VOB checks used this billing period vs included cap. */
+  vob_usage: UsageSnapshot
+  /** Analyst tokens used this billing period vs included cap. */
+  token_usage: UsageSnapshot
+}
+
+/** Plan in the public catalog returned by /saas/billing/plans. */
+export interface BillingPlan {
+  key: 'pro' | 'business' | 'operator' | 'enterprise'
+  name: string
+  tagline: string
+  monthly_price_cents: number
+  annual_price_cents: number
+  vob_checks_included: number
+  analyst_tokens_included: number
+  is_self_serve: boolean
+  features: string[]
 }
 
 export interface BillingEvent {
@@ -393,6 +429,31 @@ export interface SubProcessorItem {
   region: string | null
   baa_signed: boolean
   last_reviewed_at: string | null
+}
+
+export interface BAATemplateSection {
+  heading: string
+  body_markdown: string
+}
+
+export interface BAATemplate {
+  version: string
+  effective_date_label: string
+  counsel_review_notice: string
+  checkbox_text: string
+  sections: BAATemplateSection[]
+}
+
+export interface BAAAcceptRequest {
+  title: string
+  checkbox_text: string
+}
+
+export interface BAAAcceptResponse {
+  has_document: boolean
+  version: string
+  effective_at: string | null
+  next_review_at: string | null
 }
 
 // Sync Dashboard types
@@ -1071,6 +1132,47 @@ class SaaSApiService {
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to connect pages' }))
       throw new Error(error.detail || 'Failed to connect pages')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Meta Leads Access Health (Business Manager assignment status)
+  // ===========================================================================
+
+  /**
+   * Returns Meta Pages whose Leads Access assignment is missing/revoked/stale.
+   * Banner uses this to decide whether to render.
+   */
+  async getMetaLeadsAccessStatus(): Promise<{
+    needs_attention: boolean
+    pages: Array<{
+      page_id: string
+      page_name: string | null
+      status: 'revoked' | 'stale'
+      last_checked_at: string | null
+      last_lead_received_at: string | null
+    }>
+  }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/meta/leads-access-status`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch status' }))
+      throw new Error(error.detail || 'Failed to fetch status')
+    }
+    return response.json()
+  }
+
+  /**
+   * Dispatches an on-demand probe for the current org. The banner polls
+   * getMetaLeadsAccessStatus afterward to pick up updated state.
+   */
+  async recheckMetaLeadsAccess(): Promise<{ status: string; org_id: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/meta/leads-access-status/recheck`, {
+      method: 'POST',
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to dispatch recheck' }))
+      throw new Error(error.detail || 'Failed to dispatch recheck')
     }
     return response.json()
   }
@@ -1838,6 +1940,30 @@ class SaaSApiService {
     return response.json()
   }
 
+  async getBaaTemplate(): Promise<BAATemplate> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/template`)
+    if (!response.ok) throw new Error('Failed to load BAA template')
+    return response.json()
+  }
+
+  async acceptBaaClickthrough(body: BAAAcceptRequest): Promise<BAAAcceptResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/clickthrough`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to accept BAA' }))
+      const detail = typeof err?.detail === 'string'
+        ? err.detail
+        : (err?.detail?.error ?? 'Failed to accept BAA')
+      const e = new Error(detail) as Error & { status?: number; raw?: unknown }
+      e.status = response.status
+      e.raw = err
+      throw e
+    }
+    return response.json()
+  }
+
   // ===========================================================================
   // RBAC — capability matrix
   // ===========================================================================
@@ -1994,7 +2120,14 @@ class SaaSApiService {
     return response.json()
   }
 
-  async getPlans(): Promise<any> {
+  async getPlans(): Promise<{
+    current_tier: string
+    current_status: string
+    is_legacy: boolean
+    plans: BillingPlan[]
+    trial: { duration_days: number; ends_at: string | null }
+    add_ons: Array<{ key: string; display_name: string; feature: string; active: boolean }>
+  }> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/plans`)
     if (!response.ok) throw new Error('Failed to fetch plans')
     return response.json()

@@ -125,6 +125,18 @@ class UnifiedModelVersionManager:
             if primary_path is None:
                 primary_path = str(path)
 
+        # Verify pkls actually landed before committing the DB row.
+        # Why: an empty/Noneish models dict + a swallowed exception in the
+        # caller would otherwise produce a registered-but-unloadable version,
+        # which masked itself for ~8 weeks on the creative model.
+        landed = sorted(version_dir.glob("*.pkl"))
+        if not landed:
+            raise FileNotFoundError(
+                f"register_version wrote zero .pkl files to {version_dir} "
+                f"for {self.model_type} v{version_string}. Refusing to "
+                f"register a row that points at an empty artifact directory."
+            )
+
         model_file_hash = _compute_file_hash(primary_path) if primary_path else None
 
         completed_at = datetime.utcnow()
@@ -294,8 +306,21 @@ class UnifiedModelVersionManager:
                 )
 
         version_dir = Path(row.model_file_path)
+        if not version_dir.exists():
+            raise FileNotFoundError(
+                f"Model artifact directory missing for {self.model_type} "
+                f"v{row.version_string} (id={row.id}): {version_dir} does not exist."
+            )
+
+        pkl_files = sorted(version_dir.glob("*.pkl"))
+        if not pkl_files:
+            raise FileNotFoundError(
+                f"Model artifact directory empty for {self.model_type} "
+                f"v{row.version_string} (id={row.id}): no .pkl files in {version_dir}."
+            )
+
         models: Dict[str, Any] = {}
-        for pkl_file in sorted(version_dir.glob("*.pkl")):
+        for pkl_file in pkl_files:
             models[pkl_file.stem] = joblib.load(pkl_file)
 
         return models, row
@@ -496,7 +521,7 @@ class ABTestManager:
 
     def log_prediction(
         self,
-        ab_test_id: int,
+        ab_test_id: Optional[int],
         model_version_id: int,
         model_type: str,
         prediction_value: float,

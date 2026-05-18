@@ -294,9 +294,43 @@ def handle_checkout_completed(
         org.add_ons = current_add_ons
         logger.info(f"Enabled add-on '{add_on_key}' for org {org.id}")
     else:
-        # Main subscription activation
+        # Main subscription activation.
+        #
+        # Legacy orgs (backfilled by migration 196) should never have their
+        # tier flipped by Stripe events — they're on a comped plan and any
+        # Stripe activity against their customer object is a billing-test
+        # accident or a misrouted webhook. Log loudly and bail.
+        if getattr(org, "is_legacy", False):
+            logger.error(
+                "Refusing to flip legacy org %s subscription tier from a "
+                "Stripe checkout event. session=%s subscription=%s",
+                org.id, session.id, subscription_id,
+            )
+            return org
+
+        # Derive the new tier from the price metadata. Each Stripe Price
+        # created from `app.core.tiers.CATALOG` will carry
+        # `metadata.tier_key` ∈ {"pro","business","operator","enterprise"}.
+        # Fall back to "pro" if metadata is missing so a misconfigured
+        # Price doesn't silently grant Operator-tier access.
+        new_tier = "pro"
+        try:
+            items = subscription.get("items", {}).get("data", []) or []
+            for item in items:
+                price = item.get("price") or {}
+                price_metadata = price.get("metadata") or {}
+                tier_key = price_metadata.get("tier_key")
+                if tier_key:
+                    new_tier = tier_key
+                    break
+        except Exception as e:
+            logger.warning(
+                "checkout_completed: could not read tier_key from Stripe "
+                "price metadata; defaulting to 'pro'. err=%s", e
+            )
+
         org.stripe_subscription_id = subscription_id
-        org.subscription_tier = "standard"
+        org.subscription_tier = new_tier
         org.subscription_status = "active"
         org.subscription_current_period_end = datetime.fromtimestamp(
             subscription.current_period_end
@@ -338,6 +372,16 @@ def handle_subscription_updated(
         return None
 
     logger.info(f"Subscription updated for org: {org.id}, status: {subscription.status}")
+
+    # Legacy orgs are comped — they shouldn't be on a paid Stripe sub at
+    # all. If a webhook arrives for one, something upstream is wrong.
+    if getattr(org, "is_legacy", False):
+        logger.error(
+            "Refusing to update legacy org %s subscription from a Stripe "
+            "event. subscription=%s status=%s",
+            org.id, subscription.id, subscription.status,
+        )
+        return org
 
     status_map = {
         "active": "active",
@@ -389,8 +433,23 @@ def handle_subscription_deleted(
 
     logger.info(f"Subscription deleted for org: {org.id}")
 
+    # Legacy orgs don't churn through Stripe — refuse the transition.
+    if getattr(org, "is_legacy", False):
+        logger.error(
+            "Refusing to cancel legacy org %s subscription from a Stripe "
+            "deletion event. subscription=%s",
+            org.id, subscription.id,
+        )
+        return org
+
+    # On cancellation, drop the org to the lowest tier (`pro`) and mark
+    # the subscription canceled. Keep their data intact — `tenant.py`
+    # access tier logic will gate them to `locked` based on the status.
+    # Previously this set `subscription_tier = "free"` but `free` isn't
+    # in the post-launch catalog and would make every tier-keyed lookup
+    # fall through to the default.
     org.subscription_status = "canceled"
-    org.subscription_tier = "free"
+    org.subscription_tier = "pro"
 
     _log_billing_event(
         db, org, event,

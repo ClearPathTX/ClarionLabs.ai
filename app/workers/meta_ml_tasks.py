@@ -211,6 +211,23 @@ def _train_creative_model(db, start_date, end_date, account_ids) -> Dict:
 
     model.save()
 
+    # Skip registration when neither sub-model trained successfully.
+    # Why: register_version would otherwise produce a row whose artifacts
+    # are only label_encoders + feature_columns — unusable at predict time
+    # and the failure mode that caused 8 weeks of unloadable creative
+    # versions to accumulate in ml_model_versions.
+    if model.ctr_model is None and model.cpl_model is None:
+        logger.warning(
+            "Skipping creative model registration: both ctr_model and "
+            "cpl_model are None. Likely insufficient training data."
+        )
+        return {
+            "model": "creative",
+            "status": "skipped",
+            "reason": "no_trained_submodels",
+            "samples": len(df),
+        }
+
     # Register in DB-backed version registry
     version_string = "unknown"
     try:

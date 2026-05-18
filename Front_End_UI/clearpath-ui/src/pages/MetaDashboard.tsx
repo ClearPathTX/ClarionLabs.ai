@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import '../styles/meta-v2-tokens.css'
 import { GlobalNav } from '../components/navigation/GlobalNav'
+import { MetaLeadsAccessBanner } from '../components/saas/MetaLeadsAccessBanner'
 import { ClarionMark } from '../components/brand/ClarionMark'
 import { MAFilters, MASelect } from '../components/meta/v2/primitives'
 import { OverviewTab } from '../components/meta/v2/tabs/OverviewTab'
@@ -139,6 +140,8 @@ export const MetaDashboard = () => {
           switcher, profile dropdown. Same header used by Analyst V3 and
           Google Ads V2 so the dashboard reads as a sibling surface. */}
       <GlobalNav module={{ title: 'Meta Ads' }} />
+
+      <MetaLeadsAccessBanner />
 
       {/* Meta-specific secondary bar: ClarionMark + eyebrow + pill tabs.
           Eyebrow uses the .cla-eyebrow dot pattern accented with --mod-meta

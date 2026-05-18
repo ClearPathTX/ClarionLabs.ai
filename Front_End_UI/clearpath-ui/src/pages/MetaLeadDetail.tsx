@@ -25,6 +25,7 @@ import {
 import { ProfileButton } from '../components/ProfileButton'
 import { ClarionMark } from '../components/brand/ClarionMark'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
+import { MetaLeadsAccessBanner } from '../components/saas/MetaLeadsAccessBanner'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import { authApi } from '../services/authApi'
 import type { BenEligibilityData, LeadDetail } from '../services/crmApi'
@@ -376,6 +377,7 @@ export const MetaLeadDetail = () => {
 
   return (
     <div className="min-h-screen bg-(--canvas)">
+      <MetaLeadsAccessBanner />
       {/* Header */}
       <header className="bg-(--surface)/80 border-b border-(--accent-2-line) px-6 py-4 sticky top-0 z-40">
         <div className="max-w-7xl mx-auto flex items-center justify-between">

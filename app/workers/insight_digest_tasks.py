@@ -16,6 +16,66 @@ from app.workers.celery_app import celery_app
 from app.db.session import get_unscoped_session, get_org_scoped_session
 from app.core.config import settings
 
+
+# ---------------------------------------------------------------------------
+# Per-execution counters (Fix #3 of Epic 11 ops hardening ticket).
+#
+# Task emits email directly without always writing a Notification row, so
+# we can't tell "no eligible orgs" from "all attempts failed" by querying
+# the DB after the fact. Persist a Redis hash per execution with the
+# bucket counts; 30-day TTL so audits can verify execution.
+# ---------------------------------------------------------------------------
+
+_DIGEST_METRIC_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
+
+# Bucket constants — keep stable across runs so dashboard queries don't
+# break when we add new skip reasons.
+DIGEST_BUCKET_EVALUATED = "evaluated"
+DIGEST_BUCKET_ELIGIBLE = "eligible"
+DIGEST_BUCKET_ATTEMPTED = "attempted"
+DIGEST_BUCKET_SUCCEEDED = "succeeded"
+DIGEST_BUCKET_FAILED = "failed"
+# Skip subtypes (sum == evaluated - eligible)
+DIGEST_BUCKET_SKIP_OPTED_OUT = "skip_opted_out"
+DIGEST_BUCKET_SKIP_SUBSCRIPTION = "skip_subscription_inactive"
+DIGEST_BUCKET_SKIP_DEDUP = "skip_already_sent_this_week"
+DIGEST_BUCKET_SKIP_NO_ACCOUNTS = "skip_no_active_accounts"
+DIGEST_BUCKET_SKIP_NO_DATA = "skip_no_data_last_7d"
+DIGEST_BUCKET_SKIP_EMPTY_CLAUDE = "skip_empty_claude_response"
+
+
+def _get_redis_metrics_client():
+    """Lazy redis client for digest execution metrics. Returns None on
+    any failure — metrics are diagnostic, never block the task."""
+    try:
+        import redis
+        url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        return redis.from_url(url, decode_responses=True)
+    except Exception as e:
+        logger.warning(f"Digest metrics: redis unavailable ({e}); counters not persisted")
+        return None
+
+
+def _emit_digest_counters(counters: dict, execution_id: str) -> None:
+    """Persist execution counters to a Redis hash keyed by execution_id.
+
+    Key shape: digest_run:<iso_week>:<execution_id>
+    Why iso_week: lets a single SCAN against digest_run:2026-W20:* list
+    every run for a given week. Useful when auditing 'did the digest run
+    last Monday' months after the fact.
+    """
+    rc = _get_redis_metrics_client()
+    if rc is None:
+        return
+    try:
+        iso_year, iso_week, _ = datetime.now(timezone.utc).isocalendar()
+        key = f"digest_run:{iso_year}-W{iso_week:02d}:{execution_id}"
+        # Coerce values to strings so hset accepts them on all redis-py.
+        rc.hset(key, mapping={k: str(v) for k, v in counters.items()})
+        rc.expire(key, _DIGEST_METRIC_TTL_SECONDS)
+    except Exception as e:
+        logger.warning(f"Digest metrics: failed to write counters ({e})")
+
 # Max parallel Claude calls during weekly digest. 5 is a safe default —
 # Anthropic's rate limits on Sonnet 4.5 easily handle this, and at 30s per
 # digest we drain 10 orgs in ~60s instead of 300s serially.
@@ -82,7 +142,22 @@ def generate_weekly_digests(self):
 
         end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=7)
-        results = {"generated": 0, "failed": 0, "skipped": 0}
+
+        # Counters per Item 3 of the ops-hardening ticket. evaluated ≥
+        # eligible ≥ attempted ≥ succeeded. failed + skip_* fill the gap.
+        counters = {
+            DIGEST_BUCKET_EVALUATED: len(orgs),
+            DIGEST_BUCKET_ELIGIBLE: 0,
+            DIGEST_BUCKET_ATTEMPTED: 0,
+            DIGEST_BUCKET_SUCCEEDED: 0,
+            DIGEST_BUCKET_FAILED: 0,
+            DIGEST_BUCKET_SKIP_OPTED_OUT: 0,
+            DIGEST_BUCKET_SKIP_SUBSCRIPTION: 0,
+            DIGEST_BUCKET_SKIP_DEDUP: 0,
+            DIGEST_BUCKET_SKIP_NO_ACCOUNTS: 0,
+            DIGEST_BUCKET_SKIP_NO_DATA: 0,
+            DIGEST_BUCKET_SKIP_EMPTY_CLAUDE: 0,
+        }
 
         # Parallelize across orgs. Each worker uses its own DB session +
         # Anthropic client, so there's no shared mutable state. ThreadPool
@@ -98,20 +173,47 @@ def generate_weekly_digests(self):
                 ): (org_id, org_name)
                 for org_id, org_name in orgs
             }
+            # Buckets that imply "we got past the eligibility filters."
+            _ELIGIBLE_BUCKETS = {
+                DIGEST_BUCKET_SUCCEEDED,
+                DIGEST_BUCKET_SKIP_NO_DATA,
+                DIGEST_BUCKET_SKIP_EMPTY_CLAUDE,
+            }
+            # Buckets that imply "we actually called Claude (or tried to)."
+            _ATTEMPTED_BUCKETS = {
+                DIGEST_BUCKET_SUCCEEDED,
+                DIGEST_BUCKET_SKIP_EMPTY_CLAUDE,
+            }
+
             for future in as_completed(futures):
                 org_id, org_name = futures[future]
                 try:
-                    future.result()
-                    results["generated"] += 1
+                    bucket = future.result()
+                    counters[bucket] = counters.get(bucket, 0) + 1
+                    if bucket in _ELIGIBLE_BUCKETS:
+                        counters[DIGEST_BUCKET_ELIGIBLE] += 1
+                    if bucket in _ATTEMPTED_BUCKETS:
+                        counters[DIGEST_BUCKET_ATTEMPTED] += 1
                 except Exception as e:
                     logger.error(f"Failed to generate digest for org {org_name} ({org_id}): {e}")
-                    results["failed"] += 1
+                    counters[DIGEST_BUCKET_FAILED] += 1
+                    # Failure inside the worker means we got past the
+                    # eligibility filters (skips return cleanly, not raise).
+                    counters[DIGEST_BUCKET_ELIGIBLE] += 1
+                    counters[DIGEST_BUCKET_ATTEMPTED] += 1
+
+        execution_id = self.request.id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        _emit_digest_counters(counters, execution_id)
 
         logger.info(
-            f"Weekly digest complete: {results['generated']} generated, "
-            f"{results['failed']} failed, {results['skipped']} skipped"
+            f"Weekly digest complete (execution_id={execution_id}): "
+            f"evaluated={counters[DIGEST_BUCKET_EVALUATED]} "
+            f"eligible={counters[DIGEST_BUCKET_ELIGIBLE]} "
+            f"attempted={counters[DIGEST_BUCKET_ATTEMPTED]} "
+            f"succeeded={counters[DIGEST_BUCKET_SUCCEEDED]} "
+            f"failed={counters[DIGEST_BUCKET_FAILED]}"
         )
-        return results
+        return counters
 
     except Exception as e:
         logger.error(f"Weekly digest generation failed: {e}")
@@ -125,8 +227,13 @@ def _generate_digest_for_org(
     org_name: str,
     start_date: datetime,
     end_date: datetime,
-):
-    """Generate and store a digest for a single organization."""
+) -> str:
+    """Generate and store a digest for a single organization.
+
+    Returns one of the DIGEST_BUCKET_* constants so the parent task can
+    aggregate per-execution counters. Raises only on unexpected errors;
+    expected skip conditions return the appropriate bucket instead.
+    """
     db = get_org_scoped_session(org_id)
     try:
         # Check opt-out: skip if org has disabled email digests
@@ -138,10 +245,10 @@ def _generate_digest_for_org(
             org_settings = json.loads(org_row[0]) if isinstance(org_row[0], str) else (org_row[0] or {})
             if not org_settings.get("notifications", {}).get("email_digest", True):
                 logger.info(f"Skipping {org_name}: digest disabled in settings")
-                return
+                return DIGEST_BUCKET_SKIP_OPTED_OUT
             if org_row[1] in ("trial_expired", "cancelled"):
                 logger.info(f"Skipping {org_name}: subscription status is {org_row[1]}")
-                return
+                return DIGEST_BUCKET_SKIP_SUBSCRIPTION
 
         # Dedup: skip if a digest was already generated this ISO week for this org
         week_start = datetime.now(timezone.utc) - timedelta(days=datetime.now(timezone.utc).weekday())
@@ -155,7 +262,7 @@ def _generate_digest_for_org(
         """), {"org_id": org_id, "week_start": week_start}).fetchone()
         if already_sent:
             logger.info(f"Skipping {org_name}: weekly digest already generated this week")
-            return
+            return DIGEST_BUCKET_SKIP_DEDUP
 
         logger.info(f"Generating digest for {org_name} ({org_id})")
 
@@ -175,21 +282,21 @@ def _generate_digest_for_org(
 
         if not google_ids and not meta_ids:
             logger.info(f"Skipping {org_name}: no active ad accounts")
-            return
+            return DIGEST_BUCKET_SKIP_NO_ACCOUNTS
 
         # Fetch cross-platform summary data
         digest_data = _fetch_digest_data(db, google_ids, meta_ids, start_date, end_date)
 
         if not digest_data:
             logger.info(f"Skipping {org_name}: no data for last 7 days")
-            return
+            return DIGEST_BUCKET_SKIP_NO_DATA
 
         # Generate digest via Claude
         digest_text = _call_claude_for_digest(digest_data, org_name)
 
         if not digest_text:
             logger.warning(f"Claude returned empty digest for {org_name}")
-            return
+            return DIGEST_BUCKET_SKIP_EMPTY_CLAUDE
 
         # Store as Notification for org admins/owners
         _store_digest_notifications(db, org_id, org_name, digest_text, digest_data)
@@ -199,8 +306,9 @@ def _generate_digest_for_org(
 
         db.commit()
         logger.info(f"Digest generated and stored for {org_name}")
+        return DIGEST_BUCKET_SUCCEEDED
 
-    except Exception as e:
+    except Exception:
         db.rollback()
         raise
     finally:
