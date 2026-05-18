@@ -464,6 +464,31 @@ async def register(
 
     full_name = f"{request.first_name} {request.last_name}".strip()
 
+    # Invitations into the Clarion-internal org provision the new user on the
+    # internal axis instead of the default SaaS shape. Without this branch the
+    # accepted user lands as user_type='saas' / role='client' and the dialer
+    # auth gate (PersistentDialerHost -> isClient()) returns null, white-screening
+    # the rep on /auto-dialer. We mirror the invitation's org-member role onto
+    # the legacy users.role axis the dialer still reads.
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    is_internal_invite = bool(
+        invitation and invitation.organization_id == CLEARPATH_ORG_ID
+    )
+    if is_internal_invite:
+        user_type_value = 'internal'
+        # invitation.role is the org-member role (owner|admin|manager|rep|biller).
+        # The legacy users.role axis the dialer reads only has rep / rep_admin /
+        # admin / owner / client / media_generator. Map admin-shaped member
+        # roles to rep_admin so they get dialer admin tooling; rep -> rep.
+        admin_member_roles = {'owner', 'admin', 'manager', 'rep_admin'}
+        if invitation.role in admin_member_roles:
+            legacy_role = 'rep_admin'
+        else:
+            legacy_role = 'rep'
+    else:
+        user_type_value = 'saas'
+        legacy_role = 'client'
+
     # 1. Create unified User
     user = User(
         email=request.email.strip().lower(),
@@ -472,8 +497,8 @@ async def register(
         first_name=request.first_name,
         last_name=request.last_name,
         company_name=request.company_name or "",
-        user_type='saas',
-        role='client',
+        user_type=user_type_value,
+        role=legacy_role,
         is_active=True,
         is_email_verified=False,
     )
