@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import desc, asc, or_
 from sqlalchemy.orm import Session, load_only
 
@@ -240,6 +240,16 @@ class ProspectCreate(BaseModel):
     notes: Optional[str] = None
     lead_owner_user_id: Optional[int] = None
     custom_fields: Optional[Dict[str, Any]] = None
+
+    @field_validator("facility_name", mode="before")
+    @classmethod
+    def _normalize_facility_name(cls, v):
+        if v is None:
+            return None
+        s = str(v).strip()
+        if not s or s == "--None--":
+            return None
+        return s
 
 
 @router.post("/prospects/")

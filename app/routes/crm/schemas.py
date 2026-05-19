@@ -595,6 +595,18 @@ class LeadUpdateRequest(BaseModel):
     how_did_you_hear: Optional[str] = None
     labels: Optional[List[str]] = None
 
+    @field_validator("facility_name", mode="before")
+    @classmethod
+    def _normalize_facility_name(cls, v):
+        # Mirror of LeadCreateRequest validator — collapses placeholder/empty
+        # values to None so updates can clear a stale "--None--" sentinel.
+        if v is None:
+            return None
+        s = str(v).strip()
+        if not s or s == "--None--":
+            return None
+        return s
+
 
 class LeadCreateRequest(BaseModel):
     """Request to create a new lead manually (Feature 1.1)"""
@@ -632,6 +644,19 @@ class LeadCreateRequest(BaseModel):
     qualifying_factors: Optional[List[str]] = None  # ["calling_for_self","wants_inpatient",...]
     how_did_you_hear: Optional[str] = None
     labels: Optional[List[str]] = None
+
+    @field_validator("facility_name", mode="before")
+    @classmethod
+    def _normalize_facility_name(cls, v):
+        # Treat empty, whitespace-only, and the "--None--" placeholder label
+        # as no facility. Without this, leads land with facility_name="--None--"
+        # and become unreachable to the creator (facility access check 403s).
+        if v is None:
+            return None
+        s = str(v).strip()
+        if not s or s == "--None--":
+            return None
+        return s
 
 
 # =============================================================================
