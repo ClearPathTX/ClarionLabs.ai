@@ -107,6 +107,18 @@ _current_org_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     '_current_org_id', default=None
 )
 
+# ============================================================================
+# Facility Context Variable (Epic 12 Phase 1.5)
+# Set by FacilityContext (app/core/facility_context.py) when a route resolves
+# the user's current facility. Phase 1 only sets the value; Phase 3's RLS
+# policies will read it via current_setting('app.current_facility_id').
+# A value of None / empty string means "all facilities" mode (org admins
+# in cross-facility views).
+# ============================================================================
+_current_facility_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    '_current_facility_id', default=None
+)
+
 # Track whether RLS role exists (checked once at startup)
 _rls_available: bool | None = None
 
@@ -145,6 +157,35 @@ def activate_rls(db, org_id: str) -> bool:
         db.execute(text("SELECT set_config('app.current_org_id', :org_id, true)"), {"org_id": str(org_id)})
         return True
     return False
+
+
+def activate_facility_session(db, facility_id: Optional[str]) -> bool:
+    """Set the session-level app.current_facility_id (Epic 12 Phase 1.5).
+
+    Mirrors activate_rls() but for the facility scope. Always safe to
+    call — passing None or an empty string is the "all facilities" mode
+    that Phase 3's RLS policies will treat as a no-op filter (org admins
+    viewing aggregate data).
+
+    Phase 1 only sets the variable; no RLS policy reads it yet. Phase 3
+    extends the policies to consume it. Keeping the setter wired now
+    means the policy rollout in Phase 3 is a pure CREATE POLICY change
+    with no app-layer plumbing.
+
+    Returns True if the var was set successfully, False on any DB-level
+    failure (logged, not raised — facility scoping should never block a
+    request because of a session-var hiccup).
+    """
+    value = str(facility_id) if facility_id else ''
+    try:
+        db.execute(
+            text("SELECT set_config('app.current_facility_id', :v, true)"),
+            {"v": value},
+        )
+        return True
+    except Exception as e:
+        logger.warning(f"Failed to set facility session var: {e}")
+        return False
 
 
 def deactivate_rls_for_internal_user(db, current_user) -> bool:

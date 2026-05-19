@@ -10,7 +10,15 @@ from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, FacilityService, Organization, OrganizationMember
+from app.models.sqlalchemy_models import (
+    User,
+    FacilityService,
+    Organization,
+    OrganizationMember,
+    Facility,
+    UserFacilityAssignment,
+)
+from app.core.facility_roles import FacilityAccessRole
 
 
 from app.core.saas_security import (
@@ -663,6 +671,110 @@ async def update_current_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to update profile"
         )
+
+
+# ─── Multi-facility tenancy (Epic 12 Phase 1.1) ────────────────────────────
+
+
+class FacilityListItem(BaseModel):
+    """Single facility entry returned by GET /auth/facilities."""
+    id: str
+    name: str
+    slug: str
+    role: str  # FacilityAccessRole — kept as string for JSON serialization
+    is_default: bool
+
+
+class FacilityListResponse(BaseModel):
+    """Response shape for GET /auth/facilities.
+
+    `is_org_admin` signals the frontend to show the cross-facility
+    "All facilities" option in the switcher. `default_facility_id` is
+    the user's preferred-landing-pad facility; if it's no longer in
+    `facilities` (e.g. archived), the frontend falls back to the first
+    listed facility.
+    """
+    facilities: List[FacilityListItem]
+    is_org_admin: bool
+    default_facility_id: Optional[str]
+
+
+@router.get("/facilities", response_model=FacilityListResponse)
+async def list_user_facilities(
+    tenant: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Return the list of facilities the current user can access.
+
+    Resolution:
+      - Org admins (organization_members.role IN ('admin','owner')) get
+        every active facility in their org with role='admin'. They never
+        need rows in user_facility_assignments.
+      - Other users get the union of facilities they have
+        user_facility_assignments rows for.
+      - Inactive (is_active=false) facilities are excluded for everyone.
+
+    Single-facility orgs return a one-row list; multi-facility orgs return
+    the full set. The frontend (FacilityProvider) auto-selects when the
+    length is 1 and shows the switcher when >1.
+    """
+    user = tenant.user
+    is_org_admin = tenant.membership.role in ("admin", "owner")
+
+    if is_org_admin or tenant.is_platform_admin:
+        rows = (
+            db.query(Facility)
+            .filter(
+                Facility.organization_id == tenant.org_id,
+                Facility.is_active == True,  # noqa: E712
+            )
+            .order_by(Facility.is_default.desc(), Facility.name.asc())
+            .all()
+        )
+        facilities = [
+            FacilityListItem(
+                id=str(f.id),
+                name=f.name,
+                slug=f.slug,
+                role=FacilityAccessRole.ADMIN.value,
+                is_default=bool(f.is_default),
+            )
+            for f in rows
+        ]
+    else:
+        # Pull from user_facility_assignments joined to facilities. The
+        # query is scoped to the user's current org via the FK chain —
+        # facilities.organization_id matches tenant.org_id implicitly.
+        rows = (
+            db.query(Facility, UserFacilityAssignment.role)
+            .join(
+                UserFacilityAssignment,
+                UserFacilityAssignment.facility_id == Facility.id,
+            )
+            .filter(
+                UserFacilityAssignment.user_id == user.id,
+                Facility.organization_id == tenant.org_id,
+                Facility.is_active == True,  # noqa: E712
+            )
+            .order_by(Facility.is_default.desc(), Facility.name.asc())
+            .all()
+        )
+        facilities = [
+            FacilityListItem(
+                id=str(f.id),
+                name=f.name,
+                slug=f.slug,
+                role=role_str,
+                is_default=bool(f.is_default),
+            )
+            for f, role_str in rows
+        ]
+
+    return FacilityListResponse(
+        facilities=facilities,
+        is_org_admin=is_org_admin,
+        default_facility_id=str(user.default_facility_id) if user.default_facility_id else None,
+    )
 
 
 @router.post("/change-password")

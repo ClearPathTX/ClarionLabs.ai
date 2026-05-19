@@ -80,6 +80,17 @@ class User(Base):
     facility_tax_id = Column(String(255), nullable=True)  # Tax ID / EIN (optional)
     facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
+    # Multi-facility tenancy (Epic 12 Phase 1.1) — the user's preferred
+    # facility to land on at login. Nullable so users created before the
+    # backfill (none, post-migration 209) and any future edge cases stay
+    # safe; SET NULL on facility delete so a removed facility doesn't
+    # cascade-delete the user.
+    default_facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     # SSO identity linking
     sso_provider = Column(String(50), nullable=True, index=True)  # 'saml', 'oidc'
     sso_subject_id = Column(String(255), nullable=True)  # IdP NameID or OIDC sub claim
