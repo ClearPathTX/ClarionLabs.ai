@@ -23,6 +23,8 @@ from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 from loguru import logger
 
+from app.core.constants import INTERNAL_ORG_ID
+
 
 class Platform(Enum):
     """Advertising platform types."""
@@ -277,8 +279,9 @@ class FacilityRegistry:
     _instances: Dict[str, 'FacilityRegistry'] = {}
     _lock: threading.Lock = threading.Lock()
 
-    # Internal org sentinel — facilities under this org use hardcoded mappings
-    _INTERNAL_ORG: str = "00000000-0000-4000-a000-000000000001"
+    # Internal org sentinel — facilities under this org use hardcoded mappings.
+    # Sourced from app/core/constants.py so the literal stays in one place.
+    _INTERNAL_ORG: str = INTERNAL_ORG_ID
 
     @classmethod
     def get_instance(cls, db: Optional[Session] = None, organization_id: Optional[str] = None) -> 'FacilityRegistry':
