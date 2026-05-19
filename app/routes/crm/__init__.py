@@ -32,7 +32,6 @@ from .duplicates import router as duplicates_router
 from .timeline import router as timeline_router
 from .audit_history import router as audit_history_router
 from .picklists import router as picklists_router
-from .import_wizard import router as import_wizard_router
 from .files import lead_files_router, vob_files_router
 from .workflows import router as workflows_router
 from .ctm_lead_sync import router as ctm_lead_sync_router
@@ -86,7 +85,6 @@ router.include_router(duplicates_router, dependencies=_no_biller)
 router.include_router(timeline_router, dependencies=_no_biller)
 router.include_router(audit_history_router, dependencies=_no_biller)
 router.include_router(picklists_router, dependencies=_no_biller)
-router.include_router(import_wizard_router, dependencies=_no_biller)
 router.include_router(lead_files_router, dependencies=_no_biller)
 router.include_router(workflows_router, dependencies=_no_biller)
 router.include_router(ctm_lead_sync_router, dependencies=_no_biller)

@@ -159,6 +159,8 @@ export const Prospects = () => {
 
   const [prospects, setProspects] = useState<OpportunityItem[]>([])
   const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize] = useState(50)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -172,11 +174,13 @@ export const Prospects = () => {
   const currentUser = useMemo(() => authApi.getUser(), [])
   const currentUserId = currentUser ? Number(currentUser.id) : null
 
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
   const fetchData = async () => {
     setLoading(true)
     try {
       const [res, team] = await Promise.all([
-        crmApi.getProspects({ page: 1, page_size: 200, sort_by: 'created_at', sort_order: 'desc' }),
+        crmApi.getProspects({ page, page_size: pageSize, sort_by: 'created_at', sort_order: 'desc' }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
       setProspects(res.prospects)
@@ -189,7 +193,8 @@ export const Prospects = () => {
 
   useEffect(() => {
     fetchData()
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page])
 
   // Quick-filter logic
   const quickFiltered = useMemo(() => {
@@ -342,7 +347,7 @@ export const Prospects = () => {
           {/* Toolbar: total count + search + controls */}
           <div className="px-5 py-2.5 flex items-center justify-between text-xs text-(--ink-soft) border-b border-(--hairline)">
             <span>
-              {total}+ items {'\u00b7'} Updated a few seconds ago
+              {total.toLocaleString()} item{total === 1 ? '' : 's'} {'\u00b7'} Page {page} of {totalPages}
               {selected.size > 0 && (
                 <span className="ml-3 text-(--accent) font-medium">
                   {selected.size} selected
@@ -504,6 +509,35 @@ export const Prospects = () => {
               </tbody>
             </table>
           </div>
+
+          {/* Pagination footer */}
+          {total > pageSize && (
+            <div className="px-5 py-3 flex items-center justify-between border-t border-(--hairline) text-xs text-(--ink-soft)">
+              <span>
+                Showing {Math.min((page - 1) * pageSize + 1, total).toLocaleString()}–
+                {Math.min(page * pageSize, total).toLocaleString()} of {total.toLocaleString()}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page <= 1 || loading}
+                  className="px-3 py-1.5 rounded-lg border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Previous
+                </button>
+                <span className="px-2 text-(--ink-mute)">
+                  Page {page} of {totalPages}
+                </span>
+                <button
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page >= totalPages || loading}
+                  className="px-3 py-1.5 rounded-lg border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

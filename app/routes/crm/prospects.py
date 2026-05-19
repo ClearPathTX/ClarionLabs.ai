@@ -44,6 +44,10 @@ from app.services.audit_service import (
 router = APIRouter(tags=["CRM - Prospects"])
 
 PROSPECT_STATUS = "prospect"
+# Statuses surfaced in the Prospects list view. 'new' is included so legacy
+# CTM/Google/Meta auto-created leads (created with skip_prospect_stage=True)
+# still appear in the intake queue alongside explicit prospects.
+PROSPECT_LIST_STATUSES = ("prospect", "new")
 
 
 # =============================================================================
@@ -156,7 +160,7 @@ async def list_prospects(
     q = db.query(CRMEnhancement).options(load_only(*_LIST_COLUMNS)).filter(
         CRMEnhancement.organization_id == org_id,
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-        CRMEnhancement.status == PROSPECT_STATUS,
+        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
     )
 
     # --- facility scoping (non-admin users see only assigned facilities) ---
@@ -311,7 +315,7 @@ async def get_prospect(
     lead = db.query(CRMEnhancement).filter(
         CRMEnhancement.id == int(prospect_id),
         CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status == PROSPECT_STATUS,
+        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
@@ -346,7 +350,7 @@ async def update_prospect(
     lead = db.query(CRMEnhancement).filter(
         CRMEnhancement.id == int(prospect_id),
         CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status == PROSPECT_STATUS,
+        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")

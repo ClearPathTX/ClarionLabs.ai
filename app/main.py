@@ -233,8 +233,10 @@ app.include_router(admin_meta_pages_api.router)  # Admin Meta Pages - leadgen we
 
 # Request body size limit — 10 MB for API endpoints (defense-in-depth alongside nginx)
 MAX_BODY_SIZE = 10 * 1024 * 1024  # 10 MB
-# Paths exempt from the body size limit (file upload endpoints)
-_LARGE_UPLOAD_PATHS = {"/crm/import-wizard/analyze"}
+# Paths exempt from the body size limit (file upload endpoints).
+# Currently empty — re-add a path here if a future endpoint needs to accept
+# bodies larger than MAX_BODY_SIZE.
+_LARGE_UPLOAD_PATHS: set[str] = set()
 
 
 @app.middleware("http")

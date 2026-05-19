@@ -299,7 +299,9 @@ async def ctm_lead_sync_webhook(
 
         else:
             # ── No matching lead — auto-create via prospect intake ──────
-            # Initial status determined by org's skip_prospect_stage setting.
+            # CTM inbound calls always land in the Prospects intake queue so
+            # the team can review and qualify before they enter the pipeline.
+            # This overrides the org's skip_prospect_stage setting on purpose.
             from app.services.crm_prospect_intake import create_prospect_from_source
 
             lead, action = create_prospect_from_source(
@@ -318,6 +320,7 @@ async def ctm_lead_sync_webhook(
                     f"Status: {call_status or 'unknown'}, "
                     f"Source: {tracking_source or 'unknown'}"
                 ),
+                initial_status_override="prospect",
             )
 
             # ── Apply routing rules ─────────────────────────────────────

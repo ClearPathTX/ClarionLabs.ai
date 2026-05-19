@@ -216,6 +216,10 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
       setError('Please enter date of birth')
       return
     }
+    if (!groupNumber.trim()) {
+      setError('Group number is required')
+      return
+    }
     // Without subscriber names + relationship, the backend silently falls back
     // to a "self" 270 — payers (Aetna in particular) then validate the member
     // ID and return the primary policyholder, which produces a wrong-name VOB
@@ -243,7 +247,7 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
         payer_id: selectedPayer.id,
         payer_name: selectedPayer.name,
         member_id: memberId,
-        group_number: groupNumber || undefined,
+        group_number: groupNumber,
       }
 
       if (!isSubscriber) {
@@ -443,13 +447,14 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-(--ink-soft) mb-1">Group Number</label>
+                      <label className="block text-xs text-(--ink-soft) mb-1">Group Number *</label>
                       <input
                         type="text"
                         value={groupNumber}
                         onChange={(e) => setGroupNumber(e.target.value)}
-                        placeholder="Optional"
+                        placeholder="Group Number"
                         className="w-full px-3 py-2 bg-(--surface-2) border border-(--hairline-2)/50 rounded-xl text-(--ink) text-sm focus:border-(--accent)/50 focus:ring-1 focus:ring-(--accent-soft) focus:outline-none"
+                        required
                       />
                     </div>
                   </div>

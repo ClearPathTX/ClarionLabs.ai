@@ -72,6 +72,10 @@ def create_prospect_from_source(
     notes: Optional[str] = None,
     # Meta reverse-link
     meta_lead_record_id: Optional[int] = None,
+    # Override the org's skip_prospect_stage setting — when set, this status is
+    # used regardless of org config. Use 'prospect' to force a source into the
+    # Prospects intake queue (e.g. CTM inbound calls).
+    initial_status_override: Optional[str] = None,
 ) -> Tuple[CRMEnhancement, str]:
     """Create a CRM prospect from an automated source, with cross-source dedup.
 
@@ -144,7 +148,7 @@ def create_prospect_from_source(
             return (existing, "deduped")
 
     # ── Determine initial status from org settings ────────────────────────
-    initial_status = _get_initial_status(db, org_id)
+    initial_status = initial_status_override or _get_initial_status(db, org_id)
 
     # ── Create new prospect ──────────────────────────────────────────────
     lead = CRMEnhancement(

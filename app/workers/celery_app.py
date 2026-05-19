@@ -76,7 +76,6 @@ INCLUDE_MODULES = [
     'app.workers.meta_lead_transfer_tasks',
     'app.workers.crm_notification_tasks',
     'app.workers.rep_analytics_tasks',
-    'app.workers.crm_import_tasks',
     'app.workers.crm_prospect_sync_tasks',
     # Command Center hero — Clarion-driven dashboard surface (epic 12).
     # session_delta_tasks removed in v2.1 (the "since you were last here"

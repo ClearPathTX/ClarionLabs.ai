@@ -59,7 +59,7 @@ struct RunVobCheckSheet: View {
                         .autocorrectionDisabled()
                     TextField("Member ID", text: $memberId)
                         .autocorrectionDisabled()
-                    TextField("Group #", text: $groupNumber)
+                    TextField("Group # *", text: $groupNumber)
                         .autocorrectionDisabled()
                 }
 
@@ -206,7 +206,8 @@ struct RunVobCheckSheet: View {
 
     private var isValid: Bool {
         !firstName.isEmpty && !lastName.isEmpty && !dob.isEmpty &&
-        !payerName.isEmpty && !payerId.isEmpty && !memberId.isEmpty
+        !payerName.isEmpty && !payerId.isEmpty && !memberId.isEmpty &&
+        !groupNumber.isEmpty
     }
 
     @MainActor
@@ -224,7 +225,7 @@ struct RunVobCheckSheet: View {
             payerId: payerId,
             payerName: payerName,
             memberId: memberId,
-            groupNumber: groupNumber.isEmpty ? nil : groupNumber,
+            groupNumber: groupNumber,
             subscriberFirstName: subscriberRelationship == "self" ? nil : (subscriberFirstName.isEmpty ? nil : subscriberFirstName),
             subscriberLastName: subscriberRelationship == "self" ? nil : (subscriberLastName.isEmpty ? nil : subscriberLastName),
             subscriberDob: subscriberRelationship == "self" ? nil : (subscriberDob.isEmpty ? nil : subscriberDob),
