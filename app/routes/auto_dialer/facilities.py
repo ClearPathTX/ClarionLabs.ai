@@ -22,7 +22,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     FacilityRepAssignmentDB,
-    Facility as FacilityDB,
+    DialerFacility as FacilityDB,
     FacilityRep as FacilityRepDB,
     PowerDialerLead,
 )

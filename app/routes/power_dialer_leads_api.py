@@ -21,7 +21,7 @@ import uuid
 
 from app.db.session import get_db, SessionLocal
 from app.core.security import get_current_active_user
-from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
+from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, DialerFacility
 from app.models.power_dialer_schemas import (
     PowerDialerLeadResponse,
     LeadStatsResponse,
@@ -122,8 +122,8 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
     try:
         with SessionLocal() as app_db:
             # Check if facility exists
-            existing = app_db.query(Facility).filter(
-                Facility.name == facility_name
+            existing = app_db.query(DialerFacility).filter(
+                DialerFacility.name == facility_name
             ).first()
 
             if existing:
@@ -143,7 +143,7 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
                 return
 
             # Create new facility
-            new_facility = Facility(
+            new_facility = DialerFacility(
                 id=str(uuid.uuid4()),
                 name=facility_name,
                 organization_id=organization_id,

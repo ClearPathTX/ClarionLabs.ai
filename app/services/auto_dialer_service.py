@@ -2504,7 +2504,7 @@ class AutoDialerService:
         if hasattr(lead, 'account_name') and lead.account_name:
             try:
                 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
-                from app.models.sqlalchemy_models import Facility as FacilityModel
+                from app.models.sqlalchemy_models import DialerFacility as FacilityModel
                 with SessionLocal() as mkt_db:
                     facility = mkt_db.query(FacilityModel).filter(
                         FacilityModel.name == lead.account_name,

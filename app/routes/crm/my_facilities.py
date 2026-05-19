@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, is_admin_user, get_rep_facility_names
 from app.db.session import get_db
-from app.models.sqlalchemy_models import Facility, User
+from app.models.sqlalchemy_models import DialerFacility, User
 
 router = APIRouter(tags=["CRM - Facilities"])
 
@@ -25,10 +25,10 @@ async def get_my_facilities(
     org_id = get_org_id_for_user(auth, db)
 
     if is_admin_user(auth):
-        rows = db.query(Facility.name).filter(
-            Facility.organization_id == org_id,
-            Facility.is_active == True,
-        ).order_by(Facility.name).all()
+        rows = db.query(DialerFacility.name).filter(
+            DialerFacility.organization_id == org_id,
+            DialerFacility.is_active == True,
+        ).order_by(DialerFacility.name).all()
         return [r.name for r in rows]
 
     return get_rep_facility_names(auth.id, db)

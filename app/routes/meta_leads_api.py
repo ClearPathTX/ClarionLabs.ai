@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_db, SessionLocal
-from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, Facility
+from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, DialerFacility
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.org_resolver import resolve_organization_id
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
@@ -1284,9 +1284,9 @@ def get_facility_transfer_number(facility_name: str) -> Optional[str]:
 
     try:
         with SessionLocal() as mkt_db:
-            facility = mkt_db.query(Facility).filter(
-                Facility.name == facility_name,
-                Facility.is_active == True
+            facility = mkt_db.query(DialerFacility).filter(
+                DialerFacility.name == facility_name,
+                DialerFacility.is_active == True
             ).first()
 
             if facility and facility.transfer_number:
@@ -1350,14 +1350,14 @@ def ensure_facility_exists(facility_name: str, organization_id: str = None) -> N
     try:
         import uuid
         with SessionLocal() as mkt_db:
-            existing = mkt_db.query(Facility).filter(
-                Facility.name == facility_name
+            existing = mkt_db.query(DialerFacility).filter(
+                DialerFacility.name == facility_name
             ).first()
 
             if existing:
                 return
 
-            new_facility = Facility(
+            new_facility = DialerFacility(
                 id=str(uuid.uuid4()),
                 name=facility_name,
                 organization_id=organization_id,

@@ -3259,17 +3259,20 @@ class MacMiniCommand(Base):
 
 
 # =============================================================================
-# FACILITIES MANAGEMENT (POWER DIALER)
+# DIALER FACILITIES (POWER DIALER TREATMENT CENTERS)
 # =============================================================================
+# Renamed from `Facility` / `facilities` to `DialerFacility` / `dialer_facilities`
+# in migration 204. The name `Facility` is now used by the tenant-tier model
+# below for the multi-facility architecture epic.
 
-class Facility(Base):
+class DialerFacility(Base):
     """
-    Facility entity for managing treatment centers in the power dialer.
+    Dialer-facility entity for managing treatment centers in the power dialer.
 
     Facilities are independent entities with their own transfer numbers and NPI.
     Reps are assigned to facilities via the FacilityRep junction table.
     """
-    __tablename__ = "facilities"
+    __tablename__ = "dialer_facilities"
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
@@ -3286,29 +3289,29 @@ class Facility(Base):
     rep_assignments = relationship("FacilityRep", back_populates="facility", cascade="all, delete-orphan")
 
     __table_args__ = (
-        Index('ix_facilities_active_name', 'is_active', 'name'),
+        Index('ix_dialer_facilities_active_name', 'is_active', 'name'),
     )
 
 
 class FacilityRep(Base):
     """
-    Junction table linking facilities to reps.
+    Junction table linking dialer-facilities to reps.
 
-    Tracks which reps are assigned to which facilities for lead routing
+    Tracks which reps are assigned to which dialer facilities for lead routing
     and call transfers in the power dialer.
     """
     __tablename__ = "facility_reps"
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    facility_id = Column(String(36), ForeignKey('facilities.id', ondelete='CASCADE'), nullable=False, index=True)
+    facility_id = Column(String(36), ForeignKey('dialer_facilities.id', ondelete='CASCADE'), nullable=False, index=True)
     rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
     assigned_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     assigned_by = Column(Integer, nullable=True)  # User ID who assigned (no FK - cross-db)
     is_active = Column(Boolean, default=True, nullable=False)
 
-    # Relationship back to facility
-    facility = relationship("Facility", back_populates="rep_assignments")
+    # Relationship back to the dialer facility
+    facility = relationship("DialerFacility", back_populates="rep_assignments")
 
     __table_args__ = (
         UniqueConstraint('facility_id', 'rep_id', name='uq_facility_rep'),

@@ -9,7 +9,7 @@ is available (e.g., webhook ingestion from AWS cron job / Zapier).
 import logging
 from sqlalchemy.orm import Session
 
-from app.models.sqlalchemy_models import Facility
+from app.models.sqlalchemy_models import DialerFacility
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +23,9 @@ def resolve_organization_id(db: Session, facility_name: str | None) -> str:
     Falls back to ClearPath default org if facility not found or has no org.
     """
     if facility_name:
-        facility = db.query(Facility).filter(
-            Facility.name == facility_name,
-            Facility.organization_id.isnot(None),
+        facility = db.query(DialerFacility).filter(
+            DialerFacility.name == facility_name,
+            DialerFacility.organization_id.isnot(None),
         ).first()
         if facility:
             return facility.organization_id
