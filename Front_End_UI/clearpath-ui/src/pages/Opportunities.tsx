@@ -400,6 +400,8 @@ export const Opportunities = () => {
 
   const [opps, setOpps] = useState<OpportunityItem[]>([])
   const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize] = useState(50)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -415,11 +417,13 @@ export const Opportunities = () => {
   const currentUser = useMemo(() => authApi.getUser(), [])
   const currentUserId = currentUser ? Number(currentUser.id) : null
 
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
   const fetchData = async () => {
     setLoading(true)
     try {
       const [res, team] = await Promise.all([
-        crmApi.getOpportunities({ page: 1, page_size: 200, sort_by: 'created_at', sort_order: 'desc' }),
+        crmApi.getOpportunities({ page, page_size: pageSize, sort_by: 'created_at', sort_order: 'desc' }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
       setOpps(res.opportunities)
@@ -432,7 +436,11 @@ export const Opportunities = () => {
 
   useEffect(() => {
     fetchData()
-  }, [])
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page])
 
   // Quick-filter logic
   const quickFiltered = useMemo(() => {
@@ -663,7 +671,7 @@ export const Opportunities = () => {
           {/* Toolbar: total count + search + view controls */}
           <div className="px-5 py-2.5 flex items-center justify-between text-xs text-(--ink-soft) border-b border-(--hairline)">
             <span>
-              {total}+ items \u00b7 Updated a few seconds ago
+              {total.toLocaleString()} item{total === 1 ? '' : 's'} {'\u00b7'} Page {page} of {totalPages}
               {selected.size > 0 && (
                 <span className="ml-3 text-(--accent) font-medium">
                   {selected.size} selected
@@ -671,6 +679,31 @@ export const Opportunities = () => {
               )}
             </span>
             <div className="flex items-center gap-2">
+              {/* Pagination controls \u2014 always visible in toolbar so users
+                  can advance without scrolling to the table footer. */}
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1 mr-2 bg-(--surface-2) rounded-lg px-2 py-1 border border-(--hairline)">
+                  <button
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page <= 1 || loading}
+                    className="px-2 py-0.5 rounded text-(--ink) hover:bg-(--surface-3) disabled:opacity-40 disabled:cursor-not-allowed transition-colors font-bold"
+                    title="Previous page"
+                  >
+                    \u2190
+                  </button>
+                  <span className="px-2 text-(--ink) font-medium">
+                    {page} / {totalPages}
+                  </span>
+                  <button
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page >= totalPages || loading}
+                    className="px-2 py-0.5 rounded text-(--ink) hover:bg-(--surface-3) disabled:opacity-40 disabled:cursor-not-allowed transition-colors font-bold"
+                    title="Next page"
+                  >
+                    \u2192
+                  </button>
+                </div>
+              )}
               <div className="relative">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-(--ink-mute)" />
                 <input
@@ -849,6 +882,35 @@ export const Opportunities = () => {
                 </tbody>
               </table>
             </div>
+
+            {/* Pagination footer */}
+            {totalPages > 1 && (
+              <div className="px-5 py-3 flex items-center justify-between border-t border-(--hairline) text-xs text-(--ink-soft)">
+                <span>
+                  Showing {Math.min((page - 1) * pageSize + 1, total).toLocaleString()}–
+                  {Math.min(page * pageSize, total).toLocaleString()} of {total.toLocaleString()}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page <= 1 || loading}
+                    className="px-3 py-1.5 rounded-lg border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    Previous
+                  </button>
+                  <span className="px-2 text-(--ink-mute)">
+                    Page {page} of {totalPages}
+                  </span>
+                  <button
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page >= totalPages || loading}
+                    className="px-3 py-1.5 rounded-lg border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
