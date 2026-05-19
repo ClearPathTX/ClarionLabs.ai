@@ -1341,13 +1341,26 @@ class StediService:
         # =================================================================
         # DEPENDENT INFO
         # =================================================================
-        dependent = response.get("dependent", {})
+        # Stedi's real-time 271 returns dependents as an array (`response.dependents`)
+        # matching the 270 request shape. Fall back to legacy singular `dependent`
+        # for batch/historical payloads that may still use the older shape. Take the
+        # first entry — multi-dependent inquiries are out of scope for our flow.
+        dependents_list = response.get("dependents") or []
+        if dependents_list and isinstance(dependents_list, list):
+            dependent = dependents_list[0] if isinstance(dependents_list[0], dict) else {}
+        else:
+            dependent = response.get("dependent", {}) or {}
         if dependent:
             first = dependent.get("firstName", "")
             last = dependent.get("lastName", "")
             if first or last:
                 parsed["dependent_name"] = f"{first} {last}".strip()
-            parsed["dependent_relationship"] = dependent.get("relationshipToSubscriber")
+            # Stedi's 271 uses `relationToSubscriber` (no "ship"); some older payloads
+            # may use `relationshipToSubscriber`. Accept both.
+            parsed["dependent_relationship"] = (
+                dependent.get("relationToSubscriber")
+                or dependent.get("relationshipToSubscriber")
+            )
 
             dob = dependent.get("dateOfBirth")
             if dob:
