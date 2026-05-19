@@ -25,7 +25,7 @@ from .helpers import (
 )
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMVOBRecord
-from app.models.sqlalchemy_models import User, BenEligibilityCheck, Organization
+from app.models.sqlalchemy_models import User, BenEligibilityCheck, BenPatient, BenInsurancePolicy, Organization
 from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_PARSE,
@@ -997,6 +997,41 @@ async def get_vob_detail(
         CRMLead.organization_id == org_id,
     ).first()
 
+    # Pull the linked B.E.N. patient/policy/check so the biller's "Patient &
+    # Insurance" panel reflects what the Stedi VOB returned. Reps who run a
+    # VOB check via the modal write to BenPatient / BenInsurancePolicy /
+    # BenEligibilityCheck, NOT to lead.patient_name / insurance_name / etc.
+    # Without this fallback the biller saw empty rows and a $700/$6000 default
+    # in Benefits Entry even though the VOB came back Active with full data.
+    ben_patient = None
+    ben_policy = None
+    ben_check = None
+    if vob.ben_eligibility_check_id:
+        ben_check = db.query(BenEligibilityCheck).filter(
+            BenEligibilityCheck.id == vob.ben_eligibility_check_id
+        ).first()
+        if ben_check:
+            if ben_check.patient_id:
+                ben_patient = db.query(BenPatient).filter(BenPatient.id == ben_check.patient_id).first()
+            if ben_check.policy_id:
+                ben_policy = db.query(BenInsurancePolicy).filter(BenInsurancePolicy.id == ben_check.policy_id).first()
+    if not ben_patient and lead and lead.ben_patient_id:
+        ben_patient = db.query(BenPatient).filter(BenPatient.id == lead.ben_patient_id).first()
+
+    def _ben_name(p):
+        if not p:
+            return None
+        parts = [p.first_name, p.last_name]
+        joined = " ".join([x for x in parts if x]).strip()
+        return joined or None
+
+    def _subscriber_name(p):
+        if not p:
+            return None
+        parts = [p.subscriber_first_name, p.subscriber_last_name]
+        joined = " ".join([x for x in parts if x]).strip()
+        return joined or None
+
     # Build base response via helper
     base = _to_response(vob)
     lead_ctx = None
@@ -1005,15 +1040,34 @@ async def get_vob_detail(
             contact_name=lead.contact_name,
             contact_phone=lead.contact_phone,
             contact_email=lead.contact_email,
-            patient_dob=str(lead.patient_dob) if lead.patient_dob else None,
-            patient_gender=lead.patient_gender,
-            patient_name=lead.patient_name,
-            insurance_name=lead.insurance_name,
+            patient_dob=(
+                str(lead.patient_dob) if lead.patient_dob
+                else (str(ben_patient.date_of_birth) if ben_patient and ben_patient.date_of_birth else None)
+            ),
+            patient_gender=lead.patient_gender or (ben_patient.gender if ben_patient else None),
+            patient_name=lead.patient_name or _ben_name(ben_patient) or lead.contact_name,
+            insurance_name=(
+                lead.insurance_name
+                or lead.ben_payer_name
+                or (ben_check.payer_name_from_response if ben_check else None)
+                or (ben_policy.payer_name if ben_policy else None)
+            ),
             insurance_picklist=lead.insurance_picklist,
-            policy_number=lead.policy_number,
-            group_id=lead.group_id,
-            primary_subscriber=lead.primary_subscriber,
-            subscriber_dob=str(lead.subscriber_dob) if lead.subscriber_dob else None,
+            policy_number=lead.policy_number or (ben_policy.member_id if ben_policy else None),
+            group_id=(
+                lead.group_id
+                or (ben_check.group_number_from_response if ben_check else None)
+                or (ben_policy.group_number if ben_policy else None)
+            ),
+            primary_subscriber=(
+                lead.primary_subscriber
+                or _subscriber_name(ben_policy)
+                or (ben_check.subscriber_name if ben_check else None)
+            ),
+            subscriber_dob=(
+                str(lead.subscriber_dob) if lead.subscriber_dob
+                else (str(ben_policy.subscriber_dob) if ben_policy and ben_policy.subscriber_dob else None)
+            ),
             subscriber_employer=lead.subscriber_employer,
             sec_insurance_provider=lead.sec_insurance_provider,
             sec_member_id=lead.sec_member_id,

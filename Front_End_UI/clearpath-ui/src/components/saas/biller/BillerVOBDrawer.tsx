@@ -529,7 +529,7 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
               className="inline-flex items-center gap-1.5 rounded-md border border-teal-500/40 bg-teal-500/10 px-4 py-2 text-sm font-medium text-teal-200 hover:bg-teal-500/15 disabled:opacity-50"
             >
               {saving === 'claim' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardCheck className="h-4 w-4" />}
-              Claim &amp; Mark In Progress
+              Claim
             </button>
           )}
 

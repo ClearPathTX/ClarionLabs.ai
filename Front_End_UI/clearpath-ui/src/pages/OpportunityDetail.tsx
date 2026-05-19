@@ -1202,6 +1202,12 @@ const OpportunityDetailInner = () => {
       const refreshed = await crmApi.getOpportunity(oppId)
       setOpp(refreshed)
     } catch { /* ignore */ }
+    // Tell embedded LeadDetailSalesforce to refresh its B.E.N. + VOB lists.
+    // Without this, the "B.E.N. Eligibility Verification" panel stays at
+    // "No eligibility data available" until the page is reloaded.
+    if (opp?.lead_id != null) {
+      window.dispatchEvent(new CustomEvent('vob-check-completed', { detail: { leadId: opp.lead_id } }))
+    }
   }
 
   const handleToggleFollow = async () => {

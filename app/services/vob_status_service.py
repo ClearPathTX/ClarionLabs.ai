@@ -53,28 +53,22 @@ def derive_vob_status_from_eligibility(
 ) -> Tuple[str, Optional[bool]]:
     """Map a completed BenEligibilityCheck to (vob_status, lead_vob_verified).
 
-    Mapping (locked-in business rule — change requires migration + tests):
+    Per-org workflow choice (2026-05-19): user-promoted VOBs always land in
+    'sent' so the biller works the queue end-to-end. The biller decides when
+    to move it to pending_approval (manager review) or denied.
 
-        check.status in (error, timeout)       -> in_progress   (biller manual lookup)
-        is_active is True                       -> pending_approval (manager review)
-        is_active is False                      -> denied        (Stedi says no coverage)
+        check.status in (error, timeout)       -> in_progress   (Stedi failed; biller manual lookup)
+        is_active is False                      -> denied        (Stedi explicitly says no coverage)
         coverage_status == 'Inactive'           -> denied        (defensive: is_active null but Inactive)
-        else (Mixed / Unknown / None / null)    -> in_progress   (biller investigates)
+        everything else                         -> sent          (biller works it)
 
-    Rationale for skipping the biller's 'sent' inbox on confirmed-Active:
-    when Stedi returns a clean Active response, the parser has already
-    populated deductible / OOP / copay on both the check AND the auto-created
-    VOB record. The biller's role on those is verification before manager sign-
-    off, so we land at pending_approval and notify managers immediately.
-
-    The lead's vob_verified boolean tracks "coverage confirmed active". It's
-    True only when the derived status is approved/approved_with_funds — and
-    derive() never returns those (manager-only). So derive() always returns
-    None or False for vob_verified, never True. sync_lead_from_vob_status()
-    is what flips vob_verified=True on the manual approval transition.
+    The lead's vob_verified boolean still tracks "coverage confirmed active"
+    and is only flipped True on a manager-driven transition to approved /
+    approved_with_funds via sync_lead_from_vob_status(). derive() never
+    returns those terminal statuses — they're a manual decision.
     """
     if check is None:
-        return VOB_STATUS_IN_PROGRESS, None
+        return VOB_STATUS_SENT, None
 
     stedi_call_status = (check.status or "").lower()
     if stedi_call_status in ("error", "timeout"):
@@ -83,13 +77,10 @@ def derive_vob_status_from_eligibility(
     is_active = check.is_active
     coverage_status = (check.coverage_status or "").strip().lower()
 
-    if is_active is True:
-        return VOB_STATUS_PENDING_APPROVAL, None
-
     if is_active is False or coverage_status == "inactive":
         return VOB_STATUS_DENIED, False
 
-    return VOB_STATUS_IN_PROGRESS, None
+    return VOB_STATUS_SENT, None
 
 
 def sync_lead_from_vob_status(

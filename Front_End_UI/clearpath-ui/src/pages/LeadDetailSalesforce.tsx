@@ -182,6 +182,25 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     crmApi.getTeamMembers().then(setTeamMembers).catch(() => {})
   }, [leadId])
 
+  // When embedded inside OpportunityDetail and the user runs a VOB check
+  // through OpportunityDetail's own modal, our state stays stale because
+  // that modal doesn't reach into our internal handleVobCheckSuccess.
+  // The parent dispatches a window event we listen to so the B.E.N. and
+  // VOB record sections refresh without a full page reload.
+  useEffect(() => {
+    if (!leadId) return
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { leadId?: number | string } | undefined
+      if (detail?.leadId == null) return
+      if (String(detail.leadId) !== String(leadId)) return
+      loadLeadDetails()
+      loadBenEligibility()
+      loadVobRecords()
+    }
+    window.addEventListener('vob-check-completed', handler)
+    return () => window.removeEventListener('vob-check-completed', handler)
+  }, [leadId])
+
   // Load notes when Activity or Chatter tab is active
   useEffect(() => {
     if (leadId && activeTab === 'activity') {
