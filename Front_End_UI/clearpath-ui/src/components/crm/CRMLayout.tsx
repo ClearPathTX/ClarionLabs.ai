@@ -7,7 +7,6 @@ import {
   Users,
   CalendarDays,
   BarChart3,
-  Upload,
   RefreshCw,
   Settings,
   FileBarChart,
@@ -40,7 +39,6 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboards', path: '/google-ads-dashboard', icon: BarChart3 },
   { label: 'Reports', path: '/reports', icon: FileBarChart },
   { label: 'Activity', path: '/activity-insights', icon: BarChart3 },
-  { label: 'Import', path: '/import', icon: Upload },
   { label: 'Settings', path: '/settings', icon: Settings },
 ]
 

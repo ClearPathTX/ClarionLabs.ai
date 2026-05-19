@@ -193,6 +193,11 @@ export const Prospects = () => {
 
   useEffect(() => {
     fetchData()
+    // Scroll back to the top of the list so users see the new page's rows
+    // instead of staying anchored at the previous page's footer.
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page])
 
@@ -355,6 +360,32 @@ export const Prospects = () => {
               )}
             </span>
             <div className="flex items-center gap-2">
+              {/* Top pagination — duplicated below the table for convenience.
+                  Always visible here so users with short viewports can advance
+                  pages without scrolling to the footer. */}
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1 mr-2">
+                  <button
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page <= 1 || loading}
+                    className="px-2 py-1 rounded border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-xs"
+                    title="Previous page"
+                  >
+                    ‹
+                  </button>
+                  <span className="px-1 text-(--ink-mute) text-xs">
+                    {page} / {totalPages}
+                  </span>
+                  <button
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page >= totalPages || loading}
+                    className="px-2 py-1 rounded border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-xs"
+                    title="Next page"
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
               <div className="relative">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-(--ink-mute)" />
                 <input
@@ -511,7 +542,7 @@ export const Prospects = () => {
           </div>
 
           {/* Pagination footer */}
-          {total > pageSize && (
+          {totalPages > 1 && (
             <div className="px-5 py-3 flex items-center justify-between border-t border-(--hairline) text-xs text-(--ink-soft)">
               <span>
                 Showing {Math.min((page - 1) * pageSize + 1, total).toLocaleString()}–
