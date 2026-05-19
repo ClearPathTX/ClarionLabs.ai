@@ -6209,6 +6209,14 @@ class CtmFormReactor(Base):
     # don't lose their FK.
     is_active = Column(Boolean, default=True, nullable=False)
 
+    # Companion Tracking Source — CTM activities are tagged with the source's
+    # numeric filter_id (`source_id` on the activity) and SID (`source_sid`).
+    # Populated by /sources backfill so we can match activities back to a
+    # reactor accurately. Nullable: not every reactor has a 1:1 source.
+    ctm_tracking_source_id = Column(String(64), nullable=True)
+    ctm_tracking_source_sid = Column(String(255), nullable=True)
+    tracking_source_linked_at = Column(DateTime(timezone=True), nullable=True)
+
     first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_synced_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -6217,6 +6225,7 @@ class CtmFormReactor(Base):
     __table_args__ = (
         UniqueConstraint('organization_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_org_id'),
         Index('ix_ctm_form_reactors_org_active', 'organization_id', 'is_active'),
+        Index('ix_ctm_form_reactors_tracking_source_id', 'ctm_tracking_source_id'),
     )
 
     def __repr__(self):
