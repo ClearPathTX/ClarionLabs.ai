@@ -21,7 +21,7 @@ import {
   Shield,
   MessageSquare,
   ClipboardList,
-  Heart,
+  Check,
   Bold,
   Italic,
   Underline,
@@ -36,11 +36,12 @@ import {
   Lock,
   ArrowRightCircle,
 } from 'lucide-react'
-import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
+import { CRMLayout, getCrmBase, RunVobCheckModal, ReferOutModal } from '../components/crm'
 import { PreScreenForm } from '../components/crm/PreScreenForm'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
 import { useCRM, CRMProvider } from '../contexts/CRMContext'
 import { crmApi, contactApi } from '../services/crmApi'
+import { authApi } from '../services/authApi'
 import { usePicklists } from '../hooks/usePicklists'
 import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PreScreenRecord, FollowStatusResponse, ContactRoleItem } from '../services/crmApi'
 
@@ -1139,17 +1140,6 @@ const ProspectDetailInner = () => {
   const [showPitchNoteModal, setShowPitchNoteModal] = useState(false)
   const [pitchNoteSaving, setPitchNoteSaving] = useState(false)
   const [showReferOutModal, setShowReferOutModal] = useState(false)
-  const [referOutSaving, setReferOutSaving] = useState(false)
-  const [referOutForm, setReferOutForm] = useState({
-    referral_org: '',
-    representative: '',
-    note: '',
-    reason: '',
-    recipient_email: '',
-    send_summary_pdf: false,
-  })
-  const [referralOrgOptions, setReferralOrgOptions] = useState<string[]>([])
-  const [showReferralOrgOptions, setShowReferralOrgOptions] = useState(false)
 
   // Org-customizable disposition values (picklist-backed; falls back to defaults)
   const { getOptions: getPicklistOptions } = usePicklists()
@@ -1176,13 +1166,6 @@ const ProspectDetailInner = () => {
     crmApi.getMyFacilities().then(setMyFacilities).catch(() => {})
   }, [])
 
-  useEffect(() => {
-    if (!showReferOutModal) return
-    contactApi
-      .listAccounts(undefined, 'referral_source')
-      .then((accts) => setReferralOrgOptions(accts.map((a) => a.name).filter(Boolean)))
-      .catch(() => setReferralOrgOptions([]))
-  }, [showReferOutModal])
   const [showNewTask, setShowNewTask] = useState(false)
   const [preScreens, setPreScreens] = useState<PreScreenRecord[]>([])
   const [showNewPreScreen, setShowNewPreScreen] = useState(false)
@@ -1191,7 +1174,7 @@ const ProspectDetailInner = () => {
   const [sendToClinicalId, setSendToClinicalId] = useState<string | null>(null)
   const [selectedClinicalUserId, setSelectedClinicalUserId] = useState<number | null>(null)
   const [followStatus, setFollowStatus] = useState<FollowStatusResponse>({ is_following: false, follower_count: 0 })
-  const [followLoading, setFollowLoading] = useState(false)
+  const [claimLoading, setClaimLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
 
   // Linked contacts (contact roles)
@@ -1255,18 +1238,43 @@ const ProspectDetailInner = () => {
     } catch { /* ignore */ }
   }
 
-  const handleToggleFollow = async () => {
-    if (!opp?.lead_id || followLoading) return
-    setFollowLoading(true)
+  const handleToggleClaim = async () => {
+    if (!opp?.lead_id || claimLoading) return
+    const me = authApi.getUser()
+    const myId = me?.id != null ? Number(me.id) : null
+    if (!myId) {
+      alert('Could not identify current user. Please refresh and try again.')
+      return
+    }
+    const currentOwnerId = opp.owner_user_id ?? null
+    const isMine = currentOwnerId === myId
+
+    // Confirm-and-steal if owned by someone else
+    if (!isMine && currentOwnerId && currentOwnerId !== myId) {
+      const ownerLabel = resolveUserName(currentOwnerId)
+      if (!window.confirm(`Currently owned by ${ownerLabel} — take it?`)) return
+    }
+
+    setClaimLoading(true)
     try {
-      const result = followStatus.is_following
-        ? await crmApi.unfollowLead(opp.lead_id)
-        : await crmApi.followLead(opp.lead_id)
-      setFollowStatus(result)
+      if (isMine) {
+        // Unclaim: clear assignment + remove follower
+        await crmApi.updateLeadStatus(opp.lead_id, { assigned_to_user_id: null } as any)
+        const unfollowResult = await crmApi.unfollowLead(opp.lead_id)
+        setOpp(prev => prev ? { ...prev, owner_user_id: null } : prev)
+        setFollowStatus(unfollowResult)
+      } else {
+        // Claim: assign to me + auto-follow for change notifications
+        await crmApi.updateLeadStatus(opp.lead_id, { assigned_to_user_id: myId } as any)
+        const followResult = await crmApi.followLead(opp.lead_id)
+        setOpp(prev => prev ? { ...prev, owner_user_id: myId } : prev)
+        setFollowStatus(followResult)
+      }
     } catch (e) {
-      console.error('Follow toggle failed', e)
+      console.error('Claim toggle failed', e)
+      alert('Failed to update. Try again.')
     } finally {
-      setFollowLoading(false)
+      setClaimLoading(false)
     }
   }
 
@@ -1659,19 +1667,27 @@ const ProspectDetailInner = () => {
                     Convert to Opportunity
                   </button>
                 )}
-                <button
-                  onClick={handleToggleFollow}
-                  disabled={followLoading || !opp.lead_id}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-40 ${
-                    followStatus.is_following
-                      ? 'bg-(--accent-soft) text-(--accent) hover:bg-(--accent)/25'
-                      : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)'
-                  }`}
-                >
-                  {followStatus.is_following ? <Heart className="w-3.5 h-3.5 fill-cyan-400" /> : <Plus className="w-3.5 h-3.5" />}
-                  {followStatus.is_following ? 'Following' : 'Follow'}
-                  {followStatus.follower_count > 0 && <span className="text-[10px] opacity-70">({followStatus.follower_count})</span>}
-                </button>
+                {(() => {
+                  const me = authApi.getUser()
+                  const myId = me?.id != null ? Number(me.id) : null
+                  const isMine = myId != null && opp.owner_user_id === myId
+                  return (
+                    <button
+                      onClick={handleToggleClaim}
+                      disabled={claimLoading || !opp.lead_id}
+                      title={isMine ? 'Click to release this prospect' : 'Claim — assigns this prospect to you'}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-40 ${
+                        isMine
+                          ? 'bg-(--accent-soft) text-(--accent) hover:bg-(--accent)/25'
+                          : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)'
+                      }`}
+                    >
+                      {isMine ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                      {isMine ? 'Claimed' : 'Claim'}
+                      {followStatus.follower_count > 0 && <span className="text-[10px] opacity-70">({followStatus.follower_count})</span>}
+                    </button>
+                  )
+                })()}
                 <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   New VOB
@@ -1763,6 +1779,16 @@ const ProspectDetailInner = () => {
           onSave={handleSavePitchNote}
           saving={pitchNoteSaving}
           facilityOptions={myFacilities}
+        />
+        <ReferOutModal
+          isOpen={showReferOutModal}
+          onClose={() => setShowReferOutModal(false)}
+          leadId={opp?.lead_id ?? null}
+          onSuccess={async () => {
+            if (!opp) return
+            const refreshed = await crmApi.getProspect(opp.id)
+            setOpp(refreshed)
+          }}
         />
       </CRMLayout>
     )
@@ -2511,158 +2537,16 @@ const ProspectDetailInner = () => {
         facilityOptions={myFacilities}
       />
 
-      {/* ── Refer Out Modal ───────────────────────────────── */}
-      {showReferOutModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" onClick={() => setShowReferOutModal(false)}>
-          <div className="w-full max-w-md rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
-            <div className="px-6 py-4 border-b border-(--hairline-2)">
-              <h3 className="text-base font-bold text-(--ink)">Refer Out</h3>
-              <p className="text-xs text-(--ink-soft) mt-0.5">Send this prospect to an external facility</p>
-            </div>
-            <div className="px-6 py-5 space-y-3">
-              <div className="relative">
-                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Referral Organization *</label>
-                <input
-                  value={referOutForm.referral_org}
-                  onChange={e => {
-                    setReferOutForm(f => ({ ...f, referral_org: e.target.value }))
-                    setShowReferralOrgOptions(true)
-                  }}
-                  onFocus={() => setShowReferralOrgOptions(true)}
-                  onBlur={() => setTimeout(() => setShowReferralOrgOptions(false), 150)}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
-                  placeholder="Facility name (or pick from your referral sources)"
-                  autoComplete="off"
-                />
-                {showReferralOrgOptions && referralOrgOptions.length > 0 && (() => {
-                  const q = referOutForm.referral_org.trim().toLowerCase()
-                  const filtered = q
-                    ? referralOrgOptions.filter(n => n.toLowerCase().includes(q))
-                    : referralOrgOptions
-                  if (filtered.length === 0) return null
-                  return (
-                    <ul className="absolute z-10 mt-1 w-full max-h-44 overflow-y-auto rounded-lg border border-(--hairline-2) bg-(--surface-2) shadow-lg">
-                      {filtered.slice(0, 20).map(name => (
-                        <li
-                          key={name}
-                          onMouseDown={() => {
-                            setReferOutForm(f => ({ ...f, referral_org: name }))
-                            setShowReferralOrgOptions(false)
-                          }}
-                          className="px-3 py-1.5 text-sm text-(--ink) hover:bg-(--surface-3) cursor-pointer"
-                        >
-                          {name}
-                        </li>
-                      ))}
-                    </ul>
-                  )
-                })()}
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Representative</label>
-                <input
-                  value={referOutForm.representative}
-                  onChange={e => setReferOutForm(f => ({ ...f, representative: e.target.value }))}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
-                  placeholder="Contact person"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Reason</label>
-                <input
-                  value={referOutForm.reason}
-                  onChange={e => setReferOutForm(f => ({ ...f, reason: e.target.value }))}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
-                  placeholder="e.g., Insurance not accepted, wrong LOC"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Notes</label>
-                <textarea
-                  value={referOutForm.note}
-                  onChange={e => setReferOutForm(f => ({ ...f, note: e.target.value }))}
-                  rows={3}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent) resize-none"
-                  placeholder="Additional details..."
-                />
-              </div>
-              <div className="pt-1 border-t border-(--hairline-2)">
-                <label className="flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={referOutForm.send_summary_pdf}
-                    onChange={e => setReferOutForm(f => ({ ...f, send_summary_pdf: e.target.checked }))}
-                    className="rounded border-(--hairline)"
-                  />
-                  <span className="text-xs text-(--ink)">Send patient summary PDF to recipient</span>
-                </label>
-              </div>
-              {referOutForm.send_summary_pdf && (
-                <div>
-                  <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Recipient Email *</label>
-                  <input
-                    type="email"
-                    value={referOutForm.recipient_email}
-                    onChange={e => setReferOutForm(f => ({ ...f, recipient_email: e.target.value }))}
-                    className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
-                    placeholder="referral.contact@example.com"
-                  />
-                </div>
-              )}
-            </div>
-            <div className="px-6 py-3 border-t border-(--hairline-2) flex items-center justify-end gap-2">
-              <button
-                onClick={() => setShowReferOutModal(false)}
-                className="px-4 py-2 text-sm text-(--ink-soft) hover:text-(--ink)"
-              >
-                Cancel
-              </button>
-              <button
-                disabled={
-                  !referOutForm.referral_org.trim() ||
-                  referOutSaving ||
-                  (referOutForm.send_summary_pdf && !referOutForm.recipient_email.trim())
-                }
-                onClick={async () => {
-                  if (!opp || !opp.lead_id) return
-                  setReferOutSaving(true)
-                  try {
-                    await crmApi.referOutLead(opp.lead_id, {
-                      referral_org: referOutForm.referral_org.trim(),
-                      representative: referOutForm.representative.trim() || undefined,
-                      note: referOutForm.note.trim() || undefined,
-                      reason: referOutForm.reason.trim() || undefined,
-                      recipient_email:
-                        referOutForm.send_summary_pdf && referOutForm.recipient_email.trim()
-                          ? referOutForm.recipient_email.trim()
-                          : undefined,
-                    })
-                    setShowReferOutModal(false)
-                    setReferOutForm({
-                      referral_org: '',
-                      representative: '',
-                      note: '',
-                      reason: '',
-                      recipient_email: '',
-                      send_summary_pdf: false,
-                    })
-                    // Refresh the prospect data
-                    const refreshed = await crmApi.getProspect(opp.id)
-                    setOpp(refreshed)
-                  } catch (err: any) {
-                    alert(err.message || 'Failed to refer out')
-                  } finally {
-                    setReferOutSaving(false)
-                  }
-                }}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-(--accent) text-white hover:opacity-90 disabled:opacity-50"
-              >
-                {referOutSaving ? 'Saving...' : 'Refer Out'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ReferOutModal
+        isOpen={showReferOutModal}
+        onClose={() => setShowReferOutModal(false)}
+        leadId={opp?.lead_id ?? null}
+        onSuccess={async () => {
+          if (!opp) return
+          const refreshed = await crmApi.getProspect(opp.id)
+          setOpp(refreshed)
+        }}
+      />
     </CRMLayout>
   )
 }

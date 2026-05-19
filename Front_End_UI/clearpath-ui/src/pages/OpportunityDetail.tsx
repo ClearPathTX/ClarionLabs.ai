@@ -22,6 +22,7 @@ import {
   MessageSquare,
   ClipboardList,
   Heart,
+  Check,
   Bold,
   Italic,
   Underline,
@@ -36,11 +37,12 @@ import {
   Lock,
   ArchiveRestore,
 } from 'lucide-react'
-import { CRMLayout, getCrmBase, RunVobCheckModal } from '../components/crm'
+import { CRMLayout, getCrmBase, RunVobCheckModal, ReferOutModal } from '../components/crm'
 import { PreScreenForm } from '../components/crm/PreScreenForm'
 import { useCRM } from '../contexts/CRMContext'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
 import { crmApi, contactApi } from '../services/crmApi'
+import { authApi } from '../services/authApi'
 import type { OpportunityItem, LeadNote, CRMTask, TeamMember, PicklistValue, PreScreenRecord, FollowStatusResponse, ContactRoleItem } from '../services/crmApi'
 import { usePicklists } from '../hooks/usePicklists'
 
@@ -1129,8 +1131,6 @@ const OpportunityDetailInner = () => {
   const [showPitchNoteModal, setShowPitchNoteModal] = useState(false)
   const [pitchNoteSaving, setPitchNoteSaving] = useState(false)
   const [showReferOutModal, setShowReferOutModal] = useState(false)
-  const [referOutSaving, setReferOutSaving] = useState(false)
-  const [referOutForm, setReferOutForm] = useState({ referral_org: '', representative: '', note: '', reason: '' })
   const [showNewTask, setShowNewTask] = useState(false)
   const [preScreens, setPreScreens] = useState<PreScreenRecord[]>([])
   const [showNewPreScreen, setShowNewPreScreen] = useState(false)
@@ -1139,7 +1139,7 @@ const OpportunityDetailInner = () => {
   const [sendToClinicalId, setSendToClinicalId] = useState<string | null>(null)
   const [selectedClinicalUserId, setSelectedClinicalUserId] = useState<number | null>(null)
   const [followStatus, setFollowStatus] = useState<FollowStatusResponse>({ is_following: false, follower_count: 0 })
-  const [followLoading, setFollowLoading] = useState(false)
+  const [claimLoading, setClaimLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -1211,18 +1211,43 @@ const OpportunityDetailInner = () => {
     }
   }
 
-  const handleToggleFollow = async () => {
-    if (!opp?.lead_id || followLoading) return
-    setFollowLoading(true)
+  const handleToggleClaim = async () => {
+    if (!opp?.lead_id || claimLoading) return
+    const me = authApi.getUser()
+    const myId = me?.id != null ? Number(me.id) : null
+    if (!myId) {
+      alert('Could not identify current user. Please refresh and try again.')
+      return
+    }
+    const currentOwnerId = opp.owner_user_id ?? null
+    const isMine = currentOwnerId === myId
+
+    // Confirm-and-steal if owned by someone else
+    if (!isMine && currentOwnerId && currentOwnerId !== myId) {
+      const ownerLabel = resolveUserName(currentOwnerId)
+      if (!window.confirm(`Currently owned by ${ownerLabel} — take it?`)) return
+    }
+
+    setClaimLoading(true)
     try {
-      const result = followStatus.is_following
-        ? await crmApi.unfollowLead(opp.lead_id)
-        : await crmApi.followLead(opp.lead_id)
-      setFollowStatus(result)
+      if (isMine) {
+        // Unclaim: clear assignment + remove follower
+        await crmApi.updateLeadStatus(opp.lead_id, { assigned_to_user_id: null } as any)
+        const unfollowResult = await crmApi.unfollowLead(opp.lead_id)
+        setOpp(prev => prev ? { ...prev, owner_user_id: null } : prev)
+        setFollowStatus(unfollowResult)
+      } else {
+        // Claim: assign to me + auto-follow for change notifications
+        await crmApi.updateLeadStatus(opp.lead_id, { assigned_to_user_id: myId } as any)
+        const followResult = await crmApi.followLead(opp.lead_id)
+        setOpp(prev => prev ? { ...prev, owner_user_id: myId } : prev)
+        setFollowStatus(followResult)
+      }
     } catch (e) {
-      console.error('Follow toggle failed', e)
+      console.error('Claim toggle failed', e)
+      alert('Failed to update. Try again.')
     } finally {
-      setFollowLoading(false)
+      setClaimLoading(false)
     }
   }
 
@@ -1585,19 +1610,27 @@ const OpportunityDetailInner = () => {
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                <button
-                  onClick={handleToggleFollow}
-                  disabled={followLoading || !opp.lead_id}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-40 ${
-                    followStatus.is_following
-                      ? 'bg-(--accent-soft) text-(--accent) hover:bg-(--accent)/25'
-                      : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)'
-                  }`}
-                >
-                  {followStatus.is_following ? <Heart className="w-3.5 h-3.5 fill-cyan-400" /> : <Plus className="w-3.5 h-3.5" />}
-                  {followStatus.is_following ? 'Following' : 'Follow'}
-                  {followStatus.follower_count > 0 && <span className="text-[10px] opacity-70">({followStatus.follower_count})</span>}
-                </button>
+                {(() => {
+                  const me = authApi.getUser()
+                  const myId = me?.id != null ? Number(me.id) : null
+                  const isMine = myId != null && opp.owner_user_id === myId
+                  return (
+                    <button
+                      onClick={handleToggleClaim}
+                      disabled={claimLoading || !opp.lead_id}
+                      title={isMine ? 'Click to release this prospect' : 'Claim — assigns this prospect to you'}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-40 ${
+                        isMine
+                          ? 'bg-(--accent-soft) text-(--accent) hover:bg-(--accent)/25'
+                          : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink)'
+                      }`}
+                    >
+                      {isMine ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                      {isMine ? 'Claimed' : 'Claim'}
+                      {followStatus.follower_count > 0 && <span className="text-[10px] opacity-70">({followStatus.follower_count})</span>}
+                    </button>
+                  )
+                })()}
                 <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   New VOB
@@ -1621,10 +1654,6 @@ const OpportunityDetailInner = () => {
                 <button onClick={() => setShowReferOutModal(true)}
                   className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
                   Refer Out
-                </button>
-                <button onClick={() => { if (opp.lead_id) setShowVobModal(true) }}
-                  className="px-3 py-1.5 rounded-md bg-(--surface-3) text-(--ink-soft) text-xs font-medium hover:bg-(--surface-3) hover:text-(--ink) transition-all">
-                  Create VOB
                 </button>
                 {opp.is_deleted ? (
                   <button onClick={handleRestore} disabled={restoring}
