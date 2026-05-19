@@ -4082,20 +4082,32 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
             <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Insurance</h3>
             {(() => {
-              // Show the specific plan beside the payer (e.g. "Florida Blue — BlueOptions PPO")
-              // so reps can tell which Blue / which Ambetter product the policy is on.
-              // The 271's payer.name alone (e.g. "Florida Blue") is too generic when the
-              // payer has many products. Falls back to just the payer when plan_name is missing.
-              const payer = currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response
+              // Show the actual payer first (e.g. "Blue Cross Blue Shield of Texas"),
+              // not the BlueCard partner that *processed* the request. Stedi's
+              // `administered_by_name` is the "Party Performing Verification" — for
+              // BlueCard out-of-state inquiries this is the home plan's nearest BCBS
+              // partner (e.g. Florida Blue), NOT the patient's actual payer. Surfacing
+              // it as the primary label misled reps into believing the patient was on
+              // Florida Blue when the policy is actually BCBS-TX (Christian Garcia /
+              // LAS prefix, 2026-05-19). Show it as a sub-label so the routing context
+              // is visible without overriding identity.
+              const payer = currentCheck.payer_name || currentCheck.payer_name_from_response
               const plan = currentCheck.plan_name
+              const administeredBy = currentCheck.administered_by_name
               const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
+              const isAdministeredByDifferent = administeredBy && administeredBy.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
               return (
-                <p className="text-xl font-bold text-white">
-                  {payer || '-'}
-                  {isPlanInformative && (
-                    <span className="text-(--ink-soft) font-normal"> — {plan}</span>
+                <>
+                  <p className="text-xl font-bold text-white">
+                    {payer || '-'}
+                    {isPlanInformative && (
+                      <span className="text-(--ink-soft) font-normal"> — {plan}</span>
+                    )}
+                  </p>
+                  {isAdministeredByDifferent && (
+                    <p className="text-xs text-(--ink-mute) mt-0.5">Administered by {administeredBy}</p>
                   )}
-                </p>
+                </>
               )
             })()}
             <p className="text-sm text-(--ink-soft)">
@@ -4688,21 +4700,28 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           {/* Right Column - Insurance Info */}
           <div className="space-y-4">
             {(() => {
-              // Pair the specific plan with the payer here too — "Florida Blue" alone
-              // is too generic when the payer has many products (BlueOptions, BlueSelect,
-              // FEP). Mirrors the Summary tab Insurance card.
-              const payer = currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
+              // Same precedence rule as the Summary card — show the real payer (BCBS-TX),
+              // not the BlueCard processor (Florida Blue). See the Summary card comment
+              // for the full reasoning.
+              const payer = currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
               const plan = currentCheck.plan_name
+              const administeredBy = currentCheck.administered_by_name
               const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
+              const isAdministeredByDifferent = administeredBy && administeredBy.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
               const combined = isPlanInformative ? `${payer} — ${plan}` : payer
               return (
-                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                <div className="flex justify-between items-start py-3 border-b border-(--hairline)">
                   <span className="text-(--ink-soft)">Insurance Company</span>
                   <div className="flex items-center gap-2">
                     <span className="text-white text-right">
-                      {payer}
-                      {isPlanInformative && (
-                        <span className="text-(--ink-soft)"> — {plan}</span>
+                      <span>
+                        {payer}
+                        {isPlanInformative && (
+                          <span className="text-(--ink-soft)"> — {plan}</span>
+                        )}
+                      </span>
+                      {isAdministeredByDifferent && (
+                        <span className="block text-xs text-(--ink-mute) mt-0.5">Administered by {administeredBy}</span>
                       )}
                     </span>
                     <button onClick={() => copyField('insurance', combined)} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
@@ -6190,7 +6209,21 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div className="flex items-center gap-6">
                   <div className="text-right">
                     <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Payer</p>
-                    <p className="text-sm text-white font-medium">{currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response || '-'}</p>
+                    {(() => {
+                      // Real payer first (BCBS-TX), BlueCard processor as sub-label —
+                      // see Insurance card comment for full reasoning.
+                      const payer = currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
+                      const administeredBy = currentCheck.administered_by_name
+                      const isAdministeredByDifferent = administeredBy && administeredBy.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
+                      return (
+                        <>
+                          <p className="text-sm text-white font-medium">{payer}</p>
+                          {isAdministeredByDifferent && (
+                            <p className="text-xs text-(--ink-mute) mt-0.5">via {administeredBy}</p>
+                          )}
+                        </>
+                      )
+                    })()}
                   </div>
                   <div className="h-8 w-px bg-(--surface-2)" />
                   <div className="text-right">
@@ -6466,7 +6499,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-                      <div><p className="text-(--ink-soft) text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.administered_by_name || smartVerifyResult.payer_name}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.payer_name || smartVerifyResult.administered_by_name}</p>{smartVerifyResult.administered_by_name && smartVerifyResult.payer_name && smartVerifyResult.administered_by_name.trim().toLowerCase() !== smartVerifyResult.payer_name.trim().toLowerCase() && (<p className="text-xs text-(--ink-mute) mt-0.5">via {smartVerifyResult.administered_by_name}</p>)}</div>
                       <div><p className="text-(--ink-soft) text-xs">Plan</p><p className="text-white">{smartVerifyResult.plan_name || '—'}</p></div>
                       <div><p className="text-(--ink-soft) text-xs">Plan Type</p><p className="text-white">{smartVerifyResult.plan_type || '—'}</p></div>
                       <div><p className="text-(--ink-soft) text-xs">Group #</p><p className="text-white font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>

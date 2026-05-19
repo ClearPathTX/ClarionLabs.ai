@@ -9,6 +9,7 @@ Handles 70+ common variants of payer names including:
 - Case-insensitive matching
 - Partial/fuzzy matching for common typos
 """
+import re
 from dataclasses import dataclass
 from typing import Optional, Tuple
 from loguru import logger
@@ -251,6 +252,18 @@ def normalize_insurance(raw_name: str, state_hint: Optional[str] = None) -> Norm
         )
 
     normalized_key = raw_name.strip().lower()
+
+    # Collapse "and" / "&" connectors so payer names normalize consistently
+    # regardless of which form the source used. Stedi's 271 returns
+    # "BLUE CROSS AND BLUE SHIELD OF TEXAS"; our _EXACT_MAP key is
+    # "blue cross blue shield of texas". Without this fold, "AND" prevents
+    # the state-specific match and the name collapses to the generic
+    # "Blue Cross Blue Shield" — which then gets replaced by whatever
+    # subsequent payer-name overwrite logic decides, losing the state
+    # identity the rep actually entered.
+    normalized_key = re.sub(r"\s+(and|&)\s+", " ", normalized_key)
+    # Collapse multiple spaces from the substitution
+    normalized_key = re.sub(r"\s+", " ", normalized_key).strip()
 
     # 1. Exact match
     if normalized_key in _EXACT_MAP:
