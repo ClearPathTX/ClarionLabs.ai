@@ -829,7 +829,7 @@ class StediEligibilityRequest(BaseModel):
     tradingPartnerServiceId: str  # Payer ID
     provider: StediProviderInfo
     subscriber: StediSubscriberInfo
-    dependent: Optional[StediDependentInfo] = None
+    dependents: Optional[List[StediDependentInfo]] = None
     encounter: Optional[StediEncounterInfo] = None
 
 

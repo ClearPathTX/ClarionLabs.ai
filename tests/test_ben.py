@@ -2155,8 +2155,9 @@ class TestStediRequestBuilder:
             subscriber_dob=date(1985, 1, 1),
             subscriber_relationship="child",
         )
-        assert "dependent" in req
-        assert req["dependent"]["firstName"] == "CHILD"
+        assert "dependents" in req
+        assert isinstance(req["dependents"], list)
+        assert req["dependents"][0]["firstName"] == "CHILD"
         assert req["subscriber"]["firstName"] == "PARENT"
 
     # 4.9 — No dependent for self
@@ -2168,7 +2169,7 @@ class TestStediRequestBuilder:
             date_of_birth=date(1990, 1, 1),
             subscriber_relationship="self",
         )
-        assert "dependent" not in req
+        assert "dependents" not in req
 
     # 4.10 — Encounter section
     def test_encounter_stcs(self):

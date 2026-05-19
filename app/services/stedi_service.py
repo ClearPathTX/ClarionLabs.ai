@@ -91,7 +91,7 @@ _PHI_KEYS = frozenset({
 # Container keys whose nested `name` field IS a personal name and should be
 # redacted (e.g. `subscriber.name`, `dependent.name`, `patient.name`). When
 # walking the payload we also redact any `name` directly under one of these.
-_NAME_PHI_PARENTS = frozenset({"subscriber", "dependent", "patient", "member"})
+_NAME_PHI_PARENTS = frozenset({"subscriber", "dependent", "dependents", "patient", "member"})
 
 
 def _redact_payload_for_log(payload: Any, _parent_key: Optional[str] = None) -> Any:
@@ -840,14 +840,17 @@ class StediService:
                     "would return the primary policyholder's data, not the patient's."
                 )
         if normalized_relationship != "self" and subscriber_first_name and subscriber_last_name:
-            # Move patient to dependent
-            request["dependent"] = {
+            # Move patient to dependents. Stedi's real-time 270 schema rejects
+            # singular `dependent` — the request must use a `dependents` array
+            # ("unknown field `dependent`, expected one of … `dependents`").
+            dependent_entry: Dict[str, Any] = {
                 "firstName": first_name.upper(),
                 "lastName": last_name.upper(),
                 "dateOfBirth": self._format_date(date_of_birth),
             }
             if gender:
-                request["dependent"]["gender"] = gender.upper()
+                dependent_entry["gender"] = gender.upper()
+            request["dependents"] = [dependent_entry]
 
             # Update subscriber with actual subscriber info
             request["subscriber"]["firstName"] = subscriber_first_name.upper()
