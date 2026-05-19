@@ -152,7 +152,7 @@ def dispatch_vob_status_change_notifications(
         return
 
     try:
-        from app.services.crm_notification_service import notify_crm_event, notify_managers
+        from app.services.crm_notification_service import notify_crm_event, notify_managers, notify_billers
         from app.models.sqlalchemy_models import OrganizationMember
     except Exception as imp_err:
         logger.warning(f"VOB notification import failed: {imp_err}")
@@ -169,9 +169,13 @@ def dispatch_vob_status_change_notifications(
     extra = {"lead_id": lead_id, "vob_id": vob_id, "vob_status": new_status}
 
     try:
-        if new_status == VOB_STATUS_SENT and vob.pulled_by_user_id:
-            notify_crm_event(
-                db, org_id, "vob_sent", vob.pulled_by_user_id,
+        if new_status == VOB_STATUS_SENT:
+            # Notify all org billers (falls back to managers if none exist).
+            # Previous behavior only notified vob.pulled_by_user_id — the rep
+            # who already ran the VOB — which never reached the actual biller
+            # responsible for working the queue.
+            notify_billers(
+                db, org_id, "vob_sent",
                 title=f"VOB Request Assigned: {lead_name}",
                 message=f"New VOB request for {lead_name}{facility_suffix}",
                 extra_data=extra,

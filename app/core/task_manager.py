@@ -64,8 +64,6 @@ INCLUDE_MODULES = [
     'app.workers.synth_takeaway_tasks',
     # Dialer watchdog — hard-kills stuck calls when a rep's tab dies.
     'app.workers.dialer_watchdog_tasks',
-    # CRM import — long-running Salesforce/CSV import jobs (batch queue).
-    'app.workers.crm_import_tasks',
     # CRM prospect sync — daily Google Ads call → prospect intake.
     'app.workers.crm_prospect_sync_tasks',
 ]

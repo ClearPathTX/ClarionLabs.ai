@@ -77,7 +77,6 @@ const CRMSettings = lazyNamed(() => import('./pages/CRMSettings'), 'CRMSettings'
 const RecycleBin = lazyNamed(() => import('./pages/RecycleBin'), 'RecycleBin')
 const CRMReportBuilder = lazyNamed(() => import('./pages/CRMReportBuilder'), 'CRMReportBuilder')
 const VOBDashboard = lazyNamed(() => import('./pages/VOBDashboard'), 'VOBDashboard')
-const DataImportWizard = lazy(() => import('./pages/DataImportWizard'))
 const Recommendations = lazy(() => import('./pages/Recommendations'))
 const OutcomesDashboard = lazy(() => import('./pages/OutcomesDashboard'))
 const Messages = lazy(() => import('./pages/Messages'))
@@ -407,7 +406,6 @@ function App() {
         <Route path="/crm/settings" element={<ProtectedRoute><MediaGeneratorGuard><CRMSettings /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/recycle-bin" element={<ProtectedRoute><MediaGeneratorGuard><RecycleBin /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/reports" element={<ProtectedRoute><MediaGeneratorGuard><CRMReportBuilder /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/import" element={<ProtectedRoute><MediaGeneratorGuard><DataImportWizard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/activity-insights" element={<ProtectedRoute><MediaGeneratorGuard><ActivityInsights /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/call-notes-analytics" element={<Navigate to="/crm/activity-insights" replace />} />
@@ -567,7 +565,6 @@ function App() {
         <Route path="/saas/crm/settings" element={<SaaSProtectedRoute><CRMSettings /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/recycle-bin" element={<SaaSProtectedRoute><RecycleBin /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/reports" element={<SaaSProtectedRoute><CRMReportBuilder /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/import" element={<SaaSProtectedRoute><DataImportWizard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/dashboard" element={<SaaSProtectedRoute><CRMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/activity-insights" element={<SaaSProtectedRoute><ActivityInsights /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/call-notes-analytics" element={<Navigate to="/saas/crm/activity-insights" replace />} />

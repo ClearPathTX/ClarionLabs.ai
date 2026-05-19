@@ -584,25 +584,6 @@ const CRMInner = () => {
     }
   }, [selectedLeadIds])
 
-  // CSV file import
-  const handleImportCSV = useCallback(() => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = '.csv'
-    input.onchange = async (e: any) => {
-      const file = e.target.files?.[0]
-      if (!file) return
-      try {
-        const result = await crmApi.importLeadsCSV(file)
-        alert(`Imported ${result.created} leads.${result.errors.length ? '\n\nErrors:\n' + result.errors.slice(0, 5).join('\n') : ''}`)
-        loadData()
-      } catch (err: any) {
-        alert(err?.message || 'Import failed')
-      }
-    }
-    input.click()
-  }, [])
-
   return (
     <div className="min-h-screen bg-(--canvas)">
       {/* Header */}
@@ -624,14 +605,6 @@ const CRMInner = () => {
             >
               <Eye className="w-4 h-4 mr-2" />
               Intelligence View
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleImportCSV}
-            >
-              <Download className="w-4 h-4 mr-2 rotate-180" />
-              Import
             </Button>
             <Button
               variant="secondary"

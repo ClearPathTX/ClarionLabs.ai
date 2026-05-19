@@ -267,3 +267,47 @@ def notify_managers(
         logger.debug(f"notify_managers: {event_type} sent to {len(members)} managers in org {org_id}")
     except Exception as e:
         logger.warning(f"notify_managers failed for {event_type}: {e}")
+
+
+def notify_billers(
+    db: Session,
+    org_id: str,
+    event_type: str,
+    title: str,
+    message: str,
+    extra_data: Optional[dict] = None,
+):
+    """
+    Send a CRM notification to all biller-role users in the organization.
+
+    Falls back to admins/owners when the org has no biller users — otherwise
+    a "Send to Biller Queue" action would silently drop on the floor for orgs
+    that handle VOBs in-house.
+    """
+    from app.models.sqlalchemy_models import OrganizationMember
+
+    try:
+        billers = (
+            db.query(OrganizationMember)
+            .filter(
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.status == "active",
+                OrganizationMember.role == "biller",
+            )
+            .all()
+        )
+
+        if not billers:
+            # No external biller — managers handle VOBs themselves.
+            notify_managers(db, org_id, event_type, title, message, extra_data)
+            return
+
+        for member in billers:
+            notify_crm_event(
+                db, org_id, event_type, member.user_id,
+                title=title, message=message, extra_data=extra_data,
+            )
+
+        logger.debug(f"notify_billers: {event_type} sent to {len(billers)} billers in org {org_id}")
+    except Exception as e:
+        logger.warning(f"notify_billers failed for {event_type}: {e}")

@@ -903,7 +903,7 @@ class RunVobCheckRequest(BaseModel):
     payer_id: str = Field(..., description="Stedi payer ID")
     payer_name: str = Field(..., min_length=1)
     member_id: str = Field(..., min_length=1)
-    group_number: Optional[str] = None
+    group_number: str = Field(..., min_length=1)
     # Subscriber info (if different from patient)
     subscriber_first_name: Optional[str] = None
     subscriber_last_name: Optional[str] = None

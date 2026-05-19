@@ -1202,12 +1202,14 @@ const ProspectDetailInner = () => {
   const [contactSearchResults, setContactSearchResults] = useState<any[]>([])
 
   const oppId = id || ''
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!oppId) return
     let cancelled = false
     ;(async () => {
       setLoading(true)
+      setLoadError(null)
       try {
         const [o, team, roles] = await Promise.all([
           crmApi.getProspect(oppId),
@@ -1235,6 +1237,7 @@ const ProspectDetailInner = () => {
         }
       } catch (e) {
         console.error(e)
+        if (!cancelled) setLoadError(e instanceof Error ? e.message : String(e))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -1594,7 +1597,14 @@ const ProspectDetailInner = () => {
         { label: 'Not Found' },
       ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
-          <p className="text-(--ink)">Prospect not found.</p>
+          <p className="text-(--ink)">
+            {loadError ? loadError : 'Prospect not found.'}
+          </p>
+          {loadError && (
+            <p className="text-xs text-(--ink-mute) max-w-md text-center">
+              Prospect ID: {oppId}
+            </p>
+          )}
           <button onClick={() => navigate(`${crmBase}/prospects`)}
             className="px-4 py-2 rounded-lg bg-(--accent-soft) border border-(--accent-line) text-(--accent) hover:bg-(--accent-soft)">
             Back to Prospects
