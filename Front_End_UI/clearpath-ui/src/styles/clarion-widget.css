@@ -57,6 +57,19 @@
   opacity: 0;
   pointer-events: none;
 }
+/* Idle state — user is scrolling or hasn't moved for a beat. The pill
+   slides further off-screen and dims so it stops competing with page
+   content. Hovering near the right edge wakes it via the JS hook
+   (useLauncherIdle). Pointer-events stay enabled so a deliberate click
+   still works. */
+.clarion-launcher--idle {
+  left: -24px;
+  opacity: 0.28;
+}
+.clarion-launcher--idle:hover {
+  left: -36px;
+  opacity: 1;
+}
 
 .clarion-launcher__dot {
   width: 6px;
@@ -726,6 +739,16 @@
 .ben-launcher--hidden {
   opacity: 0;
   pointer-events: none;
+}
+/* Mirror of .clarion-launcher--idle for the left-edge pill. See note
+   in the Clarion block for rationale. */
+.ben-launcher--idle {
+  right: -24px;
+  opacity: 0.28;
+}
+.ben-launcher--idle:hover {
+  right: -36px;
+  opacity: 1;
 }
 .ben-launcher__dot {
   width: 6px;

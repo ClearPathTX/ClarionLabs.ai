@@ -20,6 +20,7 @@ import type {
   UserBrief,
 } from '../services/messagingApi'
 import { useUnreadCounts } from '../hooks/useUnreadCounts'
+import { useLauncherIdle } from '../hooks/useLauncherIdle'
 import { useMessengerWidget } from '../contexts/MessengerWidgetContext'
 
 const POLL_INTERVAL_MS = 15000
@@ -61,6 +62,12 @@ export function MessengerWidget() {
   } = useMessengerWidget()
 
   const { counts, refetch: refetchUnread } = useUnreadCounts()
+  const isIdle = useLauncherIdle()
+  const [isFabHovered, setIsFabHovered] = useState(false)
+  // FAB hides when the popover is open (X button in header takes over).
+  // Otherwise dim + nudge right when idle, unless the user is actively
+  // hovering it. Unread badge stays visible so notifications aren't lost.
+  const fabIdle = !isOpen && isIdle && !isFabHovered
 
   const [dmConversations, setDMConversations] = useState<DMConversation[]>([])
   const [dmMessages, setDMMessages] = useState<DirectMessage[]>([])
@@ -282,8 +289,12 @@ export function MessengerWidget() {
       <button
         type="button"
         onClick={() => setIsOpen(prev => !prev)}
+        onMouseEnter={() => setIsFabHovered(true)}
+        onMouseLeave={() => setIsFabHovered(false)}
+        onFocus={() => setIsFabHovered(true)}
+        onBlur={() => setIsFabHovered(false)}
         aria-label={isOpen ? 'Close Messages' : 'Open Messages'}
-        className="fixed z-[60] flex items-center justify-center rounded-2xl transition-transform hover:scale-105 focus:outline-none focus:ring-2"
+        className="fixed z-[60] flex items-center justify-center rounded-2xl focus:outline-none focus:ring-2"
         style={{
           bottom: 88,
           right: 20,
@@ -294,6 +305,9 @@ export function MessengerWidget() {
           color: IDENTITY,
           backdropFilter: 'blur(8px)',
           boxShadow: '0 10px 24px rgba(0,0,0,0.35)',
+          opacity: fabIdle ? 0.32 : 1,
+          transform: fabIdle ? 'translateX(14px) scale(1)' : isFabHovered ? 'scale(1.05)' : 'scale(1)',
+          transition: 'opacity 200ms ease, transform 200ms ease',
         }}
       >
         {isOpen ? <X className="w-6 h-6" /> : <MessagesSquare className="w-6 h-6" />}

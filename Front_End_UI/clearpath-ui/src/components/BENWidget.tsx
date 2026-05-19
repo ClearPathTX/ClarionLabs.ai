@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { X, Shield, Search, ChevronRight, ArrowLeft, CheckCircle, XCircle, AlertTriangle, Clock, Phone, Brain, Pill, Building2, Calendar, Users, History, RefreshCw, Maximize2 } from 'lucide-react'
 import { BENMark } from './brand/BENMark'
 import { useBENWidget, type BENFormData } from '../contexts/BENWidgetContext'
+import { useLauncherIdle } from '../hooks/useLauncherIdle'
 import { apiFetch } from '../services/apiFetch'
 import { API_URL } from '../config'
 import type { SmartVerifyResponse, EligibilityCheck, Payer } from '../types/ben'
@@ -32,6 +33,8 @@ export function BENWidget() {
     setSelectedCheck,
     resetForm,
   } = useBENWidget()
+
+  const isIdle = useLauncherIdle()
 
   // Pick the right BEN page route depending on whether the rep is in the
   // SaaS surface or the internal staff one. The widget itself is rendered
@@ -83,7 +86,7 @@ export function BENWidget() {
         onClick={() => setIsOpen(true)}
         aria-label="Open B.E.N."
         aria-hidden={isOpen}
-        className={`ben-launcher ${isOpen ? 'ben-launcher--hidden' : ''}`}
+        className={`ben-launcher ${isOpen ? 'ben-launcher--hidden' : ''} ${!isOpen && isIdle ? 'ben-launcher--idle' : ''}`}
       >
         <span className="ben-launcher__dot" aria-hidden />
         <span className="ben-launcher__label">B.E.N.</span>
