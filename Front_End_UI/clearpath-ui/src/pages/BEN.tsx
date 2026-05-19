@@ -4687,15 +4687,31 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
           {/* Right Column - Insurance Info */}
           <div className="space-y-4">
-            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
-              <span className="text-(--ink-soft)">Insurance Company</span>
-              <div className="flex items-center gap-2">
-                <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response || '-'}</span>
-                <button onClick={() => copyField('insurance', currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
-                  {copiedField === 'insurance' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-            </div>
+            {(() => {
+              // Pair the specific plan with the payer here too — "Florida Blue" alone
+              // is too generic when the payer has many products (BlueOptions, BlueSelect,
+              // FEP). Mirrors the Summary tab Insurance card.
+              const payer = currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
+              const plan = currentCheck.plan_name
+              const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
+              const combined = isPlanInformative ? `${payer} — ${plan}` : payer
+              return (
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Insurance Company</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white text-right">
+                      {payer}
+                      {isPlanInformative && (
+                        <span className="text-(--ink-soft)"> — {plan}</span>
+                      )}
+                    </span>
+                    <button onClick={() => copyField('insurance', combined)} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
+                      {copiedField === 'insurance' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              )
+            })()}
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Member ID</span>
               <div className="flex items-center gap-2">
