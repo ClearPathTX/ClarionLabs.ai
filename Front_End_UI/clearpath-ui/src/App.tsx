@@ -4,6 +4,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { authApi } from './services/authApi'
+import { FacilityProvider } from './context/FacilityContext'
 
 /* Eagerly imported: auth + landing routes the user hits on first paint.
  * Everything else is lazy-loaded so the initial JS bundle stops dragging
@@ -336,6 +337,7 @@ function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
+        <FacilityProvider>
         <BrowserRouter>
           <ActiveCallProvider>
           <AnalystWidgetProvider>
@@ -607,6 +609,7 @@ function App() {
           </AnalystWidgetProvider>
           </ActiveCallProvider>
         </BrowserRouter>
+        </FacilityProvider>
       </ToastProvider>
     </ErrorBoundary>
   )

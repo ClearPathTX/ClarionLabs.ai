@@ -3,6 +3,7 @@
  */
 import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
+import { clearCurrentFacility } from './currentFacility'
 
 const API_BASE_URL = API_URL
 
@@ -179,6 +180,9 @@ class AuthApiService {
     localStorage.removeItem('is_saas_user')
     // Sweep the legacy 'token' key in case anything wrote it.
     localStorage.removeItem('token')
+    // Clear the current facility selection so the next user on this
+    // browser doesn't inherit it via the X-Facility-Id header (Epic 12).
+    clearCurrentFacility()
     // Clear per-session feature probes (e.g. BEN access) so the next
     // user on this browser doesn't inherit them.
     try {

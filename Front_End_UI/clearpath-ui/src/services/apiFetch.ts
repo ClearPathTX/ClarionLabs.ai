@@ -1,3 +1,5 @@
+import { getCurrentFacilityId } from './currentFacility'
+
 /**
  * Shared fetch wrapper for the Clarion API.
  *
@@ -10,6 +12,10 @@
  *     order: `saas_token` → `auth_token`. This matches the precedence the
  *     backend's `get_current_user` uses (it accepts either SaaS or internal
  *     tokens via the same dependency).
+ *  4. Auto-attach `X-Facility-Id: <id>` when the caller hasn't already
+ *     supplied one and a facility has been selected (Epic 12 Phase 1.3).
+ *     Read from the in-memory cache backed by `localStorage.currentFacilityId`.
+ *     Consumed by the new `get_facility_context` dependency on the backend.
  *
  *     Callers that need to send a request *without* a token (login,
  *     registration, public legal pages, etc.) can explicitly pass
@@ -38,6 +44,10 @@ export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       // through. The request will 401/403 on auth-required endpoints,
       // which the caller's error handling can deal with.
     }
+  }
+  if (!callerHeaders.has('X-Facility-Id')) {
+    const facilityId = getCurrentFacilityId();
+    if (facilityId) callerHeaders.set('X-Facility-Id', facilityId);
   }
   callerHeaders.set('X-Requested-With', 'XMLHttpRequest');
 
