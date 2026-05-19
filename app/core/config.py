@@ -50,6 +50,19 @@ class Settings(BaseSettings):
                     f"Current POSTGRES_DB: {self.POSTGRES_DB}"
                 )
 
+        # In dev, block accidental connections to prod RDS when BLOCK_PROD_DB=1.
+        # Set during the multi-facility epic so destructive migrations can't run
+        # against prod even if .env gets reverted. Lift by setting BLOCK_PROD_DB=0.
+        if is_dev and os.getenv("BLOCK_PROD_DB", "1") == "1":
+            prod_host_markers = ("cnqa0yi2ao9u.us-east-2.rds.amazonaws.com", ".rds.amazonaws.com")
+            if any(marker in self.POSTGRES_SERVER for marker in prod_host_markers):
+                raise ValueError(
+                    "❌ PROD DB CONNECTION BLOCKED IN DEV.\n"
+                    f"Current POSTGRES_SERVER points at prod RDS: {self.POSTGRES_SERVER}\n"
+                    "This block exists to protect prod during the multi-facility refactor.\n"
+                    "To temporarily lift: set BLOCK_PROD_DB=0 in .env."
+                )
+
         # Validate SECRET_KEY in production
         if env == "production":
             if not self.SECRET_KEY or "dev-only" in self.SECRET_KEY or "CHANGE-THIS" in self.SECRET_KEY:
