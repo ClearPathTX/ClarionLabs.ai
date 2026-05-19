@@ -26,6 +26,7 @@ from app.models.sqlalchemy_models import (
     PowerDialerLead,
     User,
 )
+from app.services.ctm_service import list_ctm_tracking_sources, search_calls_by_phone
 from app.services.org_resolver import CLEARPATH_ORG_ID
 from app.workers.ctm_forward_tasks import (
     BULK_RESYNC_MAX_DAYS,
@@ -120,6 +121,11 @@ class CtmReactorOut(BaseModel):
     last_synced_at: Optional[datetime] = None
     first_seen_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
+    # Tracking Source link (CTM's separate "source" object). Required for
+    # accurate "is this lead in CTM" matching — see backfill endpoint.
+    ctm_tracking_source_id: Optional[str] = None
+    ctm_tracking_source_sid: Optional[str] = None
+    tracking_source_linked_at: Optional[datetime] = None
 
 
 class CtmReactorUpdate(BaseModel):
@@ -483,6 +489,9 @@ def _serialize_reactor(reactor: CtmFormReactor, linked_count: int) -> CtmReactor
         last_synced_at=reactor.last_synced_at,
         first_seen_at=reactor.first_seen_at,
         created_at=reactor.created_at,
+        ctm_tracking_source_id=reactor.ctm_tracking_source_id,
+        ctm_tracking_source_sid=reactor.ctm_tracking_source_sid,
+        tracking_source_linked_at=reactor.tracking_source_linked_at,
     )
 
 
@@ -661,16 +670,35 @@ class FormHealth(BaseModel):
     page_name: Optional[str] = None
     forwarding_enabled: bool
     ctm_receiver_url_set: bool
+    ctm_form_reactor_id: Optional[str] = None
     success_24h: int
     failed_24h: int
+    skipped_24h: int = 0
     queued: int
     last_forwarded_at: Optional[datetime] = None
     latest_error: Optional[str] = None
-    health: str  # healthy|degraded|failing|inactive
+    health: str  # healthy|degraded|failing|idle|inactive
+
+
+class ReactorHealth(BaseModel):
+    # `id=None` is the synthetic "Unlinked" bucket for forms with no reactor.
+    id: Optional[str] = None
+    ctm_reactor_id: Optional[str] = None
+    name: str
+    tracking_source: Optional[str] = None
+    receiver_url: Optional[str] = None
+    forms: List[FormHealth]
+    success_24h: int
+    failed_24h: int
+    skipped_24h: int
+    queued: int
+    health: str  # rolled up worst-of across forms
+    is_unlinked: bool = False  # true for the synthetic bucket
 
 
 class MonitoringOverview(BaseModel):
-    forms: List[FormHealth]
+    reactors: List[ReactorHealth]
+    forms: List[FormHealth]  # kept for back-compat; flat list across all reactors
     totals: Dict[str, int]
 
 
@@ -1049,7 +1077,7 @@ async def get_monitoring_overview(
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
-    """System-wide CTM forwarding health snapshot, one card per form."""
+    """System-wide CTM forwarding health snapshot, grouped by FormReactor."""
     from sqlalchemy import func as sa_func
 
     forms = (
@@ -1072,9 +1100,18 @@ async def get_monitoring_overview(
             )
             page_names = {p.page_id: (p.page_name or "") for p in pages}
 
+    reactors = (
+        db.query(CtmFormReactor)
+        .filter(CtmFormReactor.organization_id == CLEARPATH_ORG_ID)
+        .all()
+    )
+    reactor_by_id: Dict[str, CtmFormReactor] = {r.id: r for r in reactors}
+
     cutoff_24h = datetime.utcnow() - timedelta(hours=24)
 
-    # Single query: per-form 24h counts grouped by status. Cheaper than N+1.
+    # Per-form 24h counts grouped by status. Counts include 'skipped' so we can
+    # surface the Golden-Road-style failure mode (forwarding ON, all leads
+    # skipped because URL was only just wired up).
     rows_24h = (
         db.query(
             PowerDialerLead.form_id,
@@ -1092,7 +1129,9 @@ async def get_monitoring_overview(
     for fid, raw_status, count in rows_24h:
         if not fid:
             continue
-        bucket = counts_24h.setdefault(fid, {"success": 0, "failed": 0, "queued": 0})
+        bucket = counts_24h.setdefault(
+            fid, {"success": 0, "failed": 0, "skipped": 0, "queued": 0}
+        )
         s = _bucket_status(raw_status)
         if s in bucket:
             bucket[s] += int(count)
@@ -1109,52 +1148,155 @@ async def get_monitoring_overview(
     )
     queued_by_form: Dict[str, int] = {fid: int(c) for fid, c in pending_rows if fid}
 
+    def _classify(f: MetaLeadForm, success: int, failed: int, skipped: int) -> str:
+        # "inactive": truly off — forwarding toggle off, no URL, or no reactor.
+        if not f.forwarding_enabled or not f.ctm_receiver_url:
+            return "inactive"
+        # "failing": real attempts all blew up.
+        if failed > 0 and success == 0:
+            return "failing"
+        # "degraded": some failures alongside successes, OR all-skipped despite
+        # being enabled (silent-drop case).
+        if failed > 0 or (skipped > 0 and success == 0):
+            return "degraded"
+        # "healthy": at least one successful forward in 24h.
+        if success > 0:
+            return "healthy"
+        # "idle": correctly configured but no activity in the window.
+        return "idle"
+
+    health_order = {"failing": 0, "degraded": 1, "healthy": 2, "idle": 3, "inactive": 4}
+
     out_forms: List[FormHealth] = []
-    totals = {"success_24h": 0, "failed_24h": 0, "forms_failing": 0}
+    forms_by_reactor: Dict[Optional[str], List[FormHealth]] = {}
+    totals = {
+        "success_24h": 0,
+        "failed_24h": 0,
+        "skipped_24h": 0,
+        "forms_failing": 0,
+        "reactors_failing": 0,
+    }
+
     for f in forms:
-        bucket = counts_24h.get(f.form_id, {"success": 0, "failed": 0, "queued": 0})
+        bucket = counts_24h.get(
+            f.form_id, {"success": 0, "failed": 0, "skipped": 0, "queued": 0}
+        )
         success_24h = bucket["success"]
         failed_24h = bucket["failed"]
+        skipped_24h = bucket["skipped"]
         queued = queued_by_form.get(f.form_id, 0)
-
-        if not f.forwarding_enabled or not f.ctm_receiver_url:
-            health = "inactive"
-        elif success_24h == 0 and failed_24h == 0:
-            health = "inactive"
-        elif failed_24h > 0 and success_24h == 0:
-            health = "failing"
-        elif failed_24h > 0:
-            health = "degraded"
-        else:
-            health = "healthy"
+        health = _classify(f, success_24h, failed_24h, skipped_24h)
 
         if health == "failing":
             totals["forms_failing"] += 1
         totals["success_24h"] += success_24h
         totals["failed_24h"] += failed_24h
+        totals["skipped_24h"] += skipped_24h
 
-        out_forms.append(
-            FormHealth(
-                form_id=f.form_id,
-                form_name=f.form_name,
-                page_id=f.page_id,
-                page_name=page_names.get(f.page_id or "", None),
-                forwarding_enabled=bool(f.forwarding_enabled),
-                ctm_receiver_url_set=bool(f.ctm_receiver_url),
-                success_24h=success_24h,
-                failed_24h=failed_24h,
-                queued=queued,
-                last_forwarded_at=f.last_forwarded_at,
-                latest_error=f.last_forward_error,
-                health=health,
+        form_health = FormHealth(
+            form_id=f.form_id,
+            form_name=f.form_name,
+            page_id=f.page_id,
+            page_name=page_names.get(f.page_id or "", None),
+            forwarding_enabled=bool(f.forwarding_enabled),
+            ctm_receiver_url_set=bool(f.ctm_receiver_url),
+            ctm_form_reactor_id=f.ctm_form_reactor_id,
+            success_24h=success_24h,
+            failed_24h=failed_24h,
+            skipped_24h=skipped_24h,
+            queued=queued,
+            last_forwarded_at=f.last_forwarded_at,
+            latest_error=f.last_forward_error,
+            health=health,
+        )
+        out_forms.append(form_health)
+        forms_by_reactor.setdefault(f.ctm_form_reactor_id, []).append(form_health)
+
+    out_reactors: List[ReactorHealth] = []
+    for reactor in reactors:
+        reactor_forms = forms_by_reactor.get(reactor.id, [])
+        if not reactor_forms:
+            # Skip empty reactors — nothing to report.
+            continue
+        success_sum = sum(rf.success_24h for rf in reactor_forms)
+        failed_sum = sum(rf.failed_24h for rf in reactor_forms)
+        skipped_sum = sum(rf.skipped_24h for rf in reactor_forms)
+        queued_sum = sum(rf.queued for rf in reactor_forms)
+        # Worst-form-wins rollup.
+        worst = min(
+            (health_order.get(rf.health, 99) for rf in reactor_forms),
+            default=health_order["idle"],
+        )
+        reactor_health = next(k for k, v in health_order.items() if v == worst)
+        if reactor_health == "failing":
+            totals["reactors_failing"] += 1
+
+        reactor_forms.sort(
+            key=lambda rf: (health_order.get(rf.health, 99), -(rf.success_24h + rf.failed_24h))
+        )
+        out_reactors.append(
+            ReactorHealth(
+                id=reactor.id,
+                ctm_reactor_id=reactor.ctm_reactor_id,
+                name=reactor.name or reactor.ctm_reactor_id,
+                tracking_source=reactor.tracking_source,
+                receiver_url=reactor.receiver_url,
+                forms=reactor_forms,
+                success_24h=success_sum,
+                failed_24h=failed_sum,
+                skipped_24h=skipped_sum,
+                queued=queued_sum,
+                health=reactor_health,
+                is_unlinked=False,
             )
         )
 
-    # Sort: failing first (most urgent), then degraded, then by last activity desc.
-    health_order = {"failing": 0, "degraded": 1, "healthy": 2, "inactive": 3}
-    out_forms.sort(key=lambda f: (health_order.get(f.health, 4), -(f.success_24h + f.failed_24h)))
+    # Synthetic "Unlinked" bucket — forms with no reactor still need visibility
+    # so newly-discovered Meta forms don't disappear from the monitoring view.
+    unlinked_forms = forms_by_reactor.get(None, [])
+    if unlinked_forms:
+        success_sum = sum(rf.success_24h for rf in unlinked_forms)
+        failed_sum = sum(rf.failed_24h for rf in unlinked_forms)
+        skipped_sum = sum(rf.skipped_24h for rf in unlinked_forms)
+        queued_sum = sum(rf.queued for rf in unlinked_forms)
+        worst = min(
+            (health_order.get(rf.health, 99) for rf in unlinked_forms),
+            default=health_order["inactive"],
+        )
+        reactor_health = next(k for k, v in health_order.items() if v == worst)
+        unlinked_forms.sort(
+            key=lambda rf: (health_order.get(rf.health, 99), -(rf.success_24h + rf.failed_24h))
+        )
+        out_reactors.append(
+            ReactorHealth(
+                id=None,
+                ctm_reactor_id=None,
+                name="Unlinked forms",
+                tracking_source=None,
+                receiver_url=None,
+                forms=unlinked_forms,
+                success_24h=success_sum,
+                failed_24h=failed_sum,
+                skipped_24h=skipped_sum,
+                queued=queued_sum,
+                health=reactor_health,
+                is_unlinked=True,
+            )
+        )
 
-    return MonitoringOverview(forms=out_forms, totals=totals)
+    # Sort: real reactors by health, unlinked pinned at the bottom.
+    out_reactors.sort(
+        key=lambda r: (
+            1 if r.is_unlinked else 0,
+            health_order.get(r.health, 99),
+            -(r.success_24h + r.failed_24h),
+        )
+    )
+    out_forms.sort(
+        key=lambda f: (health_order.get(f.health, 99), -(f.success_24h + f.failed_24h))
+    )
+
+    return MonitoringOverview(reactors=out_reactors, forms=out_forms, totals=totals)
 
 
 @router.post("/leads/{lead_id}/resync")
@@ -1252,6 +1394,697 @@ async def bulk_resync_leads(
         missing=missing,
         task_ids=task_ids,
     )
+
+
+class LeadCtmPresence(BaseModel):
+    lead_id: int
+    in_ctm: bool
+    activity_count: int = 0
+    last_activity_at: Optional[datetime] = None
+
+
+class CheckCtmPresenceRequest(BaseModel):
+    lead_ids: List[int] = Field(..., min_length=1, max_length=100)
+
+
+class CheckCtmPresenceResponse(BaseModel):
+    results: List[LeadCtmPresence]
+
+
+_CTM_PRESENCE_CACHE_TTL_SEC = 300  # 5 minutes
+
+
+def _ctm_presence_cache_key(phone_normalized: str, source_id: Optional[str]) -> str:
+    # v2 key bumps the schema after we added source-scoped matching. Old v1
+    # entries simply expire on their own TTL — no migration needed.
+    sid = source_id or "NONE"
+    return f"ctm:presence:v2:{phone_normalized}:{sid}"
+
+
+def _activity_source_id(activity: Dict[str, Any]) -> Optional[str]:
+    """Extract CTM activity's source_id (FormReactor numeric ID) as a string
+    for stable comparison with CtmFormReactor.ctm_reactor_id."""
+    raw = activity.get("source_id")
+    if raw is None:
+        return None
+    try:
+        return str(int(raw))
+    except (TypeError, ValueError):
+        return str(raw).strip() or None
+
+
+def _activity_timestamp(activity: Dict[str, Any]) -> Optional[datetime]:
+    """Best-effort extract of an activity's timestamp across CTM tier variants.
+
+    CTM's calls/search returns `unix_time` (epoch seconds) which is machine
+    readable; `called_at` is a localized human string like
+    "2026-05-19 10:33 AM -04:00". Prefer unix_time.
+    """
+    unix_time = activity.get("unix_time")
+    if isinstance(unix_time, (int, float)) and unix_time > 0:
+        try:
+            return datetime.utcfromtimestamp(int(unix_time))
+        except Exception:
+            pass
+    indexed_at = activity.get("indexed_at")
+    if isinstance(indexed_at, (int, float)) and indexed_at > 0:
+        try:
+            return datetime.utcfromtimestamp(int(indexed_at))
+        except Exception:
+            pass
+    for key in ("@timestamp", "created_at", "start_time"):
+        raw = activity.get(key)
+        if not raw:
+            continue
+        if isinstance(raw, datetime):
+            return raw
+        try:
+            return datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except Exception:
+            continue
+    return None
+
+
+@router.post("/leads/check-ctm-presence", response_model=CheckCtmPresenceResponse)
+async def check_ctm_presence(
+    payload: CheckCtmPresenceRequest,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    For each lead, ask CTM whether the lead's phone exists in CTM **scoped to
+    the form's expected FormReactor**. A lead could exist in CTM via a
+    different reactor (re-submission, manual entry, another integration);
+    those don't count for our purposes — we want to know if the lead landed in
+    CTM where it was supposed to.
+
+    Match key: CTM activity `source_id` == `CtmFormReactor.ctm_reactor_id`
+    of the reactor linked to the lead's MetaLeadForm. If the form has no
+    linked reactor, the lead is reported as "not in CTM" (strict mode), since
+    we have no expected destination to compare against.
+
+    Cached in Redis by (phone, source_id) for 5 minutes to bound CTM spend.
+    """
+    leads = (
+        db.query(PowerDialerLead)
+        .filter(
+            PowerDialerLead.id.in_(payload.lead_ids),
+            PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+        )
+        .all()
+    )
+
+    # Resolve every lead's form -> reactor's ctm_tracking_source_id in one shot.
+    # CTM activities are tagged with source_id == CtmFormReactor.ctm_tracking_source_id
+    # (the *Tracking Source* numeric filter_id), NOT the FormReactor id. If a
+    # reactor hasn't been linked to a source yet, presence reports false.
+    form_ids = {l.form_id for l in leads if l.form_id}
+    expected_source_by_form: Dict[str, Optional[str]] = {}
+    if form_ids:
+        rows = (
+            db.query(MetaLeadForm.form_id, CtmFormReactor.ctm_tracking_source_id)
+            .outerjoin(
+                CtmFormReactor,
+                CtmFormReactor.id == MetaLeadForm.ctm_form_reactor_id,
+            )
+            .filter(
+                MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+                MetaLeadForm.form_id.in_(form_ids),
+            )
+            .all()
+        )
+        for fid, src in rows:
+            expected_source_by_form[fid] = (
+                str(src).strip() if src is not None and str(src).strip() else None
+            )
+
+    # Group leads by (phone, expected_source_id) so we fetch each unique pair
+    # once and reuse the result across all leads that share it.
+    Pair = "tuple[str, Optional[str]]"
+    lead_pair: Dict[int, Optional[tuple]] = {}
+    pair_to_leads: Dict[tuple, List[int]] = {}
+    for lead in leads:
+        normalized = _normalize_phone_for_ctm(lead.phone_number)
+        expected_source = expected_source_by_form.get(lead.form_id) if lead.form_id else None
+        if not normalized or not expected_source:
+            # Either no phone or no expected reactor → strict-mode "not in CTM."
+            lead_pair[lead.id] = None
+            continue
+        pair = (normalized, expected_source)
+        lead_pair[lead.id] = pair
+        pair_to_leads.setdefault(pair, []).append(lead.id)
+
+    redis_client = None
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        redis_client = get_dialer_store().client
+    except Exception:
+        redis_client = None
+
+    presence_by_pair: Dict[tuple, Dict[str, Any]] = {}
+    pairs_to_fetch: List[tuple] = []
+
+    if redis_client is not None:
+        for pair in pair_to_leads:
+            phone, source_id = pair
+            try:
+                cached = redis_client.get(_ctm_presence_cache_key(phone, source_id))
+            except Exception:
+                cached = None
+            if cached:
+                try:
+                    import json
+                    presence_by_pair[pair] = json.loads(cached)
+                    continue
+                except Exception:
+                    pass
+            pairs_to_fetch.append(pair)
+    else:
+        pairs_to_fetch = list(pair_to_leads.keys())
+
+    # Live CTM lookups. CTM's calls/search is by phone only, so we fetch once
+    # per unique phone in the to-fetch set and filter the response client-side
+    # by source_id for each (phone, source_id) pair sharing that phone.
+    phones_to_fetch = list({p for (p, _s) in pairs_to_fetch})
+    activities_by_phone: Dict[str, List[Dict[str, Any]]] = {}
+    for phone in phones_to_fetch:
+        activities_by_phone[phone] = await search_calls_by_phone(phone)
+
+    for pair in pairs_to_fetch:
+        phone, expected_source_id = pair
+        matched = [
+            a for a in activities_by_phone.get(phone, [])
+            if _activity_source_id(a) == expected_source_id
+        ]
+        last_at: Optional[datetime] = None
+        for activity in matched:
+            ts = _activity_timestamp(activity)
+            if ts is not None and (last_at is None or ts > last_at):
+                last_at = ts
+        entry = {
+            "count": len(matched),
+            "last_at": last_at.isoformat() if last_at else None,
+        }
+        presence_by_pair[pair] = entry
+        if redis_client is not None:
+            try:
+                import json
+                redis_client.setex(
+                    _ctm_presence_cache_key(phone, expected_source_id),
+                    _CTM_PRESENCE_CACHE_TTL_SEC,
+                    json.dumps(entry),
+                )
+            except Exception:
+                pass
+
+    results: List[LeadCtmPresence] = []
+    for lead_id in payload.lead_ids:
+        pair = lead_pair.get(lead_id)
+        if pair is None:
+            results.append(LeadCtmPresence(lead_id=lead_id, in_ctm=False))
+            continue
+        entry = presence_by_pair.get(pair) or {"count": 0, "last_at": None}
+        last_at = entry.get("last_at")
+        results.append(
+            LeadCtmPresence(
+                lead_id=lead_id,
+                in_ctm=entry["count"] > 0,
+                activity_count=int(entry["count"]),
+                last_activity_at=(
+                    datetime.fromisoformat(last_at) if last_at else None
+                ),
+            )
+        )
+
+    logger.info(
+        f"[meta-forms] check_ctm_presence user={current_user.id} "
+        f"leads={len(payload.lead_ids)} unique_pairs={len(pair_to_leads)} "
+        f"unique_phones={len(phones_to_fetch) + (len(pair_to_leads) - len(pairs_to_fetch))} "
+        f"cache_hits={len(pair_to_leads) - len(pairs_to_fetch)}"
+    )
+    return CheckCtmPresenceResponse(results=results)
+
+
+class CtmTrackingSourceOut(BaseModel):
+    sid: str  # CTM's "id" — the TSOF SID
+    filter_id: str  # numeric, as string for safety
+    name: str
+
+
+@router.get(
+    "/ctm-reactors/tracking-sources",
+    response_model=List[CtmTrackingSourceOut],
+)
+async def list_tracking_sources(
+    current_user: User = Depends(get_current_clearpath_admin),
+):
+    """Return all CTM tracking sources for the picker. Cached short-term in
+    a private dict to avoid re-hitting CTM for every modal open."""
+    sources = await list_ctm_tracking_sources()
+    out: List[CtmTrackingSourceOut] = []
+    for s in sources:
+        sid = s.get("id")
+        filter_id = s.get("filter_id")
+        name = s.get("name")
+        if not sid or filter_id is None or not name:
+            continue
+        out.append(
+            CtmTrackingSourceOut(
+                sid=str(sid),
+                filter_id=str(int(filter_id)) if isinstance(filter_id, (int, float)) else str(filter_id),
+                name=str(name),
+            )
+        )
+    out.sort(key=lambda s: s.name.lower())
+    return out
+
+
+class TrackingSourceLinkRow(BaseModel):
+    reactor_id: str
+    reactor_name: Optional[str] = None
+    ctm_reactor_id: Optional[str] = None
+    matched_source_id: Optional[str] = None
+    matched_source_sid: Optional[str] = None
+    matched_source_name: Optional[str] = None
+    match_method: str  # exact_name|normalized_name|already_linked|unmatched
+
+
+class BackfillTrackingSourcesResponse(BaseModel):
+    linked: int
+    already_linked: int
+    unmatched: int
+    rows: List[TrackingSourceLinkRow]
+
+
+def _normalize_source_name(name: str) -> str:
+    """Loose normalization for fuzzy CTM source <-> reactor matching."""
+    return "".join(ch for ch in name.lower() if ch.isalnum())
+
+
+@router.post(
+    "/ctm-reactors/backfill-tracking-sources",
+    response_model=BackfillTrackingSourcesResponse,
+)
+async def backfill_tracking_sources(
+    overwrite: bool = False,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Match each CtmFormReactor to its CTM Tracking Source so we know which
+    activity `source_id` belongs to which reactor.
+
+    Strategy: pull `/api/v1/accounts/{id}/sources.json`, then for each reactor
+    pick the source whose `name` exactly matches the reactor's `name`. Fall
+    back to a normalized (alnum-only, lowercased) match. Anything still
+    unmatched is reported in the response so an admin can hand-link via the
+    PATCH endpoint below.
+
+    `overwrite=true` re-links already-linked reactors. Default false: existing
+    links are preserved so a one-off CTM-side rename doesn't blow away a
+    correct manual link.
+    """
+    sources = await list_ctm_tracking_sources()
+
+    # Build name -> source lookup. Prefer exact-name match; keep a normalized
+    # index as fallback.
+    by_exact: Dict[str, Dict[str, Any]] = {}
+    by_normalized: Dict[str, Dict[str, Any]] = {}
+    for s in sources:
+        name = s.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        by_exact.setdefault(name.strip(), s)
+        by_normalized.setdefault(_normalize_source_name(name), s)
+
+    reactors = (
+        db.query(CtmFormReactor)
+        .filter(CtmFormReactor.organization_id == CLEARPATH_ORG_ID)
+        .all()
+    )
+
+    rows: List[TrackingSourceLinkRow] = []
+    linked = 0
+    already_linked = 0
+    unmatched = 0
+    now = datetime.utcnow()
+
+    for reactor in reactors:
+        if reactor.ctm_tracking_source_id and not overwrite:
+            already_linked += 1
+            rows.append(
+                TrackingSourceLinkRow(
+                    reactor_id=reactor.id,
+                    reactor_name=reactor.name,
+                    ctm_reactor_id=reactor.ctm_reactor_id,
+                    matched_source_id=reactor.ctm_tracking_source_id,
+                    matched_source_sid=reactor.ctm_tracking_source_sid,
+                    matched_source_name=None,
+                    match_method="already_linked",
+                )
+            )
+            continue
+
+        name = (reactor.name or "").strip()
+        match: Optional[Dict[str, Any]] = None
+        method = "unmatched"
+        if name:
+            match = by_exact.get(name)
+            if match:
+                method = "exact_name"
+            else:
+                match = by_normalized.get(_normalize_source_name(name))
+                if match:
+                    method = "normalized_name"
+
+        if not match:
+            unmatched += 1
+            rows.append(
+                TrackingSourceLinkRow(
+                    reactor_id=reactor.id,
+                    reactor_name=reactor.name,
+                    ctm_reactor_id=reactor.ctm_reactor_id,
+                    match_method="unmatched",
+                )
+            )
+            continue
+
+        filter_id = match.get("filter_id")
+        source_sid = match.get("id")
+        reactor.ctm_tracking_source_id = (
+            str(int(filter_id)) if isinstance(filter_id, (int, float)) else str(filter_id) if filter_id else None
+        )
+        reactor.ctm_tracking_source_sid = str(source_sid) if source_sid else None
+        reactor.tracking_source_linked_at = now
+        linked += 1
+        rows.append(
+            TrackingSourceLinkRow(
+                reactor_id=reactor.id,
+                reactor_name=reactor.name,
+                ctm_reactor_id=reactor.ctm_reactor_id,
+                matched_source_id=reactor.ctm_tracking_source_id,
+                matched_source_sid=reactor.ctm_tracking_source_sid,
+                matched_source_name=str(match.get("name") or ""),
+                match_method=method,
+            )
+        )
+
+    db.commit()
+    logger.info(
+        f"[meta-forms] backfill_tracking_sources user={current_user.id} "
+        f"linked={linked} already_linked={already_linked} unmatched={unmatched}"
+    )
+    return BackfillTrackingSourcesResponse(
+        linked=linked,
+        already_linked=already_linked,
+        unmatched=unmatched,
+        rows=rows,
+    )
+
+
+class AutoDiscoverRow(BaseModel):
+    reactor_id: str
+    reactor_name: Optional[str] = None
+    method: str  # discovered|already_linked|no_successful_lead|no_activity_in_ctm|conflict|error
+    suggested_source_id: Optional[str] = None
+    suggested_source_sid: Optional[str] = None
+    suggested_source_name: Optional[str] = None
+    leads_sampled: int = 0
+    note: Optional[str] = None
+    applied: bool = False
+
+
+class AutoDiscoverResponse(BaseModel):
+    discovered: int   # number of reactors we successfully figured out
+    applied: int      # number of reactors we wrote to (apply=True)
+    already_linked: int
+    unresolved: int   # could not infer
+    rows: List[AutoDiscoverRow]
+
+
+@router.post(
+    "/ctm-reactors/auto-discover-tracking-sources",
+    response_model=AutoDiscoverResponse,
+)
+async def auto_discover_tracking_sources(
+    apply: bool = True,
+    overwrite: bool = False,
+    max_leads_per_reactor: int = 5,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    For each unlinked reactor, find a successfully-forwarded lead through one
+    of its linked forms, look that lead's phone up in CTM, and take the
+    activity's `source_id` as the reactor's CTM Tracking Source link.
+
+    `apply=true` writes the link; `apply=false` returns suggestions only.
+    `overwrite=true` re-links reactors that already have a link.
+    `max_leads_per_reactor` samples up to N leads to detect inconsistency
+    (same reactor → multiple source_ids = conflict, we won't guess).
+
+    Designed to be idempotent: re-runnable, only touches reactors that need it.
+    """
+    reactors = (
+        db.query(CtmFormReactor)
+        .filter(CtmFormReactor.organization_id == CLEARPATH_ORG_ID)
+        .all()
+    )
+
+    # Pre-index forms by reactor_id so we can locate sample leads cheaply.
+    forms_by_reactor: Dict[str, List[str]] = {}
+    form_rows = (
+        db.query(MetaLeadForm.form_id, MetaLeadForm.ctm_form_reactor_id)
+        .filter(
+            MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+            MetaLeadForm.ctm_form_reactor_id.isnot(None),
+        )
+        .all()
+    )
+    for form_id, reactor_id in form_rows:
+        if not reactor_id:
+            continue
+        forms_by_reactor.setdefault(reactor_id, []).append(form_id)
+
+    discovered = 0
+    applied_count = 0
+    already_linked = 0
+    unresolved = 0
+    rows: List[AutoDiscoverRow] = []
+    now = datetime.utcnow()
+
+    for reactor in reactors:
+        if reactor.ctm_tracking_source_id and not overwrite:
+            already_linked += 1
+            rows.append(
+                AutoDiscoverRow(
+                    reactor_id=reactor.id,
+                    reactor_name=reactor.name,
+                    method="already_linked",
+                    suggested_source_id=reactor.ctm_tracking_source_id,
+                    suggested_source_sid=reactor.ctm_tracking_source_sid,
+                )
+            )
+            continue
+
+        form_ids = forms_by_reactor.get(reactor.id, [])
+        if not form_ids:
+            unresolved += 1
+            rows.append(
+                AutoDiscoverRow(
+                    reactor_id=reactor.id,
+                    reactor_name=reactor.name,
+                    method="no_successful_lead",
+                    note="No Meta forms are linked to this reactor",
+                )
+            )
+            continue
+
+        # Sample up to N successfully-forwarded leads from these forms.
+        sample_leads = (
+            db.query(PowerDialerLead)
+            .filter(
+                PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+                PowerDialerLead.form_id.in_(form_ids),
+                PowerDialerLead.ctm_forward_status == 'success',
+                PowerDialerLead.phone_number.isnot(None),
+            )
+            .order_by(PowerDialerLead.id.desc())
+            .limit(max_leads_per_reactor)
+            .all()
+        )
+        if not sample_leads:
+            unresolved += 1
+            rows.append(
+                AutoDiscoverRow(
+                    reactor_id=reactor.id,
+                    reactor_name=reactor.name,
+                    method="no_successful_lead",
+                    note=f"No leads with ctm_forward_status='success' on this reactor ({len(form_ids)} form(s) linked)",
+                )
+            )
+            continue
+
+        # For each sample, look up phone in CTM and collect candidate source_ids.
+        source_id_counts: Dict[str, Dict[str, Any]] = {}
+        sampled = 0
+        for lead in sample_leads:
+            phone = _normalize_phone_for_ctm(lead.phone_number)
+            if not phone:
+                continue
+            try:
+                activities = await search_calls_by_phone(phone)
+            except Exception as e:
+                logger.warning(f"[auto-discover] CTM lookup failed for lead={lead.id}: {e}")
+                continue
+            sampled += 1
+            for activity in activities:
+                sid = _activity_source_id(activity)
+                if not sid:
+                    continue
+                # Skip CTM's catch-all "FormReactor Default" — that label is the
+                # fallback for activities that didn't pin to a real source, so
+                # it'd produce a useless link.
+                src_name = activity.get("source") or ""
+                if isinstance(src_name, str) and src_name.strip().lower() == "formreactor default":
+                    continue
+                entry = source_id_counts.setdefault(
+                    sid,
+                    {"count": 0, "source_sid": activity.get("source_sid"), "source_name": src_name},
+                )
+                entry["count"] += 1
+
+        if not source_id_counts:
+            unresolved += 1
+            rows.append(
+                AutoDiscoverRow(
+                    reactor_id=reactor.id,
+                    reactor_name=reactor.name,
+                    method="no_activity_in_ctm",
+                    leads_sampled=sampled,
+                    note="Sampled leads have no matching activities in CTM",
+                )
+            )
+            continue
+
+        # Best candidate = highest count. If the top two are within 1 of each
+        # other we'd usually call it ambiguous, but for this domain the most
+        # common scenario is one strong winner — accept it and let the admin
+        # override via the manual PATCH endpoint if it's wrong.
+        ranked = sorted(source_id_counts.items(), key=lambda kv: kv[1]["count"], reverse=True)
+        best_sid, best_meta = ranked[0]
+        is_conflict = (
+            len(ranked) > 1
+            and ranked[1][1]["count"] > 0
+            and ranked[0][1]["count"] == ranked[1][1]["count"]
+        )
+
+        row = AutoDiscoverRow(
+            reactor_id=reactor.id,
+            reactor_name=reactor.name,
+            method="conflict" if is_conflict else "discovered",
+            suggested_source_id=best_sid,
+            suggested_source_sid=best_meta.get("source_sid"),
+            suggested_source_name=best_meta.get("source_name"),
+            leads_sampled=sampled,
+            note=(
+                f"Top: {best_sid} ({best_meta['count']}x); next: {ranked[1][0]} ({ranked[1][1]['count']}x)"
+                if is_conflict
+                else None
+            ),
+            applied=False,
+        )
+
+        if is_conflict:
+            unresolved += 1
+            rows.append(row)
+            continue
+
+        discovered += 1
+        if apply:
+            reactor.ctm_tracking_source_id = best_sid
+            reactor.ctm_tracking_source_sid = (
+                str(best_meta["source_sid"]) if best_meta.get("source_sid") else None
+            )
+            reactor.tracking_source_linked_at = now
+            applied_count += 1
+            row.applied = True
+        rows.append(row)
+
+    if apply:
+        db.commit()
+
+    logger.info(
+        f"[meta-forms] auto_discover_tracking_sources user={current_user.id} "
+        f"apply={apply} discovered={discovered} applied={applied_count} "
+        f"already_linked={already_linked} unresolved={unresolved}"
+    )
+    return AutoDiscoverResponse(
+        discovered=discovered,
+        applied=applied_count,
+        already_linked=already_linked,
+        unresolved=unresolved,
+        rows=rows,
+    )
+
+
+class ManualTrackingSourceLinkRequest(BaseModel):
+    # `null` to clear the link.
+    ctm_tracking_source_id: Optional[str] = None
+    ctm_tracking_source_sid: Optional[str] = None
+
+
+@router.patch(
+    "/ctm-reactors/{reactor_id}/tracking-source",
+    response_model=CtmReactorOut,
+)
+async def link_reactor_tracking_source(
+    reactor_id: str,
+    payload: ManualTrackingSourceLinkRequest,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """Manual link for reactors that the auto-backfill couldn't resolve."""
+    reactor = (
+        db.query(CtmFormReactor)
+        .filter(
+            CtmFormReactor.organization_id == CLEARPATH_ORG_ID,
+            CtmFormReactor.id == reactor_id,
+        )
+        .first()
+    )
+    if not reactor:
+        raise HTTPException(status_code=404, detail="Reactor not found")
+
+    tid = (payload.ctm_tracking_source_id or "").strip() or None
+    sid = (payload.ctm_tracking_source_sid or "").strip() or None
+    reactor.ctm_tracking_source_id = tid
+    reactor.ctm_tracking_source_sid = sid
+    reactor.tracking_source_linked_at = datetime.utcnow() if tid else None
+    db.commit()
+    db.refresh(reactor)
+
+    linked_count = (
+        db.query(MetaLeadForm)
+        .filter(
+            MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+            MetaLeadForm.ctm_form_reactor_id == reactor.id,
+        )
+        .count()
+    )
+    return _serialize_reactor(reactor, linked_count)
+
+
+def _normalize_phone_for_ctm(raw: Optional[str]) -> Optional[str]:
+    """E.164-ish normalization to match ctm_service._normalize_phone behavior."""
+    if not raw:
+        return None
+    digits = "".join(c for c in raw if c.isdigit())
+    if not digits:
+        return None
+    if len(digits) == 10:
+        digits = "1" + digits
+    return digits
 
 
 def _mask_url(url: Optional[str]) -> Optional[str]:
