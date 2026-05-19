@@ -562,10 +562,17 @@ class EligibilityCheckResponse(BaseModel):
     subscriber_dob_from_response: Optional[date] = None
     subscriber_gender_from_response: Optional[str] = None
 
+    # Patient identity from BenPatient (authoritative — survives 271 omissions)
+    patient_first_name: Optional[str] = None
+    patient_last_name: Optional[str] = None
+    patient_dob: Optional[date] = None
+    patient_gender: Optional[str] = None
+
     # Dependent info
     dependent_name: Optional[str] = None
     dependent_relationship: Optional[str] = None
     dependent_dob_from_response: Optional[date] = None
+    dependent_address: Optional[Dict[str, Any]] = None
 
     # Payer info from response
     payer_name_from_response: Optional[str] = None
