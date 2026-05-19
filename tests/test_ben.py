@@ -3589,3 +3589,176 @@ class TestE2EWorkflows:
         assert r.status_code == 200
         check_id = r.json()["check_id"]
         assert check_id is not None
+
+
+# ===========================================================================
+# Section 28 — Ambetter / normalizer-backed payer resolution
+# ===========================================================================
+
+import asyncio
+
+
+class TestPayersSearchNormalizerFallback:
+    """Synthesized PayerInfo from insurance_normalizer when Stedi search misses."""
+
+    def test_ambetter_surfaces_even_when_stedi_returns_empty(self):
+        """Ambetter is listed on Stedi as Centene Medical (IMJGY); a raw search
+        for 'ambetter' with a state filter sometimes returns nothing because
+        the trading partner's displayName/operatingStates don't index it. The
+        normalizer-backed fallback should still surface IMJGY so the user can
+        pick it from the dropdown."""
+        from app.routes.ben.payers import search_payers
+        from app.services.smart_payer_service import SmartPayerService
+
+        with patch("app.routes.ben.payers.get_smart_payer_service") as mock_get:
+            svc = MagicMock(spec=SmartPayerService)
+            svc.search_payers.return_value = []  # Stedi miss
+            mock_get.return_value = svc
+
+            result = asyncio.run(search_payers(q="ambetter", state="TX"))
+
+        ids = [p["id"] for p in result["payers"]]
+        assert "IMJGY" in ids, f"Expected IMJGY in {ids}"
+        assert result["best_match"] is not None
+        assert result["best_match"]["id"] == "IMJGY"
+
+    def test_ambetter_not_duplicated_when_stedi_also_returns_it(self):
+        """If Stedi returns IMJGY directly, don't prepend a duplicate."""
+        from app.routes.ben.payers import search_payers
+        from app.services.smart_payer_service import PayerInfo, SmartPayerService
+
+        with patch("app.routes.ben.payers.get_smart_payer_service") as mock_get:
+            svc = MagicMock(spec=SmartPayerService)
+            svc.search_payers.return_value = [
+                PayerInfo(id="IMJGY", name="Centene Medical", states=[], confidence_score=70)
+            ]
+            mock_get.return_value = svc
+
+            result = asyncio.run(search_payers(q="ambetter"))
+
+        ids = [p["id"] for p in result["payers"]]
+        assert ids.count("IMJGY") == 1
+
+    def test_bcbs_illinois_state_specific_query_surfaces_dtqaz(self):
+        """The normalizer maps 'bcbs of illinois' → DTQAZ. Synthesis should
+        kick in for state-specific BCBS queries too."""
+        from app.routes.ben.payers import search_payers
+        from app.services.smart_payer_service import SmartPayerService
+
+        with patch("app.routes.ben.payers.get_smart_payer_service") as mock_get:
+            svc = MagicMock(spec=SmartPayerService)
+            svc.search_payers.return_value = []
+            mock_get.return_value = svc
+
+            result = asyncio.run(search_payers(q="bcbs of illinois", state="IL"))
+
+        ids = [p["id"] for p in result["payers"]]
+        assert "DTQAZ" in ids
+
+
+class TestSmartVerifyNormalizerFirst:
+    """Smart-verify should consult the normalizer before Stedi search for payer_name."""
+
+    def test_payer_name_ambetter_routes_to_imjgy_without_stedi_search(self):
+        """When payer_name='Ambetter' is provided and the normalizer maps it
+        to IMJGY, smart-verify should skip the Stedi search entirely — both to
+        save a round trip and to avoid Stedi mis-ranking Florida Blue first
+        when state='FL' is also set."""
+        from app.routes.ben.eligibility import smart_verify
+        from app.models.ben_schemas import SmartVerifyRequest
+
+        req = SmartVerifyRequest(
+            first_name="Test", last_name="Patient",
+            date_of_birth=date(1985, 1, 1),
+            member_id="U7156728701",
+            payer_name="Ambetter",
+            state="FL",
+        )
+
+        with patch("app.routes.ben.eligibility.get_smart_payer_service") as mock_get, \
+             patch("app.routes.ben.eligibility.stedi_service") as mock_stedi:
+            svc = MagicMock()
+            mock_get.return_value = svc
+
+            mock_stedi.check_eligibility = AsyncMock(return_value=({}, {}))
+
+            mock_db = MagicMock()
+            mock_ctx = MagicMock()
+            mock_ctx.user = None
+
+            asyncio.run(smart_verify(request=req, db=mock_db, ctx=mock_ctx))
+
+            # Stedi payer search should NOT have been called; normalizer
+            # short-circuited to IMJGY directly.
+            svc.search_payers.assert_not_called()
+
+            # Stedi eligibility check should have been called with IMJGY.
+            args, kwargs = mock_stedi.check_eligibility.call_args
+            assert kwargs["payer_id"] == "IMJGY"
+
+
+class TestMemberIdPatternConfidence:
+    """Bare 9-digit member IDs are ambiguous (UHC, Ambetter, some Medicaid, TPAs).
+    The UHC pattern boost should be low enough that it doesn't dominate state /
+    name signals or a normalizer-matched canonical brand."""
+
+    def test_bare_nine_digit_id_does_not_dominate_state_match(self):
+        """Member ID 127865949 is the Ambetter test case from the session
+        notes — it matches the 9-digit UHC pattern. When the patient is in FL
+        and we score UHC alongside an in-state payer, the in-state payer must
+        win, otherwise the dropdown will suggest UHC for an Ambetter member."""
+        from app.services.smart_payer_service import (
+            PayerInfo,
+            SmartPayerService,
+        )
+
+        svc = SmartPayerService()
+        uhc = PayerInfo(id="UHC001", name="UnitedHealthcare", states=[], aliases=["united"])
+        in_state = PayerInfo(id="IMJGY", name="Centene Medical", states=["FL"], aliases=["ambetter"])
+        scored = svc._score_payers([uhc, in_state], state="FL", member_id="127865949")
+        scored_by_id = {p.id: p for p in scored}
+        # In-state payer: +40 state + +25 unambiguous = 65
+        assert scored_by_id["IMJGY"].confidence_score == 65
+        # UHC: only the 9-digit boost (now 15), no state match
+        assert scored_by_id["UHC001"].confidence_score == 15
+        assert scored[0].id == "IMJGY"
+
+    def test_u_prefix_member_id_still_strongly_identifies_uhc(self):
+        """The distinctive `U + alphanumeric` pattern stays at boost 50 — we
+        only lowered the bare 9-digit case. Regression guard so a future tweak
+        doesn't accidentally weaken the high-signal pattern."""
+        from app.services.smart_payer_service import (
+            PayerInfo,
+            SmartPayerService,
+        )
+
+        svc = SmartPayerService()
+        uhc = PayerInfo(id="UHC001", name="UnitedHealthcare", states=[], aliases=["united"])
+        scored = svc._score_payers([uhc], state=None, member_id="U7156728701")
+        # Single-result + member_id triggers the unambiguous bump to 70
+        assert scored[0].confidence_score >= 50
+
+    def test_nine_digit_member_id_does_not_outrank_normalizer_canonical(self):
+        """End-to-end shape: when the user types 'ambetter' + state='FL' + a
+        9-digit member ID, the normalizer override (Fix #1) lands IMJGY at
+        confidence 90. The UHC 9-digit boost must not displace it."""
+        from app.routes.ben.payers import search_payers
+        from app.services.smart_payer_service import PayerInfo, SmartPayerService
+
+        with patch("app.routes.ben.payers.get_smart_payer_service") as mock_get:
+            svc = MagicMock(spec=SmartPayerService)
+            # Simulate Stedi returning UHC for the 9-digit ID; normalizer
+            # should still promote IMJGY ahead of it.
+            svc.search_payers.return_value = [
+                PayerInfo(id="UHC001", name="UnitedHealthcare", states=[], confidence_score=15),
+            ]
+            mock_get.return_value = svc
+
+            result = asyncio.run(
+                search_payers(q="ambetter", state="FL", member_id="127865949")
+            )
+
+        ids = [p["id"] for p in result["payers"]]
+        assert ids[0] == "IMJGY"
+        assert result["best_match"]["id"] == "IMJGY"
+        assert result["best_match"]["confidence_score"] == 90

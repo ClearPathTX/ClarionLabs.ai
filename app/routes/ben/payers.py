@@ -11,8 +11,35 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.sqlalchemy_models import BenPayer
 from app.models.ben_schemas import PayerResponse, PayerListResponse
-from app.services.smart_payer_service import get_smart_payer_service
+from app.services.smart_payer_service import PayerInfo, get_smart_payer_service
+from app.services.insurance_normalizer import _EXACT_MAP, normalize_insurance
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+
+
+def _typeahead_normalizer_match(q: str):
+    """
+    Type-ahead extension of normalize_insurance. The normalizer matches when the
+    input STARTS WITH a known key ("ambetter health" → "ambetter"); this catches
+    the reverse — when a known key STARTS WITH the user's partial input
+    ("ambette" → "ambetter"). Returns the same 5-tuple shape as _EXACT_MAP values
+    when the prefix is unambiguous (all matching keys point to the same Stedi
+    ID), otherwise None to avoid hijacking generic queries like "blue cross"
+    that span many different home plans.
+    """
+    key = (q or "").strip().lower()
+    if len(key) < 4:
+        return None
+    matches = [
+        v for k, v in _EXACT_MAP.items()
+        if k.startswith(key) and v[1]  # v[1] is stedi_payer_id; require non-null
+    ]
+    if not matches:
+        return None
+    stedi_ids = {v[1] for v in matches}
+    if len(stedi_ids) != 1:
+        return None
+    # Prefer the shortest canonical entry (most generic brand label)
+    return min(matches, key=lambda v: len(v[0] or ""))
 
 router = APIRouter(tags=["B.E.N. - Payers"])
 
@@ -38,6 +65,40 @@ async def search_payers(
     """
     service = get_smart_payer_service()
     payers = service.search_payers(q, state=state, member_id=member_id, limit=limit)
+
+    # Normalizer-backed canonical labeling. Some payers (Ambetter → IMJGY is
+    # the canonical case) are listed on Stedi under a parent name (e.g.
+    # "Centene (Medical)") that does not contain the search query. A user
+    # typing "ambetter" sees a result list with no entry literally labeled
+    # "Ambetter" and gives up. When the query normalizes to a canonical Stedi
+    # ID we know, override the matching result's display name with the
+    # canonical brand — or prepend a synthesized result if Stedi didn't
+    # surface it at all (e.g. state filter excluded it).
+    norm = normalize_insurance(q, state_hint=state)
+    if not norm.stedi_payer_id:
+        # Try type-ahead: partial input that's a prefix of a known canonical key
+        ta = _typeahead_normalizer_match(q)
+        if ta is not None:
+            canonical, stedi_id, _search_q, detected_state, _is_commercial = ta
+            norm.canonical_name = canonical
+            norm.stedi_payer_id = stedi_id
+            norm.state_hint = detected_state or state
+    if norm.stedi_payer_id:
+        matched = next((p for p in payers if p.id == norm.stedi_payer_id), None)
+        if matched is not None:
+            matched.name = norm.canonical_name or matched.name
+            matched.confidence_score = max(matched.confidence_score, 90)
+            # Promote to top so the non-BCBS auto-select picks it up
+            payers = [matched] + [p for p in payers if p is not matched]
+        else:
+            synthesized = PayerInfo(
+                id=norm.stedi_payer_id,
+                name=norm.canonical_name or q,
+                states=[norm.state_hint] if norm.state_hint else [],
+                supports_eligibility=True,
+                confidence_score=90,
+            )
+            payers = [synthesized] + payers
 
     BCBS_KEYWORDS = {"blue cross", "bcbs", "bluecross", "blue shield"}
     q_lower = q.lower()

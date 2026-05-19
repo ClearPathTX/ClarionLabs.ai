@@ -538,12 +538,7 @@ export const filterBehavioralHealthBenefits = (
   serviceCodesUsed: string[],
 ): Benefit[] => {
   if (!benefits) return []
-  if (serviceCodesUsed.length > 0) {
-    return benefits.filter(b =>
-      b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
-    )
-  }
-  return benefits.filter(b =>
+  const keywordMatches = benefits.filter(b =>
     b.service_types?.some((st: string) =>
       st?.toLowerCase().includes('substance') ||
       st?.toLowerCase().includes('rehab') ||
@@ -560,6 +555,18 @@ export const filterBehavioralHealthBenefits = (
     b.name?.toLowerCase().includes('psychiatric') ||
     b.service_type_codes?.some(code => BEHAVIORAL_HEALTH_STCS.has(code))
   )
+  if (serviceCodesUsed.length > 0) {
+    // Prefer the exact STCs the request asked for. Fall back to the keyword +
+    // STC-allowlist match if the strict intersect is empty — otherwise a
+    // facility configured for ["MH"] would hide a 271 whose BH benefits came
+    // back tagged ["AI"]/["AK"], rendering as "Coverage Status Unknown" even
+    // though the policy clearly returned usable behavioral-health coverage.
+    const strict = benefits.filter(b =>
+      b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
+    )
+    if (strict.length > 0) return strict
+  }
+  return keywordMatches
 }
 
 // Tri/quad-state coverage status for the UI. Four end-states the agent acts on:
@@ -1084,11 +1091,16 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
     }
   }
 
-  // Debounced payer search
+  // Debounced payer search. autoSelect is false here because the user is
+  // actively typing — auto-collapsing the dropdown on the first high-confidence
+  // match (e.g. typing "Amb..." → auto-select Ambetter + show "Identified from
+  // Member ID" badge) is jarring and labels the source incorrectly. Auto-select
+  // only fires from the member-ID-driven path below, which is when "Identified
+  // from Member ID" is actually accurate.
   useEffect(() => {
     const timer = setTimeout(() => {
       if (showPayerDropdown) {
-        searchPayers(payerSearch, formData.state, true)
+        searchPayers(payerSearch, formData.state, false)
       }
     }, 300)
     return () => clearTimeout(timer)
@@ -4069,7 +4081,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
             <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Insurance</h3>
             <p className="text-xl font-bold text-white">
-              {currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name}
+              {currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response}
             </p>
             <p className="text-sm text-(--ink-soft)">
               Plan: {currentCheck.plan_name || '-'} |
@@ -4656,8 +4668,8 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Insurance Company</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
-                <button onClick={() => copyField('insurance', currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
+                <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response || '-'}</span>
+                <button onClick={() => copyField('insurance', currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'insurance' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
@@ -6140,7 +6152,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div className="flex items-center gap-6">
                   <div className="text-right">
                     <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Payer</p>
-                    <p className="text-sm text-white font-medium">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
+                    <p className="text-sm text-white font-medium">{currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response || '-'}</p>
                   </div>
                   <div className="h-8 w-px bg-(--surface-2)" />
                   <div className="text-right">
