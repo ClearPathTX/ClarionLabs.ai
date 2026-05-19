@@ -2,7 +2,6 @@ import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { X, Send, StopCircle, RotateCcw, Loader2 } from 'lucide-react'
 import { ClarionMark } from './brand/ClarionMark'
 import { useAnalystWidget, type WidgetMessage } from '../contexts/AnalystWidgetContext'
-import { useLauncherIdle } from '../hooks/useLauncherIdle'
 import { analystApi, type ModuleContext } from '../services/analystApi'
 import { conversationApi } from '../services/conversationApi'
 
@@ -51,8 +50,6 @@ export function AnalystWidget() {
     setConversationId,
     resetConversation,
   } = useAnalystWidget()
-
-  const isIdle = useLauncherIdle()
 
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
@@ -269,7 +266,7 @@ export function AnalystWidget() {
           onClick={() => setIsOpen(true)}
           aria-label="Open Clarion"
           aria-hidden={isOpen}
-          className={`clarion-launcher ${isOpen ? 'clarion-launcher--hidden' : ''} ${!isOpen && isIdle ? 'clarion-launcher--idle' : ''}`}
+          className={`clarion-launcher ${isOpen ? 'clarion-launcher--hidden' : ''}`}
         >
           <span className="clarion-launcher__dot" aria-hidden />
           <span className="clarion-launcher__label">Clarion</span>

@@ -25,7 +25,10 @@
 .clarion-launcher {
   position: absolute;
   top: 50%;
-  left: -32px;
+  /* Permanently retracted + dimmed so the pill sits quietly against the
+     edge and stops covering page content. Hover wakes it back to full
+     brightness and pushes it out further (see :hover below). */
+  left: -24px;
   transform: translateY(-50%);
   width: 32px;
   height: 96px;
@@ -36,6 +39,7 @@
   background: var(--ink);
   color: var(--canvas);
   cursor: pointer;
+  opacity: 0.28;
   box-shadow: -8px 0 24px rgba(12, 26, 42, 0.18);
   transition: left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
               box-shadow 180ms ease,
@@ -50,25 +54,13 @@
 }
 .clarion-launcher:hover {
   left: -36px;
+  opacity: 1;
   filter: brightness(1.15);
   box-shadow: -12px 0 28px rgba(12, 26, 42, 0.26);
 }
 .clarion-launcher--hidden {
   opacity: 0;
   pointer-events: none;
-}
-/* Idle state — user is scrolling or hasn't moved for a beat. The pill
-   slides further off-screen and dims so it stops competing with page
-   content. Hovering near the right edge wakes it via the JS hook
-   (useLauncherIdle). Pointer-events stay enabled so a deliberate click
-   still works. */
-.clarion-launcher--idle {
-  left: -24px;
-  opacity: 0.28;
-}
-.clarion-launcher--idle:hover {
-  left: -36px;
-  opacity: 1;
 }
 
 .clarion-launcher__dot {
@@ -708,7 +700,9 @@
 .ben-launcher {
   position: absolute;
   top: 50%;
-  right: -32px;
+  /* Mirror of .clarion-launcher — permanently dimmed and retracted so
+     it doesn't cover page content. Hover restores full color. */
+  right: -24px;
   transform: translateY(-50%);
   width: 32px;
   height: 96px;
@@ -719,6 +713,7 @@
   background: var(--ink);
   color: var(--canvas);
   cursor: pointer;
+  opacity: 0.28;
   box-shadow: 8px 0 24px rgba(12, 26, 42, 0.18);
   transition: right 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
               box-shadow 180ms ease,
@@ -733,22 +728,13 @@
 }
 .ben-launcher:hover {
   right: -36px;
+  opacity: 1;
   filter: brightness(1.15);
   box-shadow: 12px 0 28px rgba(12, 26, 42, 0.26);
 }
 .ben-launcher--hidden {
   opacity: 0;
   pointer-events: none;
-}
-/* Mirror of .clarion-launcher--idle for the left-edge pill. See note
-   in the Clarion block for rationale. */
-.ben-launcher--idle {
-  right: -24px;
-  opacity: 0.28;
-}
-.ben-launcher--idle:hover {
-  right: -36px;
-  opacity: 1;
 }
 .ben-launcher__dot {
   width: 6px;
