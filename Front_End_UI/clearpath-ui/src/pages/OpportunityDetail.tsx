@@ -1783,6 +1783,16 @@ const OpportunityDetailInner = () => {
           onSave={handleSavePitchNote}
           saving={pitchNoteSaving}
         />
+        <ReferOutModal
+          isOpen={showReferOutModal}
+          onClose={() => setShowReferOutModal(false)}
+          leadId={opp?.lead_id ?? null}
+          onSuccess={async () => {
+            if (!opp) return
+            const refreshed = await crmApi.getOpportunity(opp.id)
+            setOpp(refreshed)
+          }}
+        />
       </CRMLayout>
     )
   }
@@ -2688,91 +2698,16 @@ const OpportunityDetailInner = () => {
         saving={pitchNoteSaving}
       />
 
-      {/* ── Refer Out Modal ───────────────────────────────── */}
-      {showReferOutModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" onClick={() => setShowReferOutModal(false)}>
-          <div className="w-full max-w-md rounded-2xl border border-(--hairline-2) bg-(--surface-2) shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
-            <div className="px-6 py-4 border-b border-(--hairline-2)">
-              <h3 className="text-base font-bold text-(--ink)">Refer Out</h3>
-              <p className="text-xs text-(--ink-soft) mt-0.5">Send this prospect to an external facility</p>
-            </div>
-            <div className="px-6 py-5 space-y-3">
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Referral Organization *</label>
-                <input
-                  value={referOutForm.referral_org}
-                  onChange={e => setReferOutForm(f => ({ ...f, referral_org: e.target.value }))}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
-                  placeholder="Facility name"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Representative</label>
-                <input
-                  value={referOutForm.representative}
-                  onChange={e => setReferOutForm(f => ({ ...f, representative: e.target.value }))}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
-                  placeholder="Contact person"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Reason</label>
-                <input
-                  value={referOutForm.reason}
-                  onChange={e => setReferOutForm(f => ({ ...f, reason: e.target.value }))}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
-                  placeholder="e.g., Insurance not accepted, wrong LOC"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-medium">Notes</label>
-                <textarea
-                  value={referOutForm.note}
-                  onChange={e => setReferOutForm(f => ({ ...f, note: e.target.value }))}
-                  rows={3}
-                  className="mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent) resize-none"
-                  placeholder="Additional details..."
-                />
-              </div>
-            </div>
-            <div className="px-6 py-3 border-t border-(--hairline-2) flex items-center justify-end gap-2">
-              <button
-                onClick={() => setShowReferOutModal(false)}
-                className="px-4 py-2 text-sm text-(--ink-soft) hover:text-(--ink)"
-              >
-                Cancel
-              </button>
-              <button
-                disabled={!referOutForm.referral_org.trim() || referOutSaving}
-                onClick={async () => {
-                  if (!opp || !opp.lead_id) return
-                  setReferOutSaving(true)
-                  try {
-                    await crmApi.referOutLead(opp.lead_id, {
-                      referral_org: referOutForm.referral_org.trim(),
-                      representative: referOutForm.representative.trim() || undefined,
-                      note: referOutForm.note.trim() || undefined,
-                      reason: referOutForm.reason.trim() || undefined,
-                    })
-                    setShowReferOutModal(false)
-                    setReferOutForm({ referral_org: '', representative: '', note: '', reason: '' })
-                    // Refresh the prospect data
-                    const refreshed = await crmApi.getOpportunity(opp.id)
-                    setOpp(refreshed)
-                  } catch (err: any) {
-                    alert(err.message || 'Failed to refer out')
-                  } finally {
-                    setReferOutSaving(false)
-                  }
-                }}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-(--accent) text-white hover:opacity-90 disabled:opacity-50"
-              >
-                {referOutSaving ? 'Saving...' : 'Refer Out'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ReferOutModal
+        isOpen={showReferOutModal}
+        onClose={() => setShowReferOutModal(false)}
+        leadId={opp?.lead_id ?? null}
+        onSuccess={async () => {
+          if (!opp) return
+          const refreshed = await crmApi.getOpportunity(opp.id)
+          setOpp(refreshed)
+        }}
+      />
     </CRMLayout>
   )
 }
