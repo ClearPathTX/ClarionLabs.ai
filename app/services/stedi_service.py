@@ -1097,6 +1097,7 @@ class StediService:
             "dependent_name": None,
             "dependent_relationship": None,
             "dependent_dob_from_response": None,
+            "dependent_address": None,
 
             # Payer info from response
             "payer_name_from_response": None,
@@ -1354,6 +1355,20 @@ class StediService:
                     parsed["dependent_dob_from_response"] = datetime.strptime(dob, "%Y%m%d").date()
                 except:
                     pass
+
+            # Address. When the patient is a dependent (e.g. minor child on a
+            # parent's policy), Stedi returns the patient's address here rather
+            # than under `subscriber.address`. Mirror the subscriber shape so
+            # the VOB UI can render it the same way.
+            dep_addr = dependent.get("address", {})
+            if dep_addr:
+                parsed["dependent_address"] = {
+                    "line1": dep_addr.get("address1"),
+                    "line2": dep_addr.get("address2"),
+                    "city": dep_addr.get("city"),
+                    "state": dep_addr.get("state"),
+                    "zip": dep_addr.get("postalCode"),
+                }
 
         # =================================================================
         # PAYER INFO

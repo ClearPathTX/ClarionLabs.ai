@@ -160,6 +160,7 @@ interface EligibilityCheck {
   dependent_name?: string
   dependent_relationship?: string
   dependent_dob_from_response?: string
+  dependent_address?: { line1?: string; line2?: string; city?: string; state?: string; zip?: string }
 
   // Payer info from response
   payer_name_from_response?: string
@@ -4080,9 +4081,23 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           </div>
           <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
             <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Insurance</h3>
-            <p className="text-xl font-bold text-white">
-              {currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response}
-            </p>
+            {(() => {
+              // Show the specific plan beside the payer (e.g. "Florida Blue — BlueOptions PPO")
+              // so reps can tell which Blue / which Ambetter product the policy is on.
+              // The 271's payer.name alone (e.g. "Florida Blue") is too generic when the
+              // payer has many products. Falls back to just the payer when plan_name is missing.
+              const payer = currentCheck.administered_by_name || currentCheck.payer_name || currentCheck.payer_name_from_response
+              const plan = currentCheck.plan_name
+              const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
+              return (
+                <p className="text-xl font-bold text-white">
+                  {payer || '-'}
+                  {isPlanInformative && (
+                    <span className="text-(--ink-soft) font-normal"> — {plan}</span>
+                  )}
+                </p>
+              )
+            })()}
             <p className="text-sm text-(--ink-soft)">
               Plan: {currentCheck.plan_name || '-'} |
               Group: {currentCheck.group_number_from_response || currentCheck.subscriber_group_number || '-'}
@@ -4645,22 +4660,29 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 </button>
               </div>
             </div>
-            {currentCheck.subscriber_address && (
-              <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
-                <span className="text-(--ink-soft)">Address</span>
-                <div className="flex items-center gap-2">
-                  <span className="text-white text-right text-sm">
-                    {currentCheck.subscriber_address.line1 && <div>{currentCheck.subscriber_address.line1}</div>}
-                    {currentCheck.subscriber_address.city && (
-                      <div>{currentCheck.subscriber_address.city}, {currentCheck.subscriber_address.state} {currentCheck.subscriber_address.zip}</div>
-                    )}
-                  </span>
-                  <button onClick={() => copyField('address', [currentCheck.subscriber_address?.line1, currentCheck.subscriber_address?.city ? `${currentCheck.subscriber_address.city}, ${currentCheck.subscriber_address.state} ${currentCheck.subscriber_address.zip}` : ''].filter(Boolean).join('\n'))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
-                    {copiedField === 'address' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
-                  </button>
+            {(() => {
+              // Prefer the dependent's own address when the patient is a dependent
+              // (Stedi puts it under response.dependent.address, not subscriber).
+              // Falls back to subscriber address when there's no dependent block.
+              const patientAddress = currentCheck.dependent_address || currentCheck.subscriber_address
+              if (!patientAddress) return null
+              return (
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Address</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white text-right text-sm">
+                      {patientAddress.line1 && <div>{patientAddress.line1}</div>}
+                      {patientAddress.city && (
+                        <div>{patientAddress.city}, {patientAddress.state} {patientAddress.zip}</div>
+                      )}
+                    </span>
+                    <button onClick={() => copyField('address', [patientAddress.line1, patientAddress.city ? `${patientAddress.city}, ${patientAddress.state} ${patientAddress.zip}` : ''].filter(Boolean).join('\n'))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
+                      {copiedField === 'address' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )
+            })()}
           </div>
 
           {/* Right Column - Insurance Info */}

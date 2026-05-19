@@ -573,6 +573,7 @@ async def check_eligibility(
         db_check.dependent_name = parsed.get("dependent_name")
         db_check.dependent_relationship = parsed.get("dependent_relationship")
         db_check.dependent_dob_from_response = parsed.get("dependent_dob_from_response")
+        db_check.dependent_address = parsed.get("dependent_address")
 
         # Payer info from response
         db_check.payer_name_from_response = parsed.get("payer_name_from_response")

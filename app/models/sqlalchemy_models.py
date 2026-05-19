@@ -3656,6 +3656,7 @@ class BenEligibilityCheck(Base):
     dependent_name = Column(EncryptedString, nullable=True)
     dependent_relationship = Column(String(50), nullable=True)
     dependent_dob_from_response = Column(EncryptedDate, nullable=True)
+    dependent_address = Column(JSONB, nullable=True)
 
     # Payer info from response
     payer_name_from_response = Column(String(255), nullable=True)
