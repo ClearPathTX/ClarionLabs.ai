@@ -2,8 +2,8 @@ from datetime import datetime, timezone
 
 import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, Time, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
-    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON
-from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
+    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON, text
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR, UUID
 
 # Optional pgvector support (for RAG/embeddings)
 try:
@@ -3259,11 +3259,118 @@ class MacMiniCommand(Base):
 
 
 # =============================================================================
+# FACILITY (MULTI-FACILITY TENANCY TIER — Epic 12)
+# =============================================================================
+# The new tenant tier between `organizations` and per-org data. Every
+# organization has at least one facility (the "default"). Multi-facility
+# orgs (Quadrant, Flyland, internal) can carve up their accounts, leads,
+# calls, and users across multiple facilities. Single-facility orgs see
+# no UX change — every existing record is auto-assigned to the default.
+#
+# Distinct from `DialerFacility` (below), which models power-dialer
+# treatment centers. They are NOT the same concept. The dialer model may
+# eventually gain a FK to this Facility, but that's Phase 3 work.
+
+class Facility(Base):
+    """Tenant-tier facility within an organization (Epic 12).
+
+    Carries the per-facility identity (name, slug, default flag) that
+    every fact table will eventually scope to. Created in migration 205.
+    """
+
+    __tablename__ = "facilities"
+
+    # NOTE: id is stored as VARCHAR(36) (not native UUID) to match the
+    # codebase-wide convention used by organizations.id, users-related FKs,
+    # and DialerFacility.id. The default expression generates a UUID at
+    # insert time so callers don't need to provide one.
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name = Column(String(255), nullable=False)
+    slug = Column(String(255), nullable=False)
+    is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    is_default = Column(Boolean, nullable=False, server_default=text("false"))
+    archived_at = Column(DateTime(timezone=True), nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "slug", name="uq_facilities_org_slug"),
+        # One default facility per org is enforced via a partial unique index
+        # created in the migration (Alembic can't model partial indexes
+        # cleanly via __table_args__).
+        Index("ix_facilities_organization_id", "organization_id"),
+    )
+
+
+class UserFacilityAssignment(Base):
+    """Per-user, per-facility role assignment (Epic 12).
+
+    Drives the JWT's facility_access claim (Phase 1.1) and the route-guard
+    role checks (Phase 1.2). Org-level admins (organization_members.role =
+    'admin') get implicit access to every facility in their org and do NOT
+    need rows in this table.
+    """
+
+    __tablename__ = "user_facility_assignments"
+
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role = Column(String(20), nullable=False)
+    assigned_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "facility_id", name="uq_user_facility_assignment"
+        ),
+        sa.CheckConstraint(
+            "role IN ('viewer','editor','admin')",
+            name="ck_user_facility_assignment_role",
+        ),
+        Index("ix_ufa_user_id", "user_id"),
+        Index("ix_ufa_facility_id", "facility_id"),
+    )
+
+
+# =============================================================================
 # DIALER FACILITIES (POWER DIALER TREATMENT CENTERS)
 # =============================================================================
 # Renamed from `Facility` / `facilities` to `DialerFacility` / `dialer_facilities`
 # in migration 204. The name `Facility` is now used by the tenant-tier model
-# below for the multi-facility architecture epic.
+# above for the multi-facility architecture epic.
 
 class DialerFacility(Base):
     """
