@@ -63,20 +63,23 @@ BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
     # BlueCard hub (BCBS Texas = QDTRP); the 271 "Administered By" field
     # identifies the servicing home-plan state.
     "R":   {"name": "BCBS Federal Employee Program (FEP)", "state": None, "stedi_id": "QDTRP"},
-    # Florida Blue
-    "VMY": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
-    "XEE": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
-    "YHJ": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
-    "PFP": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
-    "VGR": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
-    "MIF": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    # Florida Blue — route direct to ULXRI (the BCBSF trading partner ID).
+    # Without stedi_id, the resolver falls through to the QDTRP BlueCard hub,
+    # which returns 271s where payer.name = "BLUE CROSS AND BLUE SHIELD OF TEXAS"
+    # (the hub identifies itself, not the home plan). Direct routing yields a
+    # cleaner 271 and avoids spurious "administered by BCBS-TX" noise. Confirmed
+    # via Robbie Carlisle 2026-05-20 probe — ULXRI accepted the inquiry.
+    "VMY": {"name": "Florida Blue (BCBS of Florida)", "state": "FL", "stedi_id": "ULXRI"},
+    "XEE": {"name": "Florida Blue (BCBS of Florida)", "state": "FL", "stedi_id": "ULXRI"},
+    "YHJ": {"name": "Florida Blue (BCBS of Florida)", "state": "FL", "stedi_id": "ULXRI"},
+    "PFP": {"name": "Florida Blue (BCBS of Florida)", "state": "FL", "stedi_id": "ULXRI"},
+    "VGR": {"name": "Florida Blue (BCBS of Florida)", "state": "FL", "stedi_id": "ULXRI"},
+    "MIF": {"name": "Florida Blue (BCBS of Florida)", "state": "FL", "stedi_id": "ULXRI"},
     # XJJ — Florida Blue BLUEOPTIONS / state-employee (STATE ACCOUNT) plans.
-    # Confirmed via Robbie Carlisle 2026-05-20 probe: 270 routed to ULXRI returned
-    # payer.name=BCBSF with no AAA prefix rejection.
-    "XJJ": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    "XJJ": {"name": "Florida Blue (BCBS of Florida)", "state": "FL", "stedi_id": "ULXRI"},
     # XJB — Florida Blue employer-group prefix (e.g. Jerry Favaza, 2026-02-04
     # leads import). Same routing path as the other XJ-prefixed FL entries.
-    "XJB": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    "XJB": {"name": "Florida Blue (BCBS of Florida)", "state": "FL", "stedi_id": "ULXRI"},
     # BCBS of Texas
     "ZCO": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
     "QMP": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},

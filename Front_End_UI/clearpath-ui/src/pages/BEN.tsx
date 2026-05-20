@@ -2345,7 +2345,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
             {/* Dependent / Insurance Holder block */}
             <div className="border border-(--hairline) rounded-lg p-3 bg-(--canvas)/40">
-              <label className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
+              <label className="flex items-center gap-2 text-sm text-(--ink) cursor-pointer">
                 <input
                   type="checkbox"
                   checked={formData.is_dependent}
@@ -4091,21 +4091,14 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               // to it only when no verification has run yet.
               const payer = currentCheck.payer_name_from_response || currentCheck.payer_name
               const plan = currentCheck.plan_name
-              const administeredBy = currentCheck.administered_by_name
               const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
-              const isAdministeredByDifferent = administeredBy && administeredBy.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
               return (
-                <>
-                  <p className="text-xl font-bold text-(--ink)">
-                    {payer || '-'}
-                    {isPlanInformative && (
-                      <span className="text-(--ink-soft) font-normal"> — {plan}</span>
-                    )}
-                  </p>
-                  {isAdministeredByDifferent && (
-                    <p className="text-xs text-(--ink-mute) mt-0.5">Administered by {administeredBy}</p>
+                <p className="text-xl font-bold text-(--ink)">
+                  {payer || '-'}
+                  {isPlanInformative && (
+                    <span className="text-(--ink-soft) font-normal"> — {plan}</span>
                   )}
-                </>
+                </p>
               )
             })()}
             <p className="text-sm text-(--ink-soft)">
@@ -4702,23 +4695,16 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               // back to entered payer_name only when Stedi hasn't answered.
               const payer = currentCheck.payer_name_from_response || currentCheck.payer_name || '-'
               const plan = currentCheck.plan_name
-              const administeredBy = currentCheck.administered_by_name
               const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
-              const isAdministeredByDifferent = administeredBy && administeredBy.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
               const combined = isPlanInformative ? `${payer} — ${plan}` : payer
               return (
                 <div className="flex justify-between items-start py-3 border-b border-(--hairline)">
                   <span className="text-(--ink-soft)">Insurance Company</span>
                   <div className="flex items-center gap-2">
                     <span className="text-(--ink) text-right">
-                      <span>
-                        {payer}
-                        {isPlanInformative && (
-                          <span className="text-(--ink-soft)"> — {plan}</span>
-                        )}
-                      </span>
-                      {isAdministeredByDifferent && (
-                        <span className="block text-xs text-(--ink-mute) mt-0.5">Administered by {administeredBy}</span>
+                      {payer}
+                      {isPlanInformative && (
+                        <span className="text-(--ink-soft)"> — {plan}</span>
                       )}
                     </span>
                     <button onClick={() => copyField('insurance', combined)} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
@@ -6210,15 +6196,8 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       // Same precedence rule as the Summary card — trust the 271,
                       // fall back to entered payer_name only when Stedi hasn't answered.
                       const payer = currentCheck.payer_name_from_response || currentCheck.payer_name || '-'
-                      const administeredBy = currentCheck.administered_by_name
-                      const isAdministeredByDifferent = administeredBy && administeredBy.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
                       return (
-                        <>
-                          <p className="text-sm text-(--ink) font-medium">{payer}</p>
-                          {isAdministeredByDifferent && (
-                            <p className="text-xs text-(--ink-mute) mt-0.5">via {administeredBy}</p>
-                          )}
-                        </>
+                        <p className="text-sm text-(--ink) font-medium">{payer}</p>
                       )
                     })()}
                   </div>
@@ -6496,7 +6475,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-                      <div><p className="text-(--ink-soft) text-xs">Payer</p><p className="text-(--ink) font-medium">{smartVerifyResult.payer_name || smartVerifyResult.administered_by_name}</p>{smartVerifyResult.administered_by_name && smartVerifyResult.payer_name && smartVerifyResult.administered_by_name.trim().toLowerCase() !== smartVerifyResult.payer_name.trim().toLowerCase() && (<p className="text-xs text-(--ink-mute) mt-0.5">via {smartVerifyResult.administered_by_name}</p>)}</div>
+                      <div><p className="text-(--ink-soft) text-xs">Payer</p><p className="text-(--ink) font-medium">{smartVerifyResult.payer_name || '—'}</p></div>
                       <div><p className="text-(--ink-soft) text-xs">Plan</p><p className="text-(--ink)">{smartVerifyResult.plan_name || '—'}</p></div>
                       <div><p className="text-(--ink-soft) text-xs">Plan Type</p><p className="text-(--ink)">{smartVerifyResult.plan_type || '—'}</p></div>
                       <div><p className="text-(--ink-soft) text-xs">Group #</p><p className="text-(--ink) font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
