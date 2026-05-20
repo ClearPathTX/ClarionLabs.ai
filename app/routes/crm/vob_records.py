@@ -292,11 +292,22 @@ class VOBListResponse(BaseModel):
 # ── VOB Queue Dashboard schemas ─────────────────────────────────────────
 
 class VOBQueueItem(BaseModel):
-    """VOB record enriched with lead info for the queue dashboard."""
+    """VOB record enriched with lead + linked-eligibility info for the queue dashboard.
+
+    Display rules (resolved server-side so every consumer sees the same values):
+      * ``display_name`` — prefers patient_name > subscriber_name > contact_name
+      * ``insurance_display_name`` — prefers insurance_picklist > ben_payer_name > insurance_provider
+      * ``deductible_remaining`` / ``oop_remaining`` — prefers VOB parsed-PDF remaining
+        > BEN eligibility remaining > computed (total − met). Total and met are also
+        included so the card can render "X of Y left".
+      * ``is_active`` — bound to the linked BEN check (not the lead-level flag), so
+        historical VOB records don't lie when a newer check on the same lead flips
+        the lead's flag.
+    """
     id: str
     lead_id: int
     ben_eligibility_check_id: Optional[str] = None
-    lead_name: Optional[str] = None
+    lead_name: Optional[str] = None  # legacy: contact_name (kept for back-compat)
 
     @field_validator("id", "ben_eligibility_check_id", mode="before")
     @classmethod
@@ -304,7 +315,7 @@ class VOBQueueItem(BaseModel):
         return str(v) if v is not None else v
     lead_phone: Optional[str] = None
     lead_status: Optional[str] = None
-    insurance_provider: Optional[str] = None
+    insurance_provider: Optional[str] = None  # legacy: v.insurance_provider raw
     member_id: Optional[str] = None
     status: str
     priority: Optional[str] = None
@@ -316,11 +327,24 @@ class VOBQueueItem(BaseModel):
     pa_approval_status: Optional[str] = None
     program: Optional[str] = None
     notes: Optional[str] = None
-    deductible: Optional[float] = None
-    out_of_pocket_max: Optional[float] = None
+    deductible: Optional[float] = None  # plan total (legacy)
+    out_of_pocket_max: Optional[float] = None  # plan total (legacy)
     is_active: Optional[bool] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
+
+    # ── New display-resolved fields (issue fixes #1, #2, #3, #5, #6, #7) ──
+    display_name: Optional[str] = None
+    patient_name: Optional[str] = None
+    subscriber_name: Optional[str] = None
+    insurance_display_name: Optional[str] = None
+    deductible_met: Optional[float] = None
+    deductible_remaining: Optional[float] = None
+    oop_met: Optional[float] = None
+    oop_remaining: Optional[float] = None
+    ben_check_at: Optional[datetime] = None  # response_received_at — data freshness
+    data_source: Optional[str] = None  # 'ben' | 'pdf' | 'manual'
+    matched_plan_status: Optional[str] = None  # B.E.N. plan-matcher outcome
 
 
 class VOBQueueMetrics(BaseModel):
@@ -817,8 +841,12 @@ async def claim_vob(
     if vob.pulled_by_user_id is not None and vob.pulled_by_user_id != user.id:
         raise HTTPException(status_code=409, detail="Already claimed by another user")
 
-    vob.pulled_by_user_id = user.id
-    if vob.pulled_at is None:
+    # Update pulled_at whenever ownership changes (None→user or user→same is a no-op).
+    # Previously this only set pulled_at on the first-ever claim, which meant the
+    # stale-detection timer survived unclaim→reclaim cycles and showed false-positive
+    # flame icons on freshly-picked-up VOBs.
+    if vob.pulled_by_user_id != user.id:
+        vob.pulled_by_user_id = user.id
         vob.pulled_at = datetime.utcnow()
 
     log_audit(
@@ -909,8 +937,10 @@ async def bulk_claim_vobs(
         if vob.pulled_by_user_id is not None and vob.pulled_by_user_id != user.id:
             skipped[vob_id] = "already_claimed"
             continue
-        vob.pulled_by_user_id = user.id
-        if vob.pulled_at is None:
+        # Reset pulled_at only on actual ownership change — caller-already-owns
+        # is treated as idempotent (no timestamp churn).
+        if vob.pulled_by_user_id != user.id:
+            vob.pulled_by_user_id = user.id
             vob.pulled_at = now
         claimed.append(str(vob.id))
 
@@ -1004,48 +1034,26 @@ async def get_vob_queue(
     sort_col = getattr(CRMVOBRecord, sort_by, CRMVOBRecord.created_at)
     order = desc(sort_col) if sort_order == "desc" else sort_col.asc()
 
-    # Single LEFT JOIN onto CRMLead — was two queries (VOB list + batched
-    # lead lookup). The join is on an indexed PK so cost is negligible and
-    # the response now needs only one round trip to the DB.
+    # LEFT JOINs onto CRMLead AND BenEligibilityCheck. Lead join hydrates
+    # display names + the normalized payer picklist; check join binds the
+    # is_active / remaining-deductible / freshness signals to THIS VOB
+    # (not the lead's most recent check, which can be a different policy
+    # entirely — see issue analysis on the queue dashboard).
     joined = (
         query.outerjoin(CRMLead, CRMLead.id == CRMVOBRecord.lead_id)
+        .outerjoin(
+            BenEligibilityCheck,
+            BenEligibilityCheck.id == CRMVOBRecord.ben_eligibility_check_id,
+        )
         .add_entity(CRMLead)
+        .add_entity(BenEligibilityCheck)
         .order_by(order)
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
     )
 
-    items = []
-    def _num(x):
-        return float(x) if isinstance(x, Decimal) else x
-
-    for v, lead in joined:
-        items.append(VOBQueueItem(
-            id=v.id,
-            lead_id=v.lead_id,
-            ben_eligibility_check_id=v.ben_eligibility_check_id,
-            lead_name=lead.contact_name if lead else None,
-            lead_phone=lead.contact_phone if lead else None,
-            lead_status=lead.status if lead else None,
-            insurance_provider=v.insurance_provider,
-            member_id=v.member_id,
-            status=v.status,
-            priority=v.priority,
-            facility_name=v.facility_name,
-            pulled_by_user_id=v.pulled_by_user_id,
-            pulled_at=v.pulled_at,
-            approved_at=v.approved_at,
-            file_priority=v.file_priority,
-            pa_approval_status=v.pa_approval_status,
-            program=v.program,
-            notes=v.notes,
-            deductible=_num(v.deductible),
-            out_of_pocket_max=_num(v.out_of_pocket_max),
-            is_active=lead.ben_is_active if lead else None,
-            created_at=v.created_at,
-            updated_at=v.updated_at,
-        ))
+    items = [_build_queue_item(v, lead, check) for v, lead, check in joined]
 
     # ── Inline metrics (avoids second round-trip) ───────────────────────
     biller_scope_id = user.id if (user and is_biller_role(user, org_id, app_db)) else None
@@ -1794,6 +1802,123 @@ async def apply_parsed_pdf(
 
 
 STALE_THRESHOLD_HOURS = 48
+
+
+def _to_float(x) -> Optional[float]:
+    """Decimal/int → float, else None. Handles Numeric columns + JSON floats."""
+    if x is None:
+        return None
+    if isinstance(x, Decimal):
+        return float(x)
+    if isinstance(x, (int, float)):
+        return float(x)
+    return None
+
+
+def _build_queue_item(
+    v: CRMVOBRecord,
+    lead: Optional[CRMLead],
+    check: Optional[BenEligibilityCheck],
+) -> "VOBQueueItem":
+    """Build a queue card from the (vob, lead, check) row tuple.
+
+    Resolves the display-priority rules so every consumer sees the same
+    numbers regardless of which write path populated the underlying columns:
+
+      * Patient identity: patient_name > subscriber_name > contact_name
+      * Payer name: insurance_picklist > ben_payer_name > insurance_provider
+      * Deductible/OOP remaining: VOB parsed-PDF remaining > BEN remaining
+        > computed (total − met). Total + met also returned so the card can
+        render "X of Y left" without another round trip.
+      * is_active: bound to this VOB's linked check (NOT the lead's roll-up,
+        which reflects the lead's most recent check across all VOBs).
+    """
+    # ── Identity ────────────────────────────────────────────────────
+    patient_name = getattr(lead, "patient_name", None) if lead else None
+    contact_name = getattr(lead, "contact_name", None) if lead else None
+    subscriber_name = getattr(check, "subscriber_name", None) if check else None
+    display_name = patient_name or subscriber_name or contact_name
+
+    # ── Payer name (prefer normalized) ──────────────────────────────
+    insurance_picklist = getattr(lead, "insurance_picklist", None) if lead else None
+    ben_payer_name = getattr(lead, "ben_payer_name", None) if lead else None
+    insurance_display_name = (
+        insurance_picklist or ben_payer_name or v.insurance_provider
+    )
+
+    # ── Financials (totals from VOB record; met/remaining resolved
+    #    across VOB → BEN → computed fallback) ───────────────────────
+    ded_total = _to_float(v.deductible)
+    ded_met = _to_float(v.deductible_met)
+    ded_remaining = _to_float(getattr(v, "remaining_deductible", None))
+    if ded_remaining is None and check is not None:
+        ded_remaining = _to_float(check.ind_deductible_remaining)
+    if ded_remaining is None and ded_total is not None and ded_met is not None:
+        ded_remaining = max(0.0, ded_total - ded_met)
+
+    oop_max = _to_float(v.out_of_pocket_max)
+    oop_met = _to_float(v.oop_met)
+    oop_remaining = _to_float(getattr(v, "remaining_oop", None))
+    if oop_remaining is None and check is not None:
+        oop_remaining = _to_float(check.ind_oop_remaining)
+    if oop_remaining is None and oop_max is not None and oop_met is not None:
+        oop_remaining = max(0.0, oop_max - oop_met)
+
+    # ── Coverage signal (this VOB's check, not the lead's flag) ─────
+    if check is not None:
+        is_active = check.is_active
+        matched_plan_status = check.matched_plan_status
+        ben_check_at = check.response_received_at
+    else:
+        is_active = None
+        matched_plan_status = None
+        ben_check_at = None
+
+    # ── Data source ──────────────────────────────────────────────────
+    if v.ben_eligibility_check_id:
+        data_source = "ben"
+    elif v.parsed_pdf_data:
+        data_source = "pdf"
+    else:
+        data_source = "manual"
+
+    return VOBQueueItem(
+        id=v.id,
+        lead_id=v.lead_id,
+        ben_eligibility_check_id=v.ben_eligibility_check_id,
+        lead_name=contact_name,
+        lead_phone=lead.contact_phone if lead else None,
+        lead_status=lead.status if lead else None,
+        insurance_provider=v.insurance_provider,
+        member_id=v.member_id,
+        status=v.status,
+        priority=v.priority,
+        facility_name=v.facility_name,
+        pulled_by_user_id=v.pulled_by_user_id,
+        pulled_at=v.pulled_at,
+        approved_at=v.approved_at,
+        file_priority=v.file_priority,
+        pa_approval_status=v.pa_approval_status,
+        program=v.program,
+        notes=v.notes,
+        deductible=ded_total,
+        out_of_pocket_max=oop_max,
+        is_active=is_active,
+        created_at=v.created_at,
+        updated_at=v.updated_at,
+        # Resolved display fields
+        display_name=display_name,
+        patient_name=patient_name,
+        subscriber_name=subscriber_name,
+        insurance_display_name=insurance_display_name,
+        deductible_met=ded_met,
+        deductible_remaining=ded_remaining,
+        oop_met=oop_met,
+        oop_remaining=oop_remaining,
+        ben_check_at=ben_check_at,
+        data_source=data_source,
+        matched_plan_status=matched_plan_status,
+    )
 
 
 def _compute_vob_metrics(

@@ -56,6 +56,20 @@ function timeAgo(dateStr: string | null): string {
   return `${Math.floor(h / 24)}d ago`
 }
 
+function fmtMoney(n: number | null | undefined): string {
+  if (n == null) return '-'
+  return `$${Math.round(n).toLocaleString()}`
+}
+
+function fmtRemaining(remaining: number | null, total: number | null): string | null {
+  // Card-friendly "X left of Y" string. Returns null when we have nothing
+  // meaningful to render — caller hides the row.
+  if (remaining == null && total == null) return null
+  if (remaining == null) return `${fmtMoney(total)} plan max`
+  if (total == null) return `${fmtMoney(remaining)} left`
+  return `${fmtMoney(remaining)} of ${fmtMoney(total)} left`
+}
+
 function ageColor(hours: number | null, isOpen: boolean): string {
   if (hours == null) return 'text-(--ink-mute)'
   if (isOpen && hours >= STALE_THRESHOLD_HOURS) return 'text-(--crit) font-medium'
@@ -94,6 +108,19 @@ function VOBCardBody({ vob, selected, ownedByMe, onOpen, onToggleSelect, onClaim
   const isOpen = OPEN_STATUSES.has(vob.status)
   const claimable = vob.pulled_by_user_id == null
 
+  // Display-resolved values (server falls back to legacy fields, but we
+  // still defend against an older API response shape during deploy windows).
+  const displayName = vob.display_name || vob.patient_name || vob.lead_name || `Lead #${vob.lead_id}`
+  const payer = vob.insurance_display_name || vob.insurance_provider
+  const dedText = fmtRemaining(vob.deductible_remaining, vob.deductible)
+  const oopText = fmtRemaining(vob.oop_remaining, vob.out_of_pocket_max)
+  // Coverage badge: prefer the B.E.N. matched-plan outcome (handles Mixed /
+  // Unknown explicitly) and fall back to the boolean is_active. Both are now
+  // bound to THIS VOB's linked check, not the lead-level roll-up.
+  const planStatus = vob.matched_plan_status
+  const showCoverage = vob.is_active != null || planStatus
+  const checkAgeDays = vob.ben_check_at ? Math.floor((Date.now() - new Date(vob.ben_check_at).getTime()) / 86_400_000) : null
+
   return (
     <div
       onClick={onOpen}
@@ -109,15 +136,22 @@ function VOBCardBody({ vob, selected, ownedByMe, onOpen, onToggleSelect, onClaim
           >
             {selected ? <CheckSquare className="w-3.5 h-3.5 text-(--accent)" /> : <Square className="w-3.5 h-3.5" />}
           </button>
-          <p className="text-sm font-medium text-(--ink) truncate max-w-[140px]">
-            {vob.lead_name || `Lead #${vob.lead_id}`}
+          <p className="text-sm font-medium text-(--ink) truncate max-w-[140px]" title={displayName}>
+            {displayName}
           </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {stale && <Flame className="w-3 h-3 text-(--crit)" />}
-          {vob.is_active != null && (
-            <span className={`text-[10px] px-1.5 py-0.5 rounded ${vob.is_active ? 'bg-(--ok-soft) text-(--ok)' : 'bg-(--crit-soft) text-(--crit)'}`}>
-              {vob.is_active ? 'Active' : 'Inactive'}
+          {showCoverage && (
+            <span
+              className={`text-[10px] px-1.5 py-0.5 rounded ${
+                vob.is_active === true ? 'bg-(--ok-soft) text-(--ok)' :
+                vob.is_active === false ? 'bg-(--crit-soft) text-(--crit)' :
+                'bg-(--warn-soft) text-(--warn)'
+              }`}
+              title={planStatus ? `Plan status: ${planStatus}` : undefined}
+            >
+              {planStatus || (vob.is_active ? 'Active' : 'Inactive')}
             </span>
           )}
           {vob.file_priority && (
@@ -128,10 +162,12 @@ function VOBCardBody({ vob, selected, ownedByMe, onOpen, onToggleSelect, onClaim
         </div>
       </div>
 
-      {vob.insurance_provider && (
+      {payer && (
         <div className="flex items-center gap-1 text-xs text-(--ink-soft) mb-1">
           <FileText className="w-3 h-3" />
-          <span className="truncate">{vob.insurance_provider}</span>
+          <span className="truncate" title={vob.member_id ? `${payer} — Member ${vob.member_id}` : payer}>
+            {payer}{vob.member_id ? ` · ${vob.member_id}` : ''}
+          </span>
         </div>
       )}
 
@@ -142,10 +178,10 @@ function VOBCardBody({ vob, selected, ownedByMe, onOpen, onToggleSelect, onClaim
         </div>
       )}
 
-      {(vob.deductible != null || vob.out_of_pocket_max != null) && (
-        <div className="flex items-center gap-3 text-[10px] text-(--ink-mute) mt-1">
-          {vob.deductible != null && <span>Ded: ${vob.deductible.toLocaleString()}</span>}
-          {vob.out_of_pocket_max != null && <span>OOP: ${vob.out_of_pocket_max.toLocaleString()}</span>}
+      {(dedText || oopText) && (
+        <div className="flex flex-col gap-0.5 text-[10px] text-(--ink-mute) mt-1">
+          {dedText && <span title="Individual in-network deductible">Ded: {dedText}</span>}
+          {oopText && <span title="Individual in-network out-of-pocket max">OOP: {oopText}</span>}
         </div>
       )}
 
@@ -154,9 +190,15 @@ function VOBCardBody({ vob, selected, ownedByMe, onOpen, onToggleSelect, onClaim
           <span className={ageColor(ageH, isOpen)}>
             {timeAgo(vob.pulled_at || vob.created_at)}
           </span>
-          {vob.ben_eligibility_check_id && (
-            <span className="text-(--ok) flex items-center gap-0.5">
-              <Shield className="w-2.5 h-2.5" /> B.E.N.
+          {vob.data_source === 'ben' && (
+            <span className="text-(--ok) flex items-center gap-0.5" title={checkAgeDays != null ? `B.E.N. check ran ${checkAgeDays}d ago` : 'B.E.N. eligibility check'}>
+              <Shield className="w-2.5 h-2.5" />
+              B.E.N.{checkAgeDays != null && checkAgeDays > 30 ? ` ${checkAgeDays}d` : ''}
+            </span>
+          )}
+          {vob.data_source === 'pdf' && (
+            <span className="text-(--ink-mute) flex items-center gap-0.5" title="Data from uploaded VOB PDF">
+              <FileText className="w-2.5 h-2.5" /> PDF
             </span>
           )}
         </div>
@@ -703,25 +745,32 @@ export const VOBDashboard = () => {
                       </td>
                       <td className="px-4 py-3">
                         <p className="text-(--ink) font-medium flex items-center gap-1.5">
-                          {vob.lead_name || `Lead #${vob.lead_id}`}
+                          {vob.display_name || vob.patient_name || vob.lead_name || `Lead #${vob.lead_id}`}
                           {stale && <Flame className="w-3 h-3 text-(--crit)" />}
                         </p>
                         {vob.lead_phone && <p className="text-xs text-(--ink-mute)">{vob.lead_phone}</p>}
                       </td>
-                      <td className="px-4 py-3 text-(--ink-soft)">{vob.insurance_provider || '-'}</td>
+                      <td className="px-4 py-3 text-(--ink-soft)">{vob.insurance_display_name || vob.insurance_provider || '-'}</td>
                       <td className="px-4 py-3 text-(--ink-soft)">{vob.facility_name || '-'}</td>
                       <td className="px-4 py-3">
-                        {vob.is_active != null ? (
-                          <span className={`text-xs px-2 py-0.5 rounded ${vob.is_active ? 'bg-(--ok-soft) text-(--ok)' : 'bg-(--crit-soft) text-(--crit)'}`}>
-                            {vob.is_active ? 'Active' : 'Inactive'}
+                        {(vob.matched_plan_status || vob.is_active != null) ? (
+                          <span
+                            className={`text-xs px-2 py-0.5 rounded ${
+                              vob.is_active === true ? 'bg-(--ok-soft) text-(--ok)' :
+                              vob.is_active === false ? 'bg-(--crit-soft) text-(--crit)' :
+                              'bg-(--warn-soft) text-(--warn)'
+                            }`}
+                            title={vob.matched_plan_status ? `Plan status: ${vob.matched_plan_status}` : undefined}
+                          >
+                            {vob.matched_plan_status || (vob.is_active ? 'Active' : 'Inactive')}
                           </span>
                         ) : '-'}
                       </td>
-                      <td className="px-4 py-3 text-xs text-(--ink-soft)">
-                        {vob.deductible != null ? `$${vob.deductible.toLocaleString()}` : '-'}
+                      <td className="px-4 py-3 text-xs text-(--ink-soft)" title="Remaining of plan total">
+                        {fmtRemaining(vob.deductible_remaining, vob.deductible) || '-'}
                       </td>
-                      <td className="px-4 py-3 text-xs text-(--ink-soft)">
-                        {vob.out_of_pocket_max != null ? `$${vob.out_of_pocket_max.toLocaleString()}` : '-'}
+                      <td className="px-4 py-3 text-xs text-(--ink-soft)" title="Remaining of plan total">
+                        {fmtRemaining(vob.oop_remaining, vob.out_of_pocket_max) || '-'}
                       </td>
                       <td className="px-4 py-3">
                         <span className={`text-xs px-2 py-1 rounded border ${cfg?.bg || ''} ${cfg?.color || 'text-(--ink)'}`}>

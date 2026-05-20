@@ -3388,10 +3388,10 @@ export interface VOBQueueItem {
   id: string
   lead_id: number
   ben_eligibility_check_id: string | null
-  lead_name: string | null
+  lead_name: string | null  // legacy: contact_name; prefer display_name
   lead_phone: string | null
   lead_status: string | null
-  insurance_provider: string | null
+  insurance_provider: string | null  // legacy raw value; prefer insurance_display_name
   member_id: string | null
   status: string
   priority: string | null
@@ -3403,11 +3403,23 @@ export interface VOBQueueItem {
   pa_approval_status: string | null
   program: string | null
   notes: string | null
-  deductible: number | null
-  out_of_pocket_max: number | null
-  is_active: boolean | null
+  deductible: number | null  // plan total
+  out_of_pocket_max: number | null  // plan total
+  is_active: boolean | null  // now bound to THIS VOB's linked eligibility check
   created_at: string
   updated_at: string | null
+  // Server-resolved display fields
+  display_name: string | null
+  patient_name: string | null
+  subscriber_name: string | null
+  insurance_display_name: string | null
+  deductible_met: number | null
+  deductible_remaining: number | null
+  oop_met: number | null
+  oop_remaining: number | null
+  ben_check_at: string | null
+  data_source: 'ben' | 'pdf' | 'manual' | null
+  matched_plan_status: string | null
 }
 
 export interface VOBQueueMetrics {
