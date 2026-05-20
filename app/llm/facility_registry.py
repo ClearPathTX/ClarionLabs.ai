@@ -11,6 +11,35 @@ Usage:
     facility = registry.find_facility("forward recovery")
     meta_ids = registry.get_meta_account_ids("Forward Recovery")
     google_ids = registry.get_google_campaign_ids("Forward Recovery")
+
+---------------------------------------------------------------------------
+DEFERRED REFACTOR (Epic 12 follow-up — tracked in TECHNICAL_DEBT.md):
+
+  This module is the LEGACY analyst-side facility-resolution path. It pre-dates
+  the multi-facility tenancy model (Epic 12) and conflates two concepts:
+    1. Ad-account groupings — the actual job this class does (despite its name)
+    2. Treatment-center "facility" rows — the new tenancy primitive (Epic 12)
+
+  The Epic 12 substrate introduced `app/services/facility_resolver.py` (the
+  per-org DB-driven `FacilityResolver`) which is the canonical replacement
+  for tenant orgs. The 7 importers below (call_analysis_api, cross_platform_
+  insights, facility_matcher, google_insights, insights_generator, meta_
+  insights, smart_query_parser) still use FacilityRegistry because:
+    - It carries 15 hardcoded internal-org mappings (lines 78-217) needed
+      for the internal admin org (FACILITY_REGISTRY_DATA).
+    - It provides fuzzy-name matching that FacilityResolver doesn't yet.
+    - The per-org cache + TTL logic is non-trivial to port.
+
+  Migration plan when this is picked up:
+    1. Add fuzzy-name matching to FacilityResolver (or extract to a helper).
+    2. Migrate the internal-org hardcoded mappings into seed data on the
+       `facility_campaign_overrides` table (Phase 2.5b/c primitives).
+    3. One-by-one swap consumers from FacilityRegistry -> FacilityResolver.
+    4. Delete this file + its 15 hardcoded mappings.
+
+  Estimated effort: 1-2 weeks across the 7 consumer files. Not a blocker
+  for Epic 12 shipping — the read paths work today.
+---------------------------------------------------------------------------
 """
 
 import re
