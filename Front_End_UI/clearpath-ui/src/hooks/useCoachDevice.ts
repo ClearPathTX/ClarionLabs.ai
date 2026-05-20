@@ -22,8 +22,15 @@ export interface CoachDeviceState {
   activeCall: Call | null
   audioUnlocked: boolean
   error: string | null
+  /** True when the coach's mic is muted (client-side via call.mute(true)).
+   *  The coach can still HEAR the rep+lead; their own audio just isn't
+   *  transmitted. Resets to false on each new active call. */
+  isMicMuted: boolean
   unlockAudio: () => void
   disconnectActiveCall: () => void
+  /** Toggle the coach's mic. Safe to call when there's no active call —
+   *  noop in that case. */
+  toggleMicMute: () => void
 }
 
 async function fetchCoachToken(): Promise<{ token: string; identity: string }> {
@@ -51,8 +58,20 @@ export function useCoachDevice(enabled: boolean): CoachDeviceState {
   const [activeCall, setActiveCall] = useState<Call | null>(null)
   const [audioUnlocked, setAudioUnlocked] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [isMicMuted, setIsMicMuted] = useState(false)
 
   const deviceRef = useRef<Device | null>(null)
+
+  const toggleMicMute = useCallback(() => {
+    if (!activeCall) return
+    const next = !isMicMuted
+    try {
+      activeCall.mute(next)
+      setIsMicMuted(next)
+    } catch {
+      /* swallow — SDK may have torn down mid-call */
+    }
+  }, [activeCall, isMicMuted])
 
   const unlockAudio = useCallback(() => {
     // Best-effort AudioContext resume — required after user gesture on
@@ -115,17 +134,27 @@ export function useCoachDevice(enabled: boolean): CoachDeviceState {
           // backend-initiated participant.create from /my/listen-in.
           call.accept()
           setActiveCall(call)
+          // Each new call starts un-muted; the SDK's internal mute flag is
+          // also reset by accepting a new Call object.
+          setIsMicMuted(false)
           call.on('disconnect', () => {
             if (cancelled) return
             setActiveCall(null)
+            setIsMicMuted(false)
           })
           call.on('cancel', () => {
             if (cancelled) return
             setActiveCall(null)
+            setIsMicMuted(false)
           })
           call.on('reject', () => {
             if (cancelled) return
             setActiveCall(null)
+            setIsMicMuted(false)
+          })
+          call.on('mute', (muted: boolean) => {
+            if (cancelled) return
+            setIsMicMuted(!!muted)
           })
         })
 
@@ -159,7 +188,9 @@ export function useCoachDevice(enabled: boolean): CoachDeviceState {
     activeCall,
     audioUnlocked,
     error,
+    isMicMuted,
     unlockAudio,
     disconnectActiveCall,
+    toggleMicMute,
   }
 }

@@ -29,6 +29,8 @@ import {
   Megaphone,
   Target,
   ClipboardList,
+  Mic,
+  MicOff,
 } from 'lucide-react'
 
 import { useCoaching } from '../../contexts/CoachingContext'
@@ -65,7 +67,7 @@ function CoachingTimer({ joinedAt }: { joinedAt: string | null }) {
 }
 
 export function CoachingModal() {
-  const { session, modalMinimized, setModalMinimized, stopCoaching } = useCoaching()
+  const { session, modalMinimized, setModalMinimized, stopCoaching, device } = useCoaching()
   const [stopping, setStopping] = useState(false)
 
   const formEntries = useMemo(() => {
@@ -406,20 +408,28 @@ export function CoachingModal() {
           {isConnected && (
             <section
               style={{
-                background: 'var(--ok-soft)',
-                border: '1px solid var(--ok-line, var(--ok))',
+                background: device.isMicMuted ? 'var(--surface-2)' : 'var(--ok-soft)',
+                border: `1px solid ${device.isMicMuted ? 'var(--line)' : 'var(--ok-line, var(--ok))'}`,
                 borderRadius: 'var(--r-sm, 8px)',
                 padding: '10px 12px',
                 fontSize: 12,
-                color: 'var(--ok)',
+                color: device.isMicMuted ? 'var(--ink-soft)' : 'var(--ok)',
                 fontWeight: 500,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
               }}
             >
-              <span className="dialer-dot dialer-dot-ok dialer-dot-pulse" />
-              You are live on this call. {session.rep_name} can hear you. The lead cannot.
+              <span
+                className={
+                  device.isMicMuted
+                    ? 'dialer-dot dialer-dot-mute'
+                    : 'dialer-dot dialer-dot-ok dialer-dot-pulse'
+                }
+              />
+              {device.isMicMuted
+                ? `Your mic is muted. ${session.rep_name} cannot hear you right now.`
+                : `You are live. ${session.rep_name} can hear you. The lead cannot.`}
             </section>
           )}
         </div>
@@ -432,9 +442,11 @@ export function CoachingModal() {
             display: 'flex',
             gap: 8,
             justifyContent: 'space-between',
+            alignItems: 'center',
             background: 'var(--surface-2)',
             position: 'sticky',
             bottom: 0,
+            flexWrap: 'wrap',
           }}
         >
           <button
@@ -446,16 +458,37 @@ export function CoachingModal() {
             <Minimize2 size={13} />
             Minimize
           </button>
-          <button
-            type="button"
-            onClick={handleStop}
-            disabled={stopping}
-            className="dialer-btn dialer-btn-danger"
-            style={{ boxSizing: 'border-box' }}
-          >
-            <PhoneOff size={13} />
-            {stopping ? 'Stopping…' : 'Stop Coaching'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={device.toggleMicMute}
+              disabled={!isConnected}
+              className={
+                device.isMicMuted
+                  ? 'dialer-btn dialer-btn-primary'
+                  : 'dialer-btn dialer-btn-secondary'
+              }
+              style={{ boxSizing: 'border-box' }}
+              title={
+                device.isMicMuted
+                  ? 'Unmute your mic — the rep will be able to hear you again'
+                  : 'Mute your mic — the rep will stop hearing you until you unmute'
+              }
+            >
+              {device.isMicMuted ? <MicOff size={13} /> : <Mic size={13} />}
+              {device.isMicMuted ? 'Unmute Mic' : 'Mute Mic'}
+            </button>
+            <button
+              type="button"
+              onClick={handleStop}
+              disabled={stopping}
+              className="dialer-btn dialer-btn-danger"
+              style={{ boxSizing: 'border-box' }}
+            >
+              <PhoneOff size={13} />
+              {stopping ? 'Stopping…' : 'Stop Coaching'}
+            </button>
+          </div>
         </div>
       </div>
     </div>,

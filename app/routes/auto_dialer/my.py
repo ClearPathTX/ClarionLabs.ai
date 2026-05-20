@@ -1397,14 +1397,21 @@ async def listen_in_on_call(
 
     client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
 
-    # Dial the coach's browser into the conference. muted=True + coaching=True
-    # + callSidToCoach=<rep_call_sid> means the coach hears everyone but is
-    # only audible to the rep. This is Twilio's standard whisper primitive.
+    # Dial the coach's browser into the conference as a whisper coach.
+    #
+    # Twilio whisper semantics: `coaching=True` + `call_sid_to_coach=<rep>`
+    # already means "this participant's audio is sent ONLY to the named
+    # rep, not to other participants" — the lead will not hear the coach.
+    # The coach hears the full mix (lead + rep).
+    #
+    # Earlier versions of this code also set `muted=True`, which is the
+    # wrong primitive — muted=True silences the participant for EVERY
+    # listener, so the rep heard nothing either. Coaching mode alone is
+    # the correct flag.
     try:
         coach_participant = client.conferences(conference_name).participants.create(
             to=f"client:coach_{coach_id}",
             from_=caller_id,
-            muted=True,
             coaching=True,
             call_sid_to_coach=rep_call_sid,
             status_callback=(
@@ -1435,6 +1442,34 @@ async def listen_in_on_call(
     })
     wt["coach_participants"] = coach_participants
     store.set_warm_transfer(call_sid, wt)
+
+    # Broadcast `coach_joined` to the rep's WebSocket immediately so their
+    # ClaimModal shows the "Coaching: <name>" banner as soon as we've
+    # accepted the join. We DON'T wait for Twilio's participant in-progress
+    # event because (a) the coach-participant-status webhook subscribes to
+    # `answered`, not `in-progress`, so it wouldn't fire for the join itself,
+    # and (b) using the broadcast helper here goes through Redis pub/sub so
+    # the rep gets the event even if their WebSocket is bound to a different
+    # uvicorn worker than the one handling this request.
+    rep_id_for_broadcast = wt.get("rep_id")
+    if rep_id_for_broadcast is not None:
+        try:
+            from app.routes.admin_ws_api import broadcast_coach_joined_to_rep
+            try:
+                rep_id_int = int(rep_id_for_broadcast)
+            except (TypeError, ValueError):
+                rep_id_int = rep_id_for_broadcast  # let the broadcaster decide
+            await broadcast_coach_joined_to_rep(
+                rep_id=rep_id_int,
+                call_sid=call_sid,
+                coach_id=coach_id,
+                coach_name=coach_name,
+            )
+        except Exception as broadcast_err:
+            logger.warning(
+                f"[LISTEN-IN] coach_joined broadcast failed for "
+                f"rep_id={rep_id_for_broadcast} call_sid={call_sid}: {broadcast_err}"
+            )
 
     # Audit trail — every listen-in is recorded with the coach's identity.
     try:
@@ -1521,6 +1556,29 @@ async def listen_out_of_call(
     ]
     store.set_warm_transfer(call_sid, wt)
 
+    # Broadcast `coach_left` to the rep so their ClaimModal banner clears.
+    # Same rationale as the join broadcast in /my/listen-in — goes through
+    # Redis pub/sub for cross-worker delivery.
+    rep_id_for_broadcast = wt.get("rep_id")
+    if rep_id_for_broadcast is not None:
+        try:
+            from app.routes.admin_ws_api import broadcast_coach_left_to_rep
+            try:
+                rep_id_int = int(rep_id_for_broadcast)
+            except (TypeError, ValueError):
+                rep_id_int = rep_id_for_broadcast
+            await broadcast_coach_left_to_rep(
+                rep_id=rep_id_int,
+                call_sid=call_sid,
+                coach_id=coach_id,
+                coach_name=target.get("coach_name"),
+            )
+        except Exception as broadcast_err:
+            logger.warning(
+                f"[LISTEN-IN] coach_left broadcast failed for "
+                f"rep_id={rep_id_for_broadcast} call_sid={call_sid}: {broadcast_err}"
+            )
+
     try:
         with SessionLocal() as audit_db:
             log_audit(
@@ -1561,13 +1619,18 @@ async def list_live_calls(
 
     # Pull the rep's real name from the User table once per unique rep_id —
     # call_record.transfer_to_name often holds the age-group label ("Age
-    # Group: Stale"), not the rep's human name. We want both: the rep's
-    # actual name in the rep slot, and the age-group as a separate field.
-    unique_rep_ids = {rid for rid, _ in active}
+    # Group: Stale"), not the rep's human name. Defensive: only int IDs go
+    # into the IN-query (User.id is integer; mocked tests can pass strings),
+    # and the whole lookup is best-effort so a DB hiccup doesn't 500 the
+    # live-calls page.
     rep_names: dict[int, str] = {}
-    if unique_rep_ids:
-        for u in db.query(User).filter(User.id.in_(unique_rep_ids)).all():
-            rep_names[u.id] = u.full_name or u.email or f"Rep {u.id}"
+    try:
+        unique_rep_ids = {rid for rid, _ in active if isinstance(rid, int)}
+        if unique_rep_ids:
+            for u in db.query(User).filter(User.id.in_(unique_rep_ids)).all():
+                rep_names[u.id] = u.full_name or u.email or f"Rep {u.id}"
+    except Exception as e:
+        logger.warning(f"[LIVE-CALLS] User-name lookup failed; falling back to IDs: {e}")
 
     out = []
     coach_id = str(current_user.id)

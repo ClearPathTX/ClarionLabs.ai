@@ -2,7 +2,8 @@
 Tests for the listen-in / whisper coaching endpoints (Feature 1).
 
 Mocks the Twilio Conference participants API and the Redis store to verify:
-- A coach is added with muted=True coaching=True (whisper mode)
+- A coach is added with coaching=True call_sid_to_coach=<rep> (whisper mode —
+  Twilio routes coach audio only to the named rep, not the lead)
 - Cross-org calls are rejected (tenant isolation)
 - Cross-flow records (warm transfer / 3-way) are rejected
 - Idempotency: re-listening as the same coach is a no-op
@@ -77,7 +78,7 @@ def _active_call_record(org_id="org_a"):
 class TestListenIn:
     """POST /auto-dialer/my/listen-in"""
 
-    def test_adds_muted_coaching_participant(self, coach_client):
+    def test_adds_coaching_participant_with_whisper_flags(self, coach_client):
         store = MagicMock()
         store.get_warm_transfer.return_value = _live_call_state()
         store.get_active_call.return_value = ("user_rep", _active_call_record())
@@ -101,12 +102,18 @@ class TestListenIn:
         assert body["conference_name"] == "live_CAabc_xyz"
 
         # Verify the participant was created with the correct whisper flags.
+        # `coaching=True` + `call_sid_to_coach` is the Twilio whisper primitive:
+        # the coach's audio goes ONLY to the named rep, not the lead. NO
+        # `muted` flag — muted=True would silence the coach for everyone
+        # including the rep, defeating the point of whisper coaching.
         twilio.conferences.assert_called_with("live_CAabc_xyz")
         create_kwargs = twilio.conferences.return_value.participants.create.call_args.kwargs
         assert create_kwargs["to"] == "client:coach_coach_user_1"
-        assert create_kwargs["muted"] is True
         assert create_kwargs["coaching"] is True
         assert create_kwargs["call_sid_to_coach"] == "CA_rep_leg"
+        # Regression guard: do NOT set muted=True (we shipped that once and
+        # the rep couldn't hear the coach).
+        assert "muted" not in create_kwargs or create_kwargs.get("muted") is False
 
         # The Redis record must now include this coach.
         store.set_warm_transfer.assert_called_once()

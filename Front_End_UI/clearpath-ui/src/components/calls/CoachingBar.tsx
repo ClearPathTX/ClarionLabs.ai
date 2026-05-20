@@ -11,7 +11,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Headphones, PhoneOff, Maximize2, GripVertical } from 'lucide-react'
+import { Headphones, PhoneOff, Maximize2, GripVertical, Mic, MicOff } from 'lucide-react'
 
 import { useCoaching } from '../../contexts/CoachingContext'
 
@@ -73,7 +73,7 @@ const formatDuration = (startedAtIso: string | null | undefined): string => {
 }
 
 export function CoachingBar() {
-  const { session, modalMinimized, setModalMinimized, stopCoaching } = useCoaching()
+  const { session, modalMinimized, setModalMinimized, stopCoaching, device } = useCoaching()
   const location = useLocation()
   const [, force] = useState(0)
   const [stopping, setStopping] = useState(false)
@@ -297,6 +297,29 @@ export function CoachingBar() {
         >
           <Maximize2 size={11} />
         </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); device.toggleMicMute() }}
+        disabled={!isConnected}
+        title={device.isMicMuted ? 'Unmute mic' : 'Mute mic'}
+        aria-label={device.isMicMuted ? 'Unmute mic' : 'Mute mic'}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: 30,
+          height: 30,
+          borderRadius: '50%',
+          border: 'none',
+          background: device.isMicMuted ? 'var(--crit-soft)' : 'var(--surface)',
+          color: device.isMicMuted ? 'var(--crit)' : 'var(--ink-soft)',
+          cursor: !isConnected ? 'not-allowed' : 'pointer',
+          opacity: !isConnected ? 0.5 : 1,
+        }}
+      >
+        {device.isMicMuted ? <MicOff size={14} /> : <Mic size={14} />}
       </button>
 
       <button

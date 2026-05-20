@@ -821,24 +821,35 @@ async def webhook_coach_participant_status(
     if not rep_id:
         return {"status": "ok"}
 
+    # The /my/listen-in endpoint already fires `coach_joined` as soon as
+    # the listen-in is accepted (immediate, doesn't wait for Twilio). This
+    # webhook's job is the LEFT side — to clean up state when the coach's
+    # leg ends (browser hangup, network drop, etc.) regardless of how it
+    # ended. We use the cross-worker broadcast helper so the rep gets the
+    # event even if their WebSocket isn't on this worker.
     try:
-        from app.routes.admin_ws_api import RepWebSocketManager
-        manager = RepWebSocketManager.get_instance()
+        # Twilio status_callback_event=["initiated","ringing","answered","completed"]
+        # — "completed" is the canonical "this leg ended" signal. Other
+        # values that mean ended (no-answer, busy, failed, canceled) can
+        # also arrive depending on how the participant disconnected.
+        if CallStatus in ("completed", "failed", "no-answer", "busy", "canceled"):
+            try:
+                from app.routes.admin_ws_api import broadcast_coach_left_to_rep
+                try:
+                    rep_id_int = int(rep_id)
+                except (TypeError, ValueError):
+                    rep_id_int = rep_id
+                await broadcast_coach_left_to_rep(
+                    rep_id=rep_id_int,
+                    call_sid=call_sid,
+                    coach_id=coach_id,
+                    coach_name=coach_name,
+                )
+            except Exception as broadcast_err:
+                logger.warning(
+                    f"[COACH-STATUS] coach_left broadcast failed: {broadcast_err}"
+                )
 
-        if CallStatus == "in-progress":
-            await manager.send_to_rep(rep_id, {
-                "type": "coach_joined",
-                "call_sid": call_sid,
-                "coach_id": coach_id,
-                "coach_name": coach_name,
-            })
-        elif CallStatus in ("completed", "failed", "no-answer", "busy", "canceled"):
-            await manager.send_to_rep(rep_id, {
-                "type": "coach_left",
-                "call_sid": call_sid,
-                "coach_id": coach_id,
-                "coach_name": coach_name,
-            })
             # If the coach's leg ended for any reason, remove them from the
             # participants list so the live-calls UI reflects reality.
             try:
