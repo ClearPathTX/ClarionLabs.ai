@@ -327,6 +327,8 @@ class VOBQueueMetrics(BaseModel):
     total: int = 0
     by_status: Dict[str, int] = {}
     by_facility: Dict[str, int] = {}
+    by_priority: Dict[str, int] = {}
+    stale_count: int = 0  # sent/in_progress with pulled_at older than STALE_THRESHOLD_HOURS
     avg_completion_hours: Optional[float] = None
 
 
@@ -757,6 +759,175 @@ async def delete_vob(
 
 
 # =============================================================================
+# VOB CLAIM / UNCLAIM — queue actions for billers + reps
+# =============================================================================
+
+
+class ClaimResponse(BaseModel):
+    id: str
+    pulled_by_user_id: Optional[int]
+    pulled_at: Optional[datetime]
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _coerce(cls, v):
+        return str(v) if v is not None else v
+
+
+class BulkClaimRequest(BaseModel):
+    vob_ids: List[str] = Field(min_length=1, max_length=200)
+
+
+class BulkClaimResponse(BaseModel):
+    claimed: List[str]
+    skipped: Dict[str, str]  # vob_id → reason ("already_claimed", "not_found", "wrong_org")
+
+
+def _load_vob_in_org(db: Session, vob_id: str, org_id: str) -> CRMVOBRecord:
+    vob = db.query(CRMVOBRecord).filter(CRMVOBRecord.id == vob_id).first()
+    if not vob:
+        raise HTTPException(status_code=404, detail="VOB record not found")
+    if vob.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return vob
+
+
+@router.post("/vob-records/{vob_id}/claim", response_model=ClaimResponse)
+async def claim_vob(
+    request: Request,
+    vob_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Claim an unassigned VOB (assigns pulled_by_user_id to current user).
+
+    Idempotent if the caller already owns the record. Refuses to steal a
+    VOB that's already claimed by someone else — use unclaim+claim or
+    have an admin reassign via the PATCH endpoint.
+    """
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
+
+    vob = _load_vob_in_org(db, vob_id, org_id)
+
+    if vob.pulled_by_user_id is not None and vob.pulled_by_user_id != user.id:
+        raise HTTPException(status_code=409, detail="Already claimed by another user")
+
+    vob.pulled_by_user_id = user.id
+    if vob.pulled_at is None:
+        vob.pulled_at = datetime.utcnow()
+
+    log_audit(
+        db, org_id, user.id, ACTION_UPDATE, "crm_vob_record",
+        resource_id=vob.id, ip_address=get_client_ip(request),
+    )
+    db.commit()
+    db.refresh(vob)
+
+    return ClaimResponse(id=vob.id, pulled_by_user_id=vob.pulled_by_user_id, pulled_at=vob.pulled_at)
+
+
+@router.post("/vob-records/{vob_id}/unclaim", response_model=ClaimResponse)
+async def unclaim_vob(
+    request: Request,
+    vob_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Release a VOB back to the unassigned pool.
+
+    A user may unclaim their own VOB. Admins (clearpath_employee/superuser)
+    may unclaim anyone's.
+    """
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
+
+    vob = _load_vob_in_org(db, vob_id, org_id)
+
+    if vob.pulled_by_user_id is not None and vob.pulled_by_user_id != user.id:
+        if not (user.is_superuser or user.role == "clearpath_employee"):
+            raise HTTPException(status_code=403, detail="Only the owner or an admin can unclaim this VOB")
+
+    vob.pulled_by_user_id = None
+
+    log_audit(
+        db, org_id, user.id, ACTION_UPDATE, "crm_vob_record",
+        resource_id=vob.id, ip_address=get_client_ip(request),
+    )
+    db.commit()
+    db.refresh(vob)
+
+    return ClaimResponse(id=vob.id, pulled_by_user_id=vob.pulled_by_user_id, pulled_at=vob.pulled_at)
+
+
+@router.post("/vob-records/bulk-claim", response_model=BulkClaimResponse)
+async def bulk_claim_vobs(
+    request: Request,
+    payload: BulkClaimRequest,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Claim up to 200 VOBs in one transaction.
+
+    Skips records already claimed by another user, not in the caller's
+    org, or missing — returns those as `skipped` with a per-id reason.
+    Caller-already-owns rows count as `claimed` (idempotent).
+    """
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
+
+    rows = (
+        db.query(CRMVOBRecord)
+        .filter(CRMVOBRecord.id.in_(payload.vob_ids))
+        .all()
+    )
+    by_id = {str(r.id): r for r in rows}
+    now = datetime.utcnow()
+    claimed: List[str] = []
+    skipped: Dict[str, str] = {}
+
+    for vob_id in payload.vob_ids:
+        vob = by_id.get(vob_id)
+        if vob is None:
+            skipped[vob_id] = "not_found"
+            continue
+        if vob.organization_id != org_id:
+            skipped[vob_id] = "wrong_org"
+            continue
+        if vob.pulled_by_user_id is not None and vob.pulled_by_user_id != user.id:
+            skipped[vob_id] = "already_claimed"
+            continue
+        vob.pulled_by_user_id = user.id
+        if vob.pulled_at is None:
+            vob.pulled_at = now
+        claimed.append(str(vob.id))
+
+    if claimed:
+        # Single audit row per bulk action keeps the audit log readable;
+        # the resource_id is the comma-joined set so it's still grep-able.
+        log_audit(
+            db, org_id, user.id, ACTION_UPDATE, "crm_vob_record",
+            resource_id=",".join(claimed)[:255],
+            ip_address=get_client_ip(request),
+        )
+    db.commit()
+
+    return BulkClaimResponse(claimed=claimed, skipped=skipped)
+
+
+# =============================================================================
 # VOB QUEUE DASHBOARD — cross-lead queue view + metrics
 # =============================================================================
 
@@ -807,7 +978,11 @@ async def get_vob_queue(
         query = query.filter(CRMVOBRecord.pulled_by_user_id == pulled_by_user_id)
 
     if file_priority:
-        query = query.filter(CRMVOBRecord.file_priority == file_priority)
+        priorities = [p.strip() for p in file_priority.split(",") if p.strip()]
+        if len(priorities) == 1:
+            query = query.filter(CRMVOBRecord.file_priority == priorities[0])
+        elif priorities:
+            query = query.filter(CRMVOBRecord.file_priority.in_(priorities))
 
     if date_from:
         try:
@@ -829,26 +1004,23 @@ async def get_vob_queue(
     sort_col = getattr(CRMVOBRecord, sort_by, CRMVOBRecord.created_at)
     order = desc(sort_col) if sort_order == "desc" else sort_col.asc()
 
-    vobs = (
-        query.order_by(order)
+    # Single LEFT JOIN onto CRMLead — was two queries (VOB list + batched
+    # lead lookup). The join is on an indexed PK so cost is negligible and
+    # the response now needs only one round trip to the DB.
+    joined = (
+        query.outerjoin(CRMLead, CRMLead.id == CRMVOBRecord.lead_id)
+        .add_entity(CRMLead)
+        .order_by(order)
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
     )
 
-    # ── Enrich with lead info via batch lookup ──────────────────────────
-    lead_ids = list({v.lead_id for v in vobs if v.lead_id})
-    lead_map = {}
-    if lead_ids:
-        leads = db.query(CRMLead).filter(CRMLead.id.in_(lead_ids)).all()
-        lead_map = {l.id: l for l in leads}
-
     items = []
     def _num(x):
         return float(x) if isinstance(x, Decimal) else x
 
-    for v in vobs:
-        lead = lead_map.get(v.lead_id)
+    for v, lead in joined:
         items.append(VOBQueueItem(
             id=v.id,
             lead_id=v.lead_id,
@@ -1621,17 +1793,22 @@ async def apply_parsed_pdf(
     return _to_response(vob)
 
 
+STALE_THRESHOLD_HOURS = 48
+
+
 def _compute_vob_metrics(
     db: Session,
     org_id: str,
     biller_user_id: Optional[int] = None,
 ) -> VOBQueueMetrics:
-    """Compute VOB queue metrics in a single aggregation query.
+    """Compute VOB queue metrics in a small fixed set of aggregation queries.
 
     When biller_user_id is set, restrict the aggregation to VOBs assigned to
     that biller or unassigned — so a biller's dashboard counts mirror what
     they can see in the queue list.
     """
+    from datetime import timedelta
+
     base = db.query(CRMVOBRecord).filter(CRMVOBRecord.organization_id == org_id)
     if biller_user_id is not None:
         base = base.filter(or_(
@@ -1658,27 +1835,49 @@ def _compute_vob_metrics(
     )
     by_facility = {row[0]: row[1] for row in facility_rows if row[0]}
 
-    # Avg completion time (pulled_at → approved_at for approved VOBs)
+    # Count by file_priority (urgent/high/medium/low) — feeds priority filter chips
+    priority_rows = (
+        base.with_entities(CRMVOBRecord.file_priority, func.count())
+        .filter(CRMVOBRecord.file_priority.isnot(None))
+        .group_by(CRMVOBRecord.file_priority)
+        .all()
+    )
+    by_priority = {row[0]: row[1] for row in priority_rows if row[0]}
+
+    # Stale count: open VOBs (sent/in_progress) that were pulled > 48h ago.
+    # Frontend uses this as a "needs attention" banner; per-card highlighting
+    # uses the same threshold via pulled_at comparison.
+    stale_threshold = datetime.utcnow() - timedelta(hours=STALE_THRESHOLD_HOURS)
+    stale_count = (
+        base.filter(
+            CRMVOBRecord.status.in_(['sent', 'in_progress']),
+            CRMVOBRecord.pulled_at.isnot(None),
+            CRMVOBRecord.pulled_at < stale_threshold,
+        ).count()
+    )
+
+    # Avg completion time (pulled_at → approved_at for approved VOBs).
+    # Push to SQL: one aggregation row instead of loading every approved VOB
+    # into memory. EXTRACT(EPOCH ...) is Postgres syntax; if the test DB
+    # (SQLite) raises, fall back to None — tests don't assert on this field.
     avg_hours = None
     try:
-        completed = (
-            base.filter(
+        avg_seconds = (
+            base.with_entities(
+                func.avg(
+                    func.extract('epoch', CRMVOBRecord.approved_at - CRMVOBRecord.pulled_at)
+                )
+            )
+            .filter(
                 CRMVOBRecord.status.in_(["approved", "approved_with_funds"]),
                 CRMVOBRecord.pulled_at.isnot(None),
                 CRMVOBRecord.approved_at.isnot(None),
-            ).all()
+                CRMVOBRecord.approved_at >= CRMVOBRecord.pulled_at,
+            )
+            .scalar()
         )
-        deltas = []
-        for v in completed:
-            if v.approved_at and v.pulled_at:
-                try:
-                    delta_h = (v.approved_at - v.pulled_at).total_seconds() / 3600.0
-                    if delta_h >= 0:  # Ignore negative deltas (data integrity issue)
-                        deltas.append(delta_h)
-                except (TypeError, AttributeError):
-                    continue
-        if deltas:
-            avg_hours = round(sum(deltas) / len(deltas), 1)
+        if avg_seconds is not None:
+            avg_hours = round(float(avg_seconds) / 3600.0, 1)
     except Exception as e:
         logger.warning(f"VOB avg completion calc failed: {e}")
 
@@ -1686,5 +1885,7 @@ def _compute_vob_metrics(
         total=total,
         by_status=by_status,
         by_facility=by_facility,
+        by_priority=by_priority,
+        stale_count=stale_count,
         avg_completion_hours=avg_hours,
     )

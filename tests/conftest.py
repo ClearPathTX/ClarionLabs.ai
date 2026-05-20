@@ -146,6 +146,10 @@ from app.models.sqlalchemy_models import (
     ChatRoom, ChatRoomMember, ChatRoomMessage,
     # CRM note/follower/pre-screen models
     CRMAccount, CRMContact, CRMLeadNote, CRMLeadFollower, CRMPreScreenRecord,
+    # Workflow rules — prospect intake evaluates them on create; without this
+    # the create path logs a "no such table: crm_workflow_rules" warning and
+    # tests get noisy stderr (and the workflow side-effects silently no-op).
+    CRMWorkflowRule,
     # Invitation model
     OrganizationInvitation,
     # B.E.N. eligibility models
@@ -226,6 +230,7 @@ _TEST_TABLES = [
     CRMLeadNote.__table__,
     CRMLeadFollower.__table__,
     CRMPreScreenRecord.__table__,
+    CRMWorkflowRule.__table__,
     # --- Invitations (FK → organizations, users) ---
     OrganizationInvitation.__table__,
     # --- B.E.N. eligibility chain (FK order: payer → patient → policy → check) ---

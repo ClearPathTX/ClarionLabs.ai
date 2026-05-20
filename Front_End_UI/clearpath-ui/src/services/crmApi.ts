@@ -2516,6 +2516,56 @@ class CRMApiService {
     return response.json()
   }
 
+  async claimVob(vobId: string): Promise<VOBClaimResponse> {
+    const response = await apiFetch(`${this.baseUrl}/vob-records/${vobId}/claim`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || 'Failed to claim VOB')
+    }
+    return response.json()
+  }
+
+  async unclaimVob(vobId: string): Promise<VOBClaimResponse> {
+    const response = await apiFetch(`${this.baseUrl}/vob-records/${vobId}/unclaim`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || 'Failed to unclaim VOB')
+    }
+    return response.json()
+  }
+
+  async bulkClaimVobs(vobIds: string[]): Promise<VOBBulkClaimResponse> {
+    const response = await apiFetch(`${this.baseUrl}/vob-records/bulk-claim`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ vob_ids: vobIds }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || 'Failed to bulk-claim VOBs')
+    }
+    return response.json()
+  }
+
+  async updateVobStatus(leadId: number, vobId: string, status: string): Promise<VOBRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ status }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || 'Failed to update VOB status')
+    }
+    return response.json()
+  }
+
   // =========================================================================
   // VOB FILE ATTACHMENTS
   // =========================================================================
@@ -3364,6 +3414,8 @@ export interface VOBQueueMetrics {
   total: number
   by_status: Record<string, number>
   by_facility: Record<string, number>
+  by_priority: Record<string, number>
+  stale_count: number
   avg_completion_hours: number | null
 }
 
@@ -3373,6 +3425,17 @@ export interface VOBQueueResponse {
   page: number
   page_size: number
   metrics: VOBQueueMetrics
+}
+
+export interface VOBClaimResponse {
+  id: string
+  pulled_by_user_id: number | null
+  pulled_at: string | null
+}
+
+export interface VOBBulkClaimResponse {
+  claimed: string[]
+  skipped: Record<string, string>
 }
 
 // VOB Detail Drawer types
