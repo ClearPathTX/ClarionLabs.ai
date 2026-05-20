@@ -526,6 +526,8 @@ class CallLevelData(Base):
     gclid = Column(String, index=True)
     call_id = Column(BigInteger, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    # Multi-facility tenancy (Epic 12 Phase 2.3).
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
     caller_phone = Column(EncryptedString)
     caller_phone_hash = Column(String(64), nullable=True)
     call_datetime = Column(DateTime, index=True)
@@ -2803,6 +2805,9 @@ class PowerDialerLead(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    # Multi-facility tenancy (Epic 12 Phase 2.3). Backfill tries to slug-match
+    # the existing facility_name text field first; falls back to org default.
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
 
     # Meta Ads source identifiers (prefixes stripped: l:, ag:, as:, c:, f:)
     meta_lead_id = Column(String(50), nullable=True, index=True)  # From 'id' column, strip 'l:'
@@ -4267,6 +4272,9 @@ class DialerCallAttemptDB(Base):
     # Primary Key
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    # Multi-facility tenancy (Epic 12 Phase 2.3). Backfill inherits the
+    # facility from the parent PowerDialerLead row; falls back to org default.
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
 
     # Call identifiers
     call_sid = Column(String(50), nullable=False, unique=True, index=True)  # Twilio call SID
