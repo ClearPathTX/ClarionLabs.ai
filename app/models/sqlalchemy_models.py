@@ -355,7 +355,7 @@ class CrmLead(Base):
     primary_subscriber = Column(String(100))
     subscriber_dob = Column(Date)
     subscriber_employer = Column(String(255))
-    subscriber_ssn_encrypted = Column(String(255))
+    # subscriber_ssn_encrypted removed in migration 220 (Epic 13 Phase 2.9c batch 1) — 0 rows, no code refs.
 
     # Secondary Insurance
     sec_insurance_provider = Column(String(255))
