@@ -26,6 +26,8 @@ from app.models.sqlalchemy_models import (
     MetaAdsInsightsDemographics
 )
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.facility_context import FacilityContext, get_facility_context
+from app.services.facility_resolver import FacilityResolver, get_facility_resolver
 from app.schemas.meta_jsonb import extract_leads_from_actions
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -45,6 +47,61 @@ def _strip_act(account_id: Optional[str]) -> Optional[str]:
     if account_id and account_id.startswith("act_"):
         return account_id[4:]
     return account_id
+
+
+def _facility_meta_scope(
+    db: Session,
+    org_id: str,
+    facility_id: Optional[str],
+    resolver: Optional[FacilityResolver] = None,
+) -> tuple[Optional[List[str]], List[str]]:
+    """Resolve Meta ad-account ids (bare, no `act_`) for the current facility.
+
+    Epic 12 Phase 3.9 — mirrors `_facility_customer_scope` in
+    google_ads_dashboard_api.py. Returns
+    (account_ids_without_prefix, override_campaign_ids).
+
+    `facility_id is None` (all-facilities mode) → (None, []) meaning "no
+    extra filter". A facility with no Meta accounts attached returns
+    ([], []) — callers should apply the empty filter so the query
+    short-circuits to zero rows.
+    """
+    if facility_id is None:
+        return None, []
+    if resolver is None:
+        resolver = FacilityResolver(db, org_id, prewarmed=False)
+    account_ids, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "meta"
+    )
+    # Resolver stores account_ids with the prefix on Meta — strip to match
+    # how meta_ads_insights_daily / meta_ads_campaigns store them.
+    bare_accounts = [_strip_act(a) for a in account_ids if a]
+    bare_accounts = [a for a in bare_accounts if a]
+    return bare_accounts, list(override_campaigns)
+
+
+def _apply_meta_facility_scope(filters: list, model, account_ids: Optional[List[str]], override_campaigns: List[str]) -> list:
+    """Append a (account_id IN ... OR campaign_id IN ...) clause to `filters`.
+
+    Mirrors the Google Ads version but operates on the list of clauses
+    that meta_api builds before calling `.filter(*base_filter)`. Returns
+    the same list (mutated in-place plus returned for chaining).
+    """
+    if account_ids is None:
+        return filters
+    from sqlalchemy import or_ as _or, false as _false, and_ as _and
+    clauses = []
+    if account_ids and hasattr(model, "account_id"):
+        clauses.append(model.account_id.in_(account_ids))
+    if override_campaigns and hasattr(model, "campaign_id"):
+        clauses.append(model.campaign_id.in_(override_campaigns))
+    if not clauses:
+        filters.append(_false())
+    elif len(clauses) == 1:
+        filters.append(clauses[0])
+    else:
+        filters.append(_or(*clauses))
+    return filters
 
 
 # =============================================================================
@@ -253,11 +310,24 @@ async def get_user_or_none(
 @router.get("/accounts", response_model=List[MetaAccountResponse])
 async def get_meta_accounts(
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
-    """Get all Meta Ads accounts with summary stats"""
+    """Get all Meta Ads accounts with summary stats.
+
+    Epic 12 Phase 3.9 — when a facility is selected, only accounts whose
+    `facility_id` matches (or whose campaign-level overrides route to
+    this facility) are returned. Org admins viewing "all facilities"
+    (X-Facility-Id: all) see every account.
+    """
     try:
         # Get accounts with campaign counts and spend
+        base_filters = [
+            OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+            OrganizationMetaAdsAccount.is_active == True,
+        ]
+        if fctx.facility_id is not None:
+            base_filters.append(OrganizationMetaAdsAccount.facility_id == fctx.facility_id)
         results = db.query(
             OrganizationMetaAdsAccount.account_id,
             OrganizationMetaAdsAccount.account_name,
@@ -276,8 +346,7 @@ async def get_meta_accounts(
                 ), 0
             ).label('total_leads')
         ).filter(
-            OrganizationMetaAdsAccount.organization_id == ctx.org_id,
-            OrganizationMetaAdsAccount.is_active == True
+            *base_filters
         ).outerjoin(
             # OrganizationMetaAdsAccount.account_id is stored WITH the `act_`
             # prefix; MetaAdsCampaign.account_id is stored WITHOUT it.
@@ -326,7 +395,9 @@ async def get_meta_kpis(
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_none),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get Meta Ads KPI metrics with trends"""
     try:
@@ -344,6 +415,14 @@ async def get_meta_kpis(
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
             prev_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+
+        # Epic 12 Phase 3.9 — facility scope. Both windows get the same
+        # (account_id IN ... OR campaign_id IN ...) clause.
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, facility_accounts, override_campaigns)
+        _apply_meta_facility_scope(prev_filter, MetaAdsInsightsDaily, facility_accounts, override_campaigns)
 
         # Single query for current period - get all raw data
         current_data = db.query(
@@ -480,7 +559,9 @@ async def get_conversion_funnel(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get conversion funnel data.
 
@@ -507,6 +588,12 @@ async def get_conversion_funnel(
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+
+        # Epic 12 Phase 3.9 — facility scope.
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, facility_accounts, override_campaigns)
 
         insights = db.query(
             func.sum(MetaAdsInsightsDaily.impressions).label('impressions'),
@@ -574,7 +661,9 @@ async def get_timeseries(
     limit: Optional[int] = Query(None, ge=1, le=365, description="Max data points to return"),
     offset: int = Query(0, ge=0, description="Number of data points to skip"),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Get time series data for charts with optional pagination"""
     try:
@@ -586,6 +675,12 @@ async def get_timeseries(
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+
+        # Epic 12 Phase 3.9 — facility scope.
+        facility_accounts, override_campaigns = _facility_meta_scope(
+            db, ctx.org_id, fctx.facility_id, resolver=resolver
+        )
+        _apply_meta_facility_scope(base_filter, MetaAdsInsightsDaily, facility_accounts, override_campaigns)
 
         # Single query to get all data including actions
         all_data = db.query(

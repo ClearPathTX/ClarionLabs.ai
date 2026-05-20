@@ -5,6 +5,7 @@ import {
   type GoogleAdsAccount,
   type GoogleAdsCampaignOption,
 } from '../../../../services/googleAdsDashboardApi'
+import { useCurrentFacility } from '../../../../context/FacilityContext'
 
 interface GAFiltersProps {
   customerId: string
@@ -48,6 +49,11 @@ export const GAFilters = ({
   const [accounts, setAccounts] = useState<GoogleAdsAccount[]>([])
   const [campaigns, setCampaigns] = useState<GoogleAdsCampaignOption[]>([])
   const [accountsLoading, setAccountsLoading] = useState(true)
+  // Epic 12 Phase 3.9 — the backend already restricts /accounts to the
+  // current facility. "All accounts" only makes sense in all-facilities
+  // mode (org admin with X-Facility-Id: all).
+  const { currentFacility, isOrgAdmin } = useCurrentFacility()
+  const inAllFacilitiesMode = currentFacility === null && isOrgAdmin
 
   useEffect(() => {
     let cancelled = false
@@ -94,9 +100,14 @@ export const GAFilters = ({
         onChange={e => onCustomerChange(e.target.value)}
         aria-label="Google Ads account"
       >
-        <option value="">
-          {accountsLoading ? 'Loading accounts…' : 'All accounts'}
-        </option>
+        {inAllFacilitiesMode && (
+          <option value="">
+            {accountsLoading ? 'Loading accounts…' : 'All accounts'}
+          </option>
+        )}
+        {!inAllFacilitiesMode && accountsLoading && (
+          <option value="">Loading accounts…</option>
+        )}
         {accounts.map(a => (
           <option key={a.customer_id} value={a.customer_id}>
             {a.customer_id} · {a.campaign_count} campaigns · {fmtCurrency(a.total_spend)}

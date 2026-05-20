@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context
+from app.core.facility_context import FacilityContext, get_facility_context
+from app.services.facility_resolver import FacilityResolver, get_facility_resolver
 from app.models.sqlalchemy_models import (
     GoogleAdsCampaign,
     CampaignPerformance,
@@ -28,6 +30,7 @@ from app.models.sqlalchemy_models import (
     AdsPerformance,
     ConversionAction,
     OrganizationGA4Account,
+    OrganizationGoogleAdsAccount,
     SearchTermKeywordRecommendation,
     SearchTermNegativeKeywordRecommendation,
 )
@@ -111,6 +114,87 @@ def _pct_delta(curr: float, prev: float) -> float:
     if not prev:
         return 0.0
     return ((curr - prev) / prev) * 100.0
+
+
+def _facility_customer_scope(
+    db: Session,
+    org_id: str,
+    facility_id: Optional[str],
+    resolver: Optional[FacilityResolver] = None,
+) -> tuple[Optional[List[int]], List[str]]:
+    """Resolve the Google Ads customer_id set for the current facility.
+
+    Epic 12 Phase 3.9 — single helper used by every dashboard endpoint to
+    splice a `customer_id IN (...) OR campaign_id IN (...)` clause. The
+    resolver provides default account_ids (rows in
+    organization_google_ads_accounts where facility_id matches) plus
+    campaign_id overrides for the shared-account case.
+
+    Returns (customer_ids, override_campaign_ids):
+      - customer_ids: int list of Google Ads customer IDs scoped to the
+        facility, or None for all-facilities mode (no filter).
+      - override_campaign_ids: campaign IDs (strings) from
+        facility_campaign_overrides that route to this facility despite
+        living on a different account.
+
+    For all-facilities mode (facility_id is None) returns (None, []).
+    For unknown facilities or facilities with no accounts attached, returns
+    ([], []) — the caller should treat as "no data" and short-circuit.
+    """
+    if facility_id is None:
+        return None, []
+    if resolver is None:
+        resolver = FacilityResolver(db, org_id, prewarmed=False)
+    account_ids, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "google"
+    )
+    # The resolver returns strings; CampaignPerformance.customer_id is BigInteger.
+    int_account_ids = []
+    for cid in account_ids:
+        try:
+            int_account_ids.append(int(cid))
+        except (TypeError, ValueError):
+            continue
+    return int_account_ids, override_campaigns
+
+
+def _apply_facility_scope(
+    query,
+    model,
+    facility_customer_ids: Optional[List[int]],
+    override_campaign_ids: List[str],
+):
+    """Splice the (customer_id IN ... OR campaign_id IN ...) filter.
+
+    `facility_customer_ids=None` is the all-facilities sentinel; the
+    query is returned unchanged. An empty list means "facility has no
+    accounts attached" — we still apply the filter so the query
+    short-circuits to zero rows (otherwise the dashboard would silently
+    leak data from other facilities).
+    """
+    if facility_customer_ids is None:
+        return query
+    clauses = []
+    if facility_customer_ids and hasattr(model, "customer_id"):
+        clauses.append(model.customer_id.in_(facility_customer_ids))
+    if override_campaign_ids and hasattr(model, "campaign_id"):
+        # campaign_id columns on CampaignPerformance / GoogleAdsCampaign are
+        # BigInteger — coerce the resolver's string IDs.
+        coerced = []
+        for cid in override_campaign_ids:
+            try:
+                coerced.append(int(cid))
+            except (TypeError, ValueError):
+                continue
+        if coerced:
+            clauses.append(model.campaign_id.in_(coerced))
+    if not clauses:
+        # Facility has no accounts and no override campaigns — return zero rows.
+        return query.filter(False)
+    if len(clauses) == 1:
+        return query.filter(clauses[0])
+    from sqlalchemy import or_ as _or
+    return query.filter(_or(*clauses))
 
 
 def _ga4_connected(db: Session, org_id: str) -> tuple[bool, List[str]]:
@@ -371,6 +455,8 @@ class QualityScoreBucket(BaseModel):
 async def list_accounts(
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """All Google Ads customers visible to this org, with campaign count + spend.
 
@@ -378,17 +464,28 @@ async def list_accounts(
     `google_ads_campaigns`, lifetime spend from a pre-aggregated
     `campaign_performance` subquery. Avoids the N+1 that ran one spend
     query per customer on every dashboard mount.
+
+    Epic 12 Phase 3.9 — when a facility is selected the result is scoped
+    to that facility's customer_id list (plus any campaign-override
+    accounts). "All accounts" is only visible to org admins via
+    X-Facility-Id: all.
     """
-    spend_subq = (
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+    spend_subq_q = (
         db.query(
             CampaignPerformance.customer_id.label("customer_id"),
             func.coalesce(func.sum(CampaignPerformance.cost_micros), 0).label("cost_micros"),
         )
         .filter(CampaignPerformance.organization_id == tenant.org_id)
-        .group_by(CampaignPerformance.customer_id)
-        .subquery()
     )
-    rows = (
+    spend_subq_q = _apply_facility_scope(
+        spend_subq_q, CampaignPerformance, facility_customer_ids, override_campaigns
+    )
+    spend_subq = spend_subq_q.group_by(CampaignPerformance.customer_id).subquery()
+
+    rows_q = (
         db.query(
             GoogleAdsCampaign.customer_id.label("customer_id"),
             func.count(func.distinct(GoogleAdsCampaign.campaign_id)).label("campaign_count"),
@@ -396,9 +493,11 @@ async def list_accounts(
         )
         .outerjoin(spend_subq, spend_subq.c.customer_id == GoogleAdsCampaign.customer_id)
         .filter(GoogleAdsCampaign.organization_id == tenant.org_id)
-        .group_by(GoogleAdsCampaign.customer_id, spend_subq.c.cost_micros)
-        .all()
     )
+    rows_q = _apply_facility_scope(
+        rows_q, GoogleAdsCampaign, facility_customer_ids, override_campaigns
+    )
+    rows = rows_q.group_by(GoogleAdsCampaign.customer_id, spend_subq.c.cost_micros).all()
     return [
         AccountSummary(
             customer_id=str(r.customer_id),
@@ -414,9 +513,20 @@ async def list_campaigns(
     customer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
-    """Campaign options for the filter dropdown."""
+    """Campaign options for the filter dropdown.
+
+    Epic 12 Phase 3.9 — scoped to the facility's accounts + override
+    campaigns; an explicit `customer_id` query param must be one the
+    facility owns or the response is empty.
+    """
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
     q = db.query(GoogleAdsCampaign).filter(GoogleAdsCampaign.organization_id == tenant.org_id)
+    q = _apply_facility_scope(q, GoogleAdsCampaign, facility_customer_ids, override_campaigns)
     if customer_id is not None:
         q = q.filter(GoogleAdsCampaign.customer_id == customer_id)
     q = q.order_by(GoogleAdsCampaign.campaign_name)
@@ -467,6 +577,8 @@ async def get_kpis(
     ad_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Eight KPI cards with WoW delta (current range vs. prior range of equal length).
 
@@ -518,6 +630,11 @@ async def get_kpis(
         ad_group_id=ad_group_id,
         ad_id=ad_id,
     )
+    # Epic 12 Phase 3.9 — restrict to current facility's customer_id set.
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+    q = _apply_facility_scope(q, Source, facility_customer_ids, override_campaigns)
     r = q.one()
 
     def _derived(prefix: str) -> Dict[str, float]:
@@ -568,6 +685,8 @@ async def get_time_series(
     ad_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     start, end = resolve_date_range(days, start_date, end_date)
     Source = _resolve_kpi_source(ad_id, ad_group_id)
@@ -595,6 +714,11 @@ async def get_time_series(
         ad_group_id=ad_group_id,
         ad_id=ad_id,
     )
+    # Epic 12 Phase 3.9 — facility scope.
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+    q = _apply_facility_scope(q, Source, facility_customer_ids, override_campaigns)
 
     return [
         TimeSeriesPoint(
@@ -618,6 +742,8 @@ async def get_funnel(
     campaign_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Impressions -> Clicks -> Conversions (Google Ads native funnel)."""
     start, end = resolve_date_range(days, start_date, end_date)
@@ -634,6 +760,11 @@ async def get_funnel(
         q = q.filter(CampaignPerformance.customer_id == customer_id)
     if campaign_id is not None:
         q = q.filter(CampaignPerformance.campaign_id == campaign_id)
+    # Epic 12 Phase 3.9 — facility scope.
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+    q = _apply_facility_scope(q, CampaignPerformance, facility_customer_ids, override_campaigns)
     r = q.one()
     impressions = float(r.impressions or 0)
     clicks = float(r.clicks or 0)
@@ -662,6 +793,8 @@ async def get_impression_share(
     campaign_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Impression-weighted IS across the filter scope."""
     start, end = resolve_date_range(days, start_date, end_date)
@@ -680,6 +813,11 @@ async def get_impression_share(
         q = q.filter(CampaignPerformance.customer_id == customer_id)
     if campaign_id is not None:
         q = q.filter(CampaignPerformance.campaign_id == campaign_id)
+    # Epic 12 Phase 3.9 — facility scope.
+    facility_customer_ids, override_campaigns = _facility_customer_scope(
+        db, tenant.org_id, fctx.facility_id, resolver=resolver
+    )
+    q = _apply_facility_scope(q, CampaignPerformance, facility_customer_ids, override_campaigns)
     r = q.one()
     denom = float(r.imp_denom or 0)
     if not denom:

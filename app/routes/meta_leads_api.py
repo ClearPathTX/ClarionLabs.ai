@@ -25,7 +25,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_db, SessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, DialerFacility
-from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter, apply_facility_filter
+from app.core.facility_context import FacilityContext, get_facility_context
 from app.services.org_resolver import resolve_organization_id
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
 from app.services.cache_service import cache_get, cache_set
@@ -812,9 +813,15 @@ async def get_meta_leads_stats(
     days: int = Query(30, ge=1, le=365),
     facility_name: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
-    """Get statistics for Meta leads synced via polling"""
+    """Get statistics for Meta leads synced via polling.
+
+    Epic 12 Phase 3.9 — scoped to the current facility via
+    PowerDialerLead.facility_id when a facility is selected; org admins
+    in all-facilities mode see the org-wide aggregate.
+    """
     try:
         from app.services.timezone_service import today_in_org_tz, parse_org_date_range_to_utc
         end_local = today_in_org_tz(ctx.organization)
@@ -827,6 +834,7 @@ async def get_meta_leads_stats(
             PowerDialerLead.created_at >= start_date,
             PowerDialerLead.sheet_name.like("meta_%")
         )
+        base_query = apply_facility_filter(base_query, PowerDialerLead, fctx.facility_id)
 
         if facility_name:
             base_query = base_query.filter(PowerDialerLead.facility_name == facility_name)
@@ -834,14 +842,16 @@ async def get_meta_leads_stats(
         total = base_query.count()
 
         # By facility
-        by_facility = db.query(
+        by_facility_q = db.query(
             PowerDialerLead.facility_name,
             func.count(PowerDialerLead.id)
         ).filter(
             PowerDialerLead.organization_id == ctx.org_id,
             PowerDialerLead.created_at >= start_date,
             PowerDialerLead.sheet_name.like("meta_%")
-        ).group_by(PowerDialerLead.facility_name).all()
+        )
+        by_facility_q = apply_facility_filter(by_facility_q, PowerDialerLead, fctx.facility_id)
+        by_facility = by_facility_q.group_by(PowerDialerLead.facility_name).all()
 
         # By status
         by_status = db.query(
@@ -852,6 +862,7 @@ async def get_meta_leads_stats(
             PowerDialerLead.created_at >= start_date,
             PowerDialerLead.sheet_name.like("meta_%")
         )
+        by_status = apply_facility_filter(by_status, PowerDialerLead, fctx.facility_id)
         if facility_name:
             by_status = by_status.filter(PowerDialerLead.facility_name == facility_name)
         by_status = dict(by_status.group_by(PowerDialerLead.dialer_status).all())
@@ -865,6 +876,7 @@ async def get_meta_leads_stats(
             PowerDialerLead.created_at >= start_date,
             PowerDialerLead.sheet_name.like("meta_%")
         )
+        daily = apply_facility_filter(daily, PowerDialerLead, fctx.facility_id)
         if facility_name:
             daily = daily.filter(PowerDialerLead.facility_name == facility_name)
         daily = daily.group_by(func.date(PowerDialerLead.created_at)).order_by('date').all()

@@ -29,6 +29,7 @@ import {
   clearMetaAdsCache,
 } from '../services/metaAdsApi'
 import { clearMetaDashboardV2Cache } from '../services/metaDashboardV2Api'
+import { useCurrentFacility } from '../context/FacilityContext'
 
 type TabId = 'overview' | 'campaigns' | 'ad-sets' | 'ads' | 'audiences' | 'leads'
 
@@ -90,6 +91,11 @@ export const MetaDashboard = () => {
   const [accounts, setAccounts] = useState<MetaAccount[]>([])
   const [accountsLoading, setAccountsLoading] = useState(true)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  // Epic 12 Phase 3.9 — when a facility is selected, the backend already
+  // restricts /meta/accounts to that facility. The "All accounts" sentinel
+  // is only meaningful in all-facilities mode (org admins).
+  const { currentFacility, isOrgAdmin } = useCurrentFacility()
+  const inAllFacilitiesMode = currentFacility === null && isOrgAdmin
 
   useEffect(() => {
     let cancelled = false
@@ -124,10 +130,17 @@ export const MetaDashboard = () => {
 
   const accountOptions = useMemo(
     () => [
-      { value: '', label: accountsLoading ? 'Loading accounts…' : 'All accounts' },
+      // "All accounts" is only available when the user is in
+      // all-facilities mode (org admin viewing X-Facility-Id: all).
+      // In single-facility mode the backend already restricts the
+      // returned account set, so the sentinel would simply repeat the
+      // top of the list — hide it to make the scoping obvious.
+      ...(inAllFacilitiesMode
+        ? [{ value: '', label: accountsLoading ? 'Loading accounts…' : 'All accounts' }]
+        : []),
       ...accounts.map(a => ({ value: a.account_id, label: a.name })),
     ],
-    [accounts, accountsLoading],
+    [accounts, accountsLoading, inAllFacilitiesMode],
   )
 
   // `cla cla-cp` carries `height: 100vh; overflow: hidden` from analyst-v3.css

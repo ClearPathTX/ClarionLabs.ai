@@ -105,16 +105,30 @@ def notify_crm_event(
     title: str,
     message: str,
     extra_data: Optional[dict] = None,
+    facility_id: Optional[str] = None,
 ):
     """
     Send a CRM notification to a user, respecting their preferences.
 
     Creates an in-app Notification row and optionally queues an email.
+
+    Epic 12 Phase 3.10 — when `facility_id` is provided (or already
+    present in `extra_data`), the Notification's `extra_data` is
+    augmented with it so the notification list can filter by the
+    user's currently selected facility. Pass None for org-level events
+    (billing, system) — those should remain visible across all
+    facility selections.
     """
     if not target_user_id:
         return
 
     prefs = get_user_crm_pref(db, target_user_id, event_type)
+
+    # Phase 3.10 — fold facility_id into extra_data so the notification
+    # list filter can find it without a schema change.
+    payload = dict(extra_data or {})
+    if facility_id is not None and "facility_id" not in payload:
+        payload["facility_id"] = facility_id
 
     if prefs["in_app"]:
         notification = Notification(
@@ -124,7 +138,7 @@ def notify_crm_event(
             message=message,
             notification_type=f"crm_{event_type}",
             severity="info",
-            extra_data=extra_data or {},
+            extra_data=payload,
         )
         db.add(notification)
         db.flush()
@@ -238,12 +252,16 @@ def notify_managers(
     title: str,
     message: str,
     extra_data: Optional[dict] = None,
+    facility_id: Optional[str] = None,
 ):
     """
     Send a CRM notification to all admin/owner users in the organization.
 
     Used for events that require manager attention (VOB in-progress,
-    pitch notes, refer-outs, etc.).
+    pitch notes, refer-outs, etc.). When `facility_id` is provided it is
+    propagated into each notification's `extra_data` so the facility
+    filter on the notification list can scope correctly (Epic 12 Phase
+    3.10).
     """
     from app.models.sqlalchemy_models import OrganizationMember
 
@@ -262,6 +280,7 @@ def notify_managers(
             notify_crm_event(
                 db, org_id, event_type, member.user_id,
                 title=title, message=message, extra_data=extra_data,
+                facility_id=facility_id,
             )
 
         logger.debug(f"notify_managers: {event_type} sent to {len(members)} managers in org {org_id}")
@@ -276,13 +295,15 @@ def notify_billers(
     title: str,
     message: str,
     extra_data: Optional[dict] = None,
+    facility_id: Optional[str] = None,
 ):
     """
     Send a CRM notification to all biller-role users in the organization.
 
     Falls back to admins/owners when the org has no biller users — otherwise
     a "Send to Biller Queue" action would silently drop on the floor for orgs
-    that handle VOBs in-house.
+    that handle VOBs in-house. `facility_id` is propagated through (Epic 12
+    Phase 3.10) so billers can filter notifications by facility.
     """
     from app.models.sqlalchemy_models import OrganizationMember
 
@@ -299,13 +320,14 @@ def notify_billers(
 
         if not billers:
             # No external biller — managers handle VOBs themselves.
-            notify_managers(db, org_id, event_type, title, message, extra_data)
+            notify_managers(db, org_id, event_type, title, message, extra_data, facility_id=facility_id)
             return
 
         for member in billers:
             notify_crm_event(
                 db, org_id, event_type, member.user_id,
                 title=title, message=message, extra_data=extra_data,
+                facility_id=facility_id,
             )
 
         logger.debug(f"notify_billers: {event_type} sent to {len(billers)} billers in org {org_id}")

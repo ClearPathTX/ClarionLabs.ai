@@ -41,7 +41,8 @@ from app.models.auto_dialer_schemas import (
 from app.services.auto_dialer_service import get_rep_dialer_session_sync
 from app.services import salesforce_service
 from app.core.security import get_current_user, get_current_active_user
-from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter, apply_facility_filter
+from app.core.facility_context import FacilityContext, get_facility_context
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
 from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest, ClientEventPayload
@@ -225,7 +226,7 @@ async def post_my_client_event(
 async def get_my_assigned_leads(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
     status: Optional[str] = None,
     facility: Optional[str] = None,
     limit: int = 100,
@@ -233,12 +234,18 @@ async def get_my_assigned_leads(
     """
     Get leads assigned to the current rep.
 
-    Shows combined view of all assigned facilities.
+    Scoped by the current FacilityContext — only leads from the currently
+    selected facility are returned. Org admins in "all facilities" mode
+    (X-Facility-Id: all) see leads across every facility in the org.
     """
+    ctx = fctx.tenant
     query = db.query(PowerDialerLead).filter(
         PowerDialerLead.assigned_rep_id == current_user.id,
         PowerDialerLead.organization_id == ctx.org_id,
     )
+    # Epic 12 Phase 3.8 — restrict to current facility unless org admin
+    # opted into all-facilities mode (fctx.facility_id is None).
+    query = apply_facility_filter(query, PowerDialerLead, fctx.facility_id)
 
     if status:
         query = query.filter(PowerDialerLead.dialer_status == status)
@@ -269,12 +276,17 @@ async def get_my_assigned_leads(
 async def get_my_facilities(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
     """
     Get list of facilities with leads assigned to current rep.
+
+    In facility-scoped mode this returns at most a single row (the
+    current facility); in all-facilities mode it groups across every
+    facility in the org.
     """
-    results = db.query(
+    ctx = fctx.tenant
+    base_q = db.query(
         PowerDialerLead.facility_name,
         func.count(PowerDialerLead.id).label('total'),
         func.sum(
@@ -283,9 +295,9 @@ async def get_my_facilities(
     ).filter(
         PowerDialerLead.assigned_rep_id == current_user.id,
         PowerDialerLead.organization_id == ctx.org_id,
-    ).group_by(
-        PowerDialerLead.facility_name
-    ).all()
+    )
+    base_q = apply_facility_filter(base_q, PowerDialerLead, fctx.facility_id)
+    results = base_q.group_by(PowerDialerLead.facility_name).all()
 
     return [
         {
@@ -1155,7 +1167,7 @@ async def get_my_dialer_stats(
 async def get_my_call_history(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
     limit: int = Query(200, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     outcome: Optional[str] = Query(None, description="Filter by last_outcome"),
@@ -1167,6 +1179,7 @@ async def get_my_call_history(
     from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
     from app.models.power_dialer_schemas import PowerDialerLeadResponse
 
+    ctx = fctx.tenant
     # Primary filter: leads this rep actually dialed (last_connected_rep_id is
     # stamped at call time).  For historical leads dialed before this field was
     # populated, fall back to the rep's assigned facilities.
@@ -1193,6 +1206,9 @@ async def get_my_call_history(
         PowerDialerLead.organization_id == ctx.org_id,
         rep_filter,
     )
+    # Epic 12 Phase 3.8 — facility-scope the history. In all-facilities
+    # mode (fctx.facility_id is None) the filter is a no-op.
+    query = apply_facility_filter(query, PowerDialerLead, fctx.facility_id)
 
     # Optional filters
     if outcome:
@@ -1327,7 +1343,7 @@ async def get_age_group_selection(
 async def get_age_group_stats(
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
     """Get lead counts per age group for the rep's assigned facilities.
 
@@ -1336,10 +1352,14 @@ async def get_age_group_stats(
       - total: all leads in the age group
       - callable_today: leads still needing calls today (attempts_today < daily_target)
       - daily_target: per-day call target for this age group
+
+    Scoped to the current FacilityContext. In all-facilities mode (org
+    admin) every assigned facility is aggregated.
     """
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
     from datetime import timedelta, date as date_cls
 
+    ctx = fctx.tenant
     # Get rep's assigned facilities from FacilityRepAssignmentDB
     assignments = marketing_db.query(FacilityRepAssignmentDB).filter(
         FacilityRepAssignmentDB.rep_id == current_user.id,
@@ -1363,11 +1383,19 @@ async def get_age_group_stats(
     effective_created = func.coalesce(PowerDialerLead.created_time, now)
     callable_statuses = ['new', 'retry', 'scheduled']
 
-    base_filter = and_(
+    # Epic 12 Phase 3.8 — when a single facility is selected, additionally
+    # restrict by PowerDialerLead.facility_id so the rep's stats reflect
+    # only that facility. In all-facilities mode (fctx.facility_id is None)
+    # we keep the legacy behavior of aggregating across every assigned
+    # facility_name.
+    base_clauses = [
         PowerDialerLead.facility_name.in_(facility_names),
         PowerDialerLead.organization_id == ctx.org_id,
         PowerDialerLead.is_duplicate == False,
-    )
+    ]
+    if fctx.facility_id is not None:
+        base_clauses.append(PowerDialerLead.facility_id == fctx.facility_id)
+    base_filter = and_(*base_clauses)
 
     # "Callable today" filter: lead hasn't hit its daily target yet
     # Either last_attempt_date != today (fresh day) OR attempts_today < daily_target

@@ -12,9 +12,52 @@ from app.models.sqlalchemy_models import (
 )
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.facility_context import FacilityContext, get_facility_context
 from loguru import logger
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
+
+
+def _apply_notification_facility_filter(query, facility_id: Optional[str]):
+    """Restrict a Notification query to the current facility (Epic 12 Phase 3.10).
+
+    Notifications carry the relevant facility_id in their `extra_data`
+    JSONB blob (see `crm_notification_service.notify_crm_event`). When
+    a facility is selected we keep:
+      - rows whose `extra_data->>'facility_id' = facility_id`
+      - rows with NO facility_id tagged (legacy notifications + global
+        org-level events like billing alerts that shouldn't disappear
+        when a user picks a facility).
+
+    All-facilities mode (`facility_id is None`) is a no-op — every
+    notification for the user is returned.
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_ as _or, String as _String
+    # Postgres path uses the JSONB ->> operator via SQLAlchemy's astext.
+    # For SQLite tests, extra_data is TEXT — fall back to substring match.
+    try:
+        astext_col = Notification.extra_data["facility_id"].astext
+        return query.filter(
+            _or(
+                astext_col == facility_id,
+                astext_col.is_(None),
+                Notification.extra_data.is_(None),
+            )
+        )
+    except Exception:
+        # SQLite / non-JSONB backend — extra_data stored as JSON-encoded
+        # TEXT. Use a LIKE on the serialized form as a defensive fallback.
+        like_pattern = f'%"facility_id": "{facility_id}"%'
+        return query.filter(
+            _or(
+                Notification.extra_data.is_(None),
+                Notification.extra_data.cast(_String).like(like_pattern),
+                # Legacy rows without facility_id tag should still appear.
+                ~Notification.extra_data.cast(_String).like('%"facility_id"%'),
+            )
+        )
 
 
 # Pydantic schemas
@@ -622,12 +665,20 @@ def get_notifications(
     notification_type: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
-    """Get notifications for the current user"""
+    """Get notifications for the current user.
+
+    Epic 12 Phase 3.10 — scoped to the current facility. Notifications
+    with a `facility_id` in their `extra_data` show only when that
+    facility matches the active selection; notifications without a
+    `facility_id` (legacy + org-level events) always show.
+    """
     query = db.query(Notification).filter(
         Notification.user_id == current_user.id
     )
+    query = _apply_notification_facility_filter(query, fctx.facility_id)
 
     if unread_only:
         query = query.filter(Notification.is_read == False)
@@ -646,12 +697,15 @@ def get_notifications(
 def get_notification_stats(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
-    """Get notification statistics"""
-    notifications = db.query(Notification).filter(
+    """Get notification statistics (facility-scoped — Epic 12 Phase 3.10)."""
+    base_q = db.query(Notification).filter(
         Notification.user_id == current_user.id
-    ).all()
+    )
+    base_q = _apply_notification_facility_filter(base_q, fctx.facility_id)
+    notifications = base_q.all()
 
     unread_count = sum(1 for n in notifications if not n.is_read)
 
@@ -672,14 +726,17 @@ def get_notification_stats(
 def get_anomaly_unread_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
     """Return count + latest-severity + oldest-unread for the sidebar badge."""
-    rows = db.query(Notification).filter(
+    q = db.query(Notification).filter(
         Notification.user_id == current_user.id,
         Notification.notification_type == 'anomaly_detected',
         Notification.is_read == False,  # noqa: E712  (SQLAlchemy comparison idiom)
-    ).order_by(Notification.created_at.asc()).all()
+    )
+    q = _apply_notification_facility_filter(q, fctx.facility_id)
+    rows = q.order_by(Notification.created_at.asc()).all()
 
     if not rows:
         return AnomalyUnreadSummary(count=0)
@@ -702,13 +759,16 @@ def get_template_run_unread_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
+    fctx: FacilityContext = Depends(get_facility_context),
 ):
     """Return count + latest-severity + oldest-unread for the Recent-runs badge."""
-    rows = db.query(Notification).filter(
+    q = db.query(Notification).filter(
         Notification.user_id == current_user.id,
         Notification.notification_type == 'template_run_complete',
         Notification.is_read == False,  # noqa: E712  (SQLAlchemy comparison idiom)
-    ).order_by(Notification.created_at.asc()).all()
+    )
+    q = _apply_notification_facility_filter(q, fctx.facility_id)
+    rows = q.order_by(Notification.created_at.asc()).all()
 
     if not rows:
         return TemplateRunUnreadSummary(count=0)
