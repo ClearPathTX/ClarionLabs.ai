@@ -336,7 +336,15 @@ class CrmLead(Base):
     patient_email_opt_in = Column(Boolean, default=False)
     patient_name = Column(String(255))
 
-    # Emergency Contacts — ec1_*/ec2_* removed in migration 222 (Epic 13 Phase 2.9c batch 3) — 0 rows, no active code refs.
+    # Emergency Contacts
+    ec1_name = Column(String(255))
+    ec1_phone = Column(String(50))
+    ec1_email = Column(String(255))
+    ec1_relationship = Column(String(100))
+    ec2_name = Column(String(255))
+    ec2_phone = Column(String(50))
+    ec2_email = Column(String(255))
+    ec2_relationship = Column(String(100))
 
     # Insurance Information
     verify_tx_link = Column(String(500))

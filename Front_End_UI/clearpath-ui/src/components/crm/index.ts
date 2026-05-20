@@ -12,7 +12,7 @@ export { Sparkline, MiniBar, TrendBadge } from './Sparkline'
 export { VirtualizedList, useInfiniteScroll } from './VirtualizedList'
 export {
   DetailSection, DetailField,
-  DetailsSection, PatientSection,
+  DetailsSection, PatientSection, EmergencyContactsSection,
   InsurancePrimarySection, InsuranceSecondarySection,
   FinanceSection, TravelSection, AdmitAlertSection,
   ClinicalSection, ReferOutSection, MarketingDataSection,
