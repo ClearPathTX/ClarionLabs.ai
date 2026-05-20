@@ -268,6 +268,91 @@ def org_query(db: Session, model, org_id: Optional[str]) -> Query:
     return db.query(model).filter(model.organization_id == org_id)
 
 
+def apply_facility_filter(
+    query: Query,
+    model,
+    facility_id: Optional[str],
+    *,
+    include_campaign_overrides: bool = False,
+    resolver=None,
+    platform: Optional[str] = None,
+) -> Query:
+    """Apply facility filter to an existing SQLAlchemy query (Epic 12 Phase 3.2).
+
+    Mirrors `apply_org_filter`. Used by Phase 3 read paths to scope
+    queries to the current request's facility.
+
+    Args:
+      query: an existing SQLAlchemy Query.
+      model: the model class being filtered. Must have a `facility_id` column.
+      facility_id: the current facility ID, or None for "all facilities"
+        mode (org admins viewing aggregate data).
+      include_campaign_overrides: when True and the model has a
+        `campaign_id` column, also include rows whose campaign_id is in
+        the resolver's override list for this facility. Used for the
+        shared-account case (one ad account split across facilities by
+        campaign).
+      resolver: a FacilityResolver instance. Required when
+        include_campaign_overrides=True. The resolver provides
+        `get_facility_campaign_scope(facility_id, platform)` returning
+        (default_account_ids, override_campaign_ids).
+      platform: required when include_campaign_overrides=True — 'google'
+        or 'meta'. Tells the resolver which platform's overrides to fetch.
+
+    Behavior:
+      - facility_id is None → no-op (all-facilities mode).
+      - facility_id is set + include_campaign_overrides=False →
+        WHERE model.facility_id = facility_id.
+      - facility_id is set + include_campaign_overrides=True →
+        WHERE model.facility_id = facility_id OR model.campaign_id IN (override_ids).
+
+    Usage:
+        # Simple case — query rows owned by current facility:
+        query = apply_facility_filter(query, CrmLead, ctx.facility_id)
+
+        # Shared-account case — also include override campaigns:
+        query = apply_facility_filter(
+            query, MetaAdsInsight, ctx.facility_id,
+            include_campaign_overrides=True, resolver=resolver, platform='meta'
+        )
+    """
+    if facility_id is None:
+        return query  # all-facilities mode — no filter
+
+    if not include_campaign_overrides:
+        return query.filter(model.facility_id == facility_id)
+
+    # Shared-account-aware filter.
+    if resolver is None:
+        raise ValueError(
+            "resolver is required when include_campaign_overrides=True"
+        )
+    if platform is None:
+        raise ValueError(
+            "platform is required when include_campaign_overrides=True"
+        )
+    if not hasattr(model, "campaign_id"):
+        raise ValueError(
+            f"Model {model.__name__} has no campaign_id column; "
+            "include_campaign_overrides requires it."
+        )
+
+    from sqlalchemy import or_
+    _default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, platform
+    )
+    if not override_campaigns:
+        # No overrides for this facility on this platform — fall back to
+        # the simple facility_id filter.
+        return query.filter(model.facility_id == facility_id)
+    return query.filter(
+        or_(
+            model.facility_id == facility_id,
+            model.campaign_id.in_(override_campaigns),
+        )
+    )
+
+
 def require_access(min_level: AccessLevel) -> Callable:
     """FastAPI dependency factory that gates a route on subscription tier.
 
