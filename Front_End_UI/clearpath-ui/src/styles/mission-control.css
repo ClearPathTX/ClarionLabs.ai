@@ -4904,6 +4904,69 @@ body {
   flex: 0 0 auto;
 }
 
+/* ── Facility switcher (Epic 12 Phase 2.8) ───────────────── */
+.facility-switcher { position: relative; flex: 0 0 auto; }
+.facility-switcher-trigger {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+.facility-switcher-trigger:hover {
+  background: var(--surface-alt, var(--surface));
+  border-color: var(--ink-mute);
+}
+.facility-switcher-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.facility-switcher-caret { font-size: 10px; color: var(--ink-mute); }
+.facility-switcher-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 50;
+  min-width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  box-shadow: var(--shadow-sm, 0 2px 8px rgba(0,0,0,0.08));
+  padding: 4px;
+}
+.facility-switcher-item {
+  width: 100%;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+.facility-switcher-item:hover { background: var(--surface-alt, rgba(0,0,0,0.04)); }
+.facility-switcher-item.is-selected {
+  background: var(--accent-soft, rgba(0,0,0,0.06));
+  font-weight: 600;
+}
+.facility-switcher-item-name { flex: 1 1 auto; }
+.facility-switcher-item-meta {
+  font-size: 11px;
+  color: var(--ink-mute);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 /* ── Mini call bar (floating pill) ───────────────────────── */
 .mini-call-bar {
   position: fixed;

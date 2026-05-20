@@ -10,6 +10,7 @@ import {
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
 import { ModuleSwitcher } from './ModuleSwitcher'
 import { GlobalNavThemeToggle } from './GlobalNavThemeToggle'
+import { FacilitySwitcher } from './FacilitySwitcher'
 
 /* ============================================================
  * GlobalNav — the unified header that sits at the top of every
@@ -150,6 +151,10 @@ export function GlobalNav({
         {/* Theme toggle — sun/moon. Available on every page that mounts
             GlobalNav so the user can flip the theme from anywhere. */}
         {!hideThemeToggle && <GlobalNavThemeToggle />}
+
+        {/* Facility switcher (Epic 12 Phase 2.8) — self-hides for
+            single-facility orgs so most users never see it. */}
+        <FacilitySwitcher />
 
         {/* Profile (right-aligned) */}
         <div className="global-nav-profile">{resolvedProfile}</div>
