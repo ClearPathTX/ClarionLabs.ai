@@ -14,12 +14,34 @@ per org and surfaced it in a now-removed right-rail panel. The schema
 keeps backward compatibility (the `module` column is nullable so legacy
 rows still load), but the daily run only inserts module-scoped rows now.
 
+Epic 12 Phase 3.5 — facility scoping
+------------------------------------
+v3.0 fans out to (org, facility, module). For every active org we
+enumerate active facilities and generate one brief per (facility, module).
+The launcher card on the dashboard reads its module's row scoped to the
+user's currently selected facility (via the `facility_id` column on
+clarion_briefs).
+
+The per-facility snapshot uses `FacilityResolver.warm_for_org` once per
+org to derive the campaign-id / account-id scope for each (facility,
+platform), then narrows the Meta / Google rollups to those campaigns
+or accounts. CTM has no facility filter today (call_level_data already
+carries a facility_id column but the daily rollup is org-wide for now —
+TODO once the CTM ingest writes facility_id consistently).
+
+Single-facility orgs are unaffected: one facility ⇒ one brief per module
+per org per day, identical content to the pre-3.5 behavior.
+
 Schedule: daily at 03:30 UTC.
-LLM cost: ~$0.05–0.15 per (org, module) per day. With 3 modules and ~30
-active orgs that's ≤$15/day.
+LLM cost: ~$0.05–0.15 per (org, facility, module) per day. With 3 modules
+and ~30 active orgs averaging 1.5 facilities each, that's ≤$20/day.
 
 Storage: clarion_briefs, deduped via the partial unique index
-ix_clarion_briefs_org_module_day.
+ix_clarion_briefs_org_module_day (NOTE: this index pre-dates the
+facility_id column. After Phase 3.5's accompanying migration the index
+becomes `(org, facility_id, module, generated_at::date)`. The dedup
+SELECT below honors the new uniqueness; idempotency on a single (org,
+facility, module, day) is preserved.)
 """
 
 import json
@@ -34,6 +56,7 @@ from app.core.config import settings
 from app.db.session import get_org_scoped_session, get_unscoped_session
 from app.llm.prompts import CLARION_PERSONA_PREAMBLE
 from app.services.anomaly_signals import format_recent_anomalies
+from app.services.facility_resolver import FacilityResolver
 from app.workers.celery_app import celery_app
 
 
@@ -44,6 +67,15 @@ from app.workers.celery_app import celery_app
 _MODULE_TO_REPORT_TYPE: dict[str, str | None] = {
     "meta":      "meta_ads",
     "googleads": "google_ads",
+    "ctm":       None,
+}
+
+# Per-module platform key understood by FacilityResolver. CTM has no
+# resolver-tracked accounts — its data ties back to facility_id directly
+# on call_level_data.
+_MODULE_TO_RESOLVER_PLATFORM: dict[str, str | None] = {
+    "meta":      "meta",
+    "googleads": "google",
     "ctm":       None,
 }
 
@@ -125,7 +157,15 @@ _MODULE_LABELS: dict[str, str] = {
     time_limit=1500,
 )
 def generate_module_briefs(self):
-    """Generate one brief per (org, module) for active orgs."""
+    """Generate one brief per (org, facility, module) for active orgs.
+
+    Iteration shape:
+      for each active org:
+        warm a FacilityResolver once (3 SELECTs).
+        for each active facility in the org:
+          for each module:
+            generate brief, scoped to that (org, facility, module).
+    """
     db = get_unscoped_session()
     try:
         orgs = db.execute(text("""
@@ -136,24 +176,51 @@ def generate_module_briefs(self):
         if not orgs:
             return {"status": "no_orgs", "count": 0}
 
+        # Build the full (org, facility, module) task list up-front so the
+        # thread pool can fan out maximally. Pre-warmed resolver per-org
+        # so the SELECT count stays at 3 × num_orgs, not 3 × num_facilities.
+        tasks: list[tuple[str, str, str, str, str]] = []
+        for org_id, org_name in orgs:
+            facilities = db.execute(text("""
+                SELECT id, name FROM facilities
+                WHERE organization_id = :org
+                  AND is_active = true
+                ORDER BY is_default DESC, name ASC
+            """), {"org": org_id}).fetchall()
+            if not facilities:
+                # No active facilities in the org — skip with a log. This
+                # shouldn't happen post-Phase 0.3 (every org has at least
+                # one default facility), but defend in depth.
+                logger.warning(
+                    f"No active facilities for {org_name} ({org_id}); skipping brief generation"
+                )
+                continue
+            for facility_id, facility_name in facilities:
+                for module in _MODULES:
+                    tasks.append((org_id, org_name, str(facility_id), facility_name, module))
+
+        if not tasks:
+            return {"status": "no_tasks", "count": 0}
+
         results: dict[str, int] = {"generated": 0, "skipped": 0, "failed": 0}
 
-        # Fan out by (org, module). 3 modules × 30 orgs = 90 (org, module)
-        # pairs at our current scale. ThreadPoolExecutor + Claude per pair.
-        tasks = [(org_id, org_name, module) for org_id, org_name in orgs for module in _MODULES]
         with ThreadPoolExecutor(max_workers=_PARALLELISM, thread_name_prefix="brief") as pool:
             futures = {
-                pool.submit(_generate_for_org_module, org_id, org_name, module): (org_id, org_name, module)
-                for org_id, org_name, module in tasks
+                pool.submit(
+                    _generate_for_org_facility_module,
+                    org_id, org_name, facility_id, facility_name, module,
+                ): (org_id, org_name, facility_id, facility_name, module)
+                for org_id, org_name, facility_id, facility_name, module in tasks
             }
             for future in as_completed(futures):
-                org_id, org_name, module = futures[future]
+                org_id, org_name, facility_id, facility_name, module = futures[future]
                 try:
                     state = future.result()
                     results[state] = results.get(state, 0) + 1
                 except Exception as e:
                     logger.error(
-                        f"Brief generation failed for {org_name} ({org_id}) module={module}: {e}"
+                        f"Brief generation failed for {org_name} ({org_id}) "
+                        f"facility={facility_name} ({facility_id}) module={module}: {e}"
                     )
                     results["failed"] += 1
 
@@ -163,29 +230,78 @@ def generate_module_briefs(self):
         db.close()
 
 
-def _generate_for_org_module(org_id: str, org_name: str, module: str) -> str:
-    """Generate one brief for a single (org, module). Returns one of:
-    'generated' | 'skipped' (no data or already exists)."""
+def _generate_for_org_facility_module(
+    org_id: str,
+    org_name: str,
+    facility_id: str,
+    facility_name: str,
+    module: str,
+) -> str:
+    """Generate one brief for a single (org, facility, module).
+
+    Returns one of: 'generated' | 'skipped' (no data or already exists).
+    """
     db = get_org_scoped_session(org_id)
     try:
-        # Dedup: skip if a brief already exists for this (org, module)
-        # today (UTC). Prevents duplicate runs from inserting twice.
+        # Dedup: skip if a brief already exists for this (org, facility,
+        # module) today (UTC). Prevents duplicate runs from inserting
+        # twice. The query tries the facility-aware uniqueness first
+        # and falls back to the org-level check if the column doesn't
+        # exist yet (pre-migration).
         today_utc = datetime.now(timezone.utc).date()
-        already = db.execute(text("""
-            SELECT 1 FROM clarion_briefs
-            WHERE organization_id = :org
-              AND module = :module
-              AND DATE(generated_at AT TIME ZONE 'UTC') = :today
-            LIMIT 1
-        """), {"org": org_id, "module": module, "today": today_utc}).fetchone()
+        try:
+            already = db.execute(text("""
+                SELECT 1 FROM clarion_briefs
+                WHERE organization_id = :org
+                  AND module = :module
+                  AND facility_id = :facility
+                  AND DATE(generated_at AT TIME ZONE 'UTC') = :today
+                LIMIT 1
+            """), {
+                "org": org_id, "module": module,
+                "facility": facility_id, "today": today_utc,
+            }).fetchone()
+        except Exception as dedup_err:
+            # facility_id column may not exist yet. Fall back to the
+            # legacy org+module+day uniqueness so we don't double-insert
+            # while the migration is pending.
+            logger.warning(
+                f"facility-aware dedup failed for {org_name} module={module}: {dedup_err}. "
+                "Falling back to org-level dedup."
+            )
+            already = db.execute(text("""
+                SELECT 1 FROM clarion_briefs
+                WHERE organization_id = :org
+                  AND module = :module
+                  AND DATE(generated_at AT TIME ZONE 'UTC') = :today
+                LIMIT 1
+            """), {"org": org_id, "module": module, "today": today_utc}).fetchone()
         if already:
-            logger.info(f"Brief already exists today for {org_name} module={module}; skipping")
+            logger.info(
+                f"Brief already exists today for {org_name} facility={facility_name} "
+                f"module={module}; skipping"
+            )
             return "skipped"
 
-        snapshot = _fetch_module_snapshot(db, org_id, module)
+        # Warm a per-(org, facility) resolver only once. This is cheap (3
+        # SELECTs already cached on the per-org instance) but we still
+        # build a fresh resolver here because the worker runs in a thread
+        # pool and Sessions are not shareable across threads.
+        resolver = FacilityResolver.warm_for_org(db, org_id)
+
+        snapshot = _fetch_module_snapshot(
+            db, org_id, facility_id, module, resolver,
+        )
         if not snapshot:
-            logger.info(f"No {module} data for {org_name}; skipping")
+            logger.info(
+                f"No {module} data for {org_name} facility={facility_name}; skipping"
+            )
             return "skipped"
+
+        # Tag the snapshot with the facility identity so Clarion's prompt
+        # has it for free (the snapshot is JSON-serialized into the user
+        # message).
+        snapshot["facility"] = {"id": facility_id, "name": facility_name}
 
         # Headline metric is the one number we'll show inline on the
         # launcher card. Computed from the same snapshot — no extra query.
@@ -206,33 +322,20 @@ def _generate_for_org_module(org_id: str, org_name: str, module: str) -> str:
 
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(hours=_BRIEF_TTL_HOURS)
-        db.execute(text("""
-            INSERT INTO clarion_briefs
-                (organization_id, generated_at, severity, headline, body,
-                 seed_question, related_module, related_module_path,
-                 supporting_data, expires_at, module, headline_metric)
-            VALUES
-                (:org, :now, :severity, :headline, :body, :seed_question,
-                 :related_module, :related_module_path,
-                 CAST(:supporting AS jsonb), :expires_at,
-                 :module, CAST(:headline_metric AS jsonb))
-        """), {
-            "org": org_id,
-            "now": now,
-            "severity": brief["severity"],
-            "headline": brief["headline"][:255],
-            "body": brief["body"],
-            "seed_question": brief["seed_question"],
-            "related_module": module,
-            "related_module_path": _MODULE_PATHS.get(module),
-            "supporting": json.dumps(snapshot),
-            "expires_at": expires_at,
-            "module": module,
-            "headline_metric": json.dumps(headline_metric) if headline_metric else None,
-        })
+        _insert_brief(
+            db,
+            org_id=org_id,
+            facility_id=facility_id,
+            module=module,
+            brief=brief,
+            now=now,
+            expires_at=expires_at,
+            snapshot=snapshot,
+            headline_metric=headline_metric,
+        )
         db.commit()
         logger.info(
-            f"Brief stored for {org_name} module={module}: "
+            f"Brief stored for {org_name} facility={facility_name} module={module}: "
             f"{brief['severity']} — {brief['headline'][:80]}"
         )
         return "generated"
@@ -243,13 +346,88 @@ def _generate_for_org_module(org_id: str, org_name: str, module: str) -> str:
         db.close()
 
 
+def _insert_brief(
+    db,
+    *,
+    org_id: str,
+    facility_id: str | None,
+    module: str,
+    brief: dict,
+    now: datetime,
+    expires_at: datetime,
+    snapshot: dict,
+    headline_metric: dict | None,
+) -> None:
+    """INSERT a brief row, with a fallback for the pre-migration column set.
+
+    The post-migration column set adds `facility_id`. The pre-migration
+    insert path drops it from the column list so the worker keeps
+    functioning during the transition window.
+    """
+    params = {
+        "org": org_id,
+        "facility": facility_id,
+        "now": now,
+        "severity": brief["severity"],
+        "headline": brief["headline"][:255],
+        "body": brief["body"],
+        "seed_question": brief["seed_question"],
+        "related_module": module,
+        "related_module_path": _MODULE_PATHS.get(module),
+        "supporting": json.dumps(snapshot),
+        "expires_at": expires_at,
+        "module": module,
+        "headline_metric": json.dumps(headline_metric) if headline_metric else None,
+    }
+    try:
+        db.execute(text("""
+            INSERT INTO clarion_briefs
+                (organization_id, facility_id, generated_at, severity, headline, body,
+                 seed_question, related_module, related_module_path,
+                 supporting_data, expires_at, module, headline_metric)
+            VALUES
+                (:org, :facility, :now, :severity, :headline, :body, :seed_question,
+                 :related_module, :related_module_path,
+                 CAST(:supporting AS jsonb), :expires_at,
+                 :module, CAST(:headline_metric AS jsonb))
+        """), params)
+    except Exception as e:
+        # facility_id column likely doesn't exist yet — drop it from the
+        # insert and warn loudly so the orchestrator sees this in logs.
+        logger.warning(
+            f"facility-aware brief insert failed (column missing?), falling back: {e}"
+        )
+        params.pop("facility", None)
+        db.execute(text("""
+            INSERT INTO clarion_briefs
+                (organization_id, generated_at, severity, headline, body,
+                 seed_question, related_module, related_module_path,
+                 supporting_data, expires_at, module, headline_metric)
+            VALUES
+                (:org, :now, :severity, :headline, :body, :seed_question,
+                 :related_module, :related_module_path,
+                 CAST(:supporting AS jsonb), :expires_at,
+                 :module, CAST(:headline_metric AS jsonb))
+        """), params)
+
+
 # ---------------------------------------------------------------------------
 # Per-module snapshots — one helper per module
 # ---------------------------------------------------------------------------
 
-def _fetch_module_snapshot(db, org_id: str, module: str) -> dict | None:
+def _fetch_module_snapshot(
+    db,
+    org_id: str,
+    facility_id: str,
+    module: str,
+    resolver: FacilityResolver,
+) -> dict | None:
     """Dispatch to the per-module snapshot builder. Returns None when
     the module has no data in the window, signalling 'skip'.
+
+    Phase 3.5: snapshots are now scoped to a single facility. For
+    Meta/Google we narrow by the facility's account+override-campaign
+    scope (resolver-driven); for CTM we filter by `facility_id` directly.
 
     Phase 6 fold-in: after the base snapshot is built, append a
     `recent_anomalies` text section describing any anomaly_detected
@@ -258,11 +436,11 @@ def _fetch_module_snapshot(db, org_id: str, module: str) -> dict | None:
     section as evidence for severity / headline decisions.
     """
     if module == "meta":
-        snapshot = _meta_snapshot(db, org_id)
+        snapshot = _meta_snapshot(db, org_id, facility_id, resolver)
     elif module == "googleads":
-        snapshot = _googleads_snapshot(db, org_id)
+        snapshot = _googleads_snapshot(db, org_id, facility_id, resolver)
     elif module == "ctm":
-        snapshot = _ctm_snapshot(db, org_id)
+        snapshot = _ctm_snapshot(db, org_id, facility_id)
     else:
         return None
 
@@ -280,34 +458,58 @@ def _fetch_module_snapshot(db, org_id: str, module: str) -> dict | None:
     return snapshot
 
 
-def _meta_snapshot(db, org_id: str) -> dict | None:
-    """7-day Meta rollup, this period vs prior period. Mirrors the shape
-    the digest task uses so the prompt feels familiar to Claude."""
+def _meta_snapshot(
+    db, org_id: str, facility_id: str, resolver: FacilityResolver,
+) -> dict | None:
+    """7-day Meta rollup, this period vs prior period, scoped to a facility.
+
+    Scoping strategy:
+      - Resolve the facility's Meta scope (default account IDs +
+        override campaign IDs).
+      - If both are empty, the facility has no Meta presence — return
+        None to signal "skip".
+      - SQL filter:
+          (account_id IN :accounts) OR (campaign_id IN :overrides)
+        which mirrors the apply_facility_filter helper.
+    """
+    accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "meta",
+    )
+    if not accounts and not override_campaigns:
+        return None  # facility has no Meta presence — skip cleanly
+
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=7)
     prior_start = now - timedelta(days=14)
 
-    row = db.execute(text("""
-        SELECT
-            COALESCE(SUM(spend), 0)        AS spend,
-            COALESCE(SUM(impressions), 0)  AS impressions,
-            COALESCE(SUM(clicks), 0)       AS clicks
-        FROM meta_ads_insights_daily
-        WHERE organization_id = :org AND date >= :start AND date < :end
-    """), {"org": org_id, "start": start, "end": now}).fetchone()
+    where_clause, params = _build_meta_scope_where(accounts, override_campaigns)
+    params.update({"org": org_id, "start": start, "end": now})
 
-    prior = db.execute(text("""
+    row = db.execute(text(f"""
         SELECT
             COALESCE(SUM(spend), 0)        AS spend,
             COALESCE(SUM(impressions), 0)  AS impressions,
             COALESCE(SUM(clicks), 0)       AS clicks
         FROM meta_ads_insights_daily
         WHERE organization_id = :org AND date >= :start AND date < :end
-    """), {"org": org_id, "start": prior_start, "end": start}).fetchone()
+          AND ({where_clause})
+    """), params).fetchone()
+
+    prior_params = dict(params)
+    prior_params.update({"start": prior_start, "end": start})
+    prior = db.execute(text(f"""
+        SELECT
+            COALESCE(SUM(spend), 0)        AS spend,
+            COALESCE(SUM(impressions), 0)  AS impressions,
+            COALESCE(SUM(clicks), 0)       AS clicks
+        FROM meta_ads_insights_daily
+        WHERE organization_id = :org AND date >= :start AND date < :end
+          AND ({where_clause})
+    """), prior_params).fetchone()
 
     spend = float(row[0] or 0)
     if spend < 1:
-        return None  # No meaningful Meta activity.
+        return None  # No meaningful Meta activity for this facility.
 
     impressions = int(row[1] or 0)
     cpm = (spend / impressions * 1000) if impressions > 0 else 0.0
@@ -329,13 +531,54 @@ def _meta_snapshot(db, org_id: str) -> dict | None:
     }
 
 
-def _googleads_snapshot(db, org_id: str) -> dict | None:
-    """7-day Google rollup. Cost is in micros — divide by 1M for dollars."""
+def _build_meta_scope_where(
+    accounts: list[str], override_campaigns: list[str],
+) -> tuple[str, dict[str, Any]]:
+    """Build the OR clause + params for the meta_ads_insights_daily scope.
+
+    Returns a (where_fragment, params_dict) tuple. The fragment is meant
+    to be wrapped in parentheses and combined with the org / date filter
+    in the parent SQL. Handles the three cases:
+      1. accounts only: `account_id = ANY(:accounts)`
+      2. overrides only: `campaign_id = ANY(:overrides)`
+      3. both: parenthesized OR
+    """
+    parts: list[str] = []
+    params: dict[str, Any] = {}
+    if accounts:
+        parts.append("account_id = ANY(:accounts)")
+        params["accounts"] = [str(a) for a in accounts]
+    if override_campaigns:
+        parts.append("campaign_id = ANY(:overrides)")
+        params["overrides"] = [str(c) for c in override_campaigns]
+    if not parts:
+        # Shouldn't reach here — caller checked for empty scope. Defend.
+        return "FALSE", {}
+    return " OR ".join(parts), params
+
+
+def _googleads_snapshot(
+    db, org_id: str, facility_id: str, resolver: FacilityResolver,
+) -> dict | None:
+    """7-day Google rollup. Cost is in micros — divide by 1M for dollars.
+
+    Scope mirrors `_meta_snapshot`: accounts (Google customer_ids) +
+    override campaigns.
+    """
+    accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "google",
+    )
+    if not accounts and not override_campaigns:
+        return None  # facility has no Google presence — skip cleanly
+
     now = datetime.now(timezone.utc).date()
     start = now - timedelta(days=7)
     prior_start = now - timedelta(days=14)
 
-    row = db.execute(text("""
+    where_clause, params = _build_google_scope_where(accounts, override_campaigns)
+    params.update({"org": org_id, "start": start, "end": now})
+
+    row = db.execute(text(f"""
         SELECT
             COALESCE(SUM(cost_micros), 0) / 1000000.0 AS spend,
             COALESCE(SUM(clicks), 0)                  AS clicks,
@@ -344,15 +587,19 @@ def _googleads_snapshot(db, org_id: str) -> dict | None:
             COALESCE(SUM(impressions), 0)             AS impressions
         FROM campaign_performance
         WHERE organization_id = :org AND date >= :start AND date < :end
-    """), {"org": org_id, "start": start, "end": now}).fetchone()
+          AND ({where_clause})
+    """), params).fetchone()
 
-    prior = db.execute(text("""
+    prior_params = dict(params)
+    prior_params.update({"start": prior_start, "end": start})
+    prior = db.execute(text(f"""
         SELECT
             COALESCE(SUM(cost_micros), 0) / 1000000.0,
             COALESCE(SUM(conversions), 0)
         FROM campaign_performance
         WHERE organization_id = :org AND date >= :start AND date < :end
-    """), {"org": org_id, "start": prior_start, "end": start}).fetchone()
+          AND ({where_clause})
+    """), prior_params).fetchone()
 
     spend = float(row[0] or 0)
     if spend < 1:
@@ -380,8 +627,56 @@ def _googleads_snapshot(db, org_id: str) -> dict | None:
     }
 
 
-def _ctm_snapshot(db, org_id: str) -> dict | None:
-    """7-day CTM rollup. call_level_data is the tracked-call source."""
+def _build_google_scope_where(
+    accounts: list[str], override_campaigns: list[str],
+) -> tuple[str, dict[str, Any]]:
+    """Same shape as `_build_meta_scope_where` but for campaign_performance.
+
+    campaign_performance stores customer_id as BIGINT (not string), so we
+    cast accounts to int when filtering. Override campaign IDs are also
+    cast to bigint. Bad / non-numeric ids are dropped silently — they
+    can't match anything anyway.
+    """
+    parts: list[str] = []
+    params: dict[str, Any] = {}
+    if accounts:
+        casted = _safe_bigints(accounts)
+        if casted:
+            parts.append("customer_id = ANY(:accounts)")
+            params["accounts"] = casted
+    if override_campaigns:
+        casted = _safe_bigints(override_campaigns)
+        if casted:
+            parts.append("campaign_id = ANY(:overrides)")
+            params["overrides"] = casted
+    if not parts:
+        return "FALSE", {}
+    return " OR ".join(parts), params
+
+
+def _safe_bigints(values: list[Any]) -> list[int]:
+    """Cast a list to int, dropping anything that doesn't parse cleanly.
+
+    Used because campaign_performance.customer_id / campaign_id are BIGINT
+    columns while the resolver stores ids as text.
+    """
+    out: list[int] = []
+    for v in values:
+        try:
+            out.append(int(v))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _ctm_snapshot(db, org_id: str, facility_id: str) -> dict | None:
+    """7-day CTM rollup. call_level_data is the tracked-call source.
+
+    call_level_data carries a `facility_id` column (Epic 12 Phase 2.3),
+    so the scope is a direct equality filter — no resolver needed. Rows
+    with a NULL facility_id (legacy / pre-backfill) are dropped from the
+    per-facility rollup; they'd otherwise count toward every facility.
+    """
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=7)
     prior_start = now - timedelta(days=14)
@@ -396,8 +691,14 @@ def _ctm_snapshot(db, org_id: str) -> dict | None:
             )                                                          AS missed,
             COALESCE(AVG(call_duration_seconds), 0)                    AS avg_duration
         FROM call_level_data
-        WHERE organization_id = :org AND call_datetime >= :start AND call_datetime < :end
-    """), {"org": org_id, "start": start, "end": now, "today_start": today_start}).fetchone()
+        WHERE organization_id = :org
+          AND call_datetime >= :start
+          AND call_datetime < :end
+          AND facility_id = :facility
+    """), {
+        "org": org_id, "start": start, "end": now,
+        "today_start": today_start, "facility": facility_id,
+    }).fetchone()
 
     prior = db.execute(text("""
         SELECT
@@ -406,8 +707,14 @@ def _ctm_snapshot(db, org_id: str) -> dict | None:
                 WHERE call_outcome IN ('voicemail', 'missed', 'abandoned')
             ) AS missed
         FROM call_level_data
-        WHERE organization_id = :org AND call_datetime >= :start AND call_datetime < :end
-    """), {"org": org_id, "start": prior_start, "end": start}).fetchone()
+        WHERE organization_id = :org
+          AND call_datetime >= :start
+          AND call_datetime < :end
+          AND facility_id = :facility
+    """), {
+        "org": org_id, "start": prior_start, "end": start,
+        "facility": facility_id,
+    }).fetchone()
 
     total = int(row[0] or 0)
     if total == 0:
@@ -531,4 +838,34 @@ def _call_claude_for_brief(snapshot: dict, org_name: str) -> dict | None:
     # Synthesize a default `module` so the prompt formats correctly.
     return _call_claude_for_module_brief(
         snapshot=snapshot, org_name=org_name, module="meta"
+    )
+
+
+# Backward-compat shim for tests that called _generate_for_org_module
+# pre-Phase 3.5. New code should use _generate_for_org_facility_module
+# directly. The shim looks up the org's default facility and forwards.
+def _generate_for_org_module(org_id: str, org_name: str, module: str) -> str:
+    """Deprecated shim — forwards to the per-facility helper using the
+    org's default facility. New callers should resolve the facility
+    explicitly and call `_generate_for_org_facility_module`.
+    """
+    db = get_unscoped_session()
+    try:
+        row = db.execute(text("""
+            SELECT id, name FROM facilities
+            WHERE organization_id = :org
+              AND is_active = true
+            ORDER BY is_default DESC, name ASC
+            LIMIT 1
+        """), {"org": org_id}).fetchone()
+        if not row:
+            logger.warning(
+                f"_generate_for_org_module: no active facility for {org_name} ({org_id})"
+            )
+            return "skipped"
+        facility_id, facility_name = str(row[0]), row[1]
+    finally:
+        db.close()
+    return _generate_for_org_facility_module(
+        org_id, org_name, facility_id, facility_name, module,
     )

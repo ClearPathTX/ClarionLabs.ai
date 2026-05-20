@@ -2979,6 +2979,23 @@ body {
   font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
   text-transform: uppercase; color: var(--accent);
 }
+/* Epic 12 Phase 3.4 — facility chip inside the Console eyebrow. Renders
+ * the active facility's name in the same monospaced strip as the
+ * "Clarion · your AI analyst" tag so the user can see which facility
+ * Clarion's reads are scoped to. */
+.mc-console-facility {
+  color: var(--ink-soft, var(--ink));
+  font-weight: 600; letter-spacing: 0.12em;
+  text-transform: none;
+}
+/* Epic 12 Phase 3.5 — facility chip in the Pulse strip header. Lives on
+ * the eyebrow row next to "Pulse · Clarion's read on the business" to
+ * disclose the active facility scope on the Pulse surface. */
+.pulse-facility-chip {
+  color: var(--ink-soft, var(--ink));
+  font-weight: 600; letter-spacing: 0.12em;
+  text-transform: none;
+}
 .mc-console-greet {
   /* v2.1: bumped from 22-30px → 26-34px clamp range. */
   font-size: clamp(26px, 2.6vw, 34px);

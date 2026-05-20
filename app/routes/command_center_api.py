@@ -16,6 +16,32 @@ Celery tasks under app/workers/{state_of_business,clarion_starter,
 clarion_brief,synth_takeaway}_tasks.py. Cache-miss / empty-row paths
 fall back so the hero never renders blank.
 
+Epic 12 Phase 3.4/3.5 — Facility scoping
+-----------------------------------------
+All endpoints now resolve a `FacilityContext` via `get_facility_context`.
+The dependency reads the `X-Facility-Id` header (auto-attached by the
+frontend's `apiFetch`) and activates `app.current_facility_id` on the
+session for RLS. Org admins in "all facilities" mode get `ctx.facility_id
+is None` and see the org-aggregate payload.
+
+For each endpoint:
+  - state-of-business: org-scoped cache today (the writer in
+    `state_of_business_tasks.py` is not yet facility-aware — tracked as
+    a deferred follow-up). The response now carries a `facility_scope`
+    block so the frontend can show the active facility name in the hero
+    greeting. When `facility_id is None` (all-facilities mode), the
+    response renders as today.
+  - ads-insights: `synth_report_takeaways` has no `facility_id` column —
+    takeaways are org-level. Pass through with `facility_scope` metadata.
+  - module-briefs: filtered by `facility_id` when the brief was written
+    with one. Legacy briefs (NULL facility_id) are returned to all
+    facility scopes so launchers don't blink during the transition
+    window. The clarion_brief worker (Phase 3.5) writes per-facility rows.
+  - anomalies: notifications carry the campaign_id in `extra_data.entity.id`.
+    When a facility is active, anomalies are filtered to campaigns within
+    the facility's scope (default account or override campaign) via the
+    FacilityResolver. All-facilities mode returns every anomaly.
+
 Removed in v2.2: the `/overnight-brief` route. v2.3 reframes the brief
 table as per-module daily briefs feeding the launcher cards instead of
 the single right-rail panel.
@@ -31,11 +57,13 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.facility_context import FacilityContext, get_facility_context
 from app.core.security import block_reps, get_current_user
 from app.core.tenant import TenantContext, get_tenant_context
 from app.db.session import deactivate_rls_for_internal_user, get_db
 from app.models.sqlalchemy_models import User
 from app.services.cache_service import get_redis_client
+from app.services.facility_resolver import FacilityResolver, get_facility_resolver
 
 
 router = APIRouter()
@@ -50,8 +78,9 @@ async def state_of_business(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: TenantContext = Depends(get_tenant_context),
+    facility_ctx: FacilityContext = Depends(get_facility_context),
 ):
-    """Return the ribbon chips + Console starters for the current org.
+    """Return the ribbon chips + Console starters for the current org+facility.
 
     Read order:
       1. Redis (`state_of_business:{org_id}`, 20-min TTL) — hot cache.
@@ -65,11 +94,18 @@ async def state_of_business(
       - `ready`   — Redis or snapshot returned a real payload
       - `warming` — nothing cached yet; refresh task was kicked, frontend
                     can keep its last-known data and retry shortly
+
+    Phase 3.4: the response carries a `facility_scope` block describing
+    the active facility (or `null` for org-admin all-facilities mode).
+    The state-of-business writer (`state_of_business_tasks.py`) is not yet
+    facility-aware — the chip values are still org-aggregate. The frontend
+    uses `facility_scope.name` to render the hero greeting and starter
+    chip context only.
     """
     deactivate_rls_for_internal_user(db, current_user)
     org_id = _resolve_org_id(ctx, current_user)
     if not org_id:
-        return _empty_state_of_business()
+        return _empty_state_of_business(facility_ctx=facility_ctx)
 
     payload = _read_state_of_business_cache(org_id)
     source = "redis"
@@ -80,13 +116,14 @@ async def state_of_business(
     if payload is None:
         logger.info(f"State-of-business cold for org {org_id}; enqueueing async refresh")
         _enqueue_async_refresh(org_id)
-        payload = _empty_state_of_business()
+        payload = _empty_state_of_business(facility_ctx=facility_ctx)
         payload["state"] = "warming"
     else:
         payload.setdefault("state", "ready")
         payload["source"] = source
 
     payload["starters"] = _read_starters(db, org_id)
+    payload["facility_scope"] = _facility_scope(facility_ctx)
     return payload
 
 
@@ -167,6 +204,10 @@ def _read_starters(db: Session, org_id: str) -> list[dict]:
 
     v2.2: cap is 6 (was 4). Selects the new `source` column too — the
     Console renders it as a small attribution badge inside each chip.
+
+    Starters are org-scoped today (no facility_id on the table). When a
+    per-facility starter pipeline lands, this helper will accept a
+    `facility_id` arg and the underlying SELECT will scope on it.
     """
     rows = db.execute(text("""
         SELECT label, prompt, icon, source
@@ -188,7 +229,23 @@ def _read_starters(db: Session, org_id: str) -> list[dict]:
     ]
 
 
-def _empty_state_of_business() -> dict:
+def _facility_scope(facility_ctx: FacilityContext | None) -> dict | None:
+    """Render the facility metadata for the response.
+
+    Frontend consumes `facility_scope.name` to show the active facility
+    in the hero greeting, and `facility_scope.id` to detect "all
+    facilities" mode (None) vs a single-facility selection.
+    """
+    if facility_ctx is None or facility_ctx.facility is None:
+        return None
+    f = facility_ctx.facility
+    return {
+        "id": str(f.id),
+        "name": f.name,
+    }
+
+
+def _empty_state_of_business(*, facility_ctx: FacilityContext | None = None) -> dict:
     """Empty-shell payload for orgs with no context resolved yet.
 
     `module_metrics` is included as an empty dict so the frontend can
@@ -201,6 +258,7 @@ def _empty_state_of_business() -> dict:
         "chips": [],
         "starters": _FALLBACK_STARTERS,
         "module_metrics": {},
+        "facility_scope": _facility_scope(facility_ctx),
     }
 
 
@@ -225,6 +283,7 @@ async def ads_insights(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: TenantContext = Depends(get_tenant_context),
+    facility_ctx: FacilityContext = Depends(get_facility_context),
 ):
     """Return the latest Clarion ads insights + recommended actions.
 
@@ -236,25 +295,39 @@ async def ads_insights(
       1. Latest `combined` row in the freshness window — return as-is.
       2. Else, latest `google_ads` + latest `meta_ads` — merge into one payload.
       3. Else, empty state (frontend renders the "Generate one in SynthReport" CTA).
+
+    Phase 3.4: synth_report_takeaways has no facility_id column today —
+    takeaways are org-level. The response is unchanged structurally; the
+    `facility_scope` block tells the frontend which facility the user is
+    viewing so it can disclose the org-level nature of the takeaway when
+    needed.
     """
     deactivate_rls_for_internal_user(db, current_user)
     org_id = _resolve_org_id(ctx, current_user)
     if not org_id:
-        return _empty_ads_insights()
+        out = _empty_ads_insights()
+        out["facility_scope"] = _facility_scope(facility_ctx)
+        return out
 
     # Step 1: prefer combined.
     combined = _latest_takeaway(db, org_id, "combined")
     if combined:
-        return _shape_takeaway(combined, "combined")
+        out = _shape_takeaway(combined, "combined")
+        out["facility_scope"] = _facility_scope(facility_ctx)
+        return out
 
     # Step 2: merge google_ads + meta_ads if either exists.
     google = _latest_takeaway(db, org_id, "google_ads")
     meta = _latest_takeaway(db, org_id, "meta_ads")
     if google or meta:
-        return _merge_takeaways(google, meta)
+        out = _merge_takeaways(google, meta)
+        out["facility_scope"] = _facility_scope(facility_ctx)
+        return out
 
     # Step 3: nothing fresh.
-    return _empty_ads_insights()
+    out = _empty_ads_insights()
+    out["facility_scope"] = _facility_scope(facility_ctx)
+    return out
 
 
 def _latest_takeaway(db: Session, org_id: str, report_type: str):
@@ -408,6 +481,13 @@ def _empty_ads_insights() -> dict:
 #
 # Generated daily 03:30 UTC by app.workers.clarion_brief_tasks.generate_module_briefs.
 # Read at page-load via this endpoint — single SELECT per request.
+#
+# Phase 3.5: when a facility column exists on clarion_briefs, the worker
+# writes one row per (org, facility, module, day). The read here filters
+# to the current facility (or all when facility_id is None for org-admin
+# aggregate mode). Legacy NULL-facility rows are also returned during the
+# transition window so the launcher card doesn't blank out for orgs that
+# haven't been backfilled yet.
 # ---------------------------------------------------------------------------
 
 _BRIEF_MODULES = ("meta", "googleads", "ctm")
@@ -418,6 +498,7 @@ async def module_briefs(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: TenantContext = Depends(get_tenant_context),
+    facility_ctx: FacilityContext = Depends(get_facility_context),
 ):
     """Return today's module briefs as a map keyed by module slug.
 
@@ -425,32 +506,32 @@ async def module_briefs(
       {
         "meta":      { severity, headline, body, seed_question, headline_metric } | null,
         "googleads": ... | null,
-        "ctm":       ... | null
+        "ctm":       ... | null,
+        "facility_scope": { id, name } | null
       }
 
     A null slot means no fresh brief is available for that module today
     — the launcher card defaults to a green status dot and falls back to
     its supplemental metric (if any) from the state-of-business cache.
+
+    Phase 3.5: when `facility_ctx.facility_id` is set, rows are filtered
+    to that facility OR legacy NULL-facility rows. In all-facilities mode
+    (facility_id is None), every facility's rows are returned and the
+    freshest-per-module wins via the DESC sort.
     """
     deactivate_rls_for_internal_user(db, current_user)
     org_id = _resolve_org_id(ctx, current_user)
     if not org_id:
-        return _empty_module_briefs()
+        out = _empty_module_briefs()
+        out["facility_scope"] = _facility_scope(facility_ctx)
+        return out
 
-    rows = db.execute(text("""
-        SELECT module, severity, headline, body, seed_question,
-               related_module_path, headline_metric, generated_at, id
-        FROM clarion_briefs
-        WHERE organization_id = :org
-          AND module IS NOT NULL
-          AND expires_at > NOW()
-        ORDER BY generated_at DESC
-    """), {"org": org_id}).fetchall()
+    rows = _select_module_briefs(db, org_id, facility_ctx.facility_id)
 
     # If multiple rows for the same module slip through (shouldn't happen
     # given the partial unique index, but defend in depth), the first one
     # wins because rows are sorted DESC.
-    payload = _empty_module_briefs()
+    payload: dict[str, Any] = _empty_module_briefs()
     for row in rows:
         module = row[0]
         if module not in _BRIEF_MODULES:
@@ -467,7 +548,63 @@ async def module_briefs(
             "headline_metric": _coerce_headline_metric(row[6]),
             "generated_at": row[7].isoformat() if row[7] else None,
         }
+    payload["facility_scope"] = _facility_scope(facility_ctx)
     return payload
+
+
+def _select_module_briefs(db: Session, org_id: str, facility_id: str | None):
+    """Read module briefs for org+facility.
+
+    Filtering strategy:
+      - When facility_id is None (all-facilities mode or pre-facility
+        rows): return every row for the org.
+      - When facility_id is set: return rows whose `facility_id` equals
+        it OR is NULL (legacy rows kept visible during the transition
+        window). Once the worker has been writing per-facility rows for
+        long enough that legacy NULL rows have expired, the OR-NULL
+        branch becomes a no-op naturally.
+
+    `facility_id` is read via raw SQL (`SELECT facility_id`) so the route
+    works whether or not the ORM model has been updated. If the column
+    doesn't exist yet (pre-migration), the SELECT below would error — the
+    route catches it and falls back to the org-only path.
+    """
+    try:
+        if facility_id is None:
+            return db.execute(text("""
+                SELECT module, severity, headline, body, seed_question,
+                       related_module_path, headline_metric, generated_at, id
+                FROM clarion_briefs
+                WHERE organization_id = :org
+                  AND module IS NOT NULL
+                  AND expires_at > NOW()
+                ORDER BY generated_at DESC
+            """), {"org": org_id}).fetchall()
+        return db.execute(text("""
+            SELECT module, severity, headline, body, seed_question,
+                   related_module_path, headline_metric, generated_at, id
+            FROM clarion_briefs
+            WHERE organization_id = :org
+              AND module IS NOT NULL
+              AND expires_at > NOW()
+              AND (facility_id = :fac OR facility_id IS NULL)
+            ORDER BY generated_at DESC
+        """), {"org": org_id, "fac": facility_id}).fetchall()
+    except Exception as e:
+        # Column may not exist yet (pre-migration). Fall back to org-only.
+        logger.warning(
+            "module-briefs facility filter failed (column missing?), "
+            f"falling back to org-only: {e}"
+        )
+        return db.execute(text("""
+            SELECT module, severity, headline, body, seed_question,
+                   related_module_path, headline_metric, generated_at, id
+            FROM clarion_briefs
+            WHERE organization_id = :org
+              AND module IS NOT NULL
+              AND expires_at > NOW()
+            ORDER BY generated_at DESC
+        """), {"org": org_id}).fetchall()
 
 
 def _empty_module_briefs() -> dict:
@@ -501,6 +638,14 @@ def _coerce_headline_metric(raw: Any) -> dict | None:
 # row per anomaly using DISTINCT ON the dedupe_key carried in extra_data.
 #
 # Sorted critical → warning → info, then most recent first. Returns at most 10.
+#
+# Phase 3.5: anomalies are filtered to the current facility's scope when one
+# is selected. The notifications table has no facility_id column, but
+# `extra_data.entity.id` carries the campaign_id the anomaly fired on. We
+# use the FacilityResolver to derive the campaign-id whitelist for the
+# active facility (its default account's campaigns + any override
+# campaigns) and post-filter rows in Python. All-facilities mode skips
+# the filter and returns every anomaly.
 # ---------------------------------------------------------------------------
 
 _ANOMALY_WINDOW_HOURS = 48
@@ -512,6 +657,8 @@ async def live_anomalies(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: TenantContext = Depends(get_tenant_context),
+    facility_ctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Return deduped anomalies for the current org over the last 48h.
 
@@ -520,12 +667,13 @@ async def live_anomalies(
                          platform, metric, metric_label, entity,
                          current_value, baseline_mean, z_score, delta_pct,
                          band_before, band_after, confidence,
-                         suggested_investigation, seed_prompt } ] }
+                         suggested_investigation, seed_prompt } ],
+        "facility_scope": { id, name } | null }
     """
     deactivate_rls_for_internal_user(db, current_user)
     org_id = _resolve_org_id(ctx, current_user)
     if not org_id:
-        return {"anomalies": []}
+        return {"anomalies": [], "facility_scope": _facility_scope(facility_ctx)}
 
     rows = db.execute(text("""
         SELECT DISTINCT ON (extra_data->>'dedupe_key')
@@ -540,8 +688,15 @@ async def live_anomalies(
 
     severity_rank = {"critical": 0, "warning": 1, "info": 2}
     items: list[dict] = []
+
+    # Precompute the per-platform campaign whitelist when a facility is
+    # active. None means "no filter" (all-facilities mode).
+    facility_filter = _build_facility_anomaly_filter(facility_ctx, resolver)
+
     for row in rows:
         extra = _coerce_extra_data(row[5])
+        if facility_filter is not None and not _anomaly_in_facility(extra, facility_filter):
+            continue
         items.append({
             "id": row[0],
             "severity": row[1] or "info",
@@ -568,7 +723,116 @@ async def live_anomalies(
         -(datetime.fromisoformat(it["created_at"]).timestamp()
           if it["created_at"] else 0),
     ))
-    return {"anomalies": items[:_ANOMALY_MAX_ROWS]}
+    return {
+        "anomalies": items[:_ANOMALY_MAX_ROWS],
+        "facility_scope": _facility_scope(facility_ctx),
+    }
+
+
+# Anomalies fire on these platforms. Maps the platform stored in
+# notifications.extra_data to the resolver's platform key.
+_ANOMALY_PLATFORM_TO_RESOLVER_KEY = {
+    "google_ads": "google",
+    "meta_ads":   "meta",
+}
+
+
+def _build_facility_anomaly_filter(
+    facility_ctx: FacilityContext | None,
+    resolver: FacilityResolver | None,
+) -> dict[str, set[str]] | None:
+    """Build the per-platform campaign whitelist for the current facility.
+
+    Returns None when no filter should be applied (all-facilities mode or
+    no facility context). Otherwise returns a dict keyed by the platform
+    name as it appears in notifications.extra_data ('google_ads', 'meta_ads')
+    whose values are the set of campaign IDs that belong to the active
+    facility (either by account ownership or by an explicit campaign
+    override).
+    """
+    if facility_ctx is None or facility_ctx.facility_id is None:
+        return None
+    if resolver is None:
+        return None
+
+    facility_id = facility_ctx.facility_id
+    whitelist: dict[str, set[str]] = {}
+
+    for anomaly_platform, resolver_key in _ANOMALY_PLATFORM_TO_RESOLVER_KEY.items():
+        try:
+            default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+                facility_id, resolver_key,
+            )
+        except Exception as e:  # pragma: no cover — defensive
+            logger.warning(
+                f"Failed to resolve campaign scope for facility {facility_id} "
+                f"platform {resolver_key}: {e}"
+            )
+            default_accounts, override_campaigns = [], []
+        whitelist[anomaly_platform] = {
+            # Cast to string — extra_data is JSONB, all entity ids come
+            # out as text.
+            str(c) for c in override_campaigns
+        }
+        # Also stash the account ids so callers can fall back when the
+        # anomaly was logged at account-level (rare, but the detector
+        # supports it). Stored under a special pseudo-key per platform.
+        whitelist[f"{anomaly_platform}:accounts"] = {str(a) for a in default_accounts}
+
+    return whitelist
+
+
+def _anomaly_in_facility(
+    extra: dict, facility_filter: dict[str, set[str]]
+) -> bool:
+    """Return True when an anomaly belongs to the current facility scope.
+
+    Logic:
+      - Pull `platform` and `entity.id` / `entity.type` from extra_data.
+      - When platform is unknown (e.g. salesforce_leads), keep the
+        anomaly visible — facility filtering only applies to the ads
+        platforms the resolver knows about.
+      - When entity.type is 'campaign' (typical case): the entity.id must
+        be in the per-platform campaign whitelist for this facility.
+      - When entity.type is 'account': allow it through if the account
+        belongs to this facility (default account whitelist).
+      - Anything else (no entity, unknown type): keep visible — defensive
+        default during the transition window.
+    """
+    platform = extra.get("platform")
+    if not platform or platform not in _ANOMALY_PLATFORM_TO_RESOLVER_KEY:
+        return True  # non-ads anomaly; not facility-filterable today
+
+    entity = extra.get("entity") or {}
+    entity_id = entity.get("id")
+    entity_type = (entity.get("type") or "").lower()
+
+    if not entity_id:
+        return True  # no entity to filter on; keep visible
+
+    campaign_set = facility_filter.get(platform) or set()
+    account_set = facility_filter.get(f"{platform}:accounts") or set()
+
+    if entity_type == "campaign":
+        # If the facility has at least one default account on this
+        # platform AND no explicit overrides, every campaign in that
+        # account passes — but the detector only stores campaign_id, not
+        # the parent account_id. So we can only filter precisely when the
+        # facility has campaign-level overrides defined. For the common
+        # case (facility owns the whole account), the whitelist is empty
+        # and we keep the row visible — that's the safe default until
+        # campaign-id → facility resolution lands at write time on the
+        # detector (a separate ticket).
+        if not campaign_set:
+            return True
+        return str(entity_id) in campaign_set
+
+    if entity_type == "account":
+        if not account_set:
+            return True
+        return str(entity_id) in account_set
+
+    return True
 
 
 def _coerce_extra_data(raw: Any) -> dict:

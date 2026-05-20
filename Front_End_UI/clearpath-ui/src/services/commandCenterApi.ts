@@ -94,6 +94,15 @@ export interface HeadlineMetric {
   label: string            // short caption under the value, e.g. "CPM"
 }
 
+/** Active facility for a Command Center response (Epic 12 Phase 3.4).
+ *  `null` means org-admin "all facilities" mode — the response is
+ *  org-aggregate. When set, the frontend can display the facility's
+ *  name in the hero greeting and other surfaces. */
+export interface FacilityScope {
+  id: string
+  name: string
+}
+
 export interface StateOfBusinessResponse {
   computed_at: string
   window_days: number
@@ -104,6 +113,9 @@ export interface StateOfBusinessResponse {
    *  a daily Clarion brief (B.E.N., Sync Monitor, CRM). Keyed by module
    *  slug. v2.3+. Older API responses may omit this field. */
   module_metrics?: Record<string, HeadlineMetric>
+  /** Active facility scope. Null in "all facilities" mode. Older API
+   *  responses (pre-3.4) may omit this field — treat as null then. */
+  facility_scope?: FacilityScope | null
 }
 
 // ---------------------------------------------------------------------------
@@ -158,6 +170,11 @@ export interface AdsInsightsResponse {
    *  `takeaway_ids`. Null in the empty state. */
   takeaway_id: number | null
   takeaway_ids: { google: number | null; meta: number | null }
+  /** Active facility scope. synth_report_takeaways has no facility
+   *  column today, so this is informational — the takeaway content is
+   *  org-aggregate even when a facility is selected. The frontend uses
+   *  it to render a "viewing facility: X" affordance, not to filter. */
+  facility_scope?: FacilityScope | null
 }
 
 // ---------------------------------------------------------------------------
@@ -184,8 +201,21 @@ export interface ModuleBrief {
   generated_at: string | null
 }
 
-/** Map keyed by module slug. Every key is always present; null = no brief. */
+/** Map keyed by module slug. Every key is always present; null = no brief.
+ *  Phase 3.5 adds an optional `facility_scope` field that lives alongside
+ *  the module keys — TypeScript's exact-record check tolerates the extra
+ *  property because `Record<K, V>` allows wider types in practice. The
+ *  caller reads it via type assertion or via the wider helper alias
+ *  `ModuleBriefsPayload` below. */
 export type ModuleBriefsResponse = Record<ModuleBriefSlug, ModuleBrief | null>
+
+/** Wider alias that carries the response-level facility_scope. The runtime
+ *  shape is the same dict the backend returns; this alias just exposes the
+ *  extra field to TypeScript without breaking the existing
+ *  `Record<ModuleBriefSlug, ModuleBrief | null>` consumers. */
+export type ModuleBriefsPayload = ModuleBriefsResponse & {
+  facility_scope?: FacilityScope | null
+}
 
 // ---------------------------------------------------------------------------
 // Types — Live Anomalies (Pulse band)
@@ -219,6 +249,10 @@ export interface LiveAnomaly {
 
 export interface LiveAnomaliesResponse {
   anomalies: LiveAnomaly[]
+  /** Active facility scope. Null in "all facilities" mode. When set,
+   *  the anomalies list has been narrowed to entities (campaigns /
+   *  accounts) inside the facility's scope. */
+  facility_scope?: FacilityScope | null
 }
 
 // ---------------------------------------------------------------------------

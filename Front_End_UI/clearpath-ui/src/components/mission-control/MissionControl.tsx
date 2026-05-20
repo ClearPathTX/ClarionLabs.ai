@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { authApi } from '../../services/authApi'
+import { useCurrentFacility } from '../../context/FacilityContext'
 import { McHeader, type McHeaderTab } from './McHeader'
 import { McStatusStrip } from './McStatusStrip'
 import { McHeroV2 } from './McHeroV2'
@@ -120,6 +121,14 @@ export function MissionControl({
 }: MissionControlProps) {
   const navigate = useNavigate()
 
+  // Epic 12 Phase 3.4 — track the selected facility so the hero refetches
+  // when it changes. apiFetch already attaches X-Facility-Id; the effect
+  // below re-runs the three command-center fetches whenever the selected
+  // facility ID changes. The hero greeting now also shows the facility
+  // name when one is selected (single-facility orgs see it implicitly).
+  const { currentFacility } = useCurrentFacility()
+  const facilityId = currentFacility?.id ?? null
+
   // Inline view state. Pulse + SynthReport render as sibling content
   // blocks inside the MC shell — the header/status strip/footer stay
   // mounted while the body swaps. Keeps URL deep-links honest without
@@ -169,6 +178,13 @@ export function MissionControl({
 
     // Three parallel fetches — none waits on another. Cached data stays
     // visible until each fetch resolves. On error: keep the cached value.
+    // Effect re-runs whenever the selected facility changes (Phase 3.4)
+    // so the hero scopes to the new facility immediately. apiFetch
+    // attaches X-Facility-Id; the backend's get_facility_context reads
+    // it and scopes the queries.
+    setSobLoading(sob === null)
+    setInsightsLoading(insights === null)
+
     commandCenterApi
       .stateOfBusiness(ctl.signal)
       .then((r) => {
@@ -202,7 +218,8 @@ export function MissionControl({
       .finally(() => setInsightsLoading(false))
 
     return () => ctl.abort()
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [facilityId])
 
   // Grouped sections derived from live config + launcher identities.
   const sections = useMemo(() => groupModules(categories), [categories])

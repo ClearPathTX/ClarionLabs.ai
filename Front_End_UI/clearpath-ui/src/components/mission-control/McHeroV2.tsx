@@ -113,6 +113,11 @@ export function McHeroV2({
       <div data-tour="ai-analyst">
         <McClarionConsole
           userFirstName={userFirstName}
+          /* Epic 12 Phase 3.4 — surface the active facility's name in
+           * the greeting line so the user understands which facility's
+           * data Clarion is reading. Null = org-admin "all facilities"
+           * aggregate mode (no chip rendered). */
+          facilityName={sob?.facility_scope?.name ?? null}
           starters={sob?.starters ?? []}
           loadingStarters={sobLoading}
           onAsk={handleAsk}

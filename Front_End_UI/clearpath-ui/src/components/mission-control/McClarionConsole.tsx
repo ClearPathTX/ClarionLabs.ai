@@ -51,6 +51,11 @@ const SOURCE_LABEL: Record<ConsoleStarterSource, string> = {
 export interface McClarionConsoleProps {
   /** First name from auth — drives the greeting. */
   userFirstName?: string
+  /** Active facility name (Epic 12 Phase 3.4). Surfaced as a small chip
+   *  next to the greeting so the user can confirm which facility Clarion
+   *  is reading from. Null in org-admin "all facilities" aggregate mode.
+   *  Optional so single-facility orgs / pre-3.4 callers don't break. */
+  facilityName?: string | null
   /** Server-driven starters from /command-center/state-of-business. */
   starters: ConsoleStarter[]
   /** Submit handler — receives the textarea contents (or starter prompt). */
@@ -71,6 +76,7 @@ function greeting(): string {
 
 export function McClarionConsole({
   userFirstName,
+  facilityName,
   starters,
   onAsk,
   onOpenAnalyst,
@@ -141,7 +147,21 @@ export function McClarionConsole({
           </div>
         </div>
         <div className="mc-console-head-text">
-          <div className="mc-console-eyebrow">Clarion · your AI analyst</div>
+          <div className="mc-console-eyebrow">
+            Clarion · your AI analyst
+            {facilityName && (
+              <>
+                {' · '}
+                <span
+                  className="mc-console-facility"
+                  title="Clarion's reads are scoped to this facility"
+                  data-testid="mc-console-facility"
+                >
+                  {facilityName}
+                </span>
+              </>
+            )}
+          </div>
           <h1 className="mc-console-greet">
             {greeting()}, <em>{userFirstName ?? 'there'}</em>.
           </h1>

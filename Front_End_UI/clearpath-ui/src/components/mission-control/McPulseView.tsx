@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+import { useCurrentFacility } from '../../context/FacilityContext'
 import { ClarionMark } from '../brand/ClarionMark'
 import { McIcon } from './McIcon'
 import { McBriefModal } from './McBriefModal'
@@ -71,6 +72,13 @@ export interface McPulseViewProps {
 
 export function McPulseView({ analystPath }: McPulseViewProps) {
   const navigate = useNavigate()
+
+  // Epic 12 Phase 3.5 — re-fetch briefs + anomalies + takeaways when the
+  // active facility changes. apiFetch attaches X-Facility-Id; the
+  // command-center endpoints scope rows accordingly. The dependency
+  // list on the effect below uses facilityId so a switch retriggers.
+  const { currentFacility } = useCurrentFacility()
+  const facilityId = currentFacility?.id ?? null
 
   // 7d default matches the cadence of the upstream weekly takeaway job;
   // 30d refreshes monthly so it can read empty for ~28 days of any given
@@ -147,7 +155,8 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
     return () => {
       cancelled = true
     }
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [facilityId])
 
   const currentMap = windowSel === '30d' ? takeaways30d : takeaways7d
   const activeData = currentMap[activeSource] ?? null
@@ -208,7 +217,21 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
     <section className="mc-pulse" aria-label="Pulse — Clarion's read on the business">
       {/* ── 1. Strip header (full-width — spans both columns) ──── */}
       <div className="pulse-strip">
-        <div className="pulse-section-eyebrow">Pulse · Clarion's read on the business</div>
+        <div className="pulse-section-eyebrow">
+          Pulse · Clarion's read on the business
+          {currentFacility && (
+            <>
+              {' · '}
+              <span
+                className="pulse-facility-chip"
+                title="Pulse is scoped to this facility"
+                data-testid="pulse-facility-chip"
+              >
+                {currentFacility.name}
+              </span>
+            </>
+          )}
+        </div>
         <h1 className="pulse-section-title">Insights &amp; recommended actions</h1>
       </div>
 
