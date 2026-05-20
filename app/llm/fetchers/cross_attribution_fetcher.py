@@ -135,7 +135,7 @@ class CrossAttributionFetcherMixin:
     ) -> List[Dict]:
         """Full gclid chain: Google Ads click -> CTM call -> CRM lead -> SF lead.
 
-        JOIN call_level_data.gclid = crm_enhancement.gclid
+        JOIN call_level_data.gclid = crm_leads.gclid
              = organization_salesforce_leads.gclid
 
         Returns per-gclid group and aggregated totals.
@@ -172,7 +172,7 @@ class CrossAttributionFetcherMixin:
                     MAX(sf.status) AS sf_status,
                     MAX(CASE WHEN crm.admitted = true THEN 1 ELSE 0 END) AS crm_admitted
                 FROM call_level_data cld
-                LEFT JOIN crm_enhancement crm
+                LEFT JOIN crm_leads crm
                     ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL {org_filter_crm}
                 LEFT JOIN organization_salesforce_leads sf
                     ON cld.gclid = sf.gclid AND sf.gclid IS NOT NULL AND sf.is_deleted = false {org_filter_sf}
@@ -265,7 +265,7 @@ class CrossAttributionFetcherMixin:
         sf_leads, sf_opps, sf_won, sf_revenue.
 
         Uses campaign_performance for spend/clicks, call_level_data for calls,
-        crm_enhancement for leads, organization_salesforce_* for SF metrics.
+        crm_leads for leads, organization_salesforce_* for SF metrics.
         """
         try:
             from sqlalchemy import text as sa_text
@@ -310,7 +310,7 @@ class CrossAttributionFetcherMixin:
                         crm.campaign_id,
                         COUNT(DISTINCT crm.id) AS crm_leads,
                         COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS crm_admitted
-                    FROM crm_enhancement crm
+                    FROM crm_leads crm
                     WHERE crm.lead_created_at >= :start_date
                       AND crm.lead_created_at < :end_date_exclusive
                       {"AND crm.organization_id = :org_id" if getattr(self, "organization_id", None) else ""}
@@ -457,7 +457,7 @@ class CrossAttributionFetcherMixin:
                         crm.id,
                         crm.gclid,
                         crm.lead_id
-                    FROM crm_enhancement crm
+                    FROM crm_leads crm
                     WHERE crm.lead_created_at >= :start_date
                       AND crm.lead_created_at < :end_date_exclusive
                       {org_filter_crm}

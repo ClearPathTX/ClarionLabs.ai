@@ -367,10 +367,10 @@ def parse_vob_pdf(file_bytes: bytes) -> dict[str, Any]:
     }
 
 
-# ─── Field mapping: parsed PDF keys → CRMVOBRecord / CRMEnhancement columns ──
+# ─── Field mapping: parsed PDF keys → CRMVOBRecord / CrmLead columns ──
 
 # Maps parsed field keys to (target_model, column_name)
-# "vob" = CRMVOBRecord, "lead" = CRMEnhancement
+# "vob" = CRMVOBRecord, "lead" = CrmLead
 #
 # Pre-193 this map only forwarded 17 of the ~80 parsed fields, dropping the
 # rest after extraction. After 193 the operationally-critical columns exist
@@ -474,7 +474,7 @@ VOB_COLUMN_MAP: dict[str, tuple[str, str]] = {
 
     # ── Lead-side fields (closer-owned demographics) ────────────────────
     # Billers cannot apply these — handled in apply_parsed_pdf. They live
-    # on CRMEnhancement because reps consume them outside the VOB flow too.
+    # on CrmLead because reps consume them outside the VOB flow too.
     "patient_name": ("lead", "patient_name"),
     "patient_dob": ("lead", "patient_dob"),
     "subscriber_name": ("lead", "primary_subscriber"),
@@ -565,7 +565,7 @@ def map_parsed_to_columns(parsed: dict[str, Any]) -> dict[str, dict[str, Any]]:
     Returns:
         {
             "vob_updates": {column_name: value, ...},   # For CRMVOBRecord
-            "lead_updates": {column_name: value, ...},   # For CRMEnhancement
+            "lead_updates": {column_name: value, ...},   # For CrmLead
         }
     """
     field_map = parsed.get("field_map", {})

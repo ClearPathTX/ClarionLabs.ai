@@ -755,7 +755,7 @@ async def get_geographic_analytics(
 
 # =============================================================================
 # CRM-NATIVE ANALYTICS (Dashboard & Activity Insights)
-# All queries target clarion_crm DB only — no CallLevelData / crm_enhancement.
+# All queries target clarion_crm DB only — no CallLevelData / crm_leads.
 # =============================================================================
 
 STATE_NAMES = {

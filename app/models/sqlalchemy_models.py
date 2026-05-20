@@ -183,14 +183,22 @@ class FacilityService(Base):
     )
 
 
-class CRMEnhancement(Base):
+class CrmLead(Base):
+    """Canonical CRM lead row (Epic 13 Phase 2.9a — renamed from CRMEnhancement).
+
+    The spine of the CRM. 10 child tables (notes, vob_records, files,
+    chat_rooms, etc.) FK to this via `lead_id`. Was historically named
+    "CRMEnhancement" / "crm_enhancement" reflecting a long-obsolete
+    purpose as a Google-Ads cross-enrichment table.
+
+    Phase 2.9b will audit the column set (currently ~274) to identify
+    dead columns; Phase 2.9c will drop them in batches. This class def
+    is intentionally unchanged structurally — only the class + table
+    name are renamed.
     """
-    Google Ads leads with CRM enhancement fields.
-    Links to calls via GCLID for attribution tracking.
-    """
-    __tablename__ = "crm_enhancement"
+    __tablename__ = "crm_leads"
     __table_args__ = (
-        UniqueConstraint('lead_id', 'organization_id', name='uq_crm_enhancement_lead_org'),
+        UniqueConstraint('lead_id', 'organization_id', name='uq_crm_leads_lead_org'),
     )
 
     # Primary identification
@@ -1900,7 +1908,7 @@ class ChatRoom(Base):
     description = Column(Text, nullable=True)
     created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     is_private = Column(Boolean, default=True)  # Private = invite only
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True)  # Links room to a CRM lead
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=True)  # Links room to a CRM lead
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -2247,7 +2255,7 @@ class Task(Base):
     assignee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
 
     # CRM lead link (optional - for tasks tied to a specific lead)
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=True, index=True)
 
     # CRM contact link (optional - for tasks tied to a nurture contact)
     contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='CASCADE'), nullable=True, index=True)
@@ -2264,7 +2272,7 @@ class Task(Base):
     # Relationships
     user = relationship("User", foreign_keys=[user_id], backref="tasks")
     assignee = relationship("User", foreign_keys=[assignee_id], backref="assigned_tasks")
-    lead = relationship("CRMEnhancement", backref="tasks")
+    lead = relationship("CrmLead", backref="tasks")
     contact = relationship("CRMContact", backref="tasks")
     tags = relationship("TaskTag", back_populates="task", cascade="all, delete-orphan")
 
@@ -6341,7 +6349,7 @@ class OrganizationMetaLead(Base):
     promoted_lead_id = Column(Integer, nullable=True)  # ID in power_dialer_leads if promoted
 
     # CRM prospect link
-    crm_lead_id = Column(Integer, nullable=True, index=True)  # ID in crm_enhancement if prospect created
+    crm_lead_id = Column(Integer, nullable=True, index=True)  # ID in crm_leads if prospect created
 
     # Timestamps
     # NOTE: created_at is a naive DateTime (not DateTime(timezone=True)) but
@@ -6539,7 +6547,7 @@ class CRMLeadNote(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=True, index=True)
     contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='CASCADE'), nullable=True, index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     content = Column(Text, nullable=False)
@@ -6552,7 +6560,7 @@ class CRMLeadNote(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     user = relationship("User")
-    lead = relationship("CRMEnhancement", backref="lead_notes")
+    lead = relationship("CrmLead", backref="lead_notes")
     contact = relationship("CRMContact", backref="contact_notes")
     replies = relationship("CRMLeadNote", backref=backref("parent", remote_side="CRMLeadNote.id"))
 
@@ -6568,7 +6576,7 @@ class CRMVOBRecord(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False, index=True)
     ben_eligibility_check_id = Column(String(36), nullable=True, index=True)  # Links to BenEligibilityCheck that auto-created this record
 
     pulled_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
@@ -6718,7 +6726,7 @@ class CRMVOBRecord(Base):
     approved_by = relationship("User", foreign_keys=[approved_by_user_id])
     pa_reviewed_by = relationship("User", foreign_keys=[pa_reviewed_by_user_id])
     loss_reviewed_by = relationship("User", foreign_keys=[loss_review_by_user_id])
-    lead = relationship("CRMEnhancement", backref="vob_records")
+    lead = relationship("CrmLead", backref="vob_records")
 
     __table_args__ = (
         Index("ix_crm_vob_records_org_lead", "organization_id", "lead_id"),
@@ -6735,7 +6743,7 @@ class CRMLeadFile(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False, index=True)
     uploaded_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
 
     file_name = Column(String(500), nullable=False)  # Original filename
@@ -6750,7 +6758,7 @@ class CRMLeadFile(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     uploaded_by = relationship("User", foreign_keys=[uploaded_by_user_id])
-    lead = relationship("CRMEnhancement", backref="files")
+    lead = relationship("CrmLead", backref="files")
     vob_record = relationship("CRMVOBRecord", backref="files")
 
     __table_args__ = (
@@ -6791,7 +6799,7 @@ class CRMAccount(Base):
 class CRMContact(Base):
     """Nurture prospect — long-lived person tracked outside the active lead pipeline.
 
-    Distinct from CRMEnhancement (active leads in pipeline). Contacts are referral
+    Distinct from CrmLead (active leads in pipeline). Contacts are referral
     sources, alumni, families, past inquiries — engaged via activity tracking
     (last_activity_at, next_activity_at) rather than stage progression.
 
@@ -6844,7 +6852,7 @@ class CRMContact(Base):
     activity_count = Column(Integer, default=0, nullable=False)
 
     # Conversion link
-    converted_to_lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='SET NULL'), nullable=True)
+    converted_to_lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='SET NULL'), nullable=True)
     converted_at = Column(DateTime, nullable=True)
 
     # Ownership
@@ -6861,7 +6869,7 @@ class CRMContact(Base):
 
     account = relationship("CRMAccount", back_populates="contacts")
     reports_to = relationship("CRMContact", remote_side=[id], backref="direct_reports")
-    converted_lead = relationship("CRMEnhancement", foreign_keys=[converted_to_lead_id])
+    converted_lead = relationship("CrmLead", foreign_keys=[converted_to_lead_id])
 
     __table_args__ = (
         Index("ix_crm_contacts_org_stage", "organization_id", "nurture_stage"),
@@ -6993,7 +7001,7 @@ class CRMLeadFollower(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False)
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False)
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -7154,12 +7162,12 @@ class CRMLeadChatRoom(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     room_id = Column(Integer, ForeignKey('chat_rooms.id', ondelete='CASCADE'), nullable=False, unique=True)
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     room = relationship("ChatRoom")
-    lead = relationship("CRMEnhancement")
+    lead = relationship("CrmLead")
 
 
 class CRMPreScreenRecord(Base):
@@ -7168,7 +7176,7 @@ class CRMPreScreenRecord(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='CASCADE'), nullable=False, index=True)
 
     submitted_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     assigned_clinical_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
@@ -7302,7 +7310,7 @@ class CRMPreScreenRecord(Base):
     submitted_by = relationship("User", foreign_keys=[submitted_by_user_id])
     assigned_clinical = relationship("User", foreign_keys=[assigned_clinical_user_id])
     cleared_by = relationship("User", foreign_keys=[cleared_by_user_id])
-    lead = relationship("CRMEnhancement", backref="pre_screens")
+    lead = relationship("CrmLead", backref="pre_screens")
 
     __table_args__ = (
         Index("ix_crm_pre_screen_org_lead", "organization_id", "lead_id"),
@@ -7314,7 +7322,7 @@ class CRMOpportunity(Base):
     """Native CRM Opportunity — first-class object separate from leads.
 
     Populated via the Import Wizard (Salesforce/HubSpot exports) or manual
-    creation. Distinct from crm_enhancement (active leads in pipeline) and
+    creation. Distinct from crm_leads (active leads in pipeline) and
     from organization_salesforce_opportunities (read-only SF sync mirror).
     """
     __tablename__ = "crm_opportunities"
@@ -7323,7 +7331,7 @@ class CRMOpportunity(Base):
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
 
     # Link to a real CRM lead if this opp was converted from one (optional)
-    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='SET NULL'), nullable=True, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_leads.id', ondelete='SET NULL'), nullable=True, index=True)
     # Link to nurture contact (optional)
     contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='SET NULL'), nullable=True, index=True)
     # Link to account (optional)
@@ -7375,7 +7383,7 @@ class CRMOpportunity(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
-    lead = relationship("CRMEnhancement", foreign_keys=[lead_id])
+    lead = relationship("CrmLead", foreign_keys=[lead_id])
     contact = relationship("CRMContact", foreign_keys=[contact_id])
     account = relationship("CRMAccount", foreign_keys=[account_id])
 

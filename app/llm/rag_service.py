@@ -76,7 +76,7 @@ class RAGService:
                 campaign_name,
                 contact_name,
                 1 - (call_note_embedding <=> (:embedding)::vector) as similarity_score
-            FROM crm_enhancement
+            FROM crm_leads
             WHERE call_note IS NOT NULL
                 AND call_note != ''
                 AND call_note_embedding IS NOT NULL
@@ -157,7 +157,7 @@ class RAGService:
             seed_params: Dict[str, Any] = {"days": days}
             seed_query = """
             SELECT id
-            FROM crm_enhancement
+            FROM crm_leads
             WHERE call_note IS NOT NULL
                 AND call_note != ''
                 AND call_note_embedding IS NOT NULL
@@ -197,7 +197,7 @@ class RAGService:
                 seed_note_params: Dict[str, Any] = {"seed_id": seed_id}
                 seed_sql = (
                     "SELECT id, call_note, admitted, campaign_name, contact_name, call_note_embedding"
-                    " FROM crm_enhancement"
+                    " FROM crm_leads"
                     " WHERE id = :seed_id"
                 )
                 if organization_id:
@@ -225,7 +225,7 @@ class RAGService:
                     " campaign_name,"
                     " contact_name,"
                     " 1 - (call_note_embedding <=> :embedding_str::vector) as similarity"
-                    " FROM crm_enhancement"
+                    " FROM crm_leads"
                     " WHERE call_note IS NOT NULL"
                     " AND call_note != ''"
                     " AND call_note_embedding IS NOT NULL"

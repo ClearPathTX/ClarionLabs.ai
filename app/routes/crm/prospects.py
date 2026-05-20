@@ -1,6 +1,6 @@
 """CRM Prospects API — pre-pipeline leads.
 
-Prospects are CRMEnhancement (lead) records with status='prospect'.
+Prospects are CrmLead (lead) records with status='prospect'.
 They share the same fields as opportunities but have no pipeline stages.
 A prospect can be converted to an opportunity (status → 'new') which
 places it at the start of the pipeline.
@@ -35,7 +35,7 @@ from .opportunities import (
     OpportunityUpdate,
 )
 from app.db.session import get_db
-from app.models.sqlalchemy_models import CRMEnhancement
+from app.models.sqlalchemy_models import CrmLead
 from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE,
@@ -54,7 +54,7 @@ PROSPECT_LIST_STATUSES = ("prospect", "new")
 # SERIALIZER
 # =============================================================================
 
-def _lead_to_prospect_dict(lead: CRMEnhancement) -> dict:
+def _lead_to_prospect_dict(lead: CrmLead) -> dict:
     """Serialize a prospect-status lead. Same shape as an opportunity but
     with stage_name=None and source_crm='prospect'."""
     owner = (
@@ -157,58 +157,58 @@ async def list_prospects(
 ):
     org_id = get_org_id_for_user(auth, db)
 
-    q = db.query(CRMEnhancement).options(load_only(*_LIST_COLUMNS)).filter(
-        CRMEnhancement.organization_id == org_id,
-        or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
+    q = db.query(CrmLead).options(load_only(*_LIST_COLUMNS)).filter(
+        CrmLead.organization_id == org_id,
+        or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
+        CrmLead.status.in_(PROSPECT_LIST_STATUSES),
     )
 
     # --- facility scoping (non-admin users see only assigned facilities) ---
-    q = apply_facility_filter(q, auth, db, CRMEnhancement)
+    q = apply_facility_filter(q, auth, db, CrmLead)
 
     # --- filters ---
     if search:
         search_term = search.strip()
         search_conditions = [
-            CRMEnhancement.lead_id.ilike(f"{search_term}%"),
-            CRMEnhancement.gclid.ilike(f"{search_term}%"),
-            CRMEnhancement.facility_name.ilike(f"%{search_term}%"),
+            CrmLead.lead_id.ilike(f"{search_term}%"),
+            CrmLead.gclid.ilike(f"{search_term}%"),
+            CrmLead.facility_name.ilike(f"%{search_term}%"),
         ]
         digits_only = re.sub(r"\D", "", search_term)
         if digits_only:
             from app.core.pii_encryption import compute_crm_phone_hash
             phone_hash = compute_crm_phone_hash(digits_only)
             if phone_hash:
-                search_conditions.append(CRMEnhancement.contact_phone_hash == phone_hash)
+                search_conditions.append(CrmLead.contact_phone_hash == phone_hash)
         if "@" in search_term:
             from app.core.pii_encryption import compute_pii_hash
             email_hash = compute_pii_hash(search_term, "email")
             if email_hash:
-                search_conditions.append(CRMEnhancement.contact_email_hash == email_hash)
+                search_conditions.append(CrmLead.contact_email_hash == email_hash)
         q = q.filter(or_(*search_conditions))
 
     if lead_source:
-        q = q.filter(CRMEnhancement.lead_source == lead_source)
+        q = q.filter(CrmLead.lead_source == lead_source)
 
     if owner_user_id is not None:
         q = q.filter(or_(
-            CRMEnhancement.lead_owner_user_id == owner_user_id,
-            CRMEnhancement.assigned_to_user_id == owner_user_id,
-            CRMEnhancement.created_by_user_id == owner_user_id,
+            CrmLead.lead_owner_user_id == owner_user_id,
+            CrmLead.assigned_to_user_id == owner_user_id,
+            CrmLead.created_by_user_id == owner_user_id,
         ))
 
     total = q.count()
 
     # --- sort ---
     sort_map = {
-        "created_at": CRMEnhancement.created_at,
-        "updated_at": CRMEnhancement.updated_at,
-        "contact_name": CRMEnhancement.contact_name,
-        "facility_name": CRMEnhancement.facility_name,
-        "amount": CRMEnhancement.rate,
-        "lead_source": CRMEnhancement.lead_source,
+        "created_at": CrmLead.created_at,
+        "updated_at": CrmLead.updated_at,
+        "contact_name": CrmLead.contact_name,
+        "facility_name": CrmLead.facility_name,
+        "amount": CrmLead.rate,
+        "lead_source": CrmLead.lead_source,
     }
-    sort_col = sort_map.get(sort_by, CRMEnhancement.created_at)
+    sort_col = sort_map.get(sort_by, CrmLead.created_at)
     q = q.order_by(desc(sort_col) if sort_order == "desc" else asc(sort_col))
 
     offset = (page - 1) * page_size
@@ -267,7 +267,7 @@ async def create_prospect(
 
     from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 
-    lead = CRMEnhancement(
+    lead = CrmLead(
         organization_id=org_id,
         lead_id=f"PROSPECT-{uuid.uuid4().hex[:12].upper()}",
         status=PROSPECT_STATUS,
@@ -322,10 +322,10 @@ async def get_prospect(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CRMEnhancement).filter(
-        CRMEnhancement.id == int(prospect_id),
-        CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
+    lead = db.query(CrmLead).filter(
+        CrmLead.id == int(prospect_id),
+        CrmLead.organization_id == org_id,
+        CrmLead.status.in_(PROSPECT_LIST_STATUSES),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
@@ -357,10 +357,10 @@ async def update_prospect(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CRMEnhancement).filter(
-        CRMEnhancement.id == int(prospect_id),
-        CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
+    lead = db.query(CrmLead).filter(
+        CrmLead.id == int(prospect_id),
+        CrmLead.organization_id == org_id,
+        CrmLead.status.in_(PROSPECT_LIST_STATUSES),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
@@ -441,11 +441,11 @@ async def delete_prospect(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CRMEnhancement).filter(
-        CRMEnhancement.id == int(prospect_id),
-        CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status == PROSPECT_STATUS,
-        or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+    lead = db.query(CrmLead).filter(
+        CrmLead.id == int(prospect_id),
+        CrmLead.organization_id == org_id,
+        CrmLead.status == PROSPECT_STATUS,
+        or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
@@ -480,11 +480,11 @@ async def restore_prospect(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CRMEnhancement).filter(
-        CRMEnhancement.id == int(prospect_id),
-        CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status == PROSPECT_STATUS,
-        CRMEnhancement.is_deleted == True,
+    lead = db.query(CrmLead).filter(
+        CrmLead.id == int(prospect_id),
+        CrmLead.organization_id == org_id,
+        CrmLead.status == PROSPECT_STATUS,
+        CrmLead.is_deleted == True,
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Deleted prospect not found")
@@ -517,11 +517,11 @@ async def convert_prospect_to_opportunity(
     if not prospect_id.isdigit():
         raise HTTPException(status_code=404, detail="Prospect not found")
 
-    lead = db.query(CRMEnhancement).filter(
-        CRMEnhancement.id == int(prospect_id),
-        CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status == PROSPECT_STATUS,
-        or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+    lead = db.query(CrmLead).filter(
+        CrmLead.id == int(prospect_id),
+        CrmLead.organization_id == org_id,
+        CrmLead.status == PROSPECT_STATUS,
+        or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")

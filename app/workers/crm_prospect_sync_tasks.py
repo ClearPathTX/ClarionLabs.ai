@@ -2,7 +2,7 @@
 CRM Prospect Sync — daily Google Ads call sync across all active orgs.
 
 Loops through every active organization and syncs new calls from
-call_level_data into crm_enhancement as status='prospect' via the
+call_level_data into crm_leads as status='prospect' via the
 universal intake service.
 """
 

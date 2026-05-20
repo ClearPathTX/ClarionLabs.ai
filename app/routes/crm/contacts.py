@@ -1,6 +1,6 @@
 """CRM Contacts API — Nurture Prospects (Salesforce-parity Contacts).
 
-Distinct from leads (`crm_enhancement`): contacts are long-lived people the team
+Distinct from leads (`crm_leads`): contacts are long-lived people the team
 maintains a relationship with — referral sources, alumni, families, past inquiries
 not yet ready to admit. Engaged via activity tracking (last_activity_at /
 next_activity_at) instead of pipeline stages.

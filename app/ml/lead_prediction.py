@@ -30,7 +30,7 @@ import os
 class LeadPredictionFeatureEngineer:
     """
     Feature engineering for lead prediction models.
-    Works at the ad group level, joining keyword_performance with crm_enhancement.
+    Works at the ad group level, joining keyword_performance with crm_leads.
     """
 
     def __init__(self, db: Session):
@@ -120,7 +120,7 @@ class LeadPredictionFeatureEngineer:
                     COUNT(*)::float as leads,
                     SUM(CASE WHEN admitted THEN 1 ELSE 0 END)::float as admissions,
                     SUM(CASE WHEN vob_verified THEN 1 ELSE 0 END)::float as vob_verified
-                FROM crm_enhancement
+                FROM crm_leads
                 WHERE lead_created_at >= :start_date
                     AND lead_created_at <= :end_date
                 GROUP BY ad_group_id
@@ -240,7 +240,7 @@ class LeadPredictionFeatureEngineer:
                     COUNT(*)::float as leads,
                     SUM(CASE WHEN admitted THEN 1 ELSE 0 END)::float as admissions,
                     SUM(CASE WHEN vob_verified THEN 1 ELSE 0 END)::float as vob_verified
-                FROM crm_enhancement
+                FROM crm_leads
                 WHERE lead_created_at >= :start_date
                     AND lead_created_at <= :end_date
                 GROUP BY ad_group_id

@@ -347,7 +347,7 @@ When Salesforce data is present in the context:
 - **SF Opportunities**: Present pipeline by stage with count and total value. Always include win rate and avg deal size.
 - **SF Campaigns**: Show active vs inactive, budget vs actual spend. Flag campaigns linked to Google Ads via google_ads_campaign_id.
 - **Data Tier Distinction**:
-  - Use `crm_enhancement` for marketing analytics (admission rates, cost-per-admit, VOB rates)
+  - Use `crm_leads` for marketing analytics (admission rates, cost-per-admit, VOB rates)
   - Use `organization_salesforce_*` for CRM operations (pipeline stages, revenue forecasting, lead lookups)
   - When both are available, note which source each metric comes from
 

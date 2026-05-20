@@ -479,7 +479,7 @@ class VOBPDFService:
 
         Args:
             vob: CRMVOBRecord model instance
-            lead: CRMEnhancement model instance (for patient/insurance context)
+            lead: CrmLead model instance (for patient/insurance context)
             ben_row: Optional dict of B.E.N. eligibility check fields (from raw SQL)
             pulled_by_name: Display name of the user who pulled the VOB
             approved_by_name: Display name of the approver (if approved/denied)
@@ -753,7 +753,7 @@ class VOBPDFService:
         """Generate a patient summary PDF for refer-out emails.
 
         Args:
-            lead: CRMEnhancement ORM instance with patient/insurance/clinical data.
+            lead: CrmLead ORM instance with patient/insurance/clinical data.
 
         Returns:
             PDF bytes ready for email attachment or download.

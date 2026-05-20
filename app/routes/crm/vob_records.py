@@ -779,7 +779,7 @@ async def get_vob_queue(
 ):
     """
     VOB Queue Dashboard — cross-lead view of all VOB records for the org.
-    JOINs with CRMEnhancement for lead name/phone/status display.
+    JOINs with CrmLead for lead name/phone/status display.
     """
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:

@@ -173,7 +173,7 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
         # Get call notes from database
         result = db.execute(text(
             "SELECT call_note, admitted"
-            " FROM crm_enhancement"
+            " FROM crm_leads"
             " WHERE call_note IS NOT NULL"
             " AND call_note != ''"
             " AND lead_created_at >= NOW() - :days_interval * INTERVAL '1 day'"
@@ -258,7 +258,7 @@ async def _compare_periods(db: Session, days: int, current_barriers: List[Dict],
     # Get previous period data (same duration, shifted back)
     result = db.execute(text(
         "SELECT call_note, admitted"
-        " FROM crm_enhancement"
+        " FROM crm_leads"
         " WHERE call_note IS NOT NULL"
         " AND call_note != ''"
         " AND lead_created_at >= NOW() - :days_double * INTERVAL '1 day'"
@@ -357,7 +357,7 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week", o
             " date_trunc('" + date_trunc + "', lead_created_at) as period_start,"
             " call_note,"
             " admitted"
-            " FROM crm_enhancement"
+            " FROM crm_leads"
             " WHERE call_note IS NOT NULL"
             " AND call_note != ''"
             " AND lead_created_at >= NOW() - :days_interval * INTERVAL '1 day'"
@@ -465,7 +465,7 @@ async def get_trends(
         # Get last week (7-14 days ago)
         result = db.execute(text("""
             SELECT call_note, admitted
-            FROM crm_enhancement
+            FROM crm_leads
             WHERE call_note IS NOT NULL
                 AND call_note != ''
                 AND lead_created_at >= NOW() - INTERVAL '14 days'

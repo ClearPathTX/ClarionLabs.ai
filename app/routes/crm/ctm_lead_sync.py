@@ -10,9 +10,9 @@ Flow:
 3. Org resolution: from ctm_webhook_config.ctm_account_id lookup (HMAC path)
    or from ?org_id= query param (legacy path)
 4. Tracking-number enrichment: look up source_label + campaign_label + facility
-5. Normalize phone → HMAC hash → dedup against CRMEnhancement.contact_phone_hash
+5. Normalize phone → HMAC hash → dedup against CrmLead.contact_phone_hash
 6. Match found → upsert (update last_activity_at, merge new fields, log note)
-7. No match → create new CRMEnhancement via create_prospect_from_source()
+7. No match → create new CrmLead via create_prospect_from_source()
    Initial status is determined by org setting: skip_prospect_stage=True → 'new'
    (enters pipeline immediately), False → 'prospect' (requires manual convert).
 8. Apply routing rules → assign to rep

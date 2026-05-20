@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, and_, Integer
 from loguru import logger
 
-from app.models.sqlalchemy_models import CRMEnhancement
+from app.models.sqlalchemy_models import CrmLead
 
 
 _UTC = ZoneInfo("UTC")
@@ -46,16 +46,16 @@ class CrmFetcherMixin:
             start_utc, end_utc = _to_utc_bounds(
                 start_date, end_date, getattr(self, "org_timezone", None)
             )
-            query = self.db.query(CRMEnhancement).filter(
-                CRMEnhancement.lead_created_at >= start_utc,
-                CRMEnhancement.lead_created_at < end_utc,
+            query = self.db.query(CrmLead).filter(
+                CrmLead.lead_created_at >= start_utc,
+                CrmLead.lead_created_at < end_utc,
             )
 
             if getattr(self, 'organization_id', None):
-                query = query.filter(CRMEnhancement.organization_id == self.organization_id)
+                query = query.filter(CrmLead.organization_id == self.organization_id)
 
             if campaign_ids:
-                query = query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
+                query = query.filter(CrmLead.campaign_id.in_(campaign_ids))
 
             leads = query.all()
 
@@ -190,42 +190,42 @@ class CrmFetcherMixin:
             logger.info(f"Fetching insurance-by-campaign ({start_date} to {end_date})")
 
             query = self.db.query(
-                CRMEnhancement.campaign_id,
-                CRMEnhancement.campaign_name,
-                func.count(CRMEnhancement.id).label("total_leads"),
+                CrmLead.campaign_id,
+                CrmLead.campaign_name,
+                func.count(CrmLead.id).label("total_leads"),
                 func.count(
-                    func.nullif(CRMEnhancement.ben_is_active, False)
+                    func.nullif(CrmLead.ben_is_active, False)
                 ).label("insured_count"),
-                func.avg(CRMEnhancement.ben_deductible_remaining).label("avg_deductible"),
-                func.avg(CRMEnhancement.ben_oop_remaining).label("avg_oop"),
+                func.avg(CrmLead.ben_deductible_remaining).label("avg_deductible"),
+                func.avg(CrmLead.ben_oop_remaining).label("avg_oop"),
                 func.sum(
-                    func.cast(CRMEnhancement.admitted == True, Integer)
+                    func.cast(CrmLead.admitted == True, Integer)
                 ).label("total_admits"),
                 func.sum(
                     func.cast(
-                        and_(CRMEnhancement.admitted == True, CRMEnhancement.ben_is_active == True),
+                        and_(CrmLead.admitted == True, CrmLead.ben_is_active == True),
                         Integer,
                     )
                 ).label("insured_admits"),
                 func.sum(
-                    func.cast(CRMEnhancement.vob_verified == True, Integer)
+                    func.cast(CrmLead.vob_verified == True, Integer)
                 ).label("vob_count"),
             ).filter(
-                CRMEnhancement.lead_created_at >= start_date,
-                CRMEnhancement.lead_created_at < end_date + timedelta(days=1),
-                CRMEnhancement.campaign_id.isnot(None),
+                CrmLead.lead_created_at >= start_date,
+                CrmLead.lead_created_at < end_date + timedelta(days=1),
+                CrmLead.campaign_id.isnot(None),
             )
 
             if getattr(self, 'organization_id', None):
-                query = query.filter(CRMEnhancement.organization_id == self.organization_id)
+                query = query.filter(CrmLead.organization_id == self.organization_id)
 
             if campaign_ids:
-                query = query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
+                query = query.filter(CrmLead.campaign_id.in_(campaign_ids))
 
             query = query.group_by(
-                CRMEnhancement.campaign_id,
-                CRMEnhancement.campaign_name,
-            ).order_by(func.count(CRMEnhancement.id).desc()).limit(limit)
+                CrmLead.campaign_id,
+                CrmLead.campaign_name,
+            ).order_by(func.count(CrmLead.id).desc()).limit(limit)
 
             rows = query.all()
 

@@ -1,7 +1,7 @@
 """
 CRM Prospect Intake Service.
 
-Single entry point for auto-creating CRMEnhancement leads from all
+Single entry point for auto-creating CrmLead leads from all
 inbound lead sources (CTM calls, Google Ads, Meta lead forms).
 
 Every lead enters the CRM pipeline directly as status='new'.
@@ -16,7 +16,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.sqlalchemy_models import (
-    CRMEnhancement,
+    CrmLead,
     CRMLeadNote as CRMNote,
 )
 from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
@@ -76,7 +76,7 @@ def create_prospect_from_source(
     # used regardless of org config. Use 'prospect' to force a source into the
     # Prospects intake queue (e.g. CTM inbound calls).
     initial_status_override: Optional[str] = None,
-) -> Tuple[CRMEnhancement, str]:
+) -> Tuple[CrmLead, str]:
     """Create a CRM prospect from an automated source, with cross-source dedup.
 
     Returns:
@@ -90,10 +90,10 @@ def create_prospect_from_source(
 
     # ── Cross-source phone dedup ─────────────────────────────────────────
     if phone_hash:
-        existing = db.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == org_id,
-            CRMEnhancement.contact_phone_hash == phone_hash,
-            or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+        existing = db.query(CrmLead).filter(
+            CrmLead.organization_id == org_id,
+            CrmLead.contact_phone_hash == phone_hash,
+            or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
         ).first()
 
         if existing:
@@ -121,10 +121,10 @@ def create_prospect_from_source(
 
     # ── GCLID dedup (Google Ads) ─────────────────────────────────────────
     if gclid:
-        existing = db.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == org_id,
-            CRMEnhancement.gclid == gclid,
-            or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
+        existing = db.query(CrmLead).filter(
+            CrmLead.organization_id == org_id,
+            CrmLead.gclid == gclid,
+            or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
         ).first()
 
         if existing:
@@ -151,7 +151,7 @@ def create_prospect_from_source(
     initial_status = initial_status_override or _get_initial_status(db, org_id)
 
     # ── Create new prospect ──────────────────────────────────────────────
-    lead = CRMEnhancement(
+    lead = CrmLead(
         organization_id=org_id,
         lead_id=f"PROSPECT-{uuid.uuid4().hex[:12].upper()}",
         status=initial_status,

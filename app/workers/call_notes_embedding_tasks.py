@@ -42,7 +42,7 @@ def _generate_embeddings_batch(db, embedding_service, rows) -> int:
             continue
         embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
         db.execute(text(
-            "UPDATE crm_enhancement"
+            "UPDATE crm_leads"
             " SET call_note_embedding = CAST(:embedding AS vector),"
             " embedding_generated_at = NOW(),"
             " embedding_model = 'text-embedding-3-small'"
@@ -78,7 +78,7 @@ def embed_all_call_notes(self, batch_size: int = 500, max_batches: int = 100):
 
     try:
         result = db.execute(text(
-            "SELECT COUNT(*) FROM crm_enhancement"
+            "SELECT COUNT(*) FROM crm_leads"
             " WHERE call_note IS NOT NULL"
             " AND call_note != ''"
             " AND call_note_embedding IS NULL"
@@ -95,7 +95,7 @@ def embed_all_call_notes(self, batch_size: int = 500, max_batches: int = 100):
         batches = 0
         while batches < max_batches:
             result = db.execute(text(
-                "SELECT id, call_note FROM crm_enhancement"
+                "SELECT id, call_note FROM crm_leads"
                 " WHERE call_note IS NOT NULL"
                 " AND call_note != ''"
                 " AND call_note_embedding IS NULL"
@@ -162,7 +162,7 @@ def embed_new_call_notes_daily(self, max_rows: int = 5000):
 
     try:
         result = db.execute(text(
-            "SELECT COUNT(*) FROM crm_enhancement"
+            "SELECT COUNT(*) FROM crm_leads"
             " WHERE call_note IS NOT NULL"
             " AND call_note != ''"
             " AND call_note_embedding IS NULL"
@@ -176,7 +176,7 @@ def embed_new_call_notes_daily(self, max_rows: int = 5000):
             return {"status": "noop", "processed": 0}
 
         result = db.execute(text(
-            "SELECT id, call_note FROM crm_enhancement"
+            "SELECT id, call_note FROM crm_leads"
             " WHERE call_note IS NOT NULL"
             " AND call_note != ''"
             " AND call_note_embedding IS NULL"
@@ -227,7 +227,7 @@ def embed_call_notes_batch(self, offset: int = 0, limit: int = 1000):
 
     try:
         result = db.execute(text(
-            "SELECT id, call_note FROM crm_enhancement"
+            "SELECT id, call_note FROM crm_leads"
             " WHERE call_note IS NOT NULL"
             " AND call_note != ''"
             " AND call_note_embedding IS NULL"

@@ -14,7 +14,7 @@ organization_meta_ads_accounts rows — no migration or code change required.
 
 Tasks:
   backfill_google_ads_for_org   — 9 Google Ads tables (by customer_id)
-  backfill_crm_for_org          — power_dialer_leads + crm_enhancement (by facility_name)
+  backfill_crm_for_org          — power_dialer_leads + crm_leads (by facility_name)
   backfill_salesforce_for_org   — 6 Salesforce CRM tables (org-scoped, no secondary key)
 
 Meta: Meta Pipeline writes directly to the SaaS org once account is linked — no backfill needed.
@@ -191,7 +191,7 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
 
     Tables handled:
       - power_dialer_leads: rows identified by facility_name
-      - crm_enhancement: rows identified by facility_name (where set) or
+      - crm_leads: rows identified by facility_name (where set) or
         by campaign_id matching leads already copied to the SaaS org
 
     Idempotent — skips tables that already have rows for the target org.
@@ -259,12 +259,12 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
             logger.info(f"  power_dialer_leads: copied {rows} rows to SaaS org")
 
         # ------------------------------------------------------------------ #
-        # 2. crm_enhancement — identified by facility_name where set,
+        # 2. crm_leads — identified by facility_name where set,
         #    plus rows whose campaign_id belongs to this org's Google campaigns
         # ------------------------------------------------------------------ #
         existing = db.execute(
             text(
-                "SELECT COUNT(*) FROM crm_enhancement "
+                "SELECT COUNT(*) FROM crm_leads "
                 "WHERE organization_id = :org_id"
             ),
             {"org_id": saas_org_id},
@@ -272,7 +272,7 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
 
         if existing:
             logger.info(
-                f"  crm_enhancement: {existing} rows already present — skipping"
+                f"  crm_leads: {existing} rows already present — skipping"
             )
         else:
             cols = [
@@ -280,7 +280,7 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
                 for row in db.execute(
                     text(
                         "SELECT column_name FROM information_schema.columns "
-                        "WHERE table_name = 'crm_enhancement' AND column_name != 'id' "
+                        "WHERE table_name = 'crm_leads' AND column_name != 'id' "
                         "ORDER BY ordinal_position"
                     )
                 ).fetchall()
@@ -308,8 +308,8 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
             if org_campaign_ids:
                 result = db.execute(
                     text(
-                        "INSERT INTO crm_enhancement (" + insert_cols + ")"
-                        " SELECT " + select_cols + " FROM crm_enhancement"
+                        "INSERT INTO crm_leads (" + insert_cols + ")"
+                        " SELECT " + select_cols + " FROM crm_leads"
                         " WHERE organization_id = :internal_org_id"
                         " AND (facility_name = :fname OR campaign_id = ANY(:cids))"
                         " ON CONFLICT DO NOTHING"
@@ -319,8 +319,8 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
             else:
                 result = db.execute(
                     text(
-                        "INSERT INTO crm_enhancement (" + insert_cols + ")"
-                        " SELECT " + select_cols + " FROM crm_enhancement"
+                        "INSERT INTO crm_leads (" + insert_cols + ")"
+                        " SELECT " + select_cols + " FROM crm_leads"
                         " WHERE organization_id = :internal_org_id"
                         " AND facility_name = :fname"
                         " ON CONFLICT DO NOTHING"
@@ -329,7 +329,7 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
                 )
             rows = result.rowcount
             total_copied += rows
-            logger.info(f"  crm_enhancement: copied {rows} rows")
+            logger.info(f"  crm_leads: copied {rows} rows")
 
         db.commit()
         logger.info(

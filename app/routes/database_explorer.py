@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    CRMEnhancement,
+    CrmLead,
     CallLevelData,
     KeywordPerformance,
     CampaignPerformance,
@@ -337,7 +337,7 @@ class ColumnSchema(BaseModel):
 # PII/PHI columns excluded from database explorer API responses (HIPAA)
 PII_EXCLUDED_COLUMNS = {
     "call_level_data": {"caller_phone", "transcript", "city", "zip_code", "caller_phone_hash"},
-    "crm_enhancement": {
+    "crm_leads": {
         "name", "phone", "contact_name", "contact_phone", "contact_email",
         "contact_address", "contact_city", "contact_zip",
         "contact_phone_hash", "contact_email_hash", "contact_name_hash",
@@ -349,7 +349,7 @@ PII_EXCLUDED_COLUMNS = {
 TABLE_MODELS = {
     "keyword_performance": KeywordPerformance,
     "call_level_data": CallLevelData,
-    "crm_enhancement": CRMEnhancement,
+    "crm_leads": CrmLead,
     "campaign_performance": CampaignPerformance,
     "search_term_performance": SearchTermPerformance,
     "ad_group_performance": AdGroupPerformance,
@@ -372,7 +372,7 @@ TABLE_METADATA = {
         "date_column": "call_datetime",
         "date_type": "datetime"
     },
-    "crm_enhancement": {
+    "crm_leads": {
         "display_name": "CRM & Leads",
         "description": "Lead data with VOB verification and admission status",
         "date_column": "lead_created_at",

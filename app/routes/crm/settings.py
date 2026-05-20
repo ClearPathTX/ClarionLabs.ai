@@ -30,7 +30,7 @@ from app.core.config import settings as app_settings
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     CRMEmailTemplate,
-    CRMEnhancement,
+    CrmLead,
     Organization,
     OrganizationMember,
     User,
@@ -518,9 +518,9 @@ async def preview_email_template(
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
 
-    lead = db.query(CRMEnhancement).filter(
-        CRMEnhancement.id == body.lead_id,
-        CRMEnhancement.organization_id == org_id,
+    lead = db.query(CrmLead).filter(
+        CrmLead.id == body.lead_id,
+        CrmLead.organization_id == org_id,
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")

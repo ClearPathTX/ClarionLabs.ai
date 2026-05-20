@@ -10,7 +10,7 @@ from loguru import logger
 
 from app.workers.celery_app import celery_app
 from app.db.session import SessionLocal
-from app.models.sqlalchemy_models import Task, CRMEnhancement, User, OrganizationMember
+from app.models.sqlalchemy_models import Task, CrmLead, User, OrganizationMember
 from app.services.crm_notification_service import notify_crm_event
 from app.services.cache_service import get_redis_client
 from sqlalchemy import or_
@@ -96,14 +96,14 @@ def check_crm_stale_leads():
         stale_cutoff = datetime.utcnow() - timedelta(days=7)
 
         stale_leads = (
-            db.query(CRMEnhancement)
+            db.query(CrmLead)
             .filter(
-                or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-                CRMEnhancement.status.notin_(['admitted', 'disqualified', 'closed_lost']),
-                CRMEnhancement.assigned_to_user_id.isnot(None),
+                or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
+                CrmLead.status.notin_(['admitted', 'disqualified', 'closed_lost']),
+                CrmLead.assigned_to_user_id.isnot(None),
                 or_(
-                    CRMEnhancement.last_activity_at < stale_cutoff,
-                    CRMEnhancement.last_activity_at.is_(None),
+                    CrmLead.last_activity_at < stale_cutoff,
+                    CrmLead.last_activity_at.is_(None),
                 ),
             )
             .limit(500)  # cap per run

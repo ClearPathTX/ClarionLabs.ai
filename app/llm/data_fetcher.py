@@ -6,7 +6,7 @@ Intelligently fetches data from active database tables based on query context:
 2. AdGroupPerformance - Ad group drill-downs with exact cost_micros, status, device, day-of-week
 3. KeywordPerformance - Keyword quality scores, bids, performance
 4. CallLevelData - Call tracking, transcripts, demographics
-5. CRMEnhancement - Lead status, admissions, VOB verification
+5. CrmLead - Lead status, admissions, VOB verification
 
 Note: campaign_performance is the authoritative spend source (uses cost_micros).
 ad_group_performance is used for ad-group drill-downs (also uses cost_micros — no approximation).

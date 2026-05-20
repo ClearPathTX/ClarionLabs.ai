@@ -259,7 +259,7 @@ async def get_leads(
             from sqlalchemy import text
             try:
                 explain_sql = text(
-                    "SELECT reltuples::BIGINT AS estimate FROM pg_class WHERE relname = 'crm_enhancement'"
+                    "SELECT reltuples::BIGINT AS estimate FROM pg_class WHERE relname = 'crm_leads'"
                 )
                 result = db.execute(explain_sql).scalar()
                 total = int(result) if result else 0

@@ -25,7 +25,7 @@ class DataValidator:
     ALLOWED_TABLES = {
         'call_level_data', 'campaign_performance',
         'keyword_performance', 'search_term_performance', 'ad_group_performance',
-        'ads_performance', 'conversion_action', 'crm_enhancement',
+        'ads_performance', 'conversion_action', 'crm_leads',
         'google_ads_change_events'
     }
 
@@ -348,7 +348,7 @@ class DataValidator:
                     SUM(CASE WHEN vob_verified = true THEN 1 ELSE 0 END) as vob_verified,
                     SUM(CASE WHEN admitted = true THEN 1 ELSE 0 END) as admitted,
                     COUNT(DISTINCT campaign_name) as campaigns_with_leads
-                FROM crm_enhancement
+                FROM crm_leads
                 WHERE lead_created_at >= :start_date
                   AND lead_created_at <= :end_date
                   AND (:campaign_filter IS NULL OR campaign_name LIKE :campaign_pattern)

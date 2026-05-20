@@ -44,7 +44,7 @@ from app.models.sqlalchemy_models import (
     MetaLeadForm,
     OrganizationMetaLead,
     OrganizationMetaPage,
-    CRMEnhancement,
+    CrmLead,
     PowerDialerLead,
     CallLevelData,
     Conversation,
@@ -1873,8 +1873,8 @@ def seed_demo_organization_meta_leads(db: Session) -> None:
 
 def seed_demo_leads(db: Session) -> None:
     """Generate 500 CRM leads and corresponding PowerDialerLead records."""
-    existing = db.query(CRMEnhancement).filter(
-        CRMEnhancement.organization_id == DEMO_ORG_ID
+    existing = db.query(CrmLead).filter(
+        CrmLead.organization_id == DEMO_ORG_ID
     ).first()
     if existing:
         logger.info("Demo leads already exist, skipping")
@@ -1952,7 +1952,7 @@ def seed_demo_leads(db: Session) -> None:
                 "vob_checked_at": lead_date + timedelta(hours=rng.randint(1, 48)),
             }
 
-        crm_rows.append(CRMEnhancement(
+        crm_rows.append(CrmLead(
             organization_id=DEMO_ORG_ID,
             lead_id=lead_id,
             campaign_id=campaign["campaign_id"],
@@ -2394,7 +2394,7 @@ def _delete_demo_data(db: Session) -> None:
         BenPatient,
         CallLevelData,
         PowerDialerLead,
-        CRMEnhancement,
+        CrmLead,
         OrganizationMetaLead,
         MetaLeadForm,
         OrganizationMetaPage,

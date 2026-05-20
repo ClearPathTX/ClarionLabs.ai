@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key, get_api_key_audited
 from app.db.session import get_db
-from app.models.sqlalchemy_models import AdGroupPerformance, KeywordPerformance, CallLevelData, CRMEnhancement
+from app.models.sqlalchemy_models import AdGroupPerformance, KeywordPerformance, CallLevelData, CrmLead
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/data", tags=["Data Access"])

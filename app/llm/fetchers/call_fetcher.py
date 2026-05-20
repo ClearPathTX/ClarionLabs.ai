@@ -591,7 +591,7 @@ class CallFetcherMixin:
                 " COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,"
                 " AVG(cld.call_duration_seconds) AS avg_call_duration"
                 " FROM call_level_data cld"
-                " LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL"
+                " LEFT JOIN crm_leads crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL"
                 + org_filter_crm +
                 " WHERE cld.call_datetime >= :start_date"
                 " AND cld.call_datetime < :end_date_exclusive"

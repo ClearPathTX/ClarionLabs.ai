@@ -13,7 +13,7 @@ from loguru import logger
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
     CallLevelData,
-    CRMEnhancement,
+    CrmLead,
 )
 
 
@@ -30,7 +30,7 @@ class FunnelFetcherMixin:
         Build full-funnel view: Spend -> Clicks -> Calls -> Leads -> VOBs -> Admits.
 
         Combines campaign_performance (spend/clicks), call_level_data (calls),
-        and crm_enhancement (leads/vob/admits) into staged funnel with
+        and crm_leads (leads/vob/admits) into staged funnel with
         conversion rates and cost-per-stage.
         """
         try:
@@ -73,19 +73,19 @@ class FunnelFetcherMixin:
             calls_row = calls_query.one_or_none()
             total_calls = int(calls_row.total_calls or 0) if calls_row else 0
 
-            # Stage 3: Leads, VOBs, Admits from crm_enhancement
+            # Stage 3: Leads, VOBs, Admits from crm_leads
             crm_query = self.db.query(
-                func.count(CRMEnhancement.id).label("total_leads"),
-                func.sum(func.cast(CRMEnhancement.vob_verified == True, Integer)).label("vob_count"),
-                func.sum(func.cast(CRMEnhancement.admitted == True, Integer)).label("admit_count"),
+                func.count(CrmLead.id).label("total_leads"),
+                func.sum(func.cast(CrmLead.vob_verified == True, Integer)).label("vob_count"),
+                func.sum(func.cast(CrmLead.admitted == True, Integer)).label("admit_count"),
             ).filter(
-                CRMEnhancement.lead_created_at >= start_date,
-                CRMEnhancement.lead_created_at <= end_date,
+                CrmLead.lead_created_at >= start_date,
+                CrmLead.lead_created_at <= end_date,
             )
             if getattr(self, 'organization_id', None):
-                crm_query = crm_query.filter(CRMEnhancement.organization_id == self.organization_id)
+                crm_query = crm_query.filter(CrmLead.organization_id == self.organization_id)
             if campaign_ids:
-                crm_query = crm_query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
+                crm_query = crm_query.filter(CrmLead.campaign_id.in_(campaign_ids))
             crm_row = crm_query.one_or_none()
 
             leads = int(crm_row.total_leads or 0) if crm_row else 0

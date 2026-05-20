@@ -2808,7 +2808,7 @@ async def ga4_landing_page_attribution_endpoint(
                         COUNT(DISTINCT CASE WHEN ce.vob_verified = true THEN cld.gclid END) AS vob_leads,
                         COUNT(DISTINCT CASE WHEN ce.admitted = true THEN cld.gclid END) AS admits
                     FROM call_level_data cld
-                    INNER JOIN crm_enhancement ce ON ce.gclid = cld.gclid
+                    INNER JOIN crm_leads ce ON ce.gclid = cld.gclid
                     WHERE cld.call_datetime >= :start
                       AND cld.call_datetime <= :end
                       AND cld.organization_id = :org_id

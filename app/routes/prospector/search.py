@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect, CRMEnhancement
+from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect, CrmLead
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 from .schemas import (
@@ -930,8 +930,8 @@ async def save_prospects_to_crm(
     for prospect in prospects:
         # Check if this prospect was already saved to CRM (by checking notes or a marker)
         # We'll use the place_id to prevent duplicates
-        existing = db.query(CRMEnhancement).filter(
-            CRMEnhancement.lead_id == f"PROSP-{prospect.place_id[:20]}"
+        existing = db.query(CrmLead).filter(
+            CrmLead.lead_id == f"PROSP-{prospect.place_id[:20]}"
         ).first()
 
         if existing:
@@ -942,7 +942,7 @@ async def save_prospects_to_crm(
         lead_id = f"PROSP-{prospect.place_id[:20]}"
 
         # Create CRM lead record
-        crm_lead = CRMEnhancement(
+        crm_lead = CrmLead(
             lead_id=lead_id,
             gclid=None,  # No GCLID for prospector leads
             campaign_id=None,
