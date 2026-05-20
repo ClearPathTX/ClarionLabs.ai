@@ -1,6 +1,6 @@
 // Synth Report shared: top header strip — date controls (row 1) + platform tabs (row 2)
 import type React from 'react';
-import { Calendar, Download, RefreshCw } from 'lucide-react';
+import { Building2, Calendar, Download, RefreshCw } from 'lucide-react';
 
 export interface DatePreset {
   label: string;
@@ -27,6 +27,11 @@ export interface SynthHeaderProps {
   tabs: SynthPlatformTab[];
   activeTab: string;
   onTabChange: (key: string) => void;
+  /**
+   * Currently-scoped facility name. `null` renders the org-aggregate label
+   * ("All Facilities"). Phase 3.6 — populated from `useCurrentFacility`.
+   */
+  facilityName?: string | null;
 }
 
 function isPresetActive(preset: DatePreset, start: string, end: string): boolean {
@@ -47,12 +52,38 @@ export function SynthHeader(props: SynthHeaderProps): React.JSX.Element {
     tabs,
     activeTab,
     onTabChange,
+    facilityName,
   } = props;
 
   const pdfBtnDisabled = Boolean(pdfDisabled || pdfLoading);
+  const facilityLabel = facilityName ?? 'All Facilities';
 
   return (
     <div className="syn-strip">
+      <div
+        className="syn-strip-row syn-facility-row"
+        data-testid="syn-facility-row"
+      >
+        <span
+          className="syn-facility-pill"
+          aria-label="Current facility scope"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '4px 10px',
+            borderRadius: 999,
+            background: 'var(--accent-soft, rgba(99,102,241,0.12))',
+            color: 'var(--accent, #6366f1)',
+            fontSize: 12,
+            fontWeight: 600,
+            letterSpacing: '0.03em',
+          }}
+        >
+          <Building2 size={14} aria-hidden="true" />
+          <span className="syn-facility-pill-label">{facilityLabel}</span>
+        </span>
+      </div>
       <div className="syn-strip-row">
         <div className="syn-date-presets" role="group" aria-label="Date preset">
           {presets.map((p) => {

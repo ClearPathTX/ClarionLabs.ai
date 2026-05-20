@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import and_, case, cast, Date, func, or_, text
@@ -60,6 +60,27 @@ from app.models.sqlalchemy_models import (
 from app.constants.salesforce_mapping import SYNTH_FUNNEL_STAGES, STAGE_TO_FUNNEL
 from sqlalchemy import literal_column
 from sqlalchemy.sql.expression import ColumnElement
+
+
+# ---------------------------------------------------------------------------
+# Facility-awareness shim (Epic 12 Phase 3.6)
+#
+# Reads resolve a facility scope from one of:
+#   - `?facility_id=<uuid>`             — explicit, highest priority
+#   - `X-Facility-Id: <uuid>`           — set by the frontend `useCurrentFacility`
+#   - omitted / "all"                   — org-wide aggregate (default)
+#
+# The Phase 3.5 substrate (`app.core.facility_context.get_facility_context`,
+# `app.core.tenant.apply_facility_filter`) is not yet on this branch, so the
+# resolver lives in the worker module (which has a leaner import surface,
+# making it easier for unit tests to exercise). When the substrate lands
+# both call sites can swap to `Depends(get_facility_context)`.
+# ---------------------------------------------------------------------------
+from app.workers.synth_takeaway_tasks import resolve_facility_scope as _resolve_facility_scope
+
+_TAKEAWAY_HAS_FACILITY_COL = "facility_id" in {
+    c.name for c in SynthReportTakeaway.__table__.columns
+}
 
 
 def _owner_label(model) -> ColumnElement:
@@ -6963,16 +6984,24 @@ async def get_sf_opps_admits(
 async def get_takeaways(
     report_type: str = Query("combined", description="sf_leads, sf_opps, google_ads, meta_ads, or combined"),
     window: str = Query("30d", description="Time horizon — '30d' (default) or '7d'"),
+    facility_id: Optional[str] = Query(
+        None,
+        description="Facility scope — UUID for a single facility, or omit / 'all' for the org-wide aggregate.",
+    ),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
-    """Return the most recent Key Takeaways for this org, report type, and window.
+    """Return the most recent Key Takeaways for this org, report type, window,
+    and facility scope.
 
     `window` defaults to '30d' so the existing Synth Report flow is unchanged
-    when callers don't pass it. The new Pulse page passes '30d' or '7d' from
-    its toggle.
+    when callers don't pass it. `facility_id` (or the `X-Facility-Id` header
+    set by the frontend) narrows the result to a single facility; both omitted
+    means the org-wide aggregate row.
     """
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
 
     q = db.query(SynthReportTakeaway).filter(
         SynthReportTakeaway.organization_id == org_id,
@@ -6980,10 +7009,55 @@ async def get_takeaways(
     )
     if report_type != "combined":
         q = q.filter(SynthReportTakeaway.report_type == report_type)
+
+    # Facility-scope filter: only applied when the schema supports it.
+    # Otherwise we fall back to insights-payload sentinel matching after the
+    # query (see below).
+    if _TAKEAWAY_HAS_FACILITY_COL:
+        if scope_facility_id is None:
+            q = q.filter(getattr(SynthReportTakeaway, "facility_id").is_(None))
+        else:
+            q = q.filter(getattr(SynthReportTakeaway, "facility_id") == scope_facility_id)
+
     latest = q.order_by(SynthReportTakeaway.generated_at.desc()).first()
+
+    # Sentinel-based fallback for pre-migration deployments: pick the most
+    # recent row whose insights[].[`_facility_id`] matches the requested
+    # scope. This keeps per-facility filtering live before Phase 2's column
+    # migration ships.
+    if not _TAKEAWAY_HAS_FACILITY_COL and scope_facility_id is not None:
+        candidates = q.order_by(SynthReportTakeaway.generated_at.desc()).limit(50).all()
+        latest = next(
+            (
+                row for row in candidates
+                if any(
+                    isinstance(i, dict) and i.get("_facility_id") == scope_facility_id
+                    for i in (row.insights or [])
+                )
+            ),
+            None,
+        )
 
     if not latest:
         return {"takeaways": None}
+
+    # Strip our sentinel keys from insights so the frontend doesn't see them.
+    raw_insights = latest.insights or []
+    cleaned_insights = [
+        ({k: v for k, v in i.items() if not k.startswith("_facility_")} if isinstance(i, dict) else i)
+        for i in raw_insights
+    ]
+
+    # Resolve facility_id to return — column if present, otherwise the
+    # sentinel embedded in insights.
+    response_facility_id: Optional[str] = None
+    if _TAKEAWAY_HAS_FACILITY_COL:
+        response_facility_id = getattr(latest, "facility_id", None)
+    else:
+        for i in raw_insights:
+            if isinstance(i, dict) and i.get("_facility_id"):
+                response_facility_id = i.get("_facility_id")
+                break
 
     return {
         "takeaways": {
@@ -6993,7 +7067,8 @@ async def get_takeaways(
             "period_end": str(latest.period_end),
             "report_type": latest.report_type,
             "window": latest.window,
-            "insights": latest.insights or [],
+            "facility_id": response_facility_id,
+            "insights": cleaned_insights,
             "recommended_actions": latest.recommended_actions or [],
         }
     }

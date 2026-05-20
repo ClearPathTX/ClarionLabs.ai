@@ -21,6 +21,7 @@ from app.db.session import get_unscoped_session, get_org_scoped_session
 from app.core.config import settings
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
+    Facility,
     MetaAdsInsightsDaily,
     OrganizationSalesforceLead,
     OrganizationSalesforceOpportunity,
@@ -35,6 +36,103 @@ from app.llm.prompts import (
     SYNTH_TAKEAWAYS_7D_ADDENDUM,
     MARKETING_ANALYST_SYSTEM_PROMPT,
 )
+
+
+# ---------------------------------------------------------------------------
+# Facility-awareness (Epic 12 Phase 3.6)
+# ---------------------------------------------------------------------------
+#
+# The intent is one takeaway row per (org, facility, report_type, window).
+# However the substrate this phase depends on — `synth_report_takeaways.facility_id`
+# (column), `OrganizationSalesforceLead.facility_id` (column),
+# `CampaignPerformance.facility_id`, `MetaAdsInsightsDaily.facility_id`, the
+# FacilityResolver service, and the get_facility_context FastAPI dep — does
+# not yet exist on this branch (see ORCHESTRATOR SPLICES below).
+#
+# To stay forward-compatible without breaking the existing single-row-per-org
+# behaviour, we:
+#   - Loop facilities per org when the `Facility` table has rows for that org.
+#   - Pass `facility_id` into the data fetchers; they apply a facility filter
+#     ONLY on columns that exist (introspected via `hasattr(model, "facility_id")`).
+#   - Persist `facility_id` on the takeaway row via `setattr` when the column
+#     exists; if not, embed `{"facility_id": ...}` in the insights JSON payload
+#     so downstream consumers can still distinguish per-facility rows.
+#   - Fall back to a single "org-aggregate" row (facility_id=None) when the
+#     org has zero facilities — current production behaviour is preserved.
+#
+# Tests in tests/test_facility_synth.py pin all four behaviours.
+# ---------------------------------------------------------------------------
+
+
+def _takeaway_supports_facility() -> bool:
+    """True if SynthReportTakeaway has a real `facility_id` column on it.
+
+    Mapped at import time so the worker doesn't pay a reflection cost per row.
+    """
+    return "facility_id" in {c.name for c in SynthReportTakeaway.__table__.columns}
+
+
+_HAS_TAKEAWAY_FACILITY = _takeaway_supports_facility()
+
+
+def _list_facilities_for_org(db: Session, org_id: str) -> list[tuple[Optional[str], Optional[str]]]:
+    """Return `[(facility_id, facility_name), ...]` for an org, plus a sentinel
+    `(None, None)` row when the org has zero facilities so the outer loop still
+    produces one org-aggregate takeaway (legacy behaviour).
+    """
+    try:
+        rows = (
+            db.query(Facility.id, Facility.name)
+            .filter(Facility.organization_id == org_id, Facility.is_active == True)  # noqa: E712
+            .order_by(Facility.name)
+            .all()
+        )
+    except Exception as e:
+        # Facility table may not exist in older deployments — degrade to a
+        # single org-aggregate run rather than raise.
+        logger.warning(f"Facility lookup failed for org {org_id}: {e}")
+        return [(None, None)]
+    if not rows:
+        return [(None, None)]
+    return [(r.id, r.name) for r in rows]
+
+
+def resolve_facility_scope(
+    facility_id_q: Optional[str],
+    facility_id_h: Optional[str],
+) -> Optional[str]:
+    """Pick a facility_id from query/header. Returns None for the all-facilities
+    aggregate. The literal string "all" is normalised to None so the frontend
+    can pass a single value through both controls.
+
+    Imported by `app/routes/synth_report_api.py` — kept here (in the worker
+    module) so unit tests can exercise it without dragging in the full
+    synth_report_api dependency surface. When the Phase 3.5 substrate
+    (`app.core.facility_context.get_facility_context`) lands, both call
+    sites can switch.
+    """
+    raw = facility_id_q if facility_id_q is not None else facility_id_h
+    if raw is None:
+        return None
+    raw = raw.strip()
+    if not raw or raw.lower() in {"all", "aggregate", "*"}:
+        return None
+    return raw
+
+
+def _facility_filter_if_supported(model, facility_id: Optional[str]):
+    """Return a SQLAlchemy filter expression for `model.facility_id == :id`,
+    or `None` when `facility_id` is None OR the model lacks the column.
+
+    This is the worker's local stand-in for the missing
+    `app.core.tenant.apply_facility_filter` substrate. When that substrate
+    lands, callers can swap to it.
+    """
+    if facility_id is None:
+        return None
+    if not hasattr(model, "facility_id"):
+        return None
+    return model.facility_id == facility_id
 
 
 class ClarionSynthFailure(RuntimeError):
@@ -107,41 +205,68 @@ def _run_takeaway_generation(window_slug: str, window_days: int) -> dict:
         results: dict = {"generated": 0, "failed": 0, "skipped": 0, "window": window_slug}
 
         for org_id, org_name in orgs:
-            for report_type in REPORT_TYPES:
-                try:
-                    start_date = end_date - timedelta(days=window_days)
+            # Phase 3.6: one takeaway row per (org, facility, report_type, window).
+            # Orgs with zero active facilities still produce one aggregate row
+            # (facility_id=None) so existing single-tenant orgs keep working.
+            facilities = _list_facilities_for_org(db, org_id)
+            for facility_id, facility_name in facilities:
+                for report_type in REPORT_TYPES:
+                    try:
+                        start_date = end_date - timedelta(days=window_days)
 
-                    existing = db.execute(text("""
-                        SELECT 1 FROM synth_report_takeaways
-                        WHERE organization_id = :org_id
-                          AND report_type = :rt
-                          AND window = :win
-                          AND generated_at >= :cutoff
-                        LIMIT 1
-                    """), {
-                        "org_id": org_id,
-                        "rt": report_type,
-                        "win": window_slug,
-                        "cutoff": dedupe_cutoff,
-                    }).fetchone()
+                        # Dedupe: facility-scoped when the column exists, org-wide
+                        # otherwise. The IS NOT DISTINCT FROM check handles the
+                        # NULL-equality case for the aggregate row.
+                        if _HAS_TAKEAWAY_FACILITY:
+                            existing = db.execute(text("""
+                                SELECT 1 FROM synth_report_takeaways
+                                WHERE organization_id = :org_id
+                                  AND report_type = :rt
+                                  AND window = :win
+                                  AND facility_id IS NOT DISTINCT FROM :fid
+                                  AND generated_at >= :cutoff
+                                LIMIT 1
+                            """), {
+                                "org_id": org_id,
+                                "rt": report_type,
+                                "win": window_slug,
+                                "fid": facility_id,
+                                "cutoff": dedupe_cutoff,
+                            }).fetchone()
+                        else:
+                            existing = db.execute(text("""
+                                SELECT 1 FROM synth_report_takeaways
+                                WHERE organization_id = :org_id
+                                  AND report_type = :rt
+                                  AND window = :win
+                                  AND generated_at >= :cutoff
+                                LIMIT 1
+                            """), {
+                                "org_id": org_id,
+                                "rt": report_type,
+                                "win": window_slug,
+                                "cutoff": dedupe_cutoff,
+                            }).fetchone()
 
-                    if existing:
-                        results["skipped"] += 1
-                        continue
+                        if existing:
+                            results["skipped"] += 1
+                            continue
 
-                    success = _generate_for_org_and_type(
-                        org_id, org_name, report_type, start_date, end_date,
-                        window_slug=window_slug, window_days=window_days,
-                    )
-                    if success:
-                        results["generated"] += 1
-                    else:
-                        results["skipped"] += 1
-                except Exception as e:
-                    logger.error(
-                        f"Failed {report_type} ({window_slug}) takeaways for {org_name}: {e}"
-                    )
-                    results["failed"] += 1
+                        success = _generate_for_org_and_type(
+                            org_id, org_name, report_type, start_date, end_date,
+                            window_slug=window_slug, window_days=window_days,
+                            facility_id=facility_id, facility_name=facility_name,
+                        )
+                        if success:
+                            results["generated"] += 1
+                        else:
+                            results["skipped"] += 1
+                    except Exception as e:
+                        logger.error(
+                            f"Failed {report_type} ({window_slug}) takeaways "
+                            f"for {org_name} facility={facility_name or 'aggregate'}: {e}"
+                        )
+                        results["failed"] += 1
 
         logger.info(f"{window_slug} takeaway generation complete: {results}")
         return results
@@ -231,19 +356,39 @@ def _generate_for_org_and_type(
     *,
     window_slug: str = "30d",
     window_days: int = 30,
+    facility_id: Optional[str] = None,
+    facility_name: Optional[str] = None,
 ) -> bool:
-    """Generate takeaways for one org + one report type + one window. Returns True if stored."""
+    """Generate takeaways for one (org, facility, report_type, window) tuple.
+
+    Returns True if a row was stored. `facility_id=None` produces the
+    org-aggregate row.
+    """
     db = get_org_scoped_session(org_id)
     try:
-        # Fetch data specific to this report type
+        # Fetch data specific to this report type. Facility scope is honoured
+        # only on models that already carry a `facility_id` column — the
+        # helper degrades to org-only filtering otherwise (see Phase 2 note).
         if report_type == "sf_leads":
-            data_text = _fetch_sf_leads_data(db, org_id, start_date, end_date, org_name, window_days=window_days)
+            data_text = _fetch_sf_leads_data(
+                db, org_id, start_date, end_date, org_name,
+                window_days=window_days, facility_id=facility_id, facility_name=facility_name,
+            )
         elif report_type == "sf_opps":
-            data_text = _fetch_sf_opps_data(db, org_id, start_date, end_date, org_name, window_days=window_days)
+            data_text = _fetch_sf_opps_data(
+                db, org_id, start_date, end_date, org_name,
+                window_days=window_days, facility_id=facility_id, facility_name=facility_name,
+            )
         elif report_type == "google_ads":
-            data_text = _fetch_google_ads_data(db, org_id, start_date, end_date, org_name, window_days=window_days)
+            data_text = _fetch_google_ads_data(
+                db, org_id, start_date, end_date, org_name,
+                window_days=window_days, facility_id=facility_id, facility_name=facility_name,
+            )
         elif report_type == "meta_ads":
-            data_text = _fetch_meta_ads_data(db, org_id, start_date, end_date, org_name, window_days=window_days)
+            data_text = _fetch_meta_ads_data(
+                db, org_id, start_date, end_date, org_name,
+                window_days=window_days, facility_id=facility_id, facility_name=facility_name,
+            )
         else:
             return False
 
@@ -261,12 +406,32 @@ def _generate_for_org_and_type(
         if anomaly_section:
             data_text = data_text + "\n\n" + anomaly_section
 
-        logger.info(f"Generating {report_type} ({window_slug}) takeaways for {org_name}")
+        facility_log = facility_name or "aggregate"
+        logger.info(
+            f"Generating {report_type} ({window_slug}) takeaways for {org_name} "
+            f"facility={facility_log}"
+        )
         insights_json = _call_clarion(data_text, window_slug=window_slug, window_days=window_days)
 
         if not insights_json or not insights_json.get("insights"):
-            logger.warning(f"No insights returned for {org_name} ({report_type} {window_slug})")
+            logger.warning(
+                f"No insights returned for {org_name} facility={facility_log} "
+                f"({report_type} {window_slug})"
+            )
             return False
+
+        insights = insights_json.get("insights", [])
+        recommended = insights_json.get("recommended_actions", [])
+
+        # When the schema does NOT yet have a `facility_id` column we still
+        # need consumers (read endpoint, frontend) to be able to tell rows
+        # apart. Stamp a sentinel on the insights JSON so the API can route
+        # without a migration. Removed automatically once the substrate lands.
+        if not _HAS_TAKEAWAY_FACILITY and facility_id:
+            insights = [
+                {**(i if isinstance(i, dict) else {"body": str(i)}), "_facility_id": facility_id, "_facility_name": facility_name}
+                for i in insights
+            ]
 
         takeaway = SynthReportTakeaway(
             organization_id=org_id,
@@ -274,18 +439,25 @@ def _generate_for_org_and_type(
             period_end=end_date,
             report_type=report_type,
             window=window_slug,
-            insights=insights_json.get("insights", []),
-            recommended_actions=insights_json.get("recommended_actions", []),
+            insights=insights,
+            recommended_actions=recommended,
             model_used=settings.ANTHROPIC_MODEL,
         )
+        # Set facility_id via setattr — if Phase 2 added the column it'll
+        # land in the table; otherwise SQLAlchemy ignores unknown attrs at
+        # construction time. Using setattr keeps the worker forward-compatible.
+        if _HAS_TAKEAWAY_FACILITY:
+            setattr(takeaway, "facility_id", facility_id)
+
         db.add(takeaway)
         db.commit()
         logger.info(
-            f"Stored {len(insights_json.get('insights', []))} {report_type} ({window_slug}) insights for {org_name}"
+            f"Stored {len(insights)} {report_type} ({window_slug}) insights "
+            f"for {org_name} facility={facility_log}"
         )
         return True
 
-    except Exception as e:
+    except Exception:
         db.rollback()
         raise
     finally:
@@ -296,7 +468,17 @@ def _generate_for_org_and_type(
 # Data fetchers — one per report type
 # ---------------------------------------------------------------------------
 
-def _fetch_sf_leads_data(db: Session, org_id: str, start_date: datetime, end_date: datetime, org_name: str, *, window_days: int = 30) -> Optional[str]:
+def _fetch_sf_leads_data(
+    db: Session,
+    org_id: str,
+    start_date: datetime,
+    end_date: datetime,
+    org_name: str,
+    *,
+    window_days: int = 30,
+    facility_id: Optional[str] = None,
+    facility_name: Optional[str] = None,
+) -> Optional[str]:
     """Fetch SF Leads data and format as text."""
     ctx = OrgSFContext(db, org_id)
     base = [
@@ -304,6 +486,9 @@ def _fetch_sf_leads_data(db: Session, org_id: str, start_date: datetime, end_dat
         OrganizationSalesforceLead.created_date >= start_date,
         OrganizationSalesforceLead.created_date <= end_date,
     ]
+    facility_clause = _facility_filter_if_supported(OrganizationSalesforceLead, facility_id)
+    if facility_clause is not None:
+        base.append(facility_clause)
     total = db.query(func.count(OrganizationSalesforceLead.id)).filter(*base).scalar() or 0
     if total == 0:
         return None
@@ -323,10 +508,18 @@ def _fetch_sf_leads_data(db: Session, org_id: str, start_date: datetime, end_dat
 
     referred_out = db.query(func.count(OrganizationSalesforceLead.id)).filter(*base, func.lower(OrganizationSalesforceLead.stage_status) == "referred out").scalar() or 0
     converted = db.query(func.count(OrganizationSalesforceLead.id)).filter(*base, OrganizationSalesforceLead.is_converted == True).scalar() or 0  # noqa
-    prior_total = db.query(func.count(OrganizationSalesforceLead.id)).filter(OrganizationSalesforceLead.organization_id == org_id, OrganizationSalesforceLead.created_date >= start_date - timedelta(days=window_days), OrganizationSalesforceLead.created_date < start_date).scalar() or 0
+    prior_filter = [
+        OrganizationSalesforceLead.organization_id == org_id,
+        OrganizationSalesforceLead.created_date >= start_date - timedelta(days=window_days),
+        OrganizationSalesforceLead.created_date < start_date,
+    ]
+    if facility_clause is not None:
+        prior_filter.append(facility_clause)
+    prior_total = db.query(func.count(OrganizationSalesforceLead.id)).filter(*prior_filter).scalar() or 0
 
+    facility_line = f"Facility: {facility_name}" if facility_name else "Facility: (org-aggregate)"
     lines = [
-        f"Organization: {org_name}", f"Report: SF Leads", f"Period: {start_date.strftime('%b %d')} — {end_date.strftime('%b %d, %Y')}", "",
+        f"Organization: {org_name}", facility_line, f"Report: SF Leads", f"Period: {start_date.strftime('%b %d')} — {end_date.strftime('%b %d, %Y')}", "",
         "=== LEAD FUNNEL ===",
         f"Total Leads: {total}",
         f"  Pending VOB: {funnel['pending_vob']}", f"  Viable VOB: {funnel['viable_vob']}", f"  Pitched: {funnel['pitched']}", f"  Admitted: {funnel['admitted']}",
@@ -348,7 +541,17 @@ def _fetch_sf_leads_data(db: Session, org_id: str, start_date: datetime, end_dat
     return "\n".join(lines)
 
 
-def _fetch_sf_opps_data(db: Session, org_id: str, start_date: datetime, end_date: datetime, org_name: str, *, window_days: int = 30) -> Optional[str]:
+def _fetch_sf_opps_data(
+    db: Session,
+    org_id: str,
+    start_date: datetime,
+    end_date: datetime,
+    org_name: str,
+    *,
+    window_days: int = 30,
+    facility_id: Optional[str] = None,
+    facility_name: Optional[str] = None,
+) -> Optional[str]:
     """Fetch SF Opps data and format as text."""
     ctx = OrgSFContext(db, org_id)
     base = [
@@ -356,6 +559,9 @@ def _fetch_sf_opps_data(db: Session, org_id: str, start_date: datetime, end_date
         OrganizationSalesforceOpportunity.created_date >= start_date,
         OrganizationSalesforceOpportunity.created_date <= end_date,
     ]
+    facility_clause = _facility_filter_if_supported(OrganizationSalesforceOpportunity, facility_id)
+    if facility_clause is not None:
+        base.append(facility_clause)
     total = db.query(func.count(OrganizationSalesforceOpportunity.id)).filter(*base).scalar() or 0
     if total == 0:
         return None
@@ -370,10 +576,18 @@ def _fetch_sf_opps_data(db: Session, org_id: str, start_date: datetime, end_date
 
     total_amount = db.query(func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0)).filter(*base).scalar() or 0
     referred_out = db.query(func.count(OrganizationSalesforceOpportunity.id)).filter(*base, func.lower(OrganizationSalesforceOpportunity.stage_name) == "referred out").scalar() or 0
-    prior_total = db.query(func.count(OrganizationSalesforceOpportunity.id)).filter(OrganizationSalesforceOpportunity.organization_id == org_id, OrganizationSalesforceOpportunity.created_date >= start_date - timedelta(days=window_days), OrganizationSalesforceOpportunity.created_date < start_date).scalar() or 0
+    prior_filter = [
+        OrganizationSalesforceOpportunity.organization_id == org_id,
+        OrganizationSalesforceOpportunity.created_date >= start_date - timedelta(days=window_days),
+        OrganizationSalesforceOpportunity.created_date < start_date,
+    ]
+    if facility_clause is not None:
+        prior_filter.append(facility_clause)
+    prior_total = db.query(func.count(OrganizationSalesforceOpportunity.id)).filter(*prior_filter).scalar() or 0
 
+    facility_line = f"Facility: {facility_name}" if facility_name else "Facility: (org-aggregate)"
     lines = [
-        f"Organization: {org_name}", f"Report: SF Opportunities", f"Period: {start_date.strftime('%b %d')} — {end_date.strftime('%b %d, %Y')}", "",
+        f"Organization: {org_name}", facility_line, f"Report: SF Opportunities", f"Period: {start_date.strftime('%b %d')} — {end_date.strftime('%b %d, %Y')}", "",
         "=== OPPORTUNITY FUNNEL ===",
         f"Total Opps: {total}", f"Total Amount: ${float(total_amount):,.2f}",
         f"  Pending VOB: {funnel['pending_vob']}", f"  Viable VOB: {funnel['viable_vob']}", f"  Pitched: {funnel['pitched']}", f"  Admitted: {funnel['admitted']}",
@@ -391,19 +605,34 @@ def _fetch_sf_opps_data(db: Session, org_id: str, start_date: datetime, end_date
     return "\n".join(lines)
 
 
-def _fetch_google_ads_data(db: Session, org_id: str, start_date: datetime, end_date: datetime, org_name: str, *, window_days: int = 30) -> Optional[str]:
+def _fetch_google_ads_data(
+    db: Session,
+    org_id: str,
+    start_date: datetime,
+    end_date: datetime,
+    org_name: str,
+    *,
+    window_days: int = 30,
+    facility_id: Optional[str] = None,
+    facility_name: Optional[str] = None,
+) -> Optional[str]:
     """Fetch Google Ads data and format as text."""
+    base_filter = [
+        CampaignPerformance.organization_id == org_id,
+        CampaignPerformance.date >= start_date,
+        CampaignPerformance.date <= end_date,
+    ]
+    facility_clause = _facility_filter_if_supported(CampaignPerformance, facility_id)
+    if facility_clause is not None:
+        base_filter.append(facility_clause)
+
     rows = db.query(
         CampaignPerformance.campaign_name,
         func.sum(CampaignPerformance.cost_micros).label("spend_micros"),
         func.sum(CampaignPerformance.clicks).label("clicks"),
         func.sum(CampaignPerformance.impressions).label("impressions"),
         func.sum(CampaignPerformance.conversions).label("conversions"),
-    ).filter(
-        CampaignPerformance.organization_id == org_id,
-        CampaignPerformance.date >= start_date,
-        CampaignPerformance.date <= end_date,
-    ).group_by(CampaignPerformance.campaign_name).all()
+    ).filter(*base_filter).group_by(CampaignPerformance.campaign_name).all()
 
     if not rows:
         return None
@@ -416,8 +645,9 @@ def _fetch_google_ads_data(db: Session, org_id: str, start_date: datetime, end_d
     if total_spend == 0 and total_clicks == 0:
         return None
 
+    facility_line = f"Facility: {facility_name}" if facility_name else "Facility: (org-aggregate)"
     lines = [
-        f"Organization: {org_name}", f"Report: Google Ads", f"Period: {start_date.strftime('%b %d')} — {end_date.strftime('%b %d, %Y')}", "",
+        f"Organization: {org_name}", facility_line, f"Report: Google Ads", f"Period: {start_date.strftime('%b %d')} — {end_date.strftime('%b %d, %Y')}", "",
         "=== OVERALL METRICS ===",
         f"Total Spend: ${total_spend:,.2f}",
         f"Total Clicks: {total_clicks:,}", f"Total Impressions: {total_impressions:,}",
@@ -434,9 +664,14 @@ def _fetch_google_ads_data(db: Session, org_id: str, start_date: datetime, end_d
         lines.append(f"  {r.campaign_name}: ${spend:,.2f} spend, {clicks:,} clicks, {conv:.0f} conv")
 
     # Prior period
-    prior_spend = db.query(func.coalesce(func.sum(CampaignPerformance.cost_micros), 0)).filter(
-        CampaignPerformance.organization_id == org_id, CampaignPerformance.date >= start_date - timedelta(days=window_days), CampaignPerformance.date < start_date,
-    ).scalar()
+    prior_filter = [
+        CampaignPerformance.organization_id == org_id,
+        CampaignPerformance.date >= start_date - timedelta(days=window_days),
+        CampaignPerformance.date < start_date,
+    ]
+    if facility_clause is not None:
+        prior_filter.append(facility_clause)
+    prior_spend = db.query(func.coalesce(func.sum(CampaignPerformance.cost_micros), 0)).filter(*prior_filter).scalar()
     prior_spend_usd = float(prior_spend or 0) / 1e6
     lines.extend(["", f"Prior {window_days}-day spend: ${prior_spend_usd:,.2f}", f"Current {window_days}-day spend: ${total_spend:,.2f}"])
     if prior_spend_usd > 0:
@@ -444,18 +679,33 @@ def _fetch_google_ads_data(db: Session, org_id: str, start_date: datetime, end_d
     return "\n".join(lines)
 
 
-def _fetch_meta_ads_data(db: Session, org_id: str, start_date: datetime, end_date: datetime, org_name: str, *, window_days: int = 30) -> Optional[str]:
+def _fetch_meta_ads_data(
+    db: Session,
+    org_id: str,
+    start_date: datetime,
+    end_date: datetime,
+    org_name: str,
+    *,
+    window_days: int = 30,
+    facility_id: Optional[str] = None,
+    facility_name: Optional[str] = None,
+) -> Optional[str]:
     """Fetch Meta Ads data and format as text."""
+    base_filter = [
+        MetaAdsInsightsDaily.organization_id == org_id,
+        MetaAdsInsightsDaily.date >= start_date,
+        MetaAdsInsightsDaily.date <= end_date,
+    ]
+    facility_clause = _facility_filter_if_supported(MetaAdsInsightsDaily, facility_id)
+    if facility_clause is not None:
+        base_filter.append(facility_clause)
+
     rows = db.query(
         MetaAdsInsightsDaily.campaign_id,
         func.sum(MetaAdsInsightsDaily.spend).label("spend"),
         func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
         func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
-    ).filter(
-        MetaAdsInsightsDaily.organization_id == org_id,
-        MetaAdsInsightsDaily.date >= start_date,
-        MetaAdsInsightsDaily.date <= end_date,
-    ).group_by(MetaAdsInsightsDaily.campaign_id).all()
+    ).filter(*base_filter).group_by(MetaAdsInsightsDaily.campaign_id).all()
 
     if not rows:
         return None
@@ -471,8 +721,9 @@ def _fetch_meta_ads_data(db: Session, org_id: str, start_date: datetime, end_dat
     from app.models.sqlalchemy_models import MetaAdsCampaign
     camp_names = {c.campaign_id: c.name for c in db.query(MetaAdsCampaign).filter(MetaAdsCampaign.organization_id == org_id).all()}
 
+    facility_line = f"Facility: {facility_name}" if facility_name else "Facility: (org-aggregate)"
     lines = [
-        f"Organization: {org_name}", f"Report: Meta Ads", f"Period: {start_date.strftime('%b %d')} — {end_date.strftime('%b %d, %Y')}", "",
+        f"Organization: {org_name}", facility_line, f"Report: Meta Ads", f"Period: {start_date.strftime('%b %d')} — {end_date.strftime('%b %d, %Y')}", "",
         "=== OVERALL METRICS ===",
         f"Total Spend: ${total_spend:,.2f}",
         f"Total Clicks: {total_clicks:,}", f"Total Impressions: {total_impressions:,}",
@@ -488,9 +739,14 @@ def _fetch_meta_ads_data(db: Session, org_id: str, start_date: datetime, end_dat
         lines.append(f"  {name}: ${spend:,.2f} spend, {clicks:,} clicks")
 
     # Prior period
-    prior_spend = db.query(func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0)).filter(
-        MetaAdsInsightsDaily.organization_id == org_id, MetaAdsInsightsDaily.date >= start_date - timedelta(days=window_days), MetaAdsInsightsDaily.date < start_date,
-    ).scalar()
+    prior_filter = [
+        MetaAdsInsightsDaily.organization_id == org_id,
+        MetaAdsInsightsDaily.date >= start_date - timedelta(days=window_days),
+        MetaAdsInsightsDaily.date < start_date,
+    ]
+    if facility_clause is not None:
+        prior_filter.append(facility_clause)
+    prior_spend = db.query(func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0)).filter(*prior_filter).scalar()
     prior_spend_usd = float(prior_spend or 0)
     lines.extend(["", f"Prior {window_days}-day spend: ${prior_spend_usd:,.2f}", f"Current {window_days}-day spend: ${total_spend:,.2f}"])
     if prior_spend_usd > 0:

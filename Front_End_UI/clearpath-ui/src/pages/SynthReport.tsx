@@ -4,7 +4,7 @@ import {
   Eye, BarChart3, Megaphone, Users, DollarSign,
 } from 'lucide-react'
 import { synthReportApi, type AvailableTabs } from '../services/synthReportApi'
-import { SynthHeader, type DatePreset } from '../components/synth-report/shared'
+import { SynthHeader, type DatePreset, useCurrentFacility } from '../components/synth-report/shared'
 import { OverviewTab } from '../components/synth-report/tabs/OverviewTab'
 import { GoogleAdsTab } from '../components/synth-report/tabs/GoogleAdsTab'
 import { MetaAdsTab } from '../components/synth-report/tabs/MetaAdsTab'
@@ -43,6 +43,13 @@ export function SynthReport() {
   const [tabs, setTabs] = useState<AvailableTabs | null>(null)
   const [loadingTabs, setLoadingTabs] = useState(true)
   const [downloadingPdf, setDownloadingPdf] = useState(false)
+
+  // Phase 3.6 — facility scope. Returns `{ id: null, name: null }` when the
+  // user has selected "All Facilities" (org-aggregate). The `facilityKey`
+  // below is used as a React key on the tab components to force a remount
+  // (and therefore a re-fetch) when the facility changes.
+  const { facility } = useCurrentFacility()
+  const facilityKey = facility.id ?? 'aggregate'
 
   const urlTab = searchParams.get('tab') as TabKey | null
   const [activeTab, setActiveTabState] = useState<TabKey | null>(urlTab)
@@ -136,6 +143,7 @@ export function SynthReport() {
         tabs={visibleTabs}
         activeTab={activeTab ?? ''}
         onTabChange={(k) => setActiveTab(k as TabKey)}
+        facilityName={facility.name}
       />
 
       {loadingTabs && <div className="syn-loading">Loading…</div>}
@@ -151,11 +159,18 @@ export function SynthReport() {
 
       {!loadingTabs && availableTabKeys.length > 0 && (
         <>
-          {activeTab === 'overview'         && <OverviewTab   startDate={startDate} endDate={endDate} />}
-          {activeTab === 'google_ads'       && <GoogleAdsTab  startDate={startDate} endDate={endDate} />}
-          {activeTab === 'meta_ads'         && <MetaAdsTab    startDate={startDate} endDate={endDate} />}
-          {activeTab === 'sf_leads'         && <SFLeadsTab    startDate={startDate} endDate={endDate} />}
-          {activeTab === 'sf_opportunities' && <SFOppsTab     startDate={startDate} endDate={endDate} />}
+          {/*
+            `key={facilityKey}` re-mounts the active tab when the facility
+            scope changes — the tab components don't (yet) re-fetch on
+            their own when the facility flips, and the API client doesn't
+            yet propagate `X-Facility-Id`. Once the Phase 3.5 substrate
+            lands those become pull-based and the key remount is harmless.
+          */}
+          {activeTab === 'overview'         && <OverviewTab   key={facilityKey} startDate={startDate} endDate={endDate} />}
+          {activeTab === 'google_ads'       && <GoogleAdsTab  key={facilityKey} startDate={startDate} endDate={endDate} />}
+          {activeTab === 'meta_ads'         && <MetaAdsTab    key={facilityKey} startDate={startDate} endDate={endDate} />}
+          {activeTab === 'sf_leads'         && <SFLeadsTab    key={facilityKey} startDate={startDate} endDate={endDate} />}
+          {activeTab === 'sf_opportunities' && <SFOppsTab     key={facilityKey} startDate={startDate} endDate={endDate} />}
         </>
       )}
     </div>

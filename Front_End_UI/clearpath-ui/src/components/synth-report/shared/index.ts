@@ -33,3 +33,6 @@ export type {
   CellTone,
   SortDir,
 } from './DataTable'
+
+export { useCurrentFacility } from './useCurrentFacility'
+export type { CurrentFacility } from './useCurrentFacility'
