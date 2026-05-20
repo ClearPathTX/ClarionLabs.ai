@@ -363,76 +363,102 @@ async def check_eligibility(
     logger.info(f"Starting eligibility check: {check_id} org={ctx.org_id} user={ctx.user.id if ctx.user else 'NONE'} for patient {patient.id}, payer {policy.payer_name}, provider_npi={provider_npi or 'NOT SET'}")
 
     try:
-        # Resolve payer ID: use stored ID, or normalize the payer name to get a valid Stedi ID
-        resolved_payer_id = policy.payer_id
-        if not resolved_payer_id and policy.payer_name:
-            norm = normalize_insurance(policy.payer_name, state_hint=patient.state)
+        # Resolve payer ID. The BCBS member-ID alpha prefix is the most reliable
+        # signal for routing — a Florida Blue policy must always go to ULXRI,
+        # never to whatever stored payer_id a previous (mis-routed) verification
+        # latched onto. We run the BCBS prefix lookup FIRST when the member ID
+        # carries a recognizable alpha prefix; if it produces a hard hit with a
+        # known stedi_id, that wins regardless of what's stored on the policy.
+        resolved_payer_id: Optional[str] = None
+        prefix_resolved_payer_id: Optional[str] = None
+        prefix_resolved_name: Optional[str] = None
 
-            # BCBS prefix check — if this is a BCBS-family plan and the member ID
-            # carries a recognizable BlueCard alpha prefix, that prefix identifies
-            # the home plan more authoritatively than the free-text payer name or
-            # patient state. Critical for FEP ("R" + 8 digits → Federal, not the
-            # patient's state BCBS) and BlueCard cross-state policies.
-            payer_is_bcbs = (
-                norm.canonical_name
-                and any(kw in norm.canonical_name.lower() for kw in ("blue cross", "blue shield", "bcbs", "anthem"))
-            ) or (
+        norm = normalize_insurance(policy.payer_name or "", state_hint=patient.state) if policy.payer_name else None
+
+        payer_is_bcbs = bool(
+            (norm and norm.canonical_name and any(
+                kw in norm.canonical_name.lower()
+                for kw in ("blue cross", "blue shield", "bcbs", "anthem")
+            )) or (
                 policy.payer_name
                 and any(kw in policy.payer_name.lower() for kw in ("blue cross", "blue shield", "bcbs", "anthem"))
             )
-            if payer_is_bcbs and policy.member_id:
-                try:
-                    smart = get_smart_payer_service()
-                    prefix_info = smart.lookup_bcbs_by_prefix(policy.member_id)
-                    if prefix_info and prefix_info.get("stedi_id"):
-                        # Direct hit — prefix entry has a known Stedi trading partner ID
-                        resolved_payer_id = prefix_info["stedi_id"]
+        )
+
+        if payer_is_bcbs and policy.member_id:
+            try:
+                smart = get_smart_payer_service()
+                prefix_3 = smart.extract_bcbs_alpha_prefix(policy.member_id)
+                from app.services.smart_payer_service import BCBS_ALPHA_PREFIX_MAP
+                is_hard_hit = bool(prefix_3) and prefix_3 in BCBS_ALPHA_PREFIX_MAP
+                if is_hard_hit:
+                    prefix_info = BCBS_ALPHA_PREFIX_MAP[prefix_3]
+                    if prefix_info.get("stedi_id"):
+                        prefix_resolved_payer_id = prefix_info["stedi_id"]
+                        prefix_resolved_name = prefix_info.get("name")
                         logger.info(
-                            f"Resolved BCBS payer '{policy.payer_name}' → {resolved_payer_id} "
-                            f"({prefix_info['name']}) via member-ID alpha prefix"
+                            f"BCBS prefix '{prefix_3}' is authoritative → routing to "
+                            f"{prefix_resolved_payer_id} ({prefix_resolved_name}) — "
+                            f"overrides stored policy.payer_id={policy.payer_id!r}"
                         )
-                    elif prefix_info and prefix_info.get("name"):
-                        # Prefix identifies the plan but we don't have a hardcoded ID —
-                        # search Stedi for that specific plan name (constrained by state)
+                    elif prefix_info.get("name"):
+                        # No hardcoded ID; search Stedi for that specific plan name (constrained by state)
                         plan_results = smart.search_payers(
                             prefix_info["name"],
                             state=prefix_info.get("state"),
                             limit=3,
                         )
                         if plan_results:
-                            resolved_payer_id = plan_results[0].id
+                            prefix_resolved_payer_id = plan_results[0].id
+                            prefix_resolved_name = plan_results[0].name
                             logger.info(
-                                f"Resolved BCBS payer '{policy.payer_name}' → {resolved_payer_id} "
+                                f"BCBS prefix '{prefix_3}' → {prefix_resolved_payer_id} "
                                 f"({plan_results[0].name}) via prefix→search "
                                 f"(prefix-suggested {prefix_info['name']})"
                             )
-                except Exception as pe:
-                    logger.warning(f"BCBS prefix lookup failed for '{mask_member_id(policy.member_id)}': {pe}")
+            except Exception as pe:
+                logger.warning(f"BCBS prefix lookup failed for '{mask_member_id(policy.member_id)}': {pe}")
 
-            if not resolved_payer_id and norm.stedi_payer_id:
-                resolved_payer_id = norm.stedi_payer_id
-                logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via normalizer")
-            elif not resolved_payer_id and norm.search_query:
-                # Try live Stedi payer search as last resort.
-                # Pass state so multi-state brands (Ambetter, BCBS, Anthem) return the correct plan.
-                try:
-                    smart = get_smart_payer_service()
-                    state_for_search = norm.state_hint or patient.state
-                    payer_results = smart.search_payers(
-                        norm.search_query,
-                        state=state_for_search,
-                        limit=5,
+        # Pick the winning resolution: prefix (authoritative for known BCBS) > stored payer_id > normalizer > search
+        if prefix_resolved_payer_id:
+            resolved_payer_id = prefix_resolved_payer_id
+        elif policy.payer_id:
+            resolved_payer_id = policy.payer_id
+        elif norm and norm.stedi_payer_id:
+            resolved_payer_id = norm.stedi_payer_id
+            logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via normalizer")
+        elif norm and norm.search_query:
+            # Live Stedi payer search as last resort.
+            try:
+                smart = get_smart_payer_service()
+                state_for_search = norm.state_hint or patient.state
+                payer_results = smart.search_payers(
+                    norm.search_query,
+                    state=state_for_search,
+                    limit=5,
+                )
+                if payer_results:
+                    resolved_payer_id = payer_results[0].id
+                    logger.info(
+                        f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} "
+                        f"({payer_results[0].name}) via Stedi search state={state_for_search}"
                     )
-                    if payer_results:
-                        resolved_payer_id = payer_results[0].id
-                        logger.info(
-                            f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} "
-                            f"({payer_results[0].name}) via Stedi search state={state_for_search}"
-                        )
-                except Exception as pe:
-                    logger.warning(f"Payer search failed for '{policy.payer_name}': {pe}")
+            except Exception as pe:
+                logger.warning(f"Payer search failed for '{policy.payer_name}': {pe}")
+
         if not resolved_payer_id:
             raise HTTPException(status_code=422, detail=f"Could not resolve a valid Stedi payer ID for '{policy.payer_name}'. Please select the payer using the payer search.")
+
+        # Persist the prefix-authoritative payer_id back onto the policy so the
+        # stored value matches the routing we just used. Without this, a future
+        # check would still see a stale payer_id and would only get re-corrected
+        # by hitting the prefix lookup again.
+        if prefix_resolved_payer_id and policy.payer_id != prefix_resolved_payer_id:
+            logger.info(
+                f"Updating policy {policy.id} payer_id: {policy.payer_id!r} → "
+                f"{prefix_resolved_payer_id!r} (BCBS prefix authoritative)"
+            )
+            policy.payer_id = prefix_resolved_payer_id
 
         # Call Stedi API with user's facility info
         request_payload, response_payload = await stedi_service.check_eligibility(
