@@ -62,6 +62,7 @@ class MetaDataFetcher(
         include_creatives: bool = True,
         include_media: bool = False,
         data_budget: Optional[DataBudget] = None,
+        override_campaign_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Fetch comprehensive Meta Ads data for AI analysis.
@@ -86,6 +87,26 @@ class MetaDataFetcher(
             end_date = datetime.now(timezone.utc)
         if not start_date:
             start_date = end_date - timedelta(days=30)
+
+        # Facility scoping (Epic 12 Phase 3.3): when both account_ids and
+        # override_campaign_ids are set, the underlying mixins' AND-style
+        # WHERE clauses would produce an empty intersection. Split into two
+        # fetches and merge. When only override_campaign_ids is set (facility
+        # owns no whole accounts), fold them into campaign_ids.
+        if account_ids and override_campaign_ids:
+            return self._fetch_meta_with_facility_or(
+                account_ids=account_ids,
+                override_campaign_ids=override_campaign_ids,
+                campaign_ids=campaign_ids,
+                start_date=start_date,
+                end_date=end_date,
+                include_demographics=include_demographics,
+                include_creatives=include_creatives,
+                include_media=include_media,
+                data_budget=data_budget,
+            )
+        if override_campaign_ids and not account_ids:
+            campaign_ids = list({*(campaign_ids or []), *override_campaign_ids})
 
         # Cache key uses .date() (day-level granularity) so that repeated queries
         # within the same UTC day share a cache entry regardless of intra-day
@@ -195,6 +216,91 @@ class MetaDataFetcher(
         cache_set(cache_key, result)
 
         return result
+
+    def _fetch_meta_with_facility_or(
+        self,
+        *,
+        account_ids: List[str],
+        override_campaign_ids: List[str],
+        campaign_ids: Optional[List[str]],
+        start_date: datetime,
+        end_date: datetime,
+        include_demographics: bool,
+        include_creatives: bool,
+        include_media: bool,
+        data_budget: Optional[DataBudget],
+    ) -> Dict[str, Any]:
+        """Merge two scope-restricted Meta fetches into OR semantics.
+
+        Mirrors ``EnhancedDataFetcher._fetch_with_facility_or``. Run A
+        scopes to default accounts; Run B scopes to override campaigns.
+        Output is merged with list-concatenation (de-duped on identity
+        fields) and dict-union (run A wins on collisions).
+        """
+        run_a = self.fetch_comprehensive_data(
+            account_ids=account_ids,
+            campaign_ids=campaign_ids,
+            start_date=start_date,
+            end_date=end_date,
+            include_demographics=include_demographics,
+            include_creatives=include_creatives,
+            include_media=include_media,
+            data_budget=data_budget,
+            override_campaign_ids=None,
+        )
+        run_b = self.fetch_comprehensive_data(
+            account_ids=None,
+            campaign_ids=override_campaign_ids,
+            start_date=start_date,
+            end_date=end_date,
+            include_demographics=include_demographics,
+            include_creatives=include_creatives,
+            include_media=include_media,
+            data_budget=data_budget,
+            override_campaign_ids=None,
+        )
+        merged = self._merge_meta_facility_runs(run_a, run_b)
+        merged['summary'] = self._calculate_comprehensive_summary(merged)
+        return merged
+
+    @staticmethod
+    def _merge_meta_facility_runs(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+        """De-dup list concat + dict union for Meta facility OR-merging."""
+        identity_fields = (
+            "campaign_id", "adset_id", "ad_id", "creative_id",
+            "account_id", "id",
+        )
+
+        def _row_key(row):
+            if not isinstance(row, dict):
+                return id(row)
+            return tuple(row.get(f) for f in identity_fields)
+
+        merged: Dict[str, Any] = {}
+        for k in set(a.keys()) | set(b.keys()):
+            va = a.get(k)
+            vb = b.get(k)
+            if va is None:
+                merged[k] = vb
+            elif vb is None:
+                merged[k] = va
+            elif isinstance(va, list) and isinstance(vb, list):
+                seen = set()
+                out = []
+                for row in [*va, *vb]:
+                    rk = _row_key(row)
+                    if rk in seen:
+                        continue
+                    seen.add(rk)
+                    out.append(row)
+                merged[k] = out
+            elif isinstance(va, dict) and isinstance(vb, dict):
+                combined = dict(vb)
+                combined.update(va)
+                merged[k] = combined
+            else:
+                merged[k] = va
+        return merged
 
     # =========================================================================
     # FACADE-ONLY METHODS (not delegated to mixins)

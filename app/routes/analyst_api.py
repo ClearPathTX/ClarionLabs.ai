@@ -25,6 +25,8 @@ from loguru import logger
 from app.db.session import get_db, deactivate_rls_for_internal_user
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context
+from app.core.facility_context import FacilityContext, get_facility_context
+from app.services.facility_resolver import FacilityResolver, get_facility_resolver
 from app.models.sqlalchemy_models import User, OrganizationMetaAdsAccount, Conversation, Project
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.llm_service import ClaudeService
@@ -737,6 +739,11 @@ async def analyst_chat_stream(
     current_user: User = Depends(get_current_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
     ctx: TenantContext = Depends(get_tenant_context),
+    # Epic 12 Phase 3.3 — facility scoping. ``facility_ctx.facility_id`` is
+    # None for "all facilities" mode (org admins on the cross-facility view);
+    # the tool executor falls back to org-wide scope when None.
+    facility_ctx: FacilityContext = Depends(get_facility_context),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Agentic AI Analyst — Claude decides when to fetch data.
@@ -769,6 +776,7 @@ async def analyst_chat_stream(
     accessible_meta = _get_accessible_meta_accounts(current_user, db)
 
     # Initialize tool executor and Claude service
+    _facility_id = facility_ctx.facility_id
     executor = AnalystToolExecutor(
         db=db,
         organization_id=_org_id,
@@ -781,6 +789,9 @@ async def analyst_chat_stream(
         # recall_project_thread can resolve the project for semantic
         # search over prior threads.
         conversation_id=request.conversation_id,
+        # Epic 12 Phase 3.3 — facility scoping (None = all-facilities mode).
+        facility_id=_facility_id,
+        resolver=resolver,
     )
     tools = get_analyst_tool_definitions()
     claude_service = ClaudeService()

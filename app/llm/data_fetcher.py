@@ -107,6 +107,7 @@ class EnhancedDataFetcher(
         dimensions: List[str] = None,
         comparisons: List[Dict] = None,
         data_budget: Optional[DataBudget] = None,
+        override_campaign_ids: Optional[List[int]] = None,
     ) -> Dict[str, Any]:
         """
         Fetch data from all relevant tables with enhanced filtering and aggregations.
@@ -125,7 +126,36 @@ class EnhancedDataFetcher(
 
         Returns:
             Dictionary with data from all relevant tables
+
+        Facility scoping (Epic 12 Phase 3.3): ``override_campaign_ids`` carries
+        cross-account campaigns owned by the active facility (from
+        ``FacilityResolver.get_facility_campaign_scope``). When BOTH
+        ``customer_ids`` and ``override_campaign_ids`` are non-empty, the
+        existing fetchers' AND-style WHERE clauses would produce an empty
+        intersection. We split into two fetches (one for default accounts,
+        one for override campaigns) and merge the results.
         """
+        # Facility-aware split: shared-account case requires OR semantics.
+        if customer_ids and override_campaign_ids:
+            return await self._fetch_with_facility_or(
+                customer_ids=customer_ids,
+                override_campaign_ids=override_campaign_ids,
+                campaign_ids=campaign_ids,
+                start_date=start_date,
+                end_date=end_date,
+                metrics_focus=metrics_focus,
+                filters=filters,
+                aggregation=aggregation,
+                dimensions=dimensions,
+                comparisons=comparisons,
+                data_budget=data_budget,
+            )
+        # Facility-only override case: facility owns no whole accounts in this
+        # org, only override campaigns. Treat the overrides as the campaign
+        # filter — fetchers behave correctly with campaign_ids alone.
+        if override_campaign_ids and not customer_ids:
+            campaign_ids = list({*(campaign_ids or []), *override_campaign_ids})
+
         # Check cache first
         cache_key = make_cache_key(
             "google_comprehensive",
@@ -417,6 +447,150 @@ class EnhancedDataFetcher(
         cache_set(cache_key, result)
 
         return result
+
+    async def _fetch_with_facility_or(
+        self,
+        *,
+        customer_ids: List[int],
+        override_campaign_ids: List[int],
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        metrics_focus: Optional[List[str]],
+        filters: Optional[Dict],
+        aggregation: str,
+        dimensions: Optional[List[str]],
+        comparisons: Optional[List[Dict]],
+        data_budget: Optional[DataBudget],
+    ) -> Dict[str, Any]:
+        """Merge two scope-restricted fetches into the OR semantics required
+        by Epic 12 Phase 3.3 shared-account scoping.
+
+        Run A: customer_ids = default accounts (filter campaigns to user-
+               supplied campaign_ids if any).
+        Run B: campaign_ids = override campaigns (no customer filter).
+
+        Per-table merge strategy:
+          - List values are concatenated (de-duped by primary identity when
+            we can detect one — campaign_id / keyword_id / ad_id /
+            search_term).
+          - Dict values from Run A take precedence; missing keys from Run B
+            are added in.
+          - The 'summary' block is recomputed from the merged result so the
+            org-rollup numbers reflect the union, not run A.
+        """
+        # Run A: default-account scope
+        run_a = await self._fetch_single_scope(
+            campaign_ids=campaign_ids,
+            customer_ids=customer_ids,
+            override_campaign_ids=None,
+            start_date=start_date,
+            end_date=end_date,
+            metrics_focus=metrics_focus,
+            filters=filters,
+            aggregation=aggregation,
+            dimensions=dimensions,
+            comparisons=comparisons,
+            data_budget=data_budget,
+        )
+        # Run B: override-campaigns-only scope
+        run_b = await self._fetch_single_scope(
+            campaign_ids=override_campaign_ids,
+            customer_ids=None,
+            override_campaign_ids=None,
+            start_date=start_date,
+            end_date=end_date,
+            metrics_focus=metrics_focus,
+            filters=filters,
+            aggregation=aggregation,
+            dimensions=dimensions,
+            comparisons=comparisons,
+            data_budget=data_budget,
+        )
+        # Merge run_b into run_a (run_a wins on key collisions for dicts).
+        merged = self._merge_facility_runs(run_a, run_b)
+        # Recompute the summary so it reflects the merged dataset.
+        merged['summary'] = self._calculate_comprehensive_summary(merged)
+        return merged
+
+    async def _fetch_single_scope(
+        self,
+        *,
+        campaign_ids: Optional[List[int]],
+        customer_ids: Optional[List[int]],
+        override_campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        metrics_focus: Optional[List[str]],
+        filters: Optional[Dict],
+        aggregation: str,
+        dimensions: Optional[List[str]],
+        comparisons: Optional[List[Dict]],
+        data_budget: Optional[DataBudget],
+    ) -> Dict[str, Any]:
+        """Thin internal alias for fetch_comprehensive_data that avoids the
+        recursive split logic. Used only by ``_fetch_with_facility_or``.
+        """
+        return await self.fetch_comprehensive_data(
+            campaign_ids=campaign_ids,
+            customer_ids=customer_ids,
+            start_date=start_date,
+            end_date=end_date,
+            metrics_focus=metrics_focus,
+            filters=filters,
+            aggregation=aggregation,
+            dimensions=dimensions,
+            comparisons=comparisons,
+            data_budget=data_budget,
+            override_campaign_ids=override_campaign_ids,
+        )
+
+    @staticmethod
+    def _merge_facility_runs(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+        """Combine two scope-restricted ``fetch_comprehensive_data`` outputs.
+
+        Lists are concatenated with best-effort de-duplication by a tuple of
+        common identity fields. Dicts are shallow-merged with ``a`` winning.
+        Scalars from ``a`` win; ``b``'s scalars only fill missing keys.
+        """
+        identity_fields = (
+            "campaign_id", "ad_group_id", "ad_id", "keyword_id",
+            "search_term", "customer_id", "id",
+        )
+
+        def _row_key(row):
+            if not isinstance(row, dict):
+                return id(row)
+            return tuple(row.get(f) for f in identity_fields)
+
+        merged: Dict[str, Any] = {}
+        keys = set(a.keys()) | set(b.keys())
+        for k in keys:
+            va = a.get(k)
+            vb = b.get(k)
+            if va is None:
+                merged[k] = vb
+                continue
+            if vb is None:
+                merged[k] = va
+                continue
+            if isinstance(va, list) and isinstance(vb, list):
+                seen = set()
+                out = []
+                for row in [*va, *vb]:
+                    rk = _row_key(row)
+                    if rk in seen:
+                        continue
+                    seen.add(rk)
+                    out.append(row)
+                merged[k] = out
+            elif isinstance(va, dict) and isinstance(vb, dict):
+                combined = dict(vb)
+                combined.update(va)
+                merged[k] = combined
+            else:
+                merged[k] = va  # Run A wins on scalar conflicts.
+        return merged
 
     def _determine_tables_needed(self, metrics_focus: List[str]) -> List[str]:
         """

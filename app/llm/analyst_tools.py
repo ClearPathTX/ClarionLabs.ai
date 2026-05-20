@@ -9,14 +9,19 @@ multi-tenant isolation.
 import asyncio
 import json
 from datetime import datetime, date, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.llm.facility_registry import FacilityRegistry, Platform
-from app.models.sqlalchemy_models import OrganizationSalesforceLead
+from app.models.sqlalchemy_models import (
+    Facility,
+    OrganizationGoogleAdsAccount,
+    OrganizationMetaAdsAccount,
+    OrganizationSalesforceLead,
+)
 from app.constants.salesforce_mapping import SYNTH_FUNNEL_STAGES
+from app.services.facility_resolver import FacilityResolver
 
 
 # ---------------------------------------------------------------------------
@@ -503,6 +508,16 @@ class AnalystToolExecutor:
         # Optional + defaulted to None so callers that don't care
         # (refresh-pinned-artifact path) still work unchanged.
         conversation_id: Optional[int] = None,
+        # Epic 12 Phase 3.3 — facility scoping. ``facility_id`` comes from the
+        # request's FacilityContext (set in app/routes/analyst_api.py via
+        # Depends(get_facility_context)). ``None`` means "all facilities" mode
+        # (org admins on cross-facility view) — handlers fall back to the org's
+        # full account set in that case. ``resolver`` is the per-request
+        # FacilityResolver instance; if not provided, the executor lazily
+        # constructs one. Keeping both optional preserves the legacy single-arg
+        # construction path used by some refresh / batch callers.
+        facility_id: Optional[str] = None,
+        resolver: Optional[FacilityResolver] = None,
     ):
         self.db = db
         self.organization_id = organization_id
@@ -512,6 +527,7 @@ class AnalystToolExecutor:
         self.is_rep_admin = is_rep_admin
         self.org_timezone = org_timezone
         self.conversation_id = conversation_id
+        self.facility_id = facility_id
         self.fetched_summaries: List[Dict[str, Any]] = []
         # Additive capture for V3 block adapters: stores {tool, tool_input, data}
         # for each handler invocation. Data is a reference to the fetched dict;
@@ -520,10 +536,10 @@ class AnalystToolExecutor:
         # what the feature flag gates.
         self.raw_tool_outputs: List[Dict[str, Any]] = []
 
-        # Initialize registry (lazy — loads from DB on first use)
-        self.registry = FacilityRegistry.get_instance(
-            db, organization_id=organization_id
-        )
+        # Facility resolver. Lazy via property so non-facility-scoped callers
+        # (legacy refresh paths) don't pay the cost; provided pre-built when
+        # the route wires it via Depends(get_facility_resolver).
+        self._resolver: Optional[FacilityResolver] = resolver
 
         # Data fetchers are initialized lazily to avoid import overhead
         self._google_fetcher = None
@@ -532,6 +548,105 @@ class AnalystToolExecutor:
         self._rag_service = None
         self._sf_context = None
         self._parallel_max_chars: Optional[int] = None  # Set during parallel execution
+
+    @property
+    def resolver(self) -> FacilityResolver:
+        """Lazy FacilityResolver. Built once per executor instance."""
+        if self._resolver is None:
+            self._resolver = FacilityResolver(
+                self.db, self.organization_id, prewarmed=False
+            )
+        return self._resolver
+
+    def _get_google_facility_scope(
+        self, facility_name: Optional[str] = None
+    ) -> Tuple[Optional[List[str]], Optional[List[str]]]:
+        """Resolve the active scope for Google Ads.
+
+        Resolution order:
+          1. Explicit ``facility_name`` argument — looked up in the
+             ``facilities`` table, then the resolver returns
+             (default_accounts, override_campaigns) for that facility.
+             Returns (None, None) (treated by callers as "unknown facility")
+             if the name cannot be matched.
+          2. ``self.facility_id`` from the FacilityContext — the request's
+             facility.
+          3. All-facilities mode (``facility_id is None``) — fall back to
+             the org-wide account list. Override campaigns are ``None``
+             because we already include their parent accounts.
+        """
+        if facility_name:
+            facility = self._resolve_facility_by_name(facility_name)
+            if facility is None:
+                return None, None
+            accounts, overrides = self.resolver.get_facility_campaign_scope(
+                str(facility.id), "google"
+            )
+            return (accounts or None), (overrides or None)
+
+        if self.facility_id is None:
+            # All-facilities mode — no scoping, fall back to all org accounts.
+            return self._get_org_google_customer_ids(), None
+
+        accounts, overrides = self.resolver.get_facility_campaign_scope(
+            self.facility_id, "google"
+        )
+        return (accounts or None), (overrides or None)
+
+    def _get_meta_facility_scope(
+        self, facility_name: Optional[str] = None
+    ) -> Tuple[Optional[List[str]], Optional[List[str]]]:
+        """Same as ``_get_google_facility_scope`` but for Meta Ads."""
+        if facility_name:
+            facility = self._resolve_facility_by_name(facility_name)
+            if facility is None:
+                return None, None
+            accounts, overrides = self.resolver.get_facility_campaign_scope(
+                str(facility.id), "meta"
+            )
+            return (accounts or None), (overrides or None)
+
+        if self.facility_id is None:
+            # Legacy: route layer hands us ``accessible_meta_accounts``
+            # for the user's permitted account set; preserve that behavior.
+            return self.accessible_meta_accounts, None
+
+        accounts, overrides = self.resolver.get_facility_campaign_scope(
+            self.facility_id, "meta"
+        )
+        return (accounts or None), (overrides or None)
+
+    def _resolve_facility_by_name(self, name: str) -> Optional[Facility]:
+        """Look up a facility by name within the current org.
+
+        Replaces the fuzzy-match path that previously ran through
+        FacilityRegistry. Falls back to ILIKE for partial matches.
+        """
+        if not name:
+            return None
+        try:
+            exact = (
+                self.db.query(Facility)
+                .filter(
+                    Facility.organization_id == self.organization_id,
+                    Facility.name.ilike(name),
+                )
+                .first()
+            )
+            if exact:
+                return exact
+            # Partial match — pick the first row whose name contains the query.
+            return (
+                self.db.query(Facility)
+                .filter(
+                    Facility.organization_id == self.organization_id,
+                    Facility.name.ilike(f"%{name}%"),
+                )
+                .first()
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"_resolve_facility_by_name failed for '{name}': {e!r}")
+            return None
 
     @property
     def google_fetcher(self):
@@ -673,35 +788,33 @@ class AnalystToolExecutor:
     # ----- Tool Handlers -----
 
     async def _handle_google_ads(self, params: Dict[str, Any]) -> str:
-        """Fetch Google Ads data with org-scoping."""
+        """Fetch Google Ads data with facility scoping."""
         start_date = _parse_date(params["start_date"])
         end_date = _parse_date(params["end_date"])
         facility_name = params.get("facility_name")
         metrics_focus = params.get("metrics_focus", ["keywords", "ads", "conversions"])
 
-        # Resolve facility to org-scoped campaign/customer IDs
-        campaign_ids = None
-        customer_ids = None
+        # Resolve facility scope. (customer_ids, override_campaign_ids) — the
+        # data fetcher knows how to OR them together for shared-account orgs.
+        customer_ids, override_campaign_ids = self._get_google_facility_scope(
+            facility_name
+        )
 
-        if facility_name:
-            match = self.registry.find_facility_smart(
-                facility_name, platform=Platform.GOOGLE
+        # If a facility_name was passed but not found, surface a clear error
+        # (matches the old FacilityRegistry path's UX).
+        if (
+            facility_name
+            and customer_ids is None
+            and override_campaign_ids is None
+        ):
+            return (
+                f"No Google Ads scope found for facility '{facility_name}'. "
+                f"Use the get_available_ad_accounts tool to see available accounts."
             )
-            if not match:
-                return (
-                    f"No Google Ads account found matching '{facility_name}'. "
-                    f"Use the get_available_ad_accounts tool to see available accounts."
-                )
-            mapping, confidence = match
-            campaign_ids = mapping.google_campaign_ids or None
-            customer_ids = mapping.google_customer_ids or None
-        else:
-            # No facility specified — use org-level scoping
-            customer_ids = self._get_org_google_customer_ids()
 
         data = await self.google_fetcher.fetch_comprehensive_data(
-            campaign_ids=campaign_ids,
             customer_ids=customer_ids,
+            override_campaign_ids=override_campaign_ids,
             start_date=start_date,
             end_date=end_date,
             metrics_focus=metrics_focus,
@@ -736,8 +849,9 @@ class AnalystToolExecutor:
             organization_id=self.organization_id,
             source_filters_applied={
                 "facility_name": facility_name,
-                "campaign_ids": campaign_ids,
+                "facility_id": self.facility_id,
                 "customer_ids": customer_ids,
+                "override_campaign_ids": override_campaign_ids,
                 "metrics_focus": metrics_focus,
             },
         )
@@ -750,30 +864,28 @@ class AnalystToolExecutor:
         )
 
     async def _handle_meta_ads(self, params: Dict[str, Any]) -> str:
-        """Fetch Meta Ads data with org-scoping."""
+        """Fetch Meta Ads data with facility scoping."""
         start_date = _parse_date(params["start_date"])
         end_date = _parse_date(params["end_date"])
         facility_name = params.get("facility_name")
         include_demographics = params.get("include_demographics", True)
         include_creatives = params.get("include_creatives", True)
 
-        # Resolve facility to org-scoped account IDs
-        account_ids = None
+        # Resolve facility scope. (account_ids, override_campaign_ids) — same
+        # OR semantics as the Google handler.
+        account_ids, override_campaign_ids = self._get_meta_facility_scope(
+            facility_name
+        )
 
-        if facility_name:
-            match = self.registry.find_facility_smart(
-                facility_name, platform=Platform.META
+        if (
+            facility_name
+            and account_ids is None
+            and override_campaign_ids is None
+        ):
+            return (
+                f"No Meta Ads scope found for facility '{facility_name}'. "
+                f"Use the get_available_ad_accounts tool to see available accounts."
             )
-            if not match:
-                return (
-                    f"No Meta Ads account found matching '{facility_name}'. "
-                    f"Use the get_available_ad_accounts tool to see available accounts."
-                )
-            mapping, confidence = match
-            account_ids = mapping.meta_account_ids or None
-        else:
-            # Use org-level or provided accessible accounts
-            account_ids = self.accessible_meta_accounts
 
         # MetaDataFetcher uses datetime, not date
         start_dt = datetime.combine(start_date, datetime.min.time())
@@ -781,6 +893,7 @@ class AnalystToolExecutor:
 
         data = self.meta_fetcher.fetch_comprehensive_data(
             account_ids=account_ids,
+            override_campaign_ids=override_campaign_ids,
             start_date=start_dt,
             end_date=end_dt,
             include_demographics=include_demographics,
@@ -808,7 +921,9 @@ class AnalystToolExecutor:
             organization_id=self.organization_id,
             source_filters_applied={
                 "facility_name": facility_name,
+                "facility_id": self.facility_id,
                 "account_ids": account_ids,
+                "override_campaign_ids": override_campaign_ids,
                 "include_demographics": include_demographics,
                 "include_creatives": include_creatives,
             },
@@ -822,19 +937,30 @@ class AnalystToolExecutor:
         )
 
     async def _handle_ga4(self, params: Dict[str, Any]) -> str:
-        """Fetch GA4 website data with org-scoping."""
+        """Fetch GA4 website data with facility scoping.
+
+        GA4 is keyed by Google customer_id (no campaign_id granularity), so we
+        only consume the ``default_accounts`` side of the facility scope. The
+        ``override_campaign_ids`` from the resolver are ignored — there's no
+        GA4 equivalent of a "this campaign in another account" override.
+        """
         start_date = _parse_date(params["start_date"])
         end_date = _parse_date(params["end_date"])
         facility_name = params.get("facility_name")
 
-        customer_ids = None
-        if facility_name:
-            match = self.registry.find_facility_smart(
-                facility_name, platform=Platform.GOOGLE
-            )
-            if match:
-                mapping, _ = match
-                customer_ids = [int(cid) for cid in mapping.google_customer_ids] if mapping.google_customer_ids else None
+        customer_ids_str, _overrides = self._get_google_facility_scope(facility_name)
+        customer_ids: Optional[List[int]] = None
+        if customer_ids_str:
+            try:
+                customer_ids = [int(cid) for cid in customer_ids_str]
+            except (TypeError, ValueError):
+                # Non-numeric customer ids (unexpected) — drop the filter so
+                # the call still returns org-level data rather than 500.
+                logger.warning(
+                    "GA4 handler: non-numeric customer_ids %s; dropping filter",
+                    customer_ids_str,
+                )
+                customer_ids = None
 
         start_dt = datetime.combine(start_date, datetime.min.time())
         end_dt = datetime.combine(end_date, datetime.max.time())
@@ -864,6 +990,7 @@ class AnalystToolExecutor:
             organization_id=self.organization_id,
             source_filters_applied={
                 "facility_name": facility_name,
+                "facility_id": self.facility_id,
                 "customer_ids": customer_ids,
             },
         )
@@ -876,19 +1003,41 @@ class AnalystToolExecutor:
         )
 
     async def _handle_call_notes(self, params: Dict[str, Any]) -> str:
-        """Search call notes with org-scoping."""
+        """Search call notes with org + facility scoping.
+
+        The underlying ``RAGService.semantic_search`` already filters by
+        ``organization_id``. ``facility_id`` is forwarded when set so the
+        service can apply a row-level filter via the new facility column on
+        the call-notes embeddings table (Epic 12 Phase 4). For now,
+        all-facilities mode (``self.facility_id is None``) passes ``None``
+        through which the service interprets as "no facility filter".
+        """
         query = params["query"]
         days = params.get("days", 180)
         admitted_filter = params.get("admitted_filter")
 
-        results = await self.rag_service.semantic_search(
-            db=self.db,
-            query=query,
-            top_k=30,
-            days=days,
-            admitted_filter=admitted_filter,
-            organization_id=self.organization_id,
-        )
+        rag_kwargs = {
+            "db": self.db,
+            "query": query,
+            "top_k": 30,
+            "days": days,
+            "admitted_filter": admitted_filter,
+            "organization_id": self.organization_id,
+        }
+        # Pass facility_id only if the RAG service supports it. We probe via
+        # ``hasattr`` so the analyst tools file doesn't hard-require the new
+        # arg until Phase 4 ships the RAG-side wiring.
+        try:
+            from inspect import signature
+
+            if "facility_id" in signature(
+                self.rag_service.semantic_search
+            ).parameters:
+                rag_kwargs["facility_id"] = self.facility_id
+        except Exception:  # noqa: BLE001
+            pass
+
+        results = await self.rag_service.semantic_search(**rag_kwargs)
 
         self.fetched_summaries.append({
             "tool": "search_call_notes",
@@ -919,28 +1068,91 @@ class AnalystToolExecutor:
         return "\n".join(lines)
 
     async def _handle_get_ad_accounts(self, params: Dict[str, Any]) -> str:
-        """List available facilities for this org."""
-        # get_available_accounts_for_parser only handles GOOGLE or META individually
-        google_accounts = self.registry.get_available_accounts_for_parser(Platform.GOOGLE)
-        meta_accounts = self.registry.get_available_accounts_for_parser(Platform.META)
+        """List available ad accounts for the current org.
 
-        if not google_accounts and not meta_accounts:
-            return "No advertising accounts are connected for this organization."
+        Reads directly from ``organization_google_ads_accounts`` and
+        ``organization_meta_ads_accounts``. When facility scoping is active
+        (``self.facility_id`` is set), the list is filtered to accounts owned
+        by that facility plus any cross-account override campaigns.
+        """
+        try:
+            google_q = (
+                self.db.query(OrganizationGoogleAdsAccount)
+                .filter(
+                    OrganizationGoogleAdsAccount.organization_id == self.organization_id,
+                    OrganizationGoogleAdsAccount.is_active == True,  # noqa: E712
+                )
+            )
+            meta_q = (
+                self.db.query(OrganizationMetaAdsAccount)
+                .filter(
+                    OrganizationMetaAdsAccount.organization_id == self.organization_id,
+                    OrganizationMetaAdsAccount.is_active == True,  # noqa: E712
+                )
+            )
+
+            override_campaigns_google: List[str] = []
+            override_campaigns_meta: List[str] = []
+            if self.facility_id is not None:
+                google_q = google_q.filter(
+                    OrganizationGoogleAdsAccount.facility_id == self.facility_id
+                )
+                meta_q = meta_q.filter(
+                    OrganizationMetaAdsAccount.facility_id == self.facility_id
+                )
+                _g_acc, override_campaigns_google = self.resolver.get_facility_campaign_scope(
+                    self.facility_id, "google"
+                )
+                _m_acc, override_campaigns_meta = self.resolver.get_facility_campaign_scope(
+                    self.facility_id, "meta"
+                )
+
+            google_accounts = google_q.all()
+            meta_accounts = meta_q.all()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"_handle_get_ad_accounts query failed: {e!r}")
+            google_accounts = []
+            meta_accounts = []
+            override_campaigns_google = []
+            override_campaigns_meta = []
+
+        if (
+            not google_accounts
+            and not meta_accounts
+            and not override_campaigns_google
+            and not override_campaigns_meta
+        ):
+            scope_note = (
+                " for the active facility" if self.facility_id else ""
+            )
+            return (
+                "No advertising accounts are connected"
+                f"{scope_note} for this organization."
+            )
 
         lines = ["## Available Ad Accounts\n"]
-        seen_names: set = set()
-
         for acct in google_accounts:
-            name = acct.get("name", "Unknown")
-            account_id = acct.get("account_id", "")
-            lines.append(f"- **{name}** (Google Ads, customer_id={account_id})")
-            seen_names.add(name)
-
+            name = acct.customer_name or f"Customer {acct.customer_id}"
+            lines.append(
+                f"- **{name}** (Google Ads, customer_id={acct.customer_id})"
+            )
         for acct in meta_accounts:
-            name = acct.get("name", "Unknown")
-            account_id = acct.get("account_id", "")
-            lines.append(f"- **{name}** (Meta Ads, account_id={account_id})")
-
+            name = acct.account_name or f"Account {acct.account_id}"
+            lines.append(
+                f"- **{name}** (Meta Ads, account_id={acct.account_id})"
+            )
+        if override_campaigns_google:
+            lines.append(
+                "\n_Cross-account Google campaigns assigned to this facility:_ "
+                + ", ".join(override_campaigns_google[:10])
+                + ("…" if len(override_campaigns_google) > 10 else "")
+            )
+        if override_campaigns_meta:
+            lines.append(
+                "_Cross-account Meta campaigns assigned to this facility:_ "
+                + ", ".join(override_campaigns_meta[:10])
+                + ("…" if len(override_campaigns_meta) > 10 else "")
+            )
         return "\n".join(lines)
 
     async def _handle_salesforce(self, params: Dict[str, Any]) -> str:
@@ -965,6 +1177,26 @@ class AnalystToolExecutor:
 
         ctx = self.sf_context
         data: Dict[str, Any] = {}
+
+        # Facility scoping for Salesforce — surface the active facility's
+        # lead-source routing so Claude can self-filter and so the
+        # data_summary footer reflects the scope. Full row-level facility
+        # filtering inside the SF fetchers is deferred (the SF fetchers do
+        # not yet accept a facility_id; tracked under Epic 12 follow-up).
+        facility_lead_sources: List[Dict[str, Any]] = []
+        if self.facility_id is not None:
+            for sv, ff, fv in self.resolver.get_facility_lead_source_scope(
+                self.facility_id
+            ):
+                facility_lead_sources.append(
+                    {
+                        "source_value": sv,
+                        "filter_field": ff,
+                        "filter_value": fv,
+                    }
+                )
+        if facility_lead_sources:
+            data["facility_lead_source_scope"] = facility_lead_sources
 
         # Metadata: org's configured mappings (so Claude understands the org's setup)
         data["org_config"] = {
@@ -1052,6 +1284,8 @@ class AnalystToolExecutor:
             source_filters_applied={
                 "source_group_filter": source_group_filter,
                 "data_sections": data_sections,
+                "facility_id": self.facility_id,
+                "facility_lead_source_scope": facility_lead_sources or None,
             },
         )
 
@@ -1122,6 +1356,13 @@ class AnalystToolExecutor:
         if rep_filter_resolution is not None:
             payload["rep_filter"] = rep_filter_resolution
 
+        # Dialer analytics functions don't yet accept facility_id (Epic 12
+        # Phase 4 will extend them). For now: when ``facility_breakdown`` is
+        # requested with facility scoping active, surface the active
+        # facility in the payload so downstream renderers (and Claude) know
+        # to highlight that row. Other sections receive org-wide data; the
+        # data_summary footer carries the facility_id so the LLM can frame
+        # appropriately.
         for section in sections:
             if section == "summary":
                 payload["summary"] = das.get_summary(
@@ -1140,6 +1381,8 @@ class AnalystToolExecutor:
                 payload["facility_breakdown"] = das.get_facility_breakdown(
                     self.db, self.organization_id, start_date, end_date
                 )
+                if self.facility_id is not None:
+                    payload["active_facility_id"] = self.facility_id
             elif section == "hourly_heatmap":
                 payload["hourly_heatmap"] = das.get_hourly_heatmap(
                     self.db, self.organization_id, start_date, end_date
@@ -1184,6 +1427,7 @@ class AnalystToolExecutor:
             source_filters_applied={
                 "sections": sections,
                 "rep_filter": rep_filter or None,
+                "facility_id": self.facility_id,
             },
         )
 
@@ -1421,16 +1665,29 @@ class AnalystToolExecutor:
         return {"threads": threads}
 
     def _get_org_google_customer_ids(self) -> Optional[List[str]]:
-        """Get all Google Ads customer IDs for this org."""
-        accounts = self.registry.get_available_accounts_for_parser(Platform.GOOGLE)
-        all_ids = []
-        for acct in accounts:
-            ids = acct.get("google_customer_ids", [])
-            if isinstance(ids, list):
-                all_ids.extend(ids)
-            elif ids:
-                all_ids.append(ids)
-        return all_ids if all_ids else None
+        """Return every active Google Ads customer_id for this org.
+
+        Used by ``_get_google_facility_scope`` in all-facilities mode (org
+        admins on cross-facility view). Reads directly from
+        ``organization_google_ads_accounts`` — the canonical source after
+        Epic 12. Returns ``None`` (not ``[]``) when the org has no
+        connected accounts, so downstream fetchers don't add a contradictory
+        ``customer_id IN ()`` clause.
+        """
+        try:
+            rows = (
+                self.db.query(OrganizationGoogleAdsAccount.customer_id)
+                .filter(
+                    OrganizationGoogleAdsAccount.organization_id == self.organization_id,
+                    OrganizationGoogleAdsAccount.is_active == True,  # noqa: E712
+                )
+                .all()
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"_get_org_google_customer_ids query failed: {e!r}")
+            return None
+        ids = [str(r[0]) for r in rows if r[0] is not None]
+        return ids or None
 
 
 # ---------------------------------------------------------------------------
