@@ -3628,6 +3628,13 @@ class BenEligibilityCheck(Base):
     matched_plan_details = Column(String(255), nullable=True)  # planDetails string of the matched entry
     other_active_plans = Column(JSONB, nullable=True)  # list of {plan_details, status, status_code, service_type_codes} for other Actives
 
+    # ASO (Administrative Services Only / self-insured trust) detection. Set true
+    # when the 271 confirms Active + network but has no benefit cost data and an
+    # EB*U "Contact Following Entity" segment — the trust's SPD owns benefits,
+    # not the carrier's claims system. UI surfaces a dedicated banner with
+    # group number, plan name, and customer-service phone for these checks.
+    is_aso = Column(Boolean, nullable=True, index=True)
+
     # Payer AAA rejection surfacing — when Stedi/payer returns an AAA error
     # (e.g. code 75 "Subscriber/Insured Not Found"), the agent needs to know the
     # lookup was rejected and what to fix. Null on Active/Inactive/Mixed/Unknown rows.

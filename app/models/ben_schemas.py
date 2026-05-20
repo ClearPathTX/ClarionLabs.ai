@@ -355,6 +355,7 @@ class SmartVerifyResponse(BaseModel):
     check_id: Optional[str] = None  # DB check UUID if saved
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
+    is_aso: Optional[bool] = None  # Self-insured trust plan; benefits live in SPD, not 271
     plan_name: Optional[str] = None
     plan_type: Optional[str] = None
     plan_begin_date: Optional[date] = None
@@ -533,6 +534,7 @@ class EligibilityCheckResponse(BaseModel):
     # Full coverage details
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
+    is_aso: Optional[bool] = None  # Self-insured trust plan; benefits live in SPD, not 271
     # Plan-status matcher outputs (ClickUp 86e12jq67). Resolve which planStatus[]
     # entry in the 271 corresponds to the entered policy, and surface other Active
     # plans the member has on file for agent follow-up.
@@ -764,6 +766,7 @@ class EligibilityCheckListItem(BaseModel):
     status: str
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
+    is_aso: Optional[bool] = None  # Self-insured trust plan flag for list filter
     created_at: datetime
     # New fields for enhanced list view
     plan_type: Optional[str] = None  # PPO, HMO, etc.

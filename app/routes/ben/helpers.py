@@ -59,6 +59,7 @@ def build_check_response(check: BenEligibilityCheck, db: Session) -> Eligibility
         summary=summary,
         is_active=check.is_active,
         coverage_status=check.coverage_status,
+        is_aso=check.is_aso,
         matched_plan_status=check.matched_plan_status,
         matched_plan_details=check.matched_plan_details,
         other_active_plans=check.other_active_plans,
