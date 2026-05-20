@@ -168,16 +168,6 @@ class LeadDetail(BaseModel):
     patient_email_opt_in: Optional[bool] = False
     patient_name: Optional[str] = None
 
-    # Emergency Contacts
-    ec1_name: Optional[str] = None
-    ec1_phone: Optional[str] = None
-    ec1_email: Optional[str] = None
-    ec1_relationship: Optional[str] = None
-    ec2_name: Optional[str] = None
-    ec2_phone: Optional[str] = None
-    ec2_email: Optional[str] = None
-    ec2_relationship: Optional[str] = None
-
     # Insurance Information
     verify_tx_link: Optional[str] = None
     insurance_name: Optional[str] = None
@@ -413,16 +403,6 @@ class LeadUpdateRequest(BaseModel):
     patient_age: Optional[int] = None
     patient_email_opt_in: Optional[bool] = None
     patient_name: Optional[str] = None
-
-    # Emergency Contacts
-    ec1_name: Optional[str] = None
-    ec1_phone: Optional[str] = None
-    ec1_email: Optional[str] = None
-    ec1_relationship: Optional[str] = None
-    ec2_name: Optional[str] = None
-    ec2_phone: Optional[str] = None
-    ec2_email: Optional[str] = None
-    ec2_relationship: Optional[str] = None
 
     # Insurance Information
     verify_tx_link: Optional[str] = None

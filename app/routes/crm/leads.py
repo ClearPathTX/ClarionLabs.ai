@@ -1641,12 +1641,6 @@ async def update_lead_status(
                         render_and_send_template(db, lead, "welcome_letter", patient_email, facility)
                         logger.info(f"Welcome letter sent to {patient_email} for lead {lead.id}")
 
-                    # Welcome letter → EC emails
-                    for ec_attr in ('ec1_email', 'ec2_email'):
-                        ec_email = getattr(lead, ec_attr, None)
-                        if ec_email:
-                            render_and_send_template(db, lead, "welcome_letter", ec_email, facility)
-
                     # Admin alert → facility contact email
                     # Looks up facility_contact_email from org settings; skips if not configured.
                     facility_email = None

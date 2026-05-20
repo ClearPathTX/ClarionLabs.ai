@@ -242,19 +242,6 @@ export const PatientSection: React.FC<SectionConfig & {
   </DetailSection>
 )
 
-export const EmergencyContactsSection: React.FC<SectionConfig> = ({ lead, onSave }) => (
-  <DetailSection icon={Phone} title="Emergency Contacts" defaultOpen={false} accent="emerald">
-    <DetailField label="EC - Name" value={lead.ec1_name} fieldKey="ec1_name" onSave={onSave} />
-    <DetailField label="EC2 - Name" value={lead.ec2_name} fieldKey="ec2_name" onSave={onSave} />
-    <DetailField label="EC Relationship" value={lead.ec1_relationship} fieldKey="ec1_relationship" onSave={onSave} />
-    <DetailField label="EC2 Relationship" value={lead.ec2_relationship} fieldKey="ec2_relationship" onSave={onSave} />
-    <DetailField label="EC - Phone" value={lead.ec1_phone} fieldKey="ec1_phone" onSave={onSave} />
-    <DetailField label="EC2 Phone" value={lead.ec2_phone} fieldKey="ec2_phone" onSave={onSave} />
-    <DetailField label="EC - Email" value={lead.ec1_email} fieldKey="ec1_email" onSave={onSave} />
-    <DetailField label="EC2 Email" value={lead.ec2_email} fieldKey="ec2_email" onSave={onSave} />
-  </DetailSection>
-)
-
 export const InsurancePrimarySection: React.FC<SectionConfig & {
   subscriberOptions?: { value: string; label: string }[]
 }> = ({ lead, onSave, subscriberOptions }) => {
