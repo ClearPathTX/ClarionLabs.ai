@@ -4082,16 +4082,14 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
             <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Insurance</h3>
             {(() => {
-              // Show the actual payer first (e.g. "Blue Cross Blue Shield of Texas"),
-              // not the BlueCard partner that *processed* the request. Stedi's
-              // `administered_by_name` is the "Party Performing Verification" — for
-              // BlueCard out-of-state inquiries this is the home plan's nearest BCBS
-              // partner (e.g. Florida Blue), NOT the patient's actual payer. Surfacing
-              // it as the primary label misled reps into believing the patient was on
-              // Florida Blue when the policy is actually BCBS-TX (Christian Garcia /
-              // LAS prefix, 2026-05-19). Show it as a sub-label so the routing context
-              // is visible without overriding identity.
-              const payer = currentCheck.payer_name || currentCheck.payer_name_from_response
+              // payer_name_from_response is the authoritative home-plan identity:
+              // the backend resolves it from the member-ID alpha prefix (deterministic),
+              // falling back to the 271's payer.name only when the prefix is unknown.
+              // The entered payer_name on the policy form is unreliable — agents
+              // routinely mis-label BlueCard products (e.g. "BCBS of Texas" on a
+              // BLUEOPTIONS card that's actually a Florida Blue policy). Fall back
+              // to it only when no verification has run yet.
+              const payer = currentCheck.payer_name_from_response || currentCheck.payer_name
               const plan = currentCheck.plan_name
               const administeredBy = currentCheck.administered_by_name
               const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
@@ -4700,10 +4698,9 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           {/* Right Column - Insurance Info */}
           <div className="space-y-4">
             {(() => {
-              // Same precedence rule as the Summary card — show the real payer (BCBS-TX),
-              // not the BlueCard processor (Florida Blue). See the Summary card comment
-              // for the full reasoning.
-              const payer = currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
+              // Same precedence rule as the Summary card — trust the 271, fall
+              // back to entered payer_name only when Stedi hasn't answered.
+              const payer = currentCheck.payer_name_from_response || currentCheck.payer_name || '-'
               const plan = currentCheck.plan_name
               const administeredBy = currentCheck.administered_by_name
               const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
@@ -6210,9 +6207,9 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="text-right">
                     <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Payer</p>
                     {(() => {
-                      // Real payer first (BCBS-TX), BlueCard processor as sub-label —
-                      // see Insurance card comment for full reasoning.
-                      const payer = currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
+                      // Same precedence rule as the Summary card — trust the 271,
+                      // fall back to entered payer_name only when Stedi hasn't answered.
+                      const payer = currentCheck.payer_name_from_response || currentCheck.payer_name || '-'
                       const administeredBy = currentCheck.administered_by_name
                       const isAdministeredByDifferent = administeredBy && administeredBy.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
                       return (

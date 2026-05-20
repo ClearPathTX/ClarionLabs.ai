@@ -383,6 +383,7 @@ async def run_vob_check_from_lead(
                     "payer_name": policy.payer_name,
                 },
                 requested_service_type_codes=None,
+                member_id=policy.member_id,
             )
 
             # Update check record with results — mirror the field set written by

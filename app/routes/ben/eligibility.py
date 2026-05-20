@@ -170,6 +170,7 @@ async def _maybe_fep_dependent_retry(
             fep_resp,
             policy_context=policy_context,
             requested_service_type_codes=service_type_codes or ["30"],
+            member_id=member_id,
         )
         fep_subscriber = _normalize_name_for_match(fep_parsed.get("subscriber_name") or "")
         fep_dependent = _normalize_name_for_match(fep_parsed.get("dependent_name") or "")
@@ -254,6 +255,7 @@ async def _maybe_bh_carveout_retry(
             fallback_resp,
             policy_context=policy_context,
             requested_service_type_codes=["30"],
+            member_id=member_id,
         )
         if fallback_parsed.get("is_active") is True:
             logger.info(
@@ -480,10 +482,13 @@ async def check_eligibility(
 
         # Parse response. requested_service_type_codes lets the matcher filter out
         # plan entries whose STCs are clearly unrelated to what we asked for.
+        # member_id lets the parser resolve BCBS BlueCard home plans from the alpha
+        # prefix (the 271's payer.name is the routing partner, not the home plan).
         parsed = stedi_service.parse_response(
             response_payload,
             policy_context=policy_context,
             requested_service_type_codes=service_codes_to_use,
+            member_id=policy.member_id,
         )
 
         # FEP family enrollment retry first — may replace `parsed` with the
@@ -588,7 +593,14 @@ async def check_eligibility(
         # downgrade "Ambetter" → "Centene Corporation" or "BCBS of Illinois" →
         # whatever Stedi's raw displayName is, losing brand identity the user
         # explicitly selected.
+        #
+        # EXCEPTION: when the parser resolved the home plan via the BCBS member-ID
+        # alpha prefix (`payer_name_resolved_from_prefix=True`), the new name is
+        # deterministic and overrides even a "canonical" stored value — a canonical
+        # but wrong BCBS plan (e.g. user selected "BCBS of Texas" on a Florida Blue
+        # XJJ card) is still wrong.
         payer_name_from_stedi = parsed.get("payer_name_from_response")
+        prefix_resolved = parsed.get("payer_name_resolved_from_prefix") is True
         if payer_name_from_stedi and payer_name_from_stedi != policy.payer_name:
             current_norm = normalize_insurance(policy.payer_name or "")
             current_is_canonical = (
@@ -596,14 +608,16 @@ async def check_eligibility(
                 and current_norm.stedi_payer_id is not None
                 and (policy.payer_name or "").strip().lower() == (current_norm.canonical_name or "").lower()
             )
-            if current_is_canonical:
+            if current_is_canonical and not prefix_resolved:
                 logger.info(
                     f"Keeping canonical payer_name on policy {policy.id}: '{policy.payer_name}' "
                     f"(Stedi 271 returned '{payer_name_from_stedi}' — not overwriting)"
                 )
             else:
+                reason = "prefix-resolved override" if prefix_resolved else "generic→canonical"
                 logger.info(
-                    f"Updating policy {policy.id} payer_name: '{policy.payer_name}' → '{payer_name_from_stedi}'"
+                    f"Updating policy {policy.id} payer_name: '{policy.payer_name}' → "
+                    f"'{payer_name_from_stedi}' ({reason})"
                 )
                 policy.payer_name = payer_name_from_stedi
 
@@ -1565,7 +1579,7 @@ async def smart_verify(
         )
 
     try:
-        parsed = stedi_service.parse_response(response_payload)
+        parsed = stedi_service.parse_response(response_payload, member_id=member_id_clean)
     except Exception as e:
         logger.error(f"Smart verify: parse_response failed for payer {identified_payer_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Eligibility check succeeded but response parsing failed: {e}")

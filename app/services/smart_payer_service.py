@@ -70,6 +70,13 @@ BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
     "PFP": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
     "VGR": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
     "MIF": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    # XJJ — Florida Blue BLUEOPTIONS / state-employee (STATE ACCOUNT) plans.
+    # Confirmed via Robbie Carlisle 2026-05-20 probe: 270 routed to ULXRI returned
+    # payer.name=BCBSF with no AAA prefix rejection.
+    "XJJ": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    # XJB — Florida Blue employer-group prefix (e.g. Jerry Favaza, 2026-02-04
+    # leads import). Same routing path as the other XJ-prefixed FL entries.
+    "XJB": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
     # BCBS of Texas
     "ZCO": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
     "QMP": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
