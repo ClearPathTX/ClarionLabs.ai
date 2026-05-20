@@ -71,26 +71,55 @@ NOT-NULL DB column are functional.
 
 ### 4. `GET /crm/leads` — facility scoping
 
+CORRECTED conclusion after deeper inspection + batch 4 regression fix.
+
+Initial smoke probe used `X-Facility-Id: a080929d-…` (the **sub-Flagler
+facility under the internal org**) which has zero leads attributed to
+it. Switching to the internal org's actual default facility
+(`913ea4bb-…` ClearPath Solutions) returns the expected scoped page:
+
 ```
-no X-Facility-Id           → total=866127, items=0
-X-Facility-Id: <Flagler>   → total=866127, items=0
+GET /crm/leads?date_from=2020-01-01&page_size=3
+  Authorization: Bearer <kevin>
+  X-Org-Id: 00000000-0000-4000-a000-000000000001
+  X-Facility-Id: 913ea4bb-452e-4633-aeac-f344e386808a
+
+→ total: 67833, leads[]: 3 rows
 ```
 
-`items=0` is **data-state-related, not a code regression**: local
-`crm_leads` data uses legacy DialerFacility UUIDs in the `facility_id`
-column, not the new tenant Facility UUIDs. Direct DB check confirmed:
+(67,833 = the non-deleted, non-call_only count for the internal org's
+default facility on the local clone. Matches a direct DB query.)
 
-```sql
-SELECT count(*) FROM crm_leads
-WHERE facility_id = 'a080929d-6dca-4fcf-a9e2-0b38c0e3b730'  -- Flagler
-  AND organization_id = '00000000-0000-4000-a000-000000000001';
--- → 0 rows
+Data routing on the local clone is correct — every crm_leads row points
+to its org's default facility:
+
+```
+org cf436d1f… (Flagler Health LLC)      → 390,222 rows on default fac
+org ca1cd751… (Testing Oauth2)          → 248,922 rows on default fac
+org 00000000…000001 (internal/ClearPath)→ 218,927 rows on default fac
+                                          (default facility =
+                                           "ClearPath Solutions",
+                                           id 913ea4bb…)
+org de83f3cc… (Peak Path Health)        →   8,056 rows on default fac
+
+0 NULL facility_id values across all 866,127 rows.
 ```
 
-To exercise facility scoping in staging/prod, the data needs to either:
-(a) be backfilled from DialerFacility → tenant Facility IDs, or
-(b) only check the scoping path with newly-created leads after this
-deploy.
+### Batch 4 regression caught + fixed
+
+The initial smoke run hit `psycopg2.errors.UndefinedColumn: column
+crm_leads.searchterm does not exist` on filtered list queries. Root
+cause: batch 4 (migration 222) dropped `searchterm` thinking it was a
+no_orm column, but `CrmLead` declares it via a Python-name-aliased
+column (`search_term = Column('searchterm', String(500))` at
+sqlalchemy_models.py:510). The audit script that produced batch 4's
+candidate list only looked for `<col> = Column(` and missed this
+aliasing pattern.
+
+Migration 225 (`225_restore_searchterm_on_crm_leads`) restores the
+column. The 9 other columns dropped in batch 4 are confirmed unmapped
+and remain dropped. Audit script updated post-fix would need to also
+match `Column('searchterm', ...)` style aliases.
 
 ### 5. Analyst routing
 
