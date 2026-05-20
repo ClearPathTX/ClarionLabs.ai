@@ -4,6 +4,22 @@ Total columns surveyed: **274**.  Total rows in `crm_leads`: **866,127**.
 
 Source: live snapshot of `clarion_postgres` on `clarion-crm-postgres-local` (2026-05-20).
 
+> **Orchestrator note (post-merge correction):** the agent that produced this
+> audit ran from a stale worktree base (`3c5faebd`, predating Phase 2.9a) and
+> consequently believed there was no SQLAlchemy model for `crm_leads` and no
+> alembic file mentioning it. Both Caveat #1 and #2 below are FALSE on
+> integration branch HEAD:
+>
+> - `CrmLead` IS defined in `app/models/sqlalchemy_models.py` (the renamed
+>   `CRMEnhancement` class, post-commit `a55fee17`). Code references on the
+>   integration branch include the model's own column declarations.
+> - Migration `218_rename_crm_enhancement_to_crm_leads.py` exists in this repo.
+>
+> The DB-side findings (NULL counts, distinct counts, singleton detection)
+> are correct because they queried the live DB. The code-reference counts
+> may be slightly low because the agent's checkout pre-dated the rename;
+> Phase 2.9c should re-grep for each candidate before dropping to confirm.
+
 ## Method
 
 For each column we captured:
