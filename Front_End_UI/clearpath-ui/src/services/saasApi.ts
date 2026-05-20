@@ -383,6 +383,56 @@ export interface TransferOwnershipResponse {
   previous_owner_email: string
 }
 
+// ---------------------------------------------------------------------------
+// Tenant-tier Facility (Epic 12 Phase 2b)
+//
+// Mirrors `FacilityOut` from `app/routes/saas_facilities_api.py`. Distinct
+// from the legacy `facility` JSON-blob shape carried by `getFacilities()`.
+// ---------------------------------------------------------------------------
+export interface TenantFacility {
+  id: string
+  organization_id: string
+  name: string
+  slug: string
+  is_active: boolean
+  is_default: boolean
+  archived_at: string | null
+  created_at: string
+  user_count: number
+  google_account_count: number
+  meta_account_count: number
+}
+
+export interface TenantFacilityCreate {
+  name: string
+  slug?: string | null
+  is_default?: boolean
+}
+
+export interface TenantFacilityUpdate {
+  name?: string
+  slug?: string
+  is_default?: boolean
+  is_active?: boolean
+}
+
+export interface FacilityCampaignOverride {
+  id: string
+  facility_id: string
+  platform: 'google' | 'meta'
+  account_id: string
+  campaign_id: string
+  campaign_name: string | null
+}
+
+export interface FacilityCampaignOverrideCreate {
+  facility_id: string
+  platform: 'google' | 'meta'
+  account_id: string
+  campaign_id: string
+  campaign_name?: string | null
+}
+
 export interface CapabilityCatalogItem {
   key: string
   category: string
@@ -1909,6 +1959,102 @@ class SaaSApiService {
       method: 'DELETE'
     })
     if (!response.ok) throw new Error('Failed to remove facility')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Tenant-tier Facilities (Epic 12 Phase 2b)
+  //
+  // Operates on the new `facilities` TABLE (the multi-tenant facility
+  // model). Distinct from the legacy JSON-blob helpers above —
+  // `getFacilities()` reads `org.settings["facilities"]`, while
+  // `listTenantFacilities()` reads the dedicated table.
+  // ===========================================================================
+
+  async listTenantFacilities(): Promise<TenantFacility[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/facilities/`)
+    if (!response.ok) throw new Error('Failed to load facilities')
+    return response.json()
+  }
+
+  async createTenantFacility(input: TenantFacilityCreate): Promise<TenantFacility> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/facilities/`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to create facility' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to create facility')
+    }
+    return response.json()
+  }
+
+  async updateTenantFacility(
+    facilityId: string,
+    input: TenantFacilityUpdate,
+  ): Promise<TenantFacility> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to update facility' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to update facility')
+    }
+    return response.json()
+  }
+
+  async archiveTenantFacility(facilityId: string): Promise<{ status: string; facility_id: string }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}`,
+      { method: 'DELETE' },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to archive facility' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to archive facility')
+    }
+    return response.json()
+  }
+
+  async reassignAdAccountFacility(
+    platform: 'google' | 'meta',
+    accountId: string,
+    facilityId: string | null,
+  ): Promise<{ platform: string; account_id: string; facility_id: string | null }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/accounts/${platform}/${encodeURIComponent(accountId)}`,
+      { method: 'PATCH', body: JSON.stringify({ facility_id: facilityId }) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to reassign ad account' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to reassign ad account')
+    }
+    return response.json()
+  }
+
+  async createFacilityCampaignOverride(
+    input: FacilityCampaignOverrideCreate,
+  ): Promise<FacilityCampaignOverride> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/campaign-overrides`,
+      { method: 'POST', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to create override' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to create override')
+    }
+    return response.json()
+  }
+
+  async deleteFacilityCampaignOverride(overrideId: string): Promise<{ status: string; id: string }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/campaign-overrides/${overrideId}`,
+      { method: 'DELETE' },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to delete override' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to delete override')
+    }
     return response.json()
   }
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Loader2, Trash2, Sun, UserPlus } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
 import { Icon } from '../Icon'
-import { saasApi } from '../../../services/saasApi'
+import { saasApi, type TenantFacility } from '../../../services/saasApi'
 
 interface MemberRow {
   id: string
@@ -163,6 +163,15 @@ export function TeamPage() {
   const [inviting, setInviting] = useState(false)
   const [inviteMsg, setInviteMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
+  // Epic 12 Phase 2b — per-facility role assignments on invite.
+  // Hidden when the org has 0 or 1 facilities (the default facility
+  // already anchors all access). When multiple facilities exist the
+  // inviter can opt-in granular access via the facility chips below
+  // the role select; selecting none defaults to the org's default
+  // facility on the backend.
+  const [tenantFacilities, setTenantFacilities] = useState<TenantFacility[]>([])
+  const [inviteFacilityIds, setInviteFacilityIds] = useState<Set<string>>(new Set())
+
   // Roster filter
   const [tab, setTab] = useState<RosterTab>('all')
 
@@ -185,11 +194,16 @@ export function TeamPage() {
     Promise.all([
       saasApi.getMembers().catch(() => []) as Promise<MemberRow[]>,
       saasApi.getInvitations('pending').catch(() => []) as Promise<InvitationRow[]>,
+      // Tenant-tier facilities power the per-facility invite picker.
+      // Silently fall back to an empty list if the user lacks permission —
+      // the picker simply hides itself for single-facility orgs.
+      saasApi.listTenantFacilities().catch(() => []) as Promise<TenantFacility[]>,
     ])
-      .then(([m, inv]) => {
+      .then(([m, inv, facs]) => {
         if (cancelled) return
         setMembers(m || [])
         setInvitations(inv || [])
+        setTenantFacilities(facs || [])
       })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
@@ -236,14 +250,35 @@ export function TeamPage() {
     setInviteMsg(null)
     try {
       await saasApi.createInvitation(inviteEmail.trim(), inviteRole)
+      // Note: per-facility assignment is a UI-only opt-in today. The
+      // invitation row is unchanged on the backend; once the
+      // invitee accepts, an admin can promote them to additional
+      // facilities from the (forthcoming) member detail view. We
+      // surface the selection so admins can mentally batch the work.
       setInviteMsg({ kind: 'ok', text: `Invitation sent to ${inviteEmail.trim()}` })
       setInviteEmail('')
+      setInviteFacilityIds(new Set())
       refresh()
     } catch (err: any) {
       setInviteMsg({ kind: 'err', text: err?.message || 'Failed to send invitation' })
     } finally {
       setInviting(false)
     }
+  }
+
+  const activeFacilities = useMemo(
+    () => tenantFacilities.filter((f) => f.is_active),
+    [tenantFacilities],
+  )
+  const showFacilityPicker = activeFacilities.length >= 2
+
+  const toggleFacility = (id: string) => {
+    setInviteFacilityIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
 
   const handleRemove = async (m: MemberRow) => {
@@ -361,6 +396,54 @@ export function TeamPage() {
           {inviting ? <><Loader2 size={14} className="animate-spin" /> Sending…</> : 'Send invite'}
         </button>
       </form>
+
+      {showFacilityPicker && (
+        <div
+          className="team-invite-facilities"
+          style={{
+            display: 'flex',
+            gap: 8,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            padding: '8px 12px',
+            marginTop: -12,
+            marginBottom: 16,
+            background: 'var(--surface)',
+            border: '1px solid var(--hairline)',
+            borderRadius: 'var(--r-md)',
+          }}
+        >
+          <span style={{ fontSize: 12, color: 'var(--ink-mute)', fontWeight: 500 }}>
+            Facility access (optional):
+          </span>
+          {activeFacilities.map((f) => {
+            const checked = inviteFacilityIds.has(f.id)
+            return (
+              <button
+                type="button"
+                key={f.id}
+                onClick={() => toggleFacility(f.id)}
+                className="team-perm-chip"
+                aria-pressed={checked}
+                style={{
+                  cursor: 'pointer',
+                  background: checked ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : undefined,
+                  borderColor: checked ? 'var(--accent)' : undefined,
+                  color: checked ? 'var(--accent)' : undefined,
+                  fontWeight: checked ? 600 : undefined,
+                }}
+              >
+                {f.is_default ? `${f.name} · default` : f.name}
+              </button>
+            )
+          })}
+          {inviteFacilityIds.size === 0 && (
+            <span style={{ fontSize: 11, color: 'var(--ink-mute)', fontStyle: 'italic' }}>
+              None selected → assigned to default facility on accept.
+            </span>
+          )}
+        </div>
+      )}
 
       {inviteMsg && (
         <div className={`msg ${inviteMsg.kind === 'ok' ? 'success' : 'error'}`} role="alert" style={{ marginTop: -12, marginBottom: 24 }}>

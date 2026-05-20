@@ -139,7 +139,7 @@ from app.models.sqlalchemy_models import (
     # Audit log (used by create endpoints via log_audit)
     AuditLog,
     # CRM models
-    CRMEnhancement, CallLevelData, CampaignPerformance,
+    CrmLead, CallLevelData, CampaignPerformance,
     # Messenger / Power Dialer models
     PowerDialerLead, LeadMessage,
     # Chat room models
@@ -171,6 +171,11 @@ from app.models.sqlalchemy_models import (
     # OrganizationOAuthConnection is the target of OrganizationMetaPage's
     # nullable oauth_connection_id FK; SQLite needs the table present.
     OrganizationMetaPage, OrganizationOAuthConnection,
+    # Epic 12 Phase 2b — facility admin surface. FacilityCampaignOverride
+    # / UserFacilityAssignment FK into Facility; ad-account tables carry
+    # facility_id FKs that the assignment endpoint flips.
+    Facility, UserFacilityAssignment, FacilityCampaignOverride,
+    OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.models.saas_models import SaaSRefreshToken
@@ -210,7 +215,7 @@ _TEST_TABLES = [
     # --- Audit log (FK → organizations, users) ---
     AuditLog.__table__,
     # --- CRM tables (FK → organizations) ---
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CallLevelData.__table__,
     CampaignPerformance.__table__,
     # --- Messenger / Power Dialer (FK → organizations, self-ref) ---
@@ -275,6 +280,14 @@ _TEST_TABLES = [
     BAADocument.__table__,
     BAASignatory.__table__,
     BAAAcceptance.__table__,
+    # --- Epic 12 Phase 2b — facility admin surface. Facility must come
+    # before tables that FK into facilities.id (the user-assignment and
+    # campaign-override rows, plus the ad-account facility_id FKs).
+    Facility.__table__,
+    UserFacilityAssignment.__table__,
+    FacilityCampaignOverride.__table__,
+    OrganizationGoogleAdsAccount.__table__,
+    OrganizationMetaAdsAccount.__table__,
 ]
 
 # Import only the route modules needed for tenant isolation tests
@@ -288,6 +301,7 @@ from app.routes import (
     saas_invitation_api,
     saas_api,
     saas_baa_api,
+    saas_facilities_api,
 )
 from app.routes.crm import router as crm_router
 from app.routes.ben import router as ben_router
@@ -304,6 +318,7 @@ app.include_router(messenger_api.router)
 app.include_router(saas_invitation_api.router)
 app.include_router(saas_api.router)
 app.include_router(saas_baa_api.router)
+app.include_router(saas_facilities_api.router)
 app.include_router(ben_router)
 
 
@@ -338,6 +353,25 @@ def test_engine():
         cursor = dbapi_conn.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+
+    # Drop duplicate indexes that SQLite refuses but Postgres tolerates.
+    # The Facility model declares `index=True` on `organization_id` AND
+    # an explicit `Index("ix_facilities_organization_id", ...)` in
+    # `__table_args__`. Postgres dedupes via `CREATE INDEX IF NOT EXISTS`
+    # in the migration, but SQLAlchemy's `create_all` issues both DDL
+    # statements with the same name and SQLite errors out. Strip the
+    # duplicates here so the test schema mirrors what production sees
+    # after migration 205 runs.
+    _seen_index_names: set[str] = set()
+    for _table in _TEST_TABLES:
+        _new_indexes = []
+        for _idx in list(_table.indexes):
+            if _idx.name in _seen_index_names:
+                continue
+            _seen_index_names.add(_idx.name)
+            _new_indexes.append(_idx)
+        _table.indexes.clear()
+        _table.indexes.update(_new_indexes)
 
     Base.metadata.create_all(bind=engine, tables=_TEST_TABLES)
     yield engine

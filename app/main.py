@@ -17,7 +17,7 @@ from app.db.session import Base, engine, get_db, SessionLocal
 
 # Initialize Sentry before FastAPI app creation
 init_sentry()
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, projects_api, auth_api, notification_api, user_preferences_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, meta_forms_api, meta_campaign_builder_api, message_templates_api, messenger_api, salesforce_webhook_api, salesforce_mapping_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api, admin_meta_transfer_api, admin_meta_pages_api, sso_api, saas_user_groups_api, saas_baa_api, ses_webhook_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, projects_api, auth_api, notification_api, user_preferences_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, meta_forms_api, meta_campaign_builder_api, message_templates_api, messenger_api, salesforce_webhook_api, salesforce_mapping_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_facilities_api, saas_support_api, audit_api, admin_meta_transfer_api, admin_meta_pages_api, sso_api, saas_user_groups_api, saas_baa_api, ses_webhook_api
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
@@ -221,6 +221,7 @@ app.include_router(call_notes_analytics.router)  # Call Notes Analytics - Barrie
 app.include_router(saas_invitation_api.router)  # SaaS Team - Invitations and member management
 app.include_router(saas_usage_api.router)  # SaaS Usage - Usage metering dashboard
 app.include_router(saas_admin_api.router)  # SaaS Admin - Org admin console endpoints
+app.include_router(saas_facilities_api.router)  # SaaS Facilities - Tenant-tier facility CRUD + ad-account assignment (Epic 12 Phase 2b)
 app.include_router(saas_user_groups_api.router)  # SaaS User Groups - Org-scoped named user groups
 app.include_router(saas_baa_api.router)  # SaaS BAA - HIPAA compliance posture, document, signatories, sub-processors
 app.include_router(sso_api.router)  # SSO/SAML - Enterprise Single Sign-On authentication
