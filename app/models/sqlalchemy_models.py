@@ -196,6 +196,9 @@ class CRMEnhancement(Base):
     # Primary identification
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    # Multi-facility tenancy (Epic 12 Phase 2.2). Backfill via campaign_id
+    # → google_ads_campaigns → ad-account → facility_id; fallback to org default.
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
     lead_id = Column(String, index=True)
     salesforce_id = Column(String(18), nullable=True, index=True)  # SF 18-char Id; UPSERT key for historical imports (migration 200)
     gclid = Column(String, index=True)  # Google Click ID - key for call matching
@@ -295,7 +298,9 @@ class CRMEnhancement(Base):
     last_activity_at = Column(DateTime)  # Last activity timestamp
     lead_status_flag = Column(String(20), default='none')  # Visual flag: none, red, yellow, green
     disposition = Column(String(100))  # Call/contact disposition
-    facility_id = Column(Integer, index=True)  # Facility assignment
+    # Legacy `facility_id` Integer column dropped in migration 217 (it was
+    # added speculatively, never populated — 866K NULL rows, zero callers).
+    # The new VARCHAR(36) facility_id at the top of this class supersedes it.
     facility_name = Column(String(255))  # Facility name
     referred_by = Column(String(255))  # Referral source person/entity
     referral_source = Column(String(100))  # Referral source category
@@ -5086,6 +5091,10 @@ class OrganizationSalesforceLead(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    # Multi-facility tenancy (Epic 12 Phase 2.2). Backfill prioritizes
+    # campaign_id → google/meta bridge → ad-account → facility, falling back
+    # to org default.
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
     salesforce_id = Column(String(18), nullable=False)
     source_salesforce_id = Column(String(18), nullable=True)  # Original SF ID from source org (cross-org transfer)
     is_deleted = Column(Boolean, default=False)
@@ -5375,6 +5384,9 @@ class OrganizationSalesforceOpportunity(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    # Multi-facility tenancy (Epic 12 Phase 2.2). Backfill inherits from
+    # the linked OrganizationSalesforceLead via lead_id; fallback to org default.
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
     salesforce_id = Column(String(18), nullable=False)
     is_deleted = Column(Boolean, default=False)
 
@@ -6274,6 +6286,9 @@ class OrganizationMetaLead(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Multi-facility tenancy (Epic 12 Phase 2.2). Backfill via campaign_id
+    # → meta_ads_campaigns → ad-account → facility_id; fallback to org default.
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
 
     # Meta identifiers
     meta_lead_id = Column(String(50), nullable=False, index=True)
