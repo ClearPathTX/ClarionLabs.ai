@@ -98,29 +98,9 @@ class TestSelectModuleBriefs:
         params = db.execute.call_args[0][1]
         assert params == {"org": "org-1", "fac": "fac-1"}
 
-    def test_falls_back_when_column_missing(self):
-        """If the SELECT throws (column not yet migrated), the helper
-        retries with the org-only query so the endpoint keeps working
-        during the transition window."""
-        from app.routes.command_center_api import _select_module_briefs
-
-        # First call raises (simulating missing column); second call
-        # succeeds with an empty row set.
-        first_result = MagicMock()
-        first_result.fetchall.side_effect = Exception("column missing")
-
-        second_result = MagicMock()
-        second_result.fetchall.return_value = []
-
-        db = MagicMock()
-        # The first call to db.execute raises directly.
-        db.execute.side_effect = [Exception("column 'facility_id' missing"), second_result]
-
-        rows = _select_module_briefs(db, "org-1", facility_id="fac-1")
-        assert rows == []
-        # The fallback path was hit — db.execute called twice (once
-        # facility-aware, once org-only fallback).
-        assert db.execute.call_count == 2
+    # The pre-migration fallback path was removed in commit d0f487b7 once
+    # migration 224 added clarion_briefs.facility_id. _select_module_briefs
+    # now relies on the column existing and propagates errors instead.
 
 
 # ===========================================================================
@@ -521,8 +501,8 @@ class TestGenerateModuleBriefsIteration:
 # ===========================================================================
 
 
-class TestInsertBriefFallback:
-    """`_insert_brief` retries without facility_id when the column is missing."""
+class TestInsertBrief:
+    """`_insert_brief` stamps facility_id directly on every insert."""
 
     def test_inserts_with_facility_column_on_happy_path(self):
         from app.workers.clarion_brief_tasks import _insert_brief
@@ -546,29 +526,9 @@ class TestInsertBriefFallback:
         params = db.execute.call_args[0][1]
         assert params["facility"] == "fac-1"
 
-    def test_falls_back_to_legacy_insert_when_column_missing(self):
-        from app.workers.clarion_brief_tasks import _insert_brief
-
-        # First execute raises (column missing); second succeeds.
-        db = MagicMock()
-        db.execute.side_effect = [Exception("column 'facility_id' missing"), MagicMock()]
-
-        now = datetime.now(timezone.utc)
-        _insert_brief(
-            db,
-            org_id="org-1",
-            facility_id="fac-1",
-            module="meta",
-            brief={"severity": "info", "headline": "h", "body": "b", "seed_question": "?"},
-            now=now,
-            expires_at=now,
-            snapshot={"module": "meta"},
-            headline_metric=None,
-        )
-        assert db.execute.call_count == 2
-        # Second SQL must NOT include facility_id.
-        fallback_sql = str(db.execute.call_args_list[1][0][0])
-        assert "facility_id" not in fallback_sql
+    # The pre-migration fallback path was removed in commit d0f487b7 once
+    # migration 224 added clarion_briefs.facility_id. _insert_brief now
+    # has a single INSERT statement with facility_id stamped on every row.
 
 
 # ===========================================================================
