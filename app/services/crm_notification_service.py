@@ -85,7 +85,14 @@ DEFAULT_PREFS = {
 
 
 def get_user_crm_pref(db: Session, user_id: int, event_type: str) -> dict:
-    """Get a user's notification preference for a CRM event type."""
+    """Get a user's notification preference for a CRM event type.
+
+    Lookup order (R7):
+      1. User row in crm_notification_prefs            — explicit opt-in/out
+      2. Row in crm_notification_pref_defaults         — DB-editable default
+      3. DEFAULT_PREFS dict below                      — Python last-resort
+         (kept so a stale or rolled-back migration can never break runtime)
+    """
     pref = db.query(CRMNotificationPref).filter(
         CRMNotificationPref.user_id == user_id,
         CRMNotificationPref.event_type == event_type,
@@ -93,6 +100,19 @@ def get_user_crm_pref(db: Session, user_id: int, event_type: str) -> dict:
 
     if pref:
         return {"in_app": pref.in_app_enabled, "email": pref.email_enabled}
+
+    # DB defaults table — added so operators can tune defaults without a deploy.
+    # Lazy import avoids a hard dependency for unit tests that haven't seeded
+    # the table.
+    try:
+        from app.models.sqlalchemy_models import CRMNotificationPrefDefault
+        row = db.query(CRMNotificationPrefDefault).filter(
+            CRMNotificationPrefDefault.event_type == event_type,
+        ).first()
+        if row:
+            return {"in_app": row.in_app_enabled, "email": row.email_enabled}
+    except Exception as e:  # pragma: no cover - missing table on rollback
+        logger.debug(f"crm_notification_pref_defaults lookup failed for {event_type}: {e}")
 
     return DEFAULT_PREFS.get(event_type, {"in_app": True, "email": False})
 
@@ -135,16 +155,26 @@ def notify_crm_event(
             user = db.query(User).filter(User.id == target_user_id).first()
             if user and user.email:
                 from app.services.email_service import email_service
+                from app.services.crm_event_templates import render_crm_event_email
+
                 link = _build_event_deep_link(event_type, extra_data or {}, user, db=db)
-                link_html = (
-                    f"<p><a href='{link}'>View in ClarionLabs</a></p>" if link else ""
+                subject, body_html, body_text = render_crm_event_email(
+                    db,
+                    org_id,
+                    event_type,
+                    title=title,
+                    message=message,
+                    link=link,
+                    user_first_name=getattr(user, "first_name", None),
                 )
-                link_text = f"\n\nView: {link}" if link else ""
                 email_service.send_email(
                     to_email=user.email,
-                    subject=f"CRM: {title}",
-                    body_html=f"<p>{message}</p>{link_html}",
-                    body_text=f"{message}{link_text}",
+                    subject=subject,
+                    body_html=body_html,
+                    body_text=body_text,
+                    template_name=f"event_{event_type}",
+                    organization_id=org_id,
+                    user_id=target_user_id,
                 )
                 logger.debug(f"CRM email sent to {user.email} for {event_type}")
         except Exception as e:

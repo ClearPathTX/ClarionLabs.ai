@@ -175,6 +175,16 @@ from app.models.sqlalchemy_models import (
     # OrganizationOAuthConnection is the target of OrganizationMetaPage's
     # nullable oauth_connection_id FK; SQLite needs the table present.
     OrganizationMetaPage, OrganizationOAuthConnection,
+    # OutboundEmailLog — EmailService.send_email() writes a row per attempt
+    # (sent | failed | suppressed). Tests that exercise the send path under
+    # SQLite need the table; the model itself has no FKs so order is free.
+    OutboundEmailLog,
+    # CRMNotificationPrefDefault — R7 default-lookup fallback. No FK; tests
+    # that hit get_user_crm_pref expect the table to exist (even empty).
+    CRMNotificationPrefDefault,
+    # OrganizationEmailSettings — R4 per-org sender override. No FK; the
+    # send-email path calls get_org_sender() which queries this table.
+    OrganizationEmailSettings,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.models.saas_models import SaaSRefreshToken
@@ -280,6 +290,14 @@ _TEST_TABLES = [
     BAADocument.__table__,
     BAASignatory.__table__,
     BAAAcceptance.__table__,
+    # --- Email infrastructure (no FKs; soft pointers to org/user). ---
+    # OutboundEmailLog is written by EmailService.send_email() on every attempt.
+    OutboundEmailLog.__table__,
+    # OrganizationEmailSettings is queried by get_org_sender() on every send.
+    OrganizationEmailSettings.__table__,
+    # CRMNotificationPrefDefault is queried by get_user_crm_pref() as a
+    # fallback before the in-code DEFAULT_PREFS dict.
+    CRMNotificationPrefDefault.__table__,
 ]
 
 # Import only the route modules needed for tenant isolation tests

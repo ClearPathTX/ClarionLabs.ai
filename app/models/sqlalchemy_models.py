@@ -6723,6 +6723,24 @@ class CRMNotificationPref(Base):
     )
 
 
+class CRMNotificationPrefDefault(Base):
+    """Global default preference per CRM event_type (R7).
+
+    Replaces the soft-coded DEFAULT_PREFS dict in crm_notification_service.
+    Lookup order in get_user_crm_pref: user row → this table → Python
+    DEFAULT_PREFS (kept as last-resort fallback so a stale migration can't
+    break runtime).
+    """
+    __tablename__ = "crm_notification_pref_defaults"
+
+    event_type = Column(String(64), primary_key=True)
+    in_app_enabled = Column(Boolean, nullable=False, default=True)
+    email_enabled = Column(Boolean, nullable=False, default=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 # =============================================================================
 # CRM LEAD FOLLOWERS — users subscribed to lead changes
 # =============================================================================
@@ -7260,6 +7278,68 @@ class EmailSuppression(Base):
     # events without breaking the suppression record.
     source_event_id = Column(String(36), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class OrganizationEmailSettings(Base):
+    """Per-org outbound sender settings (R4 groundwork).
+
+    When verification_status='verified', EmailService can render from this
+    org's address instead of the global FROM_EMAIL/FROM_NAME. Verification
+    itself is an admin-side SES identity setup (DKIM DNS records etc.);
+    flipping the status to 'verified' is not done by application code.
+    """
+    __tablename__ = "organization_email_settings"
+
+    organization_id = Column(String(36), primary_key=True)
+    from_email = Column(String(320), nullable=False)
+    from_name = Column(String(128), nullable=False)
+    reply_to_email = Column(String(320), nullable=True)
+    verification_status = Column(String(16), nullable=False, default="pending")  # pending | verified | failed
+    ses_identity_arn = Column(String(256), nullable=True)
+    verified_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class OutboundEmailLog(Base):
+    """Per-attempt audit log of every EmailService.send_email() call.
+
+    Sibling of EmailDeliveryEvent (which records what SES *told us happened*
+    after the fact). This table records what *we tried to send*, so the
+    question "did user X get the password-reset email at HH:MM" is answerable
+    even when AWS_SES_CONFIGURATION_SET is not wired up and no SNS events
+    flow back. Body content is intentionally not stored (no PII at rest beyond
+    the recipient + subject).
+
+    status:
+        sent       — SMTP send_message() returned without raising
+        failed     — SMTP raised after all retries; error_message has details
+        suppressed — recipient was on the suppression list; never attempted
+    """
+    __tablename__ = "outbound_email_log"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    to_email = Column(String(320), nullable=False, index=True)
+    subject = Column(String(998), nullable=False)
+    # Caller-supplied name for grouping by transactional template
+    # (e.g. "password_reset", "welcome_letter"). Optional — many callers
+    # are still using inline f-strings.
+    template_name = Column(String(64), nullable=True, index=True)
+    status = Column(String(16), nullable=False, index=True)
+    attempts = Column(Integer, nullable=False, default=1)
+    error_message = Column(Text, nullable=True)
+    has_attachment = Column(Boolean, nullable=False, default=False)
+    # SHA-256(body_html) — lets audit answer "was this exact content sent
+    # twice" / "what did we send" without retaining body bytes. Stored as
+    # hex CHAR(64); intentionally not unique (the same template renders
+    # identical bodies for many recipients).
+    body_sha256 = Column(String(64), nullable=True, index=True)
+    # Soft pointers — no FK. EmailSuppression / EmailDeliveryEvent use the
+    # same pattern so log rows can be purged on a retention schedule without
+    # cascading deletes onto org/user rows.
+    organization_id = Column(String(36), nullable=True, index=True)
+    user_id = Column(Integer, nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
 # ---------------------------------------------------------------------------

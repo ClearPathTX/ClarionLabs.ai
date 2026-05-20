@@ -5,7 +5,10 @@ shell so the brand mark, palette, typography, and footer stay consistent
 across the surface. Helpers below are deliberately table-based to maximize
 client compatibility (Outlook 365/desktop, Gmail mobile, Apple Mail).
 """
+import hashlib
 import smtplib
+import time
+from email.message import Message
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.mime.application import MIMEApplication
@@ -14,6 +17,28 @@ from loguru import logger
 
 from app.core.config import settings
 from app.services.email_suppression import is_suppressed
+from app.services.outbound_email_log import log_email_attempt
+from app.services.email_rate_limit import check_email_quota
+from app.services.email_sender import get_org_sender
+
+# Boot-time visibility: the SES bounce/complaint -> SNS -> EmailSuppression
+# pipeline only kicks in when outbound mail carries the
+# X-SES-CONFIGURATION-SET header. Without it the webhook + suppression
+# tables exist but receive nothing. Surface that loudly so it isn't a
+# silent capability hole.
+if not getattr(settings, "AWS_SES_CONFIGURATION_SET", None):
+    logger.warning(
+        "AWS_SES_CONFIGURATION_SET is unset — outbound mail will not be "
+        "tagged for SES bounce/complaint events. EmailSuppression will not "
+        "be populated automatically. Set this env var to a configured SES "
+        "configuration set name to enable the pipeline."
+    )
+
+# Retry policy for transient SMTP failures (R1).
+# 3 attempts total with backoff 0s, 1s, 3s. Caps total wall time at ~5s per
+# send-after-retries so we don't stall a request handler beyond a normal
+# slow-network budget. Retries only on transient classes (see _is_transient).
+_RETRY_DELAYS = (0.0, 1.0, 3.0)
 
 
 class EmailService:
@@ -78,39 +103,36 @@ class EmailService:
         subject: str,
         body_html: str,
         body_text: Optional[str] = None,
+        *,
+        template_name: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> bool:
-        """Send an email to a single recipient. Returns True on success."""
-        # Skip recipients SES has previously told us bounced or complained.
-        # Continuing to send to them degrades sender reputation and risks
-        # SES throttling/sandbox suspension.
-        if is_suppressed(to_email):
-            logger.warning(f"Skipping send to {to_email}: address is on the suppression list")
-            return False
+        """Send an email to a single recipient. Returns True on success.
 
-        try:
-            msg = MIMEMultipart('alternative')
-            msg['Subject'] = subject
-            msg['From'] = f"{self.from_name} <{self.from_email}>"
-            msg['To'] = to_email
-            # Tag outbound mail with the SES Configuration Set so bounce/complaint
-            # events flow to our SNS topic. No-op if the env var isn't set.
-            if self.ses_configuration_set:
-                msg['X-SES-CONFIGURATION-SET'] = self.ses_configuration_set
+        Keyword-only context fields (template_name / organization_id /
+        user_id) are optional and threaded into the OutboundEmailLog row
+        for auditing. organization_id also drives per-org sender resolution
+        (R4) — when the org has a verified OrganizationEmailSettings row,
+        outbound mail goes from that address instead of the env default.
+        Existing callers continue to work without changes.
+        """
+        msg = MIMEMultipart('alternative')
+        self._set_envelope(msg, subject, to_email, organization_id)
+        if body_text:
+            msg.attach(MIMEText(body_text, 'plain'))
+        msg.attach(MIMEText(body_html, 'html'))
 
-            if body_text:
-                msg.attach(MIMEText(body_text, 'plain'))
-            msg.attach(MIMEText(body_html, 'html'))
-
-            with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
-                server.starttls()
-                server.login(self.smtp_user, self.smtp_password)
-                server.send_message(msg)
-
-            logger.info(f"Email sent successfully to {to_email}: {subject}")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to send email to {to_email}: {str(e)}")
-            return False
+        return self._dispatch(
+            msg=msg,
+            to_email=to_email,
+            subject=subject,
+            template_name=template_name,
+            has_attachment=False,
+            body_sha256=hashlib.sha256(body_html.encode("utf-8", "replace")).hexdigest(),
+            organization_id=organization_id,
+            user_id=user_id,
+        )
 
     def send_email_with_attachment(
         self,
@@ -119,6 +141,10 @@ class EmailService:
         body_html: str,
         body_text: Optional[str] = None,
         attachments: Optional[List[Tuple[str, bytes, str]]] = None,
+        *,
+        template_name: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> bool:
         """Send an email with optional file attachments.
 
@@ -126,42 +152,179 @@ class EmailService:
             attachments: List of (filename, file_bytes, content_type) tuples.
                          e.g. [("report.pdf", pdf_bytes, "application/pdf")]
         """
+        msg = MIMEMultipart('mixed')
+        self._set_envelope(msg, subject, to_email, organization_id)
+
+        body_part = MIMEMultipart('alternative')
+        if body_text:
+            body_part.attach(MIMEText(body_text, 'plain'))
+        body_part.attach(MIMEText(body_html, 'html'))
+        msg.attach(body_part)
+
+        for filename, file_bytes, content_type in (attachments or []):
+            _, subtype = content_type.split('/', 1) if '/' in content_type else ('application', 'octet-stream')
+            attachment = MIMEApplication(file_bytes, _subtype=subtype)
+            attachment.add_header('Content-Disposition', 'attachment', filename=filename)
+            msg.attach(attachment)
+
+        return self._dispatch(
+            msg=msg,
+            to_email=to_email,
+            subject=subject,
+            template_name=template_name,
+            has_attachment=bool(attachments),
+            body_sha256=hashlib.sha256(body_html.encode("utf-8", "replace")).hexdigest(),
+            organization_id=organization_id,
+            user_id=user_id,
+        )
+
+    # =========================================================================
+    # Internal: envelope assembly + dispatch with retry + logging
+    # =========================================================================
+
+    def _set_envelope(
+        self,
+        msg: Message,
+        subject: str,
+        to_email: str,
+        organization_id: Optional[str] = None,
+    ) -> None:
+        """Populate the standard headers on a MIME message.
+
+        From/From-Name resolution (R4): if organization_id is provided and
+        the org has a verified OrganizationEmailSettings row, use it.
+        Otherwise fall back to FROM_EMAIL / FROM_NAME from env.
+        """
+        msg['Subject'] = subject
+        from_email, from_name, reply_to = get_org_sender(organization_id)
+        msg['From'] = f"{from_name} <{from_email}>"
+        if reply_to:
+            msg['Reply-To'] = reply_to
+        msg['To'] = to_email
+        # Tag outbound mail so SES bounce/complaint events flow to our SNS
+        # topic. No-op if the env var isn't set (warning logged at module load).
+        if self.ses_configuration_set:
+            msg['X-SES-CONFIGURATION-SET'] = self.ses_configuration_set
+
+    @staticmethod
+    def _is_transient(exc: BaseException) -> bool:
+        """Return True if a send failure is worth retrying.
+
+        Transient classes:
+          * SMTPServerDisconnected — TLS/connection dropped mid-session
+          * SMTPConnectError       — couldn't open the socket
+          * SMTPHeloError          — server rejected EHLO (rare, retries cheap)
+          * SMTPResponseException with 4xx code — SES rate-limit / temp defer
+          * socket.timeout / OSError — connection-layer hiccup
+
+        Non-transient (4xx-data, 5xx, auth, recipients refused) → return False
+        so we don't pile retries onto a permanent failure.
+        """
+        if isinstance(exc, (
+            smtplib.SMTPServerDisconnected,
+            smtplib.SMTPConnectError,
+            smtplib.SMTPHeloError,
+            TimeoutError,
+        )):
+            return True
+        if isinstance(exc, smtplib.SMTPResponseException):
+            code = getattr(exc, "smtp_code", None) or 0
+            return 400 <= code < 500
+        if isinstance(exc, OSError) and not isinstance(exc, smtplib.SMTPException):
+            return True
+        return False
+
+    def _dispatch(
+        self,
+        *,
+        msg: Message,
+        to_email: str,
+        subject: str,
+        template_name: Optional[str],
+        has_attachment: bool,
+        body_sha256: Optional[str],
+        organization_id: Optional[str],
+        user_id: Optional[int],
+    ) -> bool:
+        """Send a fully-built MIME message with retry + audit logging.
+
+        Single funnel for every outbound send: suppression check, retry on
+        transient SMTP errors, then write an OutboundEmailLog row with the
+        outcome. Returns True on success, False on suppression or final
+        failure. Never raises — callers (request handlers, Celery tasks,
+        FastAPI BackgroundTasks) consume only a bool today.
+        """
+        # Audit-write wrapper: an exception inside log_email_attempt (e.g. an
+        # import-time failure, or a mock raising in a test) must NEVER flip
+        # the send result. The send already happened (or didn't); the log
+        # row is best-effort observability. Bind the per-call invariants
+        # (to_email, subject, body hash, soft pointers) once so call sites
+        # only need to pass status/attempts/error.
+        def _safe_log(*, status: str, attempts: int, error_message: Optional[str]) -> None:
+            try:
+                log_email_attempt(
+                    to_email=to_email,
+                    subject=subject,
+                    template_name=template_name,
+                    status=status,
+                    attempts=attempts,
+                    error_message=error_message,
+                    has_attachment=has_attachment,
+                    body_sha256=body_sha256,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                )
+            except Exception as log_exc:  # pragma: no cover - defensive
+                logger.error(f"OutboundEmailLog write raised, ignoring: {log_exc}")
+
+        # Suppression — skip without attempting, log as 'suppressed'.
         if is_suppressed(to_email):
             logger.warning(f"Skipping send to {to_email}: address is on the suppression list")
+            _safe_log(status="suppressed", attempts=0, error_message="recipient on suppression list")
             return False
 
-        try:
-            msg = MIMEMultipart('mixed')
-            msg['Subject'] = subject
-            msg['From'] = f"{self.from_name} <{self.from_email}>"
-            msg['To'] = to_email
-            if self.ses_configuration_set:
-                msg['X-SES-CONFIGURATION-SET'] = self.ses_configuration_set
-
-            # Body (HTML + text alternative)
-            body_part = MIMEMultipart('alternative')
-            if body_text:
-                body_part.attach(MIMEText(body_text, 'plain'))
-            body_part.attach(MIMEText(body_html, 'html'))
-            msg.attach(body_part)
-
-            # Attachments
-            for filename, file_bytes, content_type in (attachments or []):
-                maintype, subtype = content_type.split('/', 1) if '/' in content_type else ('application', 'octet-stream')
-                attachment = MIMEApplication(file_bytes, _subtype=subtype)
-                attachment.add_header('Content-Disposition', 'attachment', filename=filename)
-                msg.attach(attachment)
-
-            with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
-                server.starttls()
-                server.login(self.smtp_user, self.smtp_password)
-                server.send_message(msg)
-
-            logger.info(f"Email with {len(attachments or [])} attachment(s) sent to {to_email}: {subject}")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to send email with attachment to {to_email}: {str(e)}")
+        # Rate limit — defend SES sender reputation against storms.
+        # Reuses the 'suppressed' status (with a distinct error_message) so
+        # quota drops show up in audit queries alongside list-suppressed sends.
+        quota_block = check_email_quota(to_email, organization_id)
+        if quota_block:
+            logger.warning(f"Skipping send to {to_email}: rate-limited ({quota_block})")
+            _safe_log(status="suppressed", attempts=0, error_message=quota_block)
             return False
+
+        last_error: Optional[BaseException] = None
+        attempt_idx = 0
+        for attempt_idx, delay in enumerate(_RETRY_DELAYS, start=1):
+            if delay:
+                time.sleep(delay)
+            try:
+                with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
+                    server.starttls()
+                    server.login(self.smtp_user, self.smtp_password)
+                    server.send_message(msg)
+                if attempt_idx == 1:
+                    logger.info(f"Email sent to {to_email}: {subject}")
+                else:
+                    logger.info(f"Email sent to {to_email} on attempt {attempt_idx}: {subject}")
+                _safe_log(status="sent", attempts=attempt_idx, error_message=None)
+                return True
+            except Exception as e:
+                last_error = e
+                if self._is_transient(e) and attempt_idx < len(_RETRY_DELAYS):
+                    logger.warning(
+                        f"Transient SMTP error sending to {to_email} (attempt {attempt_idx}/"
+                        f"{len(_RETRY_DELAYS)}): {e}"
+                    )
+                    continue
+                break
+
+        logger.error(f"Failed to send email to {to_email}: {last_error}")
+        _safe_log(
+            status="failed",
+            attempts=attempt_idx,
+            error_message=str(last_error)[:1000] if last_error else "unknown error",
+        )
+        return False
 
     def send_bulk_email(
         self,
