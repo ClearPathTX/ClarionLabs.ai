@@ -68,6 +68,7 @@ def create_prospect_from_source(
     campaign_name: Optional[str] = None,
     ad_group_id: Optional[str] = None,
     # Optional metadata
+    facility_id: Optional[str] = None,
     facility_name: Optional[str] = None,
     notes: Optional[str] = None,
     # Meta reverse-link
@@ -153,6 +154,7 @@ def create_prospect_from_source(
     # ── Create new prospect ──────────────────────────────────────────────
     lead = CrmLead(
         organization_id=org_id,
+        facility_id=facility_id,  # Phase 4 (4.3) — resolved upstream by ingest task
         lead_id=f"PROSPECT-{uuid.uuid4().hex[:12].upper()}",
         status=initial_status,
         lead_source=lead_source,

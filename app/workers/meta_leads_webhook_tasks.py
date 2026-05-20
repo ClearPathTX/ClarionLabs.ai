@@ -19,9 +19,76 @@ from loguru import logger
 
 from app.workers.celery_app import celery_app
 from app.db.session import get_unscoped_session
-from app.models.sqlalchemy_models import OrganizationMetaPage, OrganizationMetaLead
+from app.models.sqlalchemy_models import (
+    Facility,
+    MetaAdsCampaign,
+    OrganizationMetaPage,
+    OrganizationMetaLead,
+)
+from app.services.facility_resolver import FacilityResolver
 from app.core.pii_encryption import compute_pii_hash
 from app.routes.meta_leads_api import parse_lead_fields, normalize_phone, normalize_state, parse_iso_datetime
+
+
+def _resolve_meta_lead_facility(
+    db,
+    *,
+    organization_id: str,
+    campaign_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Optional[str]:
+    """Resolve which facility a Meta lead belongs to (Phase 4, ticket 4.3).
+
+    Order:
+      1. If campaign_id is set and we know its account, ask the resolver
+         (campaign-override > account-default).
+      2. Fall back to the organization's default facility row.
+      3. None if neither — downstream backfill will fix.
+    """
+    if campaign_id:
+        try:
+            account_id = (
+                db.query(MetaAdsCampaign.account_id)
+                .filter(MetaAdsCampaign.campaign_id == str(campaign_id))
+                .scalar()
+            )
+        except Exception as e:
+            logger.warning(
+                f"[META-WEBHOOK] campaign→account lookup failed for "
+                f"campaign_id={campaign_id}: {e}"
+            )
+            account_id = None
+        if account_id:
+            try:
+                resolved = resolver.resolve_campaign_to_facility(
+                    "meta", account_id, str(campaign_id)
+                )
+                if resolved:
+                    return resolved
+            except Exception as e:
+                logger.warning(
+                    f"[META-WEBHOOK] FacilityResolver failed for "
+                    f"campaign={campaign_id}: {e}"
+                )
+
+    # Fallback: organization's default facility.
+    try:
+        default_fac = (
+            db.query(Facility.id)
+            .filter(
+                Facility.organization_id == organization_id,
+                Facility.is_default == True,  # noqa: E712
+                Facility.is_active == True,  # noqa: E712
+            )
+            .scalar()
+        )
+        return default_fac
+    except Exception as e:
+        logger.warning(
+            f"[META-WEBHOOK] default-facility lookup failed for org "
+            f"{organization_id}: {e}"
+        )
+        return None
 
 META_GRAPH_API_URL = "https://graph.facebook.com/v21.0"
 
@@ -127,9 +194,21 @@ def fetch_and_store_meta_lead(
         # Get form_id from lead data if not in webhook
         actual_form_id = form_id or lead_data.get("form_id")
 
+        # Phase 4 (4.3) — resolve facility before insert.
+        # warm_for_org pre-loads the per-org account + campaign-override caches
+        # in 2 SELECTs so per-lead resolve_campaign_to_facility is O(1).
+        resolver = FacilityResolver.warm_for_org(db, organization_id)
+        resolved_facility_id = _resolve_meta_lead_facility(
+            db,
+            organization_id=organization_id,
+            campaign_id=lead_data.get("campaign_id"),
+            resolver=resolver,
+        )
+
         # Create the lead record
         meta_lead = OrganizationMetaLead(
             organization_id=organization_id,
+            facility_id=resolved_facility_id,
             meta_lead_id=leadgen_id,
             form_id=actual_form_id,
             page_id=page_id,
@@ -184,6 +263,7 @@ def fetch_and_store_meta_lead(
                 crm_lead, crm_action = create_prospect_from_source(
                     db=db,
                     org_id=organization_id,
+                    facility_id=resolved_facility_id,
                     contact_name=full_name,
                     contact_phone=phone_normalized,
                     contact_email=email,

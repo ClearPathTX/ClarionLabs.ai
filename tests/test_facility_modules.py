@@ -356,3 +356,127 @@ class TestNotificationListFilter:
         # then query.filter(...). The fallback path also calls .filter().
         # Either way: filter() was invoked exactly once.
         assert q.filter.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# 4.3 — Meta lead webhook stamps facility_id on the new lead
+# ---------------------------------------------------------------------------
+
+
+class TestMetaLeadFacilityResolution:
+    """`_resolve_meta_lead_facility` chooses the right facility_id based on
+    the campaign → account → override chain. Falls back to the org's default
+    facility if no campaign signal is available."""
+
+    def _build_db(self, *, account_id=None, default_facility_id=None):
+        """Build a MagicMock DB that satisfies the two lookups the helper does.
+
+        - db.query(MetaAdsCampaign.account_id)...scalar() → account_id or None
+        - db.query(Facility.id)...scalar() → default_facility_id or None
+
+        The helper uses two distinct query chains; we route them by
+        inspecting the first .filter call's positional arg via a side_effect.
+        """
+        from app.models.sqlalchemy_models import Facility, MetaAdsCampaign
+
+        db = MagicMock()
+
+        def _query_side_effect(target):
+            chain = MagicMock()
+            # End-of-chain .scalar() returns the right value per target.
+            if target is MetaAdsCampaign.account_id:
+                chain.filter.return_value.scalar.return_value = account_id
+            elif target is Facility.id:
+                chain.filter.return_value.scalar.return_value = default_facility_id
+            else:
+                chain.filter.return_value.scalar.return_value = None
+            return chain
+
+        db.query.side_effect = _query_side_effect
+        return db
+
+    def test_campaign_override_wins(self):
+        """When the resolver returns a campaign-level facility, use it."""
+        from app.workers.meta_leads_webhook_tasks import _resolve_meta_lead_facility
+
+        db = self._build_db(account_id="act-1", default_facility_id="fac-default")
+        resolver = MagicMock()
+        resolver.resolve_campaign_to_facility.return_value = "fac-override"
+
+        result = _resolve_meta_lead_facility(
+            db,
+            organization_id="org-A",
+            campaign_id="camp-99",
+            resolver=resolver,
+        )
+        assert result == "fac-override"
+        resolver.resolve_campaign_to_facility.assert_called_once_with(
+            "meta", "act-1", "camp-99"
+        )
+
+    def test_no_override_falls_back_to_default(self):
+        """If the resolver returns None for the campaign (no override and
+        no account-default), use the org's default facility row."""
+        from app.workers.meta_leads_webhook_tasks import _resolve_meta_lead_facility
+
+        db = self._build_db(account_id="act-1", default_facility_id="fac-default")
+        resolver = MagicMock()
+        resolver.resolve_campaign_to_facility.return_value = None
+
+        result = _resolve_meta_lead_facility(
+            db,
+            organization_id="org-A",
+            campaign_id="camp-99",
+            resolver=resolver,
+        )
+        assert result == "fac-default"
+
+    def test_missing_campaign_id_falls_back_to_default(self):
+        """No campaign_id on the webhook → resolver isn't called; use the
+        org's default facility."""
+        from app.workers.meta_leads_webhook_tasks import _resolve_meta_lead_facility
+
+        db = self._build_db(default_facility_id="fac-default")
+        resolver = MagicMock()
+
+        result = _resolve_meta_lead_facility(
+            db,
+            organization_id="org-A",
+            campaign_id=None,
+            resolver=resolver,
+        )
+        assert result == "fac-default"
+        resolver.resolve_campaign_to_facility.assert_not_called()
+
+    def test_no_account_for_campaign_falls_back_to_default(self):
+        """If MetaAdsCampaign has no row for this campaign_id, the resolver
+        path is skipped and we use the org's default facility."""
+        from app.workers.meta_leads_webhook_tasks import _resolve_meta_lead_facility
+
+        db = self._build_db(account_id=None, default_facility_id="fac-default")
+        resolver = MagicMock()
+
+        result = _resolve_meta_lead_facility(
+            db,
+            organization_id="org-A",
+            campaign_id="unknown-camp",
+            resolver=resolver,
+        )
+        assert result == "fac-default"
+        resolver.resolve_campaign_to_facility.assert_not_called()
+
+    def test_no_default_facility_returns_none(self):
+        """No default facility for the org → return None (downstream
+        backfill will fix). Ingest must not fail."""
+        from app.workers.meta_leads_webhook_tasks import _resolve_meta_lead_facility
+
+        db = self._build_db(account_id=None, default_facility_id=None)
+        resolver = MagicMock()
+
+        result = _resolve_meta_lead_facility(
+            db,
+            organization_id="org-A",
+            campaign_id=None,
+            resolver=resolver,
+        )
+        assert result is None
