@@ -556,46 +556,14 @@ def _select_module_briefs(db: Session, org_id: str, facility_id: str | None):
     """Read module briefs for org+facility.
 
     Filtering strategy:
-      - When facility_id is None (all-facilities mode or pre-facility
-        rows): return every row for the org.
+      - When facility_id is None (all-facilities mode): return every row
+        for the org — every facility's brief plus any legacy NULL rows.
       - When facility_id is set: return rows whose `facility_id` equals
-        it OR is NULL (legacy rows kept visible during the transition
-        window). Once the worker has been writing per-facility rows for
-        long enough that legacy NULL rows have expired, the OR-NULL
-        branch becomes a no-op naturally.
-
-    `facility_id` is read via raw SQL (`SELECT facility_id`) so the route
-    works whether or not the ORM model has been updated. If the column
-    doesn't exist yet (pre-migration), the SELECT below would error — the
-    route catches it and falls back to the org-only path.
+        it OR is NULL. Legacy NULL rows stay visible during the transition
+        window; once they expire (via expires_at) the OR-NULL branch
+        becomes a no-op naturally.
     """
-    try:
-        if facility_id is None:
-            return db.execute(text("""
-                SELECT module, severity, headline, body, seed_question,
-                       related_module_path, headline_metric, generated_at, id
-                FROM clarion_briefs
-                WHERE organization_id = :org
-                  AND module IS NOT NULL
-                  AND expires_at > NOW()
-                ORDER BY generated_at DESC
-            """), {"org": org_id}).fetchall()
-        return db.execute(text("""
-            SELECT module, severity, headline, body, seed_question,
-                   related_module_path, headline_metric, generated_at, id
-            FROM clarion_briefs
-            WHERE organization_id = :org
-              AND module IS NOT NULL
-              AND expires_at > NOW()
-              AND (facility_id = :fac OR facility_id IS NULL)
-            ORDER BY generated_at DESC
-        """), {"org": org_id, "fac": facility_id}).fetchall()
-    except Exception as e:
-        # Column may not exist yet (pre-migration). Fall back to org-only.
-        logger.warning(
-            "module-briefs facility filter failed (column missing?), "
-            f"falling back to org-only: {e}"
-        )
+    if facility_id is None:
         return db.execute(text("""
             SELECT module, severity, headline, body, seed_question,
                    related_module_path, headline_metric, generated_at, id
@@ -605,6 +573,16 @@ def _select_module_briefs(db: Session, org_id: str, facility_id: str | None):
               AND expires_at > NOW()
             ORDER BY generated_at DESC
         """), {"org": org_id}).fetchall()
+    return db.execute(text("""
+        SELECT module, severity, headline, body, seed_question,
+               related_module_path, headline_metric, generated_at, id
+        FROM clarion_briefs
+        WHERE organization_id = :org
+          AND module IS NOT NULL
+          AND expires_at > NOW()
+          AND (facility_id = :fac OR facility_id IS NULL)
+        ORDER BY generated_at DESC
+    """), {"org": org_id, "fac": facility_id}).fetchall()
 
 
 def _empty_module_briefs() -> dict:

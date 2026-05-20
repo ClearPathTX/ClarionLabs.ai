@@ -244,38 +244,20 @@ def _generate_for_org_facility_module(
     db = get_org_scoped_session(org_id)
     try:
         # Dedup: skip if a brief already exists for this (org, facility,
-        # module) today (UTC). Prevents duplicate runs from inserting
-        # twice. The query tries the facility-aware uniqueness first
-        # and falls back to the org-level check if the column doesn't
-        # exist yet (pre-migration).
+        # module) today (UTC). IS NOT DISTINCT FROM gives NULL = NULL
+        # equality so the aggregate row (facility_id=NULL) dedupes too.
         today_utc = datetime.now(timezone.utc).date()
-        try:
-            already = db.execute(text("""
-                SELECT 1 FROM clarion_briefs
-                WHERE organization_id = :org
-                  AND module = :module
-                  AND facility_id = :facility
-                  AND DATE(generated_at AT TIME ZONE 'UTC') = :today
-                LIMIT 1
-            """), {
-                "org": org_id, "module": module,
-                "facility": facility_id, "today": today_utc,
-            }).fetchone()
-        except Exception as dedup_err:
-            # facility_id column may not exist yet. Fall back to the
-            # legacy org+module+day uniqueness so we don't double-insert
-            # while the migration is pending.
-            logger.warning(
-                f"facility-aware dedup failed for {org_name} module={module}: {dedup_err}. "
-                "Falling back to org-level dedup."
-            )
-            already = db.execute(text("""
-                SELECT 1 FROM clarion_briefs
-                WHERE organization_id = :org
-                  AND module = :module
-                  AND DATE(generated_at AT TIME ZONE 'UTC') = :today
-                LIMIT 1
-            """), {"org": org_id, "module": module, "today": today_utc}).fetchone()
+        already = db.execute(text("""
+            SELECT 1 FROM clarion_briefs
+            WHERE organization_id = :org
+              AND module = :module
+              AND facility_id IS NOT DISTINCT FROM :facility
+              AND DATE(generated_at AT TIME ZONE 'UTC') = :today
+            LIMIT 1
+        """), {
+            "org": org_id, "module": module,
+            "facility": facility_id, "today": today_utc,
+        }).fetchone()
         if already:
             logger.info(
                 f"Brief already exists today for {org_name} facility={facility_name} "
@@ -358,12 +340,7 @@ def _insert_brief(
     snapshot: dict,
     headline_metric: dict | None,
 ) -> None:
-    """INSERT a brief row, with a fallback for the pre-migration column set.
-
-    The post-migration column set adds `facility_id`. The pre-migration
-    insert path drops it from the column list so the worker keeps
-    functioning during the transition window.
-    """
+    """INSERT a brief row with facility_id stamped."""
     params = {
         "org": org_id,
         "facility": facility_id,
@@ -379,36 +356,17 @@ def _insert_brief(
         "module": module,
         "headline_metric": json.dumps(headline_metric) if headline_metric else None,
     }
-    try:
-        db.execute(text("""
-            INSERT INTO clarion_briefs
-                (organization_id, facility_id, generated_at, severity, headline, body,
-                 seed_question, related_module, related_module_path,
-                 supporting_data, expires_at, module, headline_metric)
-            VALUES
-                (:org, :facility, :now, :severity, :headline, :body, :seed_question,
-                 :related_module, :related_module_path,
-                 CAST(:supporting AS jsonb), :expires_at,
-                 :module, CAST(:headline_metric AS jsonb))
-        """), params)
-    except Exception as e:
-        # facility_id column likely doesn't exist yet — drop it from the
-        # insert and warn loudly so the orchestrator sees this in logs.
-        logger.warning(
-            f"facility-aware brief insert failed (column missing?), falling back: {e}"
-        )
-        params.pop("facility", None)
-        db.execute(text("""
-            INSERT INTO clarion_briefs
-                (organization_id, generated_at, severity, headline, body,
-                 seed_question, related_module, related_module_path,
-                 supporting_data, expires_at, module, headline_metric)
-            VALUES
-                (:org, :now, :severity, :headline, :body, :seed_question,
-                 :related_module, :related_module_path,
-                 CAST(:supporting AS jsonb), :expires_at,
-                 :module, CAST(:headline_metric AS jsonb))
-        """), params)
+    db.execute(text("""
+        INSERT INTO clarion_briefs
+            (organization_id, facility_id, generated_at, severity, headline, body,
+             seed_question, related_module, related_module_path,
+             supporting_data, expires_at, module, headline_metric)
+        VALUES
+            (:org, :facility, :now, :severity, :headline, :body, :seed_question,
+             :related_module, :related_module_path,
+             CAST(:supporting AS jsonb), :expires_at,
+             :module, CAST(:headline_metric AS jsonb))
+    """), params)
 
 
 # ---------------------------------------------------------------------------

@@ -1534,6 +1534,7 @@ class ClarionBrief(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     organization_id = Column(String(36), ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False)
+    facility_id = Column(String(36), ForeignKey('facilities.id'), nullable=True, index=True)
     generated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     severity = Column(String(20), nullable=False)  # 'info' | 'watch' | 'urgent'
     headline = Column(String(255), nullable=False)
