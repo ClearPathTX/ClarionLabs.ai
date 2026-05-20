@@ -3376,6 +3376,64 @@ class UserFacilityAssignment(Base):
     )
 
 
+class FacilityCampaignOverride(Base):
+    """Campaign-level facility override (Epic 12 Phase 2.5b).
+
+    Lets a single ad account serve multiple facilities, partitioned by
+    campaign. Used when internal-org (or any multi-facility org) runs
+    campaigns for two facilities through one shared Meta/Google account.
+
+    Resolution: campaign-level override beats account-level default.
+    Phase 2.5's FacilityResolver consumes this table; Phase 3 read paths
+    pass the resolver's `(default_accounts, override_campaigns)` tuple
+    into their `WHERE account_id IN … OR campaign_id IN …` clauses.
+
+    Created empty in migration 211. Phase 2.5c migration 212 seeds rows
+    for internal-org campaigns whose owning customer is not in the same
+    facility's customer_ids list. Phase 2b admin UI lets humans edit.
+    """
+
+    __tablename__ = "facility_campaign_overrides"
+
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    platform = Column(String(10), nullable=False)  # 'google' or 'meta'
+    account_id = Column(String(64), nullable=False)
+    campaign_id = Column(String(64), nullable=False)
+    campaign_name = Column(String(255), nullable=True)
+    is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    created_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    __table_args__ = (
+        sa.CheckConstraint(
+            "platform IN ('google','meta')",
+            name="ck_fco_platform_valid",
+        ),
+        UniqueConstraint(
+            "platform",
+            "account_id",
+            "campaign_id",
+            name="uq_fco_one_facility_per_campaign",
+        ),
+    )
+
+
 # =============================================================================
 # DIALER FACILITIES (POWER DIALER TREATMENT CENTERS)
 # =============================================================================
