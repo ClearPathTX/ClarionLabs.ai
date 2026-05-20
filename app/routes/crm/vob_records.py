@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Reques
 from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, desc, func, or_
+from sqlalchemy import String, case, cast, desc, func, or_
 from sqlalchemy.orm import Session
 
 from .helpers import (
@@ -1039,11 +1039,19 @@ async def get_vob_queue(
     # is_active / remaining-deductible / freshness signals to THIS VOB
     # (not the lead's most recent check, which can be a different policy
     # entirely — see issue analysis on the queue dashboard).
+    #
+    # The cast on ben_eligibility_checks.id is load-bearing: that table's PK
+    # is Postgres UUID type while crm_vob_records.ben_eligibility_check_id is
+    # VARCHAR (the models declare both as String(36), but the actual columns
+    # diverged at table-creation time — likely because the B.E.N. migration
+    # created the PK as UUID for indexing while the FK was added later as
+    # plain String). Postgres won't compare uuid = varchar without an
+    # explicit cast; SQLite is duck-typed so the test suite never hit this.
     joined = (
         query.outerjoin(CRMLead, CRMLead.id == CRMVOBRecord.lead_id)
         .outerjoin(
             BenEligibilityCheck,
-            BenEligibilityCheck.id == CRMVOBRecord.ben_eligibility_check_id,
+            cast(BenEligibilityCheck.id, String) == CRMVOBRecord.ben_eligibility_check_id,
         )
         .add_entity(CRMLead)
         .add_entity(BenEligibilityCheck)
