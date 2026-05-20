@@ -3434,6 +3434,56 @@ class FacilityCampaignOverride(Base):
     )
 
 
+class FacilityLeadSourceOverride(Base):
+    """Per-org SF lead-source → facility mapping (Epic 12 Phase 2.4).
+
+    Routes Salesforce leads to facilities based on the SF `lead_source`
+    string, with an optional secondary discriminator for sources that
+    need to split. `filter_field` + `filter_value` are paired — either
+    both set (conditional mapping) or both NULL (unconditional).
+
+    Resolution: FacilityResolver.resolve_lead_source_to_facility looks
+    up (org_id, source_value) first with the request's filter_context;
+    falls back to org default if no row matches.
+
+    Table starts empty. Multi-facility orgs populate via the Phase 2b
+    Facilities admin page.
+    """
+
+    __tablename__ = "facility_lead_source_overrides"
+
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_value = Column(String(255), nullable=False)
+    filter_field = Column(String(64), nullable=True)
+    filter_value = Column(String(255), nullable=True)
+    is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    created_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    __table_args__ = (
+        sa.CheckConstraint(
+            "(filter_field IS NULL) = (filter_value IS NULL)",
+            name="ck_flso_filter_field_value_paired",
+        ),
+    )
+
+
 # =============================================================================
 # DIALER FACILITIES (POWER DIALER TREATMENT CENTERS)
 # =============================================================================
