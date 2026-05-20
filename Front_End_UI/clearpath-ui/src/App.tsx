@@ -100,6 +100,7 @@ const BEN = lazyNamed(() => import('./pages/BEN'), 'BEN')
 // host shows/hides the persistent mount based on pathname.
 const ActivityDashboard = lazyNamed(() => import('./pages/ActivityDashboard'), 'ActivityDashboard')
 const RepMonitor = lazyNamed(() => import('./pages/RepMonitor'), 'RepMonitor')
+const LiveCalls = lazyNamed(() => import('./pages/LiveCalls'), 'LiveCalls')
 const SMSInbox = lazyNamed(() => import('./pages/SMSInbox'), 'SMSInbox')
 const AdminSyncDashboard = lazyNamed(() => import('./pages/AdminSyncDashboard'), 'AdminSyncDashboard')
 const MessengerInbox = lazyNamed(() => import('./pages/MessengerInbox'), 'MessengerInbox')
@@ -119,6 +120,9 @@ import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { BENWidgetGlobal } from './components/BENWidgetGlobal'
 import { MessengerWidgetGlobal } from './components/MessengerWidgetGlobal'
 import { ActiveCallProvider } from './contexts/ActiveCallContext'
+import { CoachingProvider } from './contexts/CoachingContext'
+import { CoachingBar } from './components/calls/CoachingBar'
+import { CoachingModal } from './components/calls/CoachingModal'
 import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
 import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
@@ -338,6 +342,7 @@ function App() {
       <ToastProvider>
         <BrowserRouter>
           <ActiveCallProvider>
+          <CoachingProvider>
           <AnalystWidgetProvider>
           <BENWidgetProvider>
           <MessengerWidgetProvider>
@@ -491,6 +496,9 @@ function App() {
         {/* Rep Monitor - admin only */}
         <Route path="/rep-monitor" element={<ProtectedRoute><MediaGeneratorGuard><AdminOnlyGuard><RepMonitor /></AdminOnlyGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
+        {/* Live Calls (Feature 1: listen-in / whisper coaching) - all org members */}
+        <Route path="/live-calls" element={<ProtectedRoute><MediaGeneratorGuard><LiveCalls /></MediaGeneratorGuard></ProtectedRoute>} />
+
         {/* Sync Monitor - admin only (unified sync dashboard) */}
         <Route path="/sync-monitor" element={<ProtectedRoute><AdminOnlyGuard><AdminSyncDashboard /></AdminOnlyGuard></ProtectedRoute>} />
 
@@ -598,6 +606,8 @@ function App() {
               <BENWidgetGlobal />
               <MessengerWidgetGlobal />
               <MiniCallBar />
+              <CoachingBar />
+              <CoachingModal />
             </>
           )}
           <CookieConsentBanner />
@@ -605,6 +615,7 @@ function App() {
           </MessengerWidgetProvider>
           </BENWidgetProvider>
           </AnalystWidgetProvider>
+          </CoachingProvider>
           </ActiveCallProvider>
         </BrowserRouter>
       </ToastProvider>

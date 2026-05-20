@@ -236,6 +236,16 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         repAccessible: true,
       },
       {
+        id: 'live-calls',
+        title: 'Live Calls',
+        description: 'Listen in & coach reps in real time',
+        icon: Phone,
+        path: '/live-calls',
+        gradient: 'from-rose-500 to-orange-500',
+        requiresAdmin: false,
+        repAccessible: true,
+      },
+      {
         id: 'live-coach',
         title: 'Live Call Coach',
         description: 'Real-time AI coaching during calls',

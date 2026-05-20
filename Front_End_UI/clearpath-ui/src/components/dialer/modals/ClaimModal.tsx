@@ -18,6 +18,7 @@ import {
   Check,
   X,
   Minimize2,
+  Users,
 } from 'lucide-react'
 
 /* ----------------------------------------------------------------
@@ -207,6 +208,19 @@ export interface ClaimModalProps {
   onCompleteWarmTransfer: () => void | Promise<void>
   onCancelWarmTransfer: () => void | Promise<void>
 
+  // 3-way conference flow (Feature 2). Same Twilio Conference primitive as warm
+  // transfer, but the rep stays on after the third party joins.
+  conferenceActive: boolean
+  conferenceInfo: WarmTransferInfo | null
+  conferenceDestStatus: string
+  onConferenceInToNumber: () => void | Promise<void>
+  onConferenceInToFacility: (facility: FacilityForTransfer) => void | Promise<void>
+  onHangupThirdParty: () => void | Promise<void>
+  onEndConference: () => void | Promise<void>
+
+  // Coaches currently listening in via whisper coaching (Feature 1).
+  activeCoaches: Array<{ coach_id: string; coach_name: string | null }>
+
   // Close (used for the "Close" button after a successful claim)
   onClose: () => void
 
@@ -267,9 +281,23 @@ export const ClaimModal = ({
   onCompleteWarmTransfer,
   onCancelWarmTransfer,
 
+  conferenceActive,
+  conferenceInfo,
+  conferenceDestStatus,
+  onConferenceInToNumber,
+  onConferenceInToFacility,
+  onHangupThirdParty,
+  onEndConference,
+
+  activeCoaches,
+
   onClose,
   onMinimize,
 }: ClaimModalProps) => {
+  // Facility list in the transfer panel can either warm-transfer or conference-in.
+  // This local toggle picks which handler the facility buttons (and the
+  // primary action button next to "Blind Transfer") invoke.
+  const [facilityTransferMode, setFacilityTransferMode] = useState<'warm' | 'conference'>('warm')
   const sr = submissionResult?.sync_results
   const anyFailed =
     !!sr &&
@@ -413,7 +441,7 @@ export const ClaimModal = ({
                     {twilioDevice.isMuted ? <MicOff size={12} /> : <Mic size={12} />}
                     {twilioDevice.isMuted ? 'Unmute' : 'Mute'}
                   </button>
-                  {!decisionSubmitted && !warmTransferActive && (
+                  {!decisionSubmitted && !warmTransferActive && !conferenceActive && (
                     <button
                       type="button"
                       onClick={() => {
@@ -686,6 +714,35 @@ export const ClaimModal = ({
             </div>
           )}
 
+          {/* Coach Indicator (Feature 1) — visible whenever any coach is on the call,
+              regardless of other call states. */}
+          {activeCoaches.length > 0 && (
+            <div
+              className="dialer-modal-banner dialer-modal-banner-info"
+              style={{ display: 'flex', alignItems: 'center', gap: 10 }}
+            >
+              <span className="dialer-dot dialer-dot-info dialer-dot-pulse" />
+              <Users size={14} style={{ color: 'var(--accent)' }} />
+              <div style={{ flex: 1 }}>
+                <div
+                  className="text-xs uppercase"
+                  style={{ color: 'var(--accent)', letterSpacing: '0.14em' }}
+                >
+                  Coaching
+                </div>
+                <div className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
+                  {activeCoaches
+                    .map((c) => c.coach_name ?? `User ${c.coach_id}`)
+                    .join(', ')}
+                  {' '}
+                  <span style={{ color: 'var(--ink-soft)', fontWeight: 400 }}>
+                    — only you can hear them
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Warm Transfer Active */}
           {isStandaloneMode && warmTransferActive && warmTransferInfo && (
             <div
@@ -779,8 +836,101 @@ export const ClaimModal = ({
             </div>
           )}
 
+          {/* 3-Way Conference Active (Feature 2) */}
+          {isStandaloneMode && conferenceActive && conferenceInfo && (
+            <div
+              className="dialer-modal-banner dialer-modal-banner-info"
+              style={{ flexDirection: 'column', alignItems: 'stretch' }}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <div
+                    className="text-xs uppercase"
+                    style={{ color: 'var(--accent)', letterSpacing: '0.14em' }}
+                  >
+                    Conference Call In Progress
+                  </div>
+                  <div className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
+                    + {conferenceInfo.facility_name || conferenceInfo.transfer_to}
+                  </div>
+                </div>
+                <div className="inline-flex items-center gap-2">
+                  <span className="dialer-dot dialer-dot-info dialer-dot-pulse" />
+                  <span className="text-xs" style={{ color: 'var(--accent)' }}>
+                    {conferenceDestStatus === 'answered' ||
+                    conferenceDestStatus === 'in-progress'
+                      ? 'Connected'
+                      : conferenceDestStatus === 'ringing'
+                      ? 'Ringing...'
+                      : conferenceDestStatus === 'no-answer'
+                      ? 'No answer'
+                      : conferenceDestStatus === 'busy'
+                      ? 'Busy'
+                      : conferenceDestStatus === 'failed'
+                      ? 'Failed'
+                      : 'Starting...'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 mt-3 text-xs leading-snug">
+                <div
+                  style={{
+                    padding: 8,
+                    borderRadius: 'var(--r-sm)',
+                    background: 'var(--crit-soft)',
+                    border: '1px solid var(--crit-line)',
+                  }}
+                >
+                  <div className="font-semibold" style={{ color: 'var(--crit)' }}>
+                    End Conference
+                  </div>
+                  <div style={{ color: 'var(--ink-soft)' }}>
+                    Hangs up on everyone. Lead, third party, and you all drop off.
+                  </div>
+                </div>
+                <div
+                  style={{
+                    padding: 8,
+                    borderRadius: 'var(--r-sm)',
+                    background: 'var(--ok-soft)',
+                    border: '1px solid var(--ok-line)',
+                  }}
+                >
+                  <div className="font-semibold" style={{ color: 'var(--ok)' }}>
+                    Hang Up Third Party
+                  </div>
+                  <div style={{ color: 'var(--ink-soft)' }}>
+                    Third party drops off. You stay on the call with the lead.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex gap-2 mt-3">
+                <button
+                  type="button"
+                  onClick={onEndConference}
+                  title="Hangs up on everyone — ends the entire call."
+                  className="dialer-btn dialer-btn-danger flex-1"
+                >
+                  <X size={14} />
+                  End Conference
+                </button>
+                <button
+                  type="button"
+                  onClick={onHangupThirdParty}
+                  title="Third party drops off. You stay on the call with the lead."
+                  className="dialer-btn dialer-btn-primary flex-1"
+                >
+                  <CheckCircle size={14} />
+                  Hang Up Third Party
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Transfer call panel */}
-          {isStandaloneMode && isCallActive && !decisionSubmitted && !warmTransferActive && (
+          {isStandaloneMode && isCallActive && !decisionSubmitted && !warmTransferActive && !conferenceActive && (
             <div
               id="transfer-panel-anchor"
               className="dialer-modal-secondary-actions"
@@ -839,9 +989,20 @@ export const ClaimModal = ({
                       onClick={onWarmTransferToNumber}
                       disabled={transferring || !transferNumber.trim()}
                       className="dialer-btn dialer-btn-primary flex-1"
-                      title="Stay on the call, introduce the lead"
+                      title="Stay on the call, introduce the lead, then drop off"
                     >
+                      <PhoneForwarded size={14} />
                       Warm Transfer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onConferenceInToNumber}
+                      disabled={transferring || !transferNumber.trim()}
+                      className="dialer-btn dialer-btn-primary flex-1"
+                      title="Add someone to the call — they join you and the lead, everyone hears each other"
+                    >
+                      <Users size={14} />
+                      Add to Call
                     </button>
                     <button
                       type="button"
@@ -856,11 +1017,33 @@ export const ClaimModal = ({
 
                   {facilitiesForTransfer.length > 0 && (
                     <>
-                      <div
-                        className="text-xs uppercase"
-                        style={{ color: 'var(--ink-mute)', letterSpacing: '0.14em' }}
-                      >
-                        Facilities (Warm Transfer)
+                      <div className="flex items-center justify-between">
+                        <div
+                          className="text-xs uppercase"
+                          style={{ color: 'var(--ink-mute)', letterSpacing: '0.14em' }}
+                        >
+                          Facilities ({facilityTransferMode === 'warm' ? 'Warm Transfer' : 'Add to Call'})
+                        </div>
+                        <div className="inline-flex rounded-md overflow-hidden" style={{ border: '1px solid var(--accent-line)' }}>
+                          <button
+                            type="button"
+                            onClick={() => setFacilityTransferMode('warm')}
+                            className={`text-xs px-2 py-1 ${facilityTransferMode === 'warm' ? 'dialer-btn-primary' : 'dialer-btn-ghost'}`}
+                            style={{ borderRadius: 0 }}
+                            title="Facility row taps will warm-transfer (you drop off after intro)"
+                          >
+                            Warm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFacilityTransferMode('conference')}
+                            className={`text-xs px-2 py-1 ${facilityTransferMode === 'conference' ? 'dialer-btn-primary' : 'dialer-btn-ghost'}`}
+                            style={{ borderRadius: 0 }}
+                            title="Facility row taps will add the facility to the call (everyone stays on)"
+                          >
+                            Add
+                          </button>
+                        </div>
                       </div>
                       <div
                         className="flex flex-col gap-1 overflow-y-auto"
@@ -870,7 +1053,7 @@ export const ClaimModal = ({
                           <button
                             key={f.id}
                             type="button"
-                            onClick={() => onWarmTransferToFacility(f)}
+                            onClick={() => facilityTransferMode === 'warm' ? onWarmTransferToFacility(f) : onConferenceInToFacility(f)}
                             disabled={transferring}
                             className="dialer-row"
                             style={{ cursor: 'pointer' }}

@@ -56,8 +56,10 @@ import {
   MicOff,
   Wifi,
   WifiOff,
+  Headphones,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
+import { LiveCalls } from './LiveCalls'
 import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
 import { useActiveCall } from '../contexts/ActiveCallContext'
 import { useTheme } from '../context/ThemeContext'
@@ -443,7 +445,7 @@ interface FacilityLeadSummary {
 type LeadSourceTab = 'manual' | 'sheets' | 'crm'
 
 // Admin Tab Types
-type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history' | 'reports'
+type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history' | 'reports' | 'live-calls'
 
 type ReportsSubTab = 'overview' | 'reps' | 'facilities' | 'leads'
 
@@ -529,6 +531,11 @@ export const AutoDialer = () => {
   const [warmTransferActive, setWarmTransferActive] = useState(false)
   const [warmTransferDestStatus, setWarmTransferDestStatus] = useState<string>('')
   const [warmTransferInfo, setWarmTransferInfo] = useState<{ call_sid: string; transfer_to: string; facility_name?: string } | null>(null)
+  const [conferenceActive, setConferenceActive] = useState(false)
+  const [conferenceDestStatus, setConferenceDestStatus] = useState<string>('')
+  const [conferenceInfo, setConferenceInfo] = useState<{ call_sid: string; transfer_to: string; facility_name?: string } | null>(null)
+  // Coaches currently listening in on this rep's active call (Feature 1).
+  const [activeCoaches, setActiveCoaches] = useState<Array<{ coach_id: string; coach_name: string | null }>>([])
   const [micLevel, setMicLevel] = useState(0)
   const [micTestActive, setMicTestActive] = useState(false)
   const [testTonePlaying, setTestTonePlaying] = useState(false)
@@ -2599,13 +2606,51 @@ export const AutoDialer = () => {
           fetchStatus()
         }
 
+        if (data.type === 'coach_joined') {
+          setActiveCoaches((prev) => {
+            // Idempotent — drop any existing entry for this coach first.
+            const filtered = prev.filter((c) => c.coach_id !== data.coach_id)
+            return [...filtered, { coach_id: data.coach_id, coach_name: data.coach_name ?? null }]
+          })
+          toast.info(`${data.coach_name ?? 'A coach'} is coaching your call`)
+          // Soft chime — non-blocking, swallow any audio errors.
+          try {
+            const ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
+            const o = ctx.createOscillator()
+            const g = ctx.createGain()
+            o.frequency.value = 880
+            g.gain.value = 0.05
+            o.connect(g).connect(ctx.destination)
+            o.start()
+            o.stop(ctx.currentTime + 0.15)
+            setTimeout(() => ctx.close().catch(() => {}), 300)
+          } catch {/* ignore */}
+        }
+
+        if (data.type === 'coach_left') {
+          setActiveCoaches((prev) => prev.filter((c) => c.coach_id !== data.coach_id))
+          if (data.coach_name) {
+            toast.info(`${data.coach_name} stopped coaching`)
+          }
+        }
+
         if (data.type === 'warm_transfer_status') {
-          console.log('Warm transfer status:', data.destination_status)
-          setWarmTransferDestStatus(data.destination_status || '')
-          if (data.destination_status === 'no-answer' || data.destination_status === 'busy' || data.destination_status === 'failed') {
-            toast.error(`Destination ${data.destination_status}`)
-          } else if (data.destination_status === 'answered' || data.destination_status === 'in-progress') {
-            toast.success('Destination answered — introduce the caller')
+          const kind = data.kind || 'warm_transfer'
+          console.log(`${kind} status:`, data.destination_status)
+          if (kind === 'three_way') {
+            setConferenceDestStatus(data.destination_status || '')
+            if (data.destination_status === 'no-answer' || data.destination_status === 'busy' || data.destination_status === 'failed') {
+              toast.error(`Third party ${data.destination_status}`)
+            } else if (data.destination_status === 'answered' || data.destination_status === 'in-progress') {
+              toast.success('Third party joined the call')
+            }
+          } else {
+            setWarmTransferDestStatus(data.destination_status || '')
+            if (data.destination_status === 'no-answer' || data.destination_status === 'busy' || data.destination_status === 'failed') {
+              toast.error(`Destination ${data.destination_status}`)
+            } else if (data.destination_status === 'answered' || data.destination_status === 'in-progress') {
+              toast.success('Destination answered — introduce the caller')
+            }
           }
         }
 
@@ -3709,6 +3754,16 @@ export const AutoDialer = () => {
             >
               <Search />
               Lead Search
+            </button>
+            <button
+              type="button"
+              role="tab"
+              onClick={() => handleTabChange('live-calls')}
+              aria-current={activeTab === 'live-calls' ? 'page' : undefined}
+              className="dialer-tab"
+            >
+              <Headphones />
+              Live Calls
             </button>
             {isAdmin && (
               <>
@@ -6719,6 +6774,12 @@ export const AutoDialer = () => {
         )}
 
         {/* =========================================================================
+            LIVE CALLS TAB CONTENT (Feature 1: listen-in / whisper coaching)
+            Available to all org members.
+        ========================================================================= */}
+        {activeTab === 'live-calls' && <LiveCalls />}
+
+        {/* =========================================================================
             REPORTS TAB CONTENT (rep_admin only)
         ========================================================================= */}
         {activeTab === 'reports' && isAdmin && (
@@ -7908,6 +7969,95 @@ export const AutoDialer = () => {
                 setWarmTransferDestStatus('')
               } catch {
                 toast.error('Failed to cancel transfer')
+              }
+            }}
+            activeCoaches={activeCoaches}
+            conferenceActive={conferenceActive}
+            conferenceInfo={conferenceInfo}
+            conferenceDestStatus={conferenceDestStatus}
+            onConferenceInToNumber={async () => {
+              if (!transferNumber.trim()) return
+              setTransferring(true)
+              try {
+                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/conference-add`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ transfer_to: transferNumber }),
+                })
+                if (res.ok) {
+                  const data = await res.json()
+                  toast.info('Third party ringing — they will join the call when they answer')
+                  setConferenceActive(true)
+                  setConferenceInfo({ call_sid: data.call_sid, transfer_to: transferNumber })
+                  setConferenceDestStatus('ringing')
+                  setTransferNumber('')
+                  setTransferPanelOpen(false)
+                } else {
+                  const err = await res.text()
+                  toast.error(`Conference failed: ${err}`)
+                }
+              } catch {
+                toast.error('Conference failed')
+              }
+              setTransferring(false)
+            }}
+            onConferenceInToFacility={async (f) => {
+              setTransferring(true)
+              try {
+                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/conference-add`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ transfer_to: f.external_transfer_number }),
+                })
+                if (res.ok) {
+                  const data = await res.json()
+                  toast.info(`Conferencing in ${f.name} — ringing`)
+                  setConferenceActive(true)
+                  setConferenceInfo({ call_sid: data.call_sid, transfer_to: f.external_transfer_number!, facility_name: f.name })
+                  setConferenceDestStatus('ringing')
+                  setTransferPanelOpen(false)
+                } else {
+                  const err = await res.text()
+                  toast.error(`Conference failed: ${err}`)
+                }
+              } catch {
+                toast.error('Conference failed')
+              }
+              setTransferring(false)
+            }}
+            onHangupThirdParty={async () => {
+              if (!conferenceInfo) return
+              try {
+                await apiFetch(`${API_BASE_URL}/auto-dialer/my/conference-hangup-third-party`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ call_sid: conferenceInfo.call_sid }),
+                })
+                toast.info('Third party disconnected — still on call with lead')
+                setConferenceActive(false)
+                setConferenceInfo(null)
+                setConferenceDestStatus('')
+              } catch {
+                toast.error('Failed to disconnect third party')
+              }
+            }}
+            onEndConference={async () => {
+              if (!conferenceInfo) return
+              try {
+                await apiFetch(`${API_BASE_URL}/auto-dialer/my/conference-end`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ call_sid: conferenceInfo.call_sid }),
+                })
+                toast.success('Conference ended')
+                setConferenceActive(false)
+                setConferenceInfo(null)
+                setConferenceDestStatus('')
+                setIsCallActive(false)
+                setTransferPanelOpen(false)
+                setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 1500)
+              } catch {
+                toast.error('Failed to end conference')
               }
             }}
             onClose={() => {
