@@ -27,10 +27,19 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, asc, or_, and_, func
 from sqlalchemy.orm import Session, load_only
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    apply_facility_filter,
+    check_facility_access,
+    get_optional_facility_context,
+    apply_facility_id_scope,
+    check_lead_facility_id_access,
+)
 from app.db.session import get_db
 from app.models.crm_models import CRMContact, CRMOpportunity, CRMPicklistValue, OpportunityContactRole
 from app.models.sqlalchemy_models import CrmLead
+from app.core.facility_context import FacilityContext
 from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE,
@@ -481,6 +490,7 @@ async def list_opportunities(
     sort_order: str = Query("desc"),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     status_to_label, label_to_status = _build_stage_maps(db, org_id)
@@ -495,6 +505,8 @@ async def list_opportunities(
 
     # --- facility scoping (non-admin users see only assigned facilities) ---
     q = apply_facility_filter(q, auth, db, CrmLead)
+    # Substrate facility_id filter (Epic 12 Phase 3.7)
+    q = apply_facility_id_scope(q, CrmLead, facility_ctx)
 
     # --- filters ---
     if search:
@@ -628,6 +640,7 @@ async def opportunities_by_stage(
     request: Request,
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     status_to_label, _ = _build_stage_maps(db, org_id)
@@ -645,6 +658,8 @@ async def opportunities_by_stage(
         )
     )
     stage_q = apply_facility_filter(stage_q, auth, db, CrmLead)
+    # Substrate facility_id filter (Epic 12 Phase 3.7)
+    stage_q = apply_facility_id_scope(stage_q, CrmLead, facility_ctx)
     rows = stage_q.group_by(CrmLead.status).all()
 
     # Normalize every raw status into a canonical pipeline stage.
@@ -680,6 +695,7 @@ async def get_opportunity(
     opp_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     status_to_label, _ = _build_stage_maps(db, org_id)
@@ -715,6 +731,8 @@ async def get_opportunity(
         ).first()
         if lead:
             check_facility_access(auth, lead, db)
+            # Substrate facility_id scope (Epic 12 Phase 3.7)
+            check_lead_facility_id_access(lead, facility_ctx)
             return _lead_to_opp_dict(lead, status_to_label)
 
     logger.info("Opportunity not found: opp_id={}, org_id={}", opp_id, org_id)
@@ -732,6 +750,7 @@ async def update_opportunity(
     opp_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
@@ -781,6 +800,8 @@ async def update_opportunity(
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Opportunity not found")
+    # Substrate facility_id scope (Epic 12 Phase 3.7).
+    check_lead_facility_id_access(lead, facility_ctx)
 
     changes = body.model_dump(exclude_none=True)
     changed_fields = []
@@ -847,6 +868,7 @@ async def delete_opportunity(
     opp_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
@@ -886,6 +908,8 @@ async def delete_opportunity(
             or_(CrmLead.is_deleted == False, CrmLead.is_deleted.is_(None)),
         ).first()
         if lead:
+            # Substrate facility_id scope (Epic 12 Phase 3.7).
+            check_lead_facility_id_access(lead, facility_ctx)
             lead.is_deleted = True
             lead.deleted_at = datetime.utcnow()
             if hasattr(lead, "deleted_by_user_id"):
@@ -909,6 +933,7 @@ async def restore_opportunity(
     opp_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     status_to_label, _ = _build_stage_maps(db, org_id)
@@ -945,6 +970,8 @@ async def restore_opportunity(
             CrmLead.is_deleted == True,
         ).first()
         if lead:
+            # Substrate facility_id scope (Epic 12 Phase 3.7).
+            check_lead_facility_id_access(lead, facility_ctx)
             lead.is_deleted = False
             lead.deleted_at = None
             if hasattr(lead, "deleted_by_user_id"):

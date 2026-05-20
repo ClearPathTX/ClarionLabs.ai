@@ -19,7 +19,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session, joinedload
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_lead_or_403,
+    get_contact_or_403,
+    get_optional_facility_context,
+    check_lead_facility_id_access,
+)
+from app.core.facility_context import FacilityContext
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMContact, CRMNote
 from app.models.sqlalchemy_models import User, OrganizationMember
@@ -87,10 +95,12 @@ async def get_lead_notes(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Get notes for a lead, ordered newest first. Includes threaded replies."""
     org_id = get_org_id_for_user(user, app_db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     # Query top-level notes (no parent)
     query = db.query(CRMNote).filter(
@@ -171,10 +181,12 @@ async def create_lead_note(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Add a note to a lead."""
     org_id = get_org_id_for_user(user, app_db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     # Validate parent note if replying
     if note_data.parent_note_id:
@@ -295,6 +307,7 @@ async def update_lead_note(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Edit a note. Users can only edit their own notes (unless admin)."""
     org_id = get_org_id_for_user(user, app_db)
@@ -308,6 +321,11 @@ async def update_lead_note(
         raise HTTPException(status_code=404, detail="Note not found")
     if org_id and note.organization_id != org_id:
         raise HTTPException(status_code=403, detail="Access denied")
+
+    # Facility scope check via the parent lead (Epic 12 Phase 3.7).
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
     # Only note author or admin can edit content
     if note_data.content is not None:
@@ -348,9 +366,14 @@ async def delete_lead_note(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Delete a note. Users can only delete their own notes (unless admin)."""
     org_id = get_org_id_for_user(user, app_db)
+    # Facility scope check via the parent lead (Epic 12 Phase 3.7).
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
     note = db.query(CRMNote).filter(
         CRMNote.id == note_id,

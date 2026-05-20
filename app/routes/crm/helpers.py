@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, Query
 
 from sqlalchemy import or_
 
@@ -10,10 +10,16 @@ from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, OrganizationMember, FacilityRepAssignmentDB
 from app.models.crm_models import CRMLead, CRMContact
-from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.tenant import (
+    TenantContext,
+    get_tenant_context,
+    org_query,
+    apply_org_filter,
+    apply_facility_filter as apply_facility_id_filter_core,
+)
 
 if TYPE_CHECKING:
-    pass
+    from app.core.facility_context import FacilityContext  # pragma: no cover
 
 security = HTTPBearer(auto_error=False)
 
@@ -249,6 +255,152 @@ def require_role(
         return
 
     raise HTTPException(status_code=403, detail=f"Requires {min_role} role or higher")
+
+
+async def get_optional_facility_context(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """Dependency that returns ``FacilityContext`` for JWT auth and ``None``
+    for API-key / unauthenticated paths.
+
+    Why: CRM endpoints use bimodal auth (``get_user_or_api_key`` — JWT or
+    API key). API-key callers can't supply ``X-Facility-Id`` and we don't
+    want to break them. JWT callers get the resolved context; API-key
+    callers see an unscoped query (the legacy rep-based helper still
+    enforces facility_name scoping for non-admin reps).
+
+    Explicit 403s from ``get_facility_context`` (e.g. JWT user supplied a
+    bogus ``X-Facility-Id``) propagate so the request still fails closed.
+    Other exceptions (network, DB unavailable, etc.) are downgraded to
+    None — the request continues with unscoped facility filtering.
+    """
+    # Lazy import to avoid circulars during module load.
+    from app.core.facility_context import get_facility_context
+    from app.core.tenant import get_tenant_context
+
+    if not credentials:
+        return None
+
+    # Try to authenticate as a JWT user. If JWT auth fails, treat as API
+    # key (or anonymous) — no facility context.
+    try:
+        user = await get_current_user(request=request, credentials=credentials, db=db)
+    except Exception:
+        return None
+
+    try:
+        tenant = await get_tenant_context(
+            request=request,
+            current_user=user,
+            db=db,
+            x_organization_id=request.headers.get("x-organization-id"),
+        )
+        ctx = await get_facility_context(
+            request=request,
+            tenant=tenant,
+            db=db,
+            x_facility_id=request.headers.get("x-facility-id"),
+        )
+        return ctx
+    except HTTPException:
+        # Explicit auth/permission failures bubble up — do not silently downgrade.
+        raise
+    except Exception:
+        return None
+
+
+# =========================================================================
+# Facility-id Scoping (Epic 12 Phase 3.7 — substrate-driven)
+# =========================================================================
+# These helpers are the Phase-3 layer that scopes CRM queries to the
+# resolved facility_id from FacilityContext. Distinct from the legacy
+# rep-based ``apply_facility_filter(query, user, db, model_cls)`` helper
+# above, which uses ``facility_name`` and rep-assignment tables.
+#
+# Both layers compose: routes typically call the legacy rep filter for
+# backwards compat AND the substrate facility_id filter so behaviour is
+# consistent under both the existing rep-assignment system and the new
+# facility-context (X-Facility-Id header) system.
+
+def apply_facility_id_scope(
+    query: "Query",
+    model,
+    ctx: Optional["FacilityContext"],
+):
+    """Scope a query to ``ctx.facility_id`` using the substrate filter.
+
+    Returns the query unchanged when ``ctx`` is None (e.g. API-key auth
+    that bypasses facility resolution) or when ``ctx.facility_id`` is
+    None (all-facilities mode for org admins).
+
+    Args:
+        query: an existing SQLAlchemy Query.
+        model: the model class being filtered — must expose ``facility_id``.
+        ctx: the resolved FacilityContext, or None for unscoped queries.
+    """
+    if ctx is None:
+        return query
+    return apply_facility_id_filter_core(query, model, ctx.facility_id)
+
+
+def check_lead_facility_id_access(
+    lead,
+    ctx: Optional["FacilityContext"],
+):
+    """Raise 403 when ``ctx.facility_id`` doesn't match the lead's facility.
+
+    Used after ``get_lead_or_403`` to enforce the request's facility
+    scope on per-lead detail / mutation endpoints. No-op when ctx is
+    None (API-key path) or ctx.facility_id is None (all-facilities
+    mode).
+    """
+    if ctx is None or ctx.facility_id is None:
+        return
+    lead_facility = getattr(lead, "facility_id", None)
+    if lead_facility is None:
+        # Unassigned leads are visible from any facility; the org-default
+        # facility backfill is the migration's responsibility, not the
+        # request handler's. Allow through.
+        return
+    if str(lead_facility) != str(ctx.facility_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Lead does not belong to the current facility",
+        )
+
+
+def resolve_write_facility_id(
+    ctx: Optional["FacilityContext"],
+    body_facility_id: Optional[str] = None,
+) -> Optional[str]:
+    """Resolve which facility_id to write for a CREATE/UPDATE.
+
+    Precedence:
+      1. If a facility context is set and not all-facilities, use it.
+      2. Otherwise, fall back to ``body_facility_id`` if provided.
+      3. In all-facilities mode without an explicit body value, raise 400
+         — the user must pick a facility for new records.
+
+    Returns the resolved facility_id, or None when no context is present
+    (API-key auth bypass).
+    """
+    if ctx is None:
+        # API-key path — caller may pass an explicit body value or leave NULL.
+        return body_facility_id
+    if ctx.facility_id is not None:
+        return ctx.facility_id
+    # All-facilities mode — caller must supply facility_id.
+    if body_facility_id:
+        return body_facility_id
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            "facility_id is required for new records when using all-facilities "
+            "mode. Pick a specific facility or supply facility_id in the body."
+        ),
+    )
 
 
 def require_org_for_writer(user: Optional[User], org_id: Optional[str]):

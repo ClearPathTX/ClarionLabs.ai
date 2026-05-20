@@ -11,10 +11,17 @@ from pydantic import BaseModel
 from sqlalchemy import text, desc
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_optional_facility_context,
+    get_lead_or_403,
+    check_lead_facility_id_access,
+)
 from app.db.session import get_db
 from app.models.crm_models import CRMAuditLog
 from app.models.sqlalchemy_models import User
+from app.core.facility_context import FacilityContext
 
 
 router = APIRouter(tags=["CRM - Audit History"])
@@ -56,9 +63,14 @@ async def get_lead_field_history(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Get change history for a specific field on a lead."""
     org_id = get_org_id_for_user(user, app_db)
+    # Substrate facility_id scope (Epic 12 Phase 3.7).
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
     return _get_field_history(
         db, org_id,

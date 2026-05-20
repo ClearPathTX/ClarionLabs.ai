@@ -26,7 +26,16 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import desc, asc, or_
 from sqlalchemy.orm import Session, load_only
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, apply_facility_filter, check_facility_access
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    apply_facility_filter,
+    check_facility_access,
+    get_optional_facility_context,
+    apply_facility_id_scope,
+    check_lead_facility_id_access,
+    resolve_write_facility_id,
+)
 from app.models.sqlalchemy_models import Organization
 from .opportunities import (
     _LIST_COLUMNS,
@@ -36,6 +45,7 @@ from .opportunities import (
 )
 from app.db.session import get_db
 from app.models.sqlalchemy_models import CrmLead
+from app.core.facility_context import FacilityContext
 from app.services.audit_service import (
     log_audit, get_client_ip,
     ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE,
@@ -154,6 +164,7 @@ async def list_prospects(
     sort_order: str = Query("desc"),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
 
@@ -165,6 +176,8 @@ async def list_prospects(
 
     # --- facility scoping (non-admin users see only assigned facilities) ---
     q = apply_facility_filter(q, auth, db, CrmLead)
+    # Substrate facility_id filter (Epic 12 Phase 3.7)
+    q = apply_facility_id_scope(q, CrmLead, facility_ctx)
 
     # --- filters ---
     if search:
@@ -258,6 +271,7 @@ async def create_prospect(
     body: ProspectCreate,
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
@@ -265,10 +279,14 @@ async def create_prospect(
     if not (body.contact_name or body.contact_phone or body.contact_email):
         raise HTTPException(status_code=400, detail="At least one of name, phone, or email is required")
 
+    # Resolve facility_id (Epic 12 Phase 3.7).
+    resolved_facility_id = resolve_write_facility_id(facility_ctx, None)
+
     from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 
     lead = CrmLead(
         organization_id=org_id,
+        facility_id=resolved_facility_id,
         lead_id=f"PROSPECT-{uuid.uuid4().hex[:12].upper()}",
         status=PROSPECT_STATUS,
         lead_source=body.lead_source,
@@ -314,6 +332,7 @@ async def get_prospect(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Detail endpoint — returns full lead data (same shape as opportunity detail)
     so the ProspectDetail page can render all Salesforce-parity sections."""
@@ -330,6 +349,7 @@ async def get_prospect(
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
     check_facility_access(auth, lead, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     # Reuse the full opportunity serializer (includes all Salesforce-parity fields
     # in lead_data) then override the prospect-specific fields.
@@ -350,6 +370,7 @@ async def update_prospect(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
@@ -365,6 +386,7 @@ async def update_prospect(
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
     check_facility_access(auth, lead, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     changes = body.model_dump(exclude_none=True)
     changed_fields = []
@@ -428,6 +450,7 @@ async def delete_prospect(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
     user_id = auth.id if hasattr(auth, "id") else None
@@ -450,6 +473,7 @@ async def delete_prospect(
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
     check_facility_access(auth, lead, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     lead.is_deleted = True
     lead.deleted_at = datetime.utcnow()
@@ -474,6 +498,7 @@ async def restore_prospect(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     org_id = get_org_id_for_user(auth, db)
 
@@ -489,6 +514,7 @@ async def restore_prospect(
     if not lead:
         raise HTTPException(status_code=404, detail="Deleted prospect not found")
     check_facility_access(auth, lead, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     lead.is_deleted = False
     lead.deleted_at = None
@@ -509,6 +535,7 @@ async def convert_prospect_to_opportunity(
     prospect_id: str = Path(...),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Change a prospect's status to 'new', moving it into the opportunities pipeline."""
     org_id = get_org_id_for_user(auth, db)
@@ -526,6 +553,7 @@ async def convert_prospect_to_opportunity(
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
     check_facility_access(auth, lead, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     lead.status = "new"
     lead.updated_at = datetime.utcnow()

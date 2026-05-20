@@ -11,10 +11,12 @@ import {
   Settings,
   FileBarChart,
   ClipboardCheck,
+  Building2,
 } from 'lucide-react'
 import { GlobalNav } from '../navigation/GlobalNav'
 import { CRMProvider, useCRM } from '../../contexts/CRMContext'
 import { authApi } from '../../services/authApi'
+import { useCurrentFacility } from '../../context/FacilityContext'
 
 /* ── helpers ─────────────────────────────────────────────────────── */
 
@@ -100,6 +102,10 @@ const CRMLayoutInner = ({
   const location = useLocation()
   const crmBase = getCrmBase()
   const { orgCrmConfig } = useCRM()
+  // Facility scope indicator (Epic 12 Phase 3.7). Shown in the page-title
+  // row when a title is set so each CRM screen displays the active facility
+  // — falls back to "All Facilities" when the org admin uses the sentinel.
+  const { currentFacility, isOrgAdmin, isLoaded: facilityLoaded } = useCurrentFacility()
 
   const isBiller = orgCrmConfig.user_role === 'biller'
 
@@ -174,16 +180,27 @@ const CRMLayoutInner = ({
       {/* ── Page title bar (optional — shown when title is provided) ── */}
       {title && !isDetailPage && (
         <div className="px-6 pt-6 pb-2">
-          <div className="flex items-center gap-3">
-            <div className="w-1 h-6 rounded-sm bg-(--accent)" />
-            <div>
-              <h2 className="text-xl font-bold text-(--ink) tracking-tight">
-                {title}
-              </h2>
-              {subtitle && (
-                <p className="text-xs text-(--accent)/70 font-medium mt-0.5">{subtitle}</p>
-              )}
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-1 h-6 rounded-sm bg-(--accent)" />
+              <div>
+                <h2 className="text-xl font-bold text-(--ink) tracking-tight">
+                  {title}
+                </h2>
+                {subtitle && (
+                  <p className="text-xs text-(--accent)/70 font-medium mt-0.5">{subtitle}</p>
+                )}
+              </div>
             </div>
+            {/* Facility scope indicator (Epic 12 Phase 3.7) */}
+            {facilityLoaded && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-(--surface) border border-(--hairline) text-xs text-(--ink-soft)">
+                <Building2 className="w-3.5 h-3.5 text-(--accent)" />
+                <span className="font-medium text-(--ink)">
+                  {currentFacility?.name ?? (isOrgAdmin ? 'All Facilities' : 'No Facility')}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}

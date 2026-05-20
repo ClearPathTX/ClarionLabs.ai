@@ -13,9 +13,16 @@ from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_optional_facility_context,
+    get_lead_or_403,
+    check_lead_facility_id_access,
+)
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User
+from app.core.facility_context import FacilityContext
 from app.services.crm_dedup_service import (
     find_lead_duplicates,
     find_contact_duplicates,
@@ -77,11 +84,16 @@ async def get_lead_duplicates(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Find potential duplicate prospects."""
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         return []
+    # Substrate facility_id scope (Epic 12 Phase 3.7).
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
     return find_lead_duplicates(db, org_id, lead_id)
 
 
@@ -92,11 +104,19 @@ async def merge_lead_records(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Merge two prospects: winner keeps all data, loser is soft-deleted."""
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=403, detail="Organization required")
+
+    # Both winner and loser must be in the current facility scope (Epic 12 Phase 3.7).
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        winner_lead = get_lead_or_403(data.winner_id, org_id, db)
+        loser_lead = get_lead_or_403(data.loser_id, org_id, db)
+        check_lead_facility_id_access(winner_lead, facility_ctx)
+        check_lead_facility_id_access(loser_lead, facility_ctx)
 
     try:
         result = merge_leads(db, org_id, data.winner_id, data.loser_id, user.id if user else None)

@@ -16,7 +16,13 @@ from sqlalchemy.orm import Session
 
 from app.middleware.rate_limiting import limiter as _limiter
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_optional_facility_context,
+    apply_facility_id_scope,
+)
+from app.core.facility_context import FacilityContext
 from .schemas import (
     CRMAnalytics,
     ConversionFunnel,
@@ -71,7 +77,8 @@ async def get_crm_analytics(
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Get CRM overview analytics.
@@ -112,6 +119,9 @@ async def get_crm_analytics(
         ]
         if org_id:
             base_filters.append(CRMLead.organization_id == org_id)
+        # Substrate facility_id filter (Epic 12 Phase 3.7)
+        if facility_ctx is not None and facility_ctx.facility_id is not None:
+            base_filters.append(CRMLead.facility_id == facility_ctx.facility_id)
         if date_from:
             base_filters.append(CRMLead.lead_created_at >= date_from)
         if date_to:
@@ -204,7 +214,8 @@ async def get_conversion_funnel(
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Get conversion funnel data
@@ -225,6 +236,8 @@ async def get_conversion_funnel(
 
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
+        # Substrate facility_id filter (Epic 12 Phase 3.7)
+        query = apply_facility_id_scope(query, CRMLead, facility_ctx)
 
         if date_from:
             query = query.filter(CRMLead.lead_created_at >= date_from)
@@ -364,7 +377,8 @@ async def get_campaign_performance(
 async def get_lead_statuses(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Get list of unique lead statuses for filtering
@@ -378,6 +392,8 @@ async def get_lead_statuses(
         )
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
+        # Substrate facility_id filter (Epic 12 Phase 3.7)
+        query = apply_facility_id_scope(query, CRMLead, facility_ctx)
         statuses = query.all()
 
         return [status[0] for status in statuses if status[0]]
@@ -391,7 +407,8 @@ async def get_lead_statuses(
 async def get_lead_sources(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Get list of unique lead sources for filtering
@@ -405,6 +422,8 @@ async def get_lead_sources(
         )
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
+        # Substrate facility_id filter (Epic 12 Phase 3.7)
+        query = apply_facility_id_scope(query, CRMLead, facility_ctx)
         sources = query.all()
 
         return [source[0] for source in sources if source[0]]
@@ -781,6 +800,7 @@ async def get_conversion_timeseries(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Conversion funnel metrics (total → contacted → VOB → admitted) bucketed over time."""
     try:
@@ -807,6 +827,8 @@ async def get_conversion_timeseries(
 
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
+        # Substrate facility_id filter (Epic 12 Phase 3.7)
+        query = apply_facility_id_scope(query, CRMLead, facility_ctx)
         if date_from:
             query = query.filter(CRMLead.lead_created_at >= date_from)
         if date_to:
@@ -845,6 +867,7 @@ async def get_lead_geographic(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Lead volume, VOB and admission metrics grouped by state (CRM-native)."""
     try:
@@ -870,6 +893,8 @@ async def get_lead_geographic(
 
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
+        # Substrate facility_id filter (Epic 12 Phase 3.7)
+        query = apply_facility_id_scope(query, CRMLead, facility_ctx)
         if date_from:
             query = query.filter(CRMLead.lead_created_at >= date_from)
         if date_to:
@@ -908,6 +933,26 @@ async def get_lead_geographic(
         raise HTTPException(status_code=500, detail="Error fetching prospect geographic analytics")
 
 
+def _facility_lead_subq(db: Session, org_id: Optional[str], facility_id: Optional[str]):
+    """Return a subquery of lead IDs in the given facility (org-scoped).
+
+    Helper for analytics that aggregate CrmNote / CrmTask / CrmLeadStageTransition
+    rows that lack their own ``facility_id`` column. Returns None when no
+    facility scope is in effect.
+    """
+    if facility_id is None:
+        return None
+    from sqlalchemy import select
+    return (
+        select(CRMLead.id)
+        .where(
+            CRMLead.organization_id == org_id,
+            CRMLead.facility_id == facility_id,
+        )
+        .subquery()
+    )
+
+
 @router.get("/analytics/activity-summary", response_model=ActivitySummary)
 async def get_activity_summary(
     date_from: Optional[datetime] = Query(None),
@@ -915,11 +960,15 @@ async def get_activity_summary(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Summary of CRM note and task activity for a date range."""
     try:
         org_id = get_org_id_for_user(user, app_db)
         _require_analytics_auth(user, org_id)
+
+        facility_id = facility_ctx.facility_id if facility_ctx else None
+        lead_subq = _facility_lead_subq(db, org_id, facility_id)
 
         # Notes by type
         note_query = db.query(
@@ -928,6 +977,10 @@ async def get_activity_summary(
         ).filter(CRMNote.note_type.isnot(None))
         if org_id:
             note_query = note_query.filter(CRMNote.organization_id == org_id)
+        # Substrate facility_id scope (Epic 12 Phase 3.7).
+        if lead_subq is not None:
+            from sqlalchemy import select
+            note_query = note_query.filter(CRMNote.lead_id.in_(select(lead_subq)))
         if date_from:
             note_query = note_query.filter(CRMNote.created_at >= date_from)
         if date_to:
@@ -944,6 +997,12 @@ async def get_activity_summary(
         ).filter(CRMTask.is_deleted == False)
         if org_id:
             task_query = task_query.filter(CRMTask.organization_id == org_id)
+        # Substrate facility_id scope (Epic 12 Phase 3.7).
+        if lead_subq is not None:
+            from sqlalchemy import select
+            task_query = task_query.filter(
+                or_(CRMTask.lead_id.is_(None), CRMTask.lead_id.in_(select(lead_subq))),
+            )
         if date_from:
             task_query = task_query.filter(CRMTask.created_at >= date_from)
         if date_to:
@@ -975,11 +1034,15 @@ async def get_activity_timeseries(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Activity volume (notes + completed tasks) bucketed over time."""
     try:
         org_id = get_org_id_for_user(user, app_db)
         _require_analytics_auth(user, org_id)
+
+        facility_id = facility_ctx.facility_id if facility_ctx else None
+        lead_subq = _facility_lead_subq(db, org_id, facility_id)
 
         period_col = func.date_trunc(interval, CRMNote.created_at).label("period")
 
@@ -991,6 +1054,10 @@ async def get_activity_timeseries(
         )
         if org_id:
             note_query = note_query.filter(CRMNote.organization_id == org_id)
+        # Substrate facility_id scope (Epic 12 Phase 3.7).
+        if lead_subq is not None:
+            from sqlalchemy import select
+            note_query = note_query.filter(CRMNote.lead_id.in_(select(lead_subq)))
         if date_from:
             note_query = note_query.filter(CRMNote.created_at >= date_from)
         if date_to:
@@ -1009,6 +1076,12 @@ async def get_activity_timeseries(
         )
         if org_id:
             task_query = task_query.filter(CRMTask.organization_id == org_id)
+        # Substrate facility_id scope (Epic 12 Phase 3.7).
+        if lead_subq is not None:
+            from sqlalchemy import select
+            task_query = task_query.filter(
+                or_(CRMTask.lead_id.is_(None), CRMTask.lead_id.in_(select(lead_subq))),
+            )
         if date_from:
             task_query = task_query.filter(CRMTask.completed_at >= date_from)
         if date_to:
@@ -1061,11 +1134,15 @@ async def get_team_performance(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Per-user activity metrics: notes created, tasks completed, leads touched."""
     try:
         org_id = get_org_id_for_user(user, app_db)
         _require_analytics_auth(user, org_id)
+
+        facility_id = facility_ctx.facility_id if facility_ctx else None
+        lead_subq = _facility_lead_subq(db, org_id, facility_id)
 
         # Notes per user + distinct leads touched
         note_query = db.query(
@@ -1075,6 +1152,10 @@ async def get_team_performance(
         ).filter(CRMNote.user_id.isnot(None))
         if org_id:
             note_query = note_query.filter(CRMNote.organization_id == org_id)
+        # Substrate facility_id scope (Epic 12 Phase 3.7).
+        if lead_subq is not None:
+            from sqlalchemy import select
+            note_query = note_query.filter(CRMNote.lead_id.in_(select(lead_subq)))
         if date_from:
             note_query = note_query.filter(CRMNote.created_at >= date_from)
         if date_to:
@@ -1095,6 +1176,12 @@ async def get_team_performance(
         )
         if org_id:
             task_query = task_query.filter(CRMTask.organization_id == org_id)
+        # Substrate facility_id scope (Epic 12 Phase 3.7).
+        if lead_subq is not None:
+            from sqlalchemy import select
+            task_query = task_query.filter(
+                or_(CRMTask.lead_id.is_(None), CRMTask.lead_id.in_(select(lead_subq))),
+            )
         if date_from:
             task_query = task_query.filter(CRMTask.completed_at >= date_from)
         if date_to:
@@ -1141,11 +1228,15 @@ async def get_stage_transitions(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Pipeline stage transition counts for the given date range."""
     try:
         org_id = get_org_id_for_user(user, app_db)
         _require_analytics_auth(user, org_id)
+
+        facility_id = facility_ctx.facility_id if facility_ctx else None
+        lead_subq = _facility_lead_subq(db, org_id, facility_id)
 
         query = db.query(
             CRMLeadStageTransition.from_stage_status,
@@ -1154,6 +1245,11 @@ async def get_stage_transitions(
         )
         if org_id:
             query = query.filter(CRMLeadStageTransition.organization_id == org_id)
+        # Substrate facility_id scope (Epic 12 Phase 3.7) — transition rows
+        # don't carry facility_id directly; filter via the lead.
+        if lead_subq is not None:
+            from sqlalchemy import select
+            query = query.filter(CRMLeadStageTransition.lead_id.in_(select(lead_subq)))
         if date_from:
             query = query.filter(CRMLeadStageTransition.transitioned_at >= date_from)
         if date_to:
@@ -1210,6 +1306,7 @@ async def get_pipeline_forecast(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Pipeline forecast — leads by stage with weighted probability, grouped by owner."""
     from app.models.sqlalchemy_models import User as UserModel, CRMPicklistValue
@@ -1233,12 +1330,16 @@ async def get_pipeline_forecast(
 
     # Count leads by status (active only) — GROUP BY at the DB level
     # so we never load millions of rows into Python (Flagler = 1.8M leads)
-    active_filter = and_(
+    active_filter_clauses = [
         CRMLead.organization_id == org_id,
         or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
         func.lower(func.coalesce(CRMLead.status, '')) != 'prospect',
         ~func.coalesce(CRMLead.lead_id, '').like('SF-IMPORT-%'),
-    )
+    ]
+    # Substrate facility_id filter (Epic 12 Phase 3.7).
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        active_filter_clauses.append(CRMLead.facility_id == facility_ctx.facility_id)
+    active_filter = and_(*active_filter_clauses)
 
     # by_stage: status → count
     stage_rows = db.query(

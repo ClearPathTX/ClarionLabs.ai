@@ -33,7 +33,14 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy import desc, func, or_, and_
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_contact_or_403
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_contact_or_403,
+    get_optional_facility_context,
+    resolve_write_facility_id,
+)
+from app.core.facility_context import FacilityContext
 from app.db.session import get_db
 from app.models.crm_models import CRMContact, CRMAccount, CRMLead
 from app.models.sqlalchemy_models import User
@@ -660,6 +667,7 @@ async def convert_to_lead(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Promote a nurture contact into the active lead pipeline.
 
@@ -673,8 +681,12 @@ async def convert_to_lead(
         raise HTTPException(status_code=409, detail="Contact already converted to a prospect")
 
     contact_name = _full_name(contact)
+    # Resolve facility_id (Epic 12 Phase 3.7) — promoted leads belong to
+    # the current facility scope.
+    resolved_facility_id = resolve_write_facility_id(facility_ctx, None)
     lead = CRMLead(
         organization_id=contact.organization_id,
+        facility_id=resolved_facility_id,
         lead_id=f"contact-{contact.id[:8]}",
         gclid=contact.gclid,
         status='new',

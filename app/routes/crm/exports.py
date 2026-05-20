@@ -17,11 +17,18 @@ from loguru import logger
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_optional_facility_context,
+    apply_facility_id_scope,
+    check_lead_facility_id_access,
+)
 from app.db.session import get_db
 from app.models.crm_models import CRMLead
 from app.models.sqlalchemy_models import User
 from app.core.tenant import get_tenant_context, TenantContext, org_query
+from app.core.facility_context import FacilityContext
 from app.services.audit_service import log_audit, get_client_ip, ACTION_EXPORT, ACTION_VIEW
 
 router = APIRouter(tags=["CRM - Exports"])
@@ -44,6 +51,7 @@ async def export_leads_csv(
     lead_source: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Export CRM leads as CSV with current filters applied."""
     try:
@@ -51,6 +59,7 @@ async def export_leads_csv(
             status=status, search=search, date_from=date_from, date_to=date_to,
             assigned_to=assigned_to, vob_verified=vob_verified, admitted=admitted,
             campaign_id=campaign_id, lead_source=lead_source, db=db, tenant=tenant,
+            facility_ctx=facility_ctx,
         )
     except Exception as e:
         logger.exception(f"CSV export failed for org {tenant.org_id}: {e}")
@@ -133,9 +142,12 @@ def _csv_row_generator(query) -> Generator[str, None, None]:
 def _export_leads_csv_impl(
     status, search, date_from, date_to, assigned_to, vob_verified, admitted,
     campaign_id, lead_source, db, tenant,
+    facility_ctx: Optional[FacilityContext] = None,
 ):
     query = org_query(db, CRMLead, tenant.org_id)
     query = query.filter(CRMLead.is_deleted == False)
+    # Substrate facility_id filter (Epic 12 Phase 3.7)
+    query = apply_facility_id_scope(query, CRMLead, facility_ctx)
 
     if status:
         query = query.filter(CRMLead.status == status)
@@ -185,11 +197,12 @@ async def get_related_leads(
     lead_id: int,
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Find leads related by phone number or email hash."""
     from fastapi import HTTPException
     try:
-        return _get_related_leads_impl(lead_id=lead_id, db=db, tenant=tenant)
+        return _get_related_leads_impl(lead_id=lead_id, db=db, tenant=tenant, facility_ctx=facility_ctx)
     except HTTPException:
         raise
     except Exception as e:
@@ -197,7 +210,7 @@ async def get_related_leads(
         raise HTTPException(status_code=500, detail=f"Related prospects failed: {type(e).__name__}: {e}")
 
 
-def _get_related_leads_impl(lead_id: int, db, tenant):
+def _get_related_leads_impl(lead_id: int, db, tenant, facility_ctx: Optional[FacilityContext] = None):
     lead = org_query(db, CRMLead, tenant.org_id).filter(
         CRMLead.id == lead_id,
         CRMLead.is_deleted == False,
@@ -206,6 +219,9 @@ def _get_related_leads_impl(lead_id: int, db, tenant):
     if not lead:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Prospect not found")
+
+    # Substrate facility_id scope (Epic 12 Phase 3.7).
+    check_lead_facility_id_access(lead, facility_ctx)
 
     # Build match conditions based on available hashes
     conditions = []
@@ -219,13 +235,19 @@ def _get_related_leads_impl(lead_id: int, db, tenant):
     if not conditions:
         return {"related_leads": [], "total": 0}
 
-    related = (
+    related_q = (
         org_query(db, CRMLead, tenant.org_id)
         .filter(
             CRMLead.id != lead_id,
             CRMLead.is_deleted == False,
             or_(*conditions),
         )
+    )
+    # Substrate facility_id filter (Epic 12 Phase 3.7) — related leads
+    # must live in the same facility scope.
+    related_q = apply_facility_id_scope(related_q, CRMLead, facility_ctx)
+    related = (
+        related_q
         .order_by(CRMLead.created_at.desc())
         .limit(20)
         .all()

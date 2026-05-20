@@ -35,12 +35,24 @@ from .schemas import (
     CallDetail,
     DataCompleteness,
 )
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role, apply_facility_filter, check_facility_access
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_lead_or_403,
+    require_role,
+    apply_facility_filter,
+    check_facility_access,
+    get_optional_facility_context,
+    apply_facility_id_scope,
+    check_lead_facility_id_access,
+    resolve_write_facility_id,
+)
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
 from app.models.sqlalchemy_models import User, CallLevelData, PowerDialerLead, Organization, CRMLeadFollower
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.facility_context import FacilityContext
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW, ACTION_EXPORT
 
 
@@ -107,11 +119,16 @@ async def get_leads(
     sort_order: str = Query("desc", description="Sort order (asc/desc)"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Get paginated list of leads with filtering and search.
     By default, soft-deleted leads are excluded.
+
+    Scoped to the request's facility (``X-Facility-Id`` header). When the
+    header is ``all``, the org admin sees the full org. Non-admin users
+    additionally see the legacy rep-assignment facility filter applied.
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
@@ -164,8 +181,11 @@ async def get_leads(
         # and contain no usable CRM data (no name, email, assignee, or VOB).
         query = query.filter(CRMLead.status != "call_only")
 
-        # Facility scoping (non-admin users see only assigned facilities)
+        # Facility scoping — legacy rep-assignment filter (facility_name based)
         query = apply_facility_filter(query, user, db, CRMLead)
+        # Substrate facility_id filter (Epic 12 Phase 3.7). No-op when
+        # facility_ctx is None (API-key auth) or in all-facilities mode.
+        query = apply_facility_id_scope(query, CRMLead, facility_ctx)
 
         # Apply filters
         if status:
@@ -313,7 +333,8 @@ async def get_deleted_leads(
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Get list of soft-deleted leads (Feature 1.3).
@@ -327,6 +348,9 @@ async def get_deleted_leads(
 
         if org_id:
             query = query.filter(CRMLead.organization_id == org_id)
+
+        # Substrate facility_id filter (Epic 12 Phase 3.7)
+        query = apply_facility_id_scope(query, CRMLead, facility_ctx)
 
         query = query.order_by(CRMLead.deleted_at.desc())
 
@@ -474,6 +498,7 @@ async def get_my_leads(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Salesforce-parity "My Leads" dashboard endpoint.
 
@@ -494,6 +519,9 @@ async def get_my_leads(
         filters = [or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))]
         if org_id:
             filters.append(CRMLead.organization_id == org_id)
+        # Substrate facility_id scope (Epic 12 Phase 3.7).
+        if facility_ctx is not None and facility_ctx.facility_id is not None:
+            filters.append(CRMLead.facility_id == facility_ctx.facility_id)
         if owner == "me" and user:
             filters.append(or_(
                 CRMLead.lead_owner_user_id == user.id,
@@ -612,6 +640,7 @@ async def bulk_assign_lead_label(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Add a label/tag to many leads at once (matches Salesforce "Assign Label")."""
     org_id = get_org_id_for_user(user, app_db)
@@ -621,6 +650,8 @@ async def bulk_assign_lead_label(
     query = db.query(CRMLead).filter(CRMLead.id.in_(data.lead_ids))
     if org_id:
         query = query.filter(CRMLead.organization_id == org_id)
+    # Substrate facility_id scope (Epic 12 Phase 3.7).
+    query = apply_facility_id_scope(query, CRMLead, facility_ctx)
 
     leads = query.all()
     updated = 0
@@ -647,6 +678,7 @@ async def bulk_send_lead_email(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Send a branded email blast to selected leads via SES SMTP.
 
@@ -665,6 +697,8 @@ async def bulk_send_lead_email(
     query = db.query(CRMLead).filter(CRMLead.id.in_(data.lead_ids))
     if org_id:
         query = query.filter(CRMLead.organization_id == org_id)
+    # Substrate facility_id scope (Epic 12 Phase 3.7).
+    query = apply_facility_id_scope(query, CRMLead, facility_ctx)
     leads = query.all()
 
     now = datetime.now()
@@ -736,6 +770,7 @@ async def import_leads_csv(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Import leads from a CSV file.
 
@@ -749,6 +784,11 @@ async def import_leads_csv(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=400, detail="No organization")
+
+    # Resolve facility_id for imported rows (Epic 12 Phase 3.7).
+    resolved_facility_id = (
+        resolve_write_facility_id(facility_ctx, None) if facility_ctx is not None else None
+    )
 
     form = await request.form()
     file = form.get("file")
@@ -810,6 +850,7 @@ async def import_leads_csv(
 
             lead = CRMLead(
                 organization_id=org_id,
+                facility_id=resolved_facility_id,
                 lead_id=f"IMPORT-{uuid.uuid4().hex[:12].upper()}",
                 lead_source=row.get("lead_source") or "csv_import",
                 status=row.get("status") or "new",
@@ -867,7 +908,8 @@ async def get_lead_by_id(
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Get detailed information for a specific lead.
@@ -878,6 +920,8 @@ async def get_lead_by_id(
     try:
         org_id = get_org_id_for_user(user, app_db)
         lead = get_lead_or_403(lead_id, org_id, db)
+        # Enforce facility scope (Epic 12 Phase 3.7).
+        check_lead_facility_id_access(lead, facility_ctx)
 
         # HIPAA audit: log PHI access
         log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
@@ -979,7 +1023,8 @@ async def create_lead(
     request: Request,
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Create a new lead manually (Feature 1.1).
@@ -990,6 +1035,13 @@ async def create_lead(
 
         # Generate a unique lead_id for manual entries
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
+
+        # Resolve facility_id (Epic 12 Phase 3.7): prefer ctx.facility_id;
+        # fall back to the request body when in all-facilities mode.
+        body_facility_id = (
+            str(lead_data.facility_id) if lead_data.facility_id is not None else None
+        )
+        resolved_facility_id = resolve_write_facility_id(facility_ctx, body_facility_id)
 
         # Create the new lead
         from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
@@ -1026,7 +1078,7 @@ async def create_lead(
             chat_id=lead_data.chat_id,
             lead_status_flag=lead_data.lead_status_flag or 'none',
             disposition=lead_data.disposition,
-            facility_id=lead_data.facility_id,
+            facility_id=resolved_facility_id,
             facility_name=lead_data.facility_name,
             referred_by=lead_data.referred_by,
             referral_source=lead_data.referral_source,
@@ -1065,7 +1117,8 @@ async def bulk_update_leads(
     request: Request,
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Bulk update multiple leads at once (Feature 1.2).
@@ -1093,6 +1146,8 @@ async def bulk_update_leads(
                 )
                 if org_id:
                     lead_query = lead_query.filter(CRMLead.organization_id == org_id)
+                # Substrate facility_id scope (Epic 12 Phase 3.7).
+                lead_query = apply_facility_id_scope(lead_query, CRMLead, facility_ctx)
                 lead = lead_query.first()
 
                 if not lead:
@@ -1165,7 +1220,8 @@ async def bulk_delete_leads(
     request: Request,
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Bulk soft delete multiple leads (Feature 1.3).
@@ -1194,6 +1250,8 @@ async def bulk_delete_leads(
                 )
                 if org_id:
                     lead_query = lead_query.filter(CRMLead.organization_id == org_id)
+                # Substrate facility_id scope (Epic 12 Phase 3.7).
+                lead_query = apply_facility_id_scope(lead_query, CRMLead, facility_ctx)
                 lead = lead_query.first()
 
                 if not lead:
@@ -1239,7 +1297,8 @@ async def delete_lead(
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Soft delete a lead (Feature 1.3).
@@ -1253,6 +1312,7 @@ async def delete_lead(
             raise HTTPException(status_code=403, detail="Deletion disabled for this organization. Use disposition instead.")
 
         lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
         if lead.is_deleted:
             raise HTTPException(status_code=400, detail="Prospect is already deleted")
@@ -1284,7 +1344,8 @@ async def restore_lead(
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Restore a soft-deleted lead (Feature 1.3).
@@ -1292,6 +1353,7 @@ async def restore_lead(
     try:
         org_id = get_org_id_for_user(user, app_db)
         lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
         if not lead.is_deleted:
             raise HTTPException(status_code=400, detail="Prospect is not deleted")
@@ -1416,7 +1478,8 @@ async def update_lead_status(
     update_data: LeadUpdateRequest = None,
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Update lead status and related fields.
@@ -1425,6 +1488,7 @@ async def update_lead_status(
     try:
         org_id = get_org_id_for_user(user, app_db)
         lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
         # Check if lead is soft-deleted
         if lead.is_deleted:
@@ -1657,7 +1721,8 @@ async def get_lead_calls(
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
+    user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Get all calls associated with a lead (matched by GCLID)
@@ -1666,6 +1731,7 @@ async def get_lead_calls(
     try:
         org_id = get_org_id_for_user(user, app_db)
         lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
         # HIPAA audit: log call record access
         log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
@@ -1712,10 +1778,12 @@ async def send_lead_email(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Send an email to a lead and log it as a note."""
     org_id = get_org_id_for_user(user, app_db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     email = lead.contact_email
     if not email:
@@ -1810,10 +1878,12 @@ async def get_admit_readiness(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Return a checklist of pre-admit requirements and whether each is met."""
     org_id = get_org_id_for_user(user, app_db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
     return _check_admit_readiness(lead, db)
 
 
@@ -1846,6 +1916,7 @@ async def refer_out_lead(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """
     Refer a lead out to an external facility.
@@ -1855,6 +1926,7 @@ async def refer_out_lead(
     """
     org_id = get_org_id_for_user(user, app_db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     # Update referral fields
     lead.is_refer_out = True

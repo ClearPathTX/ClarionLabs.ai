@@ -16,7 +16,15 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_lead_or_403,
+    get_contact_or_403,
+    get_optional_facility_context,
+    check_lead_facility_id_access,
+)
+from app.core.facility_context import FacilityContext
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User
 
@@ -284,10 +292,12 @@ async def get_lead_timeline(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Get unified activity timeline for a lead. Sorted newest-first, paginated."""
     org_id = get_org_id_for_user(user, app_db)
-    get_lead_or_403(lead_id, org_id, db)
+    lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
     try:
         return _build_lead_timeline(db, lead_id, org_id, page, page_size)
     except Exception as e:

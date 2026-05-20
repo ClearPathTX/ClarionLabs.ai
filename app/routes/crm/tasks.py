@@ -17,7 +17,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, func, case
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_lead_or_403,
+    get_contact_or_403,
+    get_optional_facility_context,
+    check_lead_facility_id_access,
+)
+from app.core.facility_context import FacilityContext
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMContact, CRMTask
 from app.models.sqlalchemy_models import User
@@ -161,10 +169,12 @@ async def get_lead_tasks(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Get tasks for a specific lead."""
     org_id = get_org_id_for_user(user, app_db)
-    get_lead_or_403(lead_id, org_id, db)
+    lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     query = db.query(CRMTask).filter(
         CRMTask.lead_id == lead_id,
@@ -208,10 +218,12 @@ async def create_lead_task(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Create a task linked to a lead."""
     org_id = get_org_id_for_user(user, app_db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     task = CRMTask(
         organization_id=lead.organization_id,
@@ -268,9 +280,13 @@ async def update_lead_task(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Update a task on a lead."""
     org_id = get_org_id_for_user(user, app_db)
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
     task = db.query(CRMTask).filter(
         CRMTask.id == task_id,
@@ -317,9 +333,13 @@ async def delete_lead_task(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Soft-delete a task."""
     org_id = get_org_id_for_user(user, app_db)
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        lead = get_lead_or_403(lead_id, org_id, db)
+        check_lead_facility_id_access(lead, facility_ctx)
 
     task = db.query(CRMTask).filter(
         CRMTask.id == task_id,
@@ -357,6 +377,7 @@ async def get_my_tasks(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Get tasks assigned to or created by the current user."""
     if not user:
@@ -371,6 +392,24 @@ async def get_my_tasks(
 
     if org_id:
         query = query.filter(CRMTask.organization_id == org_id)
+
+    # Facility scope (Epic 12 Phase 3.7): restrict to tasks attached to leads
+    # in the current facility. CRMTask has no facility_id of its own, so we
+    # subquery the linked lead. Tasks not linked to a lead are visible from
+    # any facility (typical for org-level admin tasks).
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        from sqlalchemy import select
+        lead_subq = (
+            select(CRMLead.id)
+            .where(
+                CRMLead.organization_id == org_id,
+                CRMLead.facility_id == facility_ctx.facility_id,
+            )
+            .subquery()
+        )
+        query = query.filter(
+            or_(CRMTask.lead_id.is_(None), CRMTask.lead_id.in_(select(lead_subq))),
+        )
 
     if status:
         query = query.filter(CRMTask.status == status)
@@ -414,6 +453,7 @@ async def get_task_stats(
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Get task statistics for the current user (for dashboard widgets)."""
     if not user:
@@ -430,6 +470,21 @@ async def get_task_stats(
 
     if org_id:
         base = base.filter(CRMTask.organization_id == org_id)
+
+    # Facility scope (Epic 12 Phase 3.7).
+    if facility_ctx is not None and facility_ctx.facility_id is not None:
+        from sqlalchemy import select
+        lead_subq = (
+            select(CRMLead.id)
+            .where(
+                CRMLead.organization_id == org_id,
+                CRMLead.facility_id == facility_ctx.facility_id,
+            )
+            .subquery()
+        )
+        base = base.filter(
+            or_(CRMTask.lead_id.is_(None), CRMTask.lead_id.in_(select(lead_subq))),
+        )
 
     total_open = base.count()
 

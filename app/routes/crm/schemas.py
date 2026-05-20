@@ -140,7 +140,7 @@ class LeadDetail(BaseModel):
     last_activity_at: Optional[datetime] = None
     lead_status_flag: Optional[str] = 'none'  # none, red, yellow, green
     disposition: Optional[str] = None
-    facility_id: Optional[int] = None
+    facility_id: Optional[str] = None  # UUID String(36) (Epic 12)
     facility_name: Optional[str] = None
     referred_by: Optional[str] = None
     referral_source: Optional[str] = None
@@ -391,7 +391,7 @@ class LeadUpdateRequest(BaseModel):
     chat_id: Optional[str] = None
     lead_status_flag: Optional[str] = None
     disposition: Optional[str] = None
-    facility_id: Optional[int] = None
+    facility_id: Optional[str] = None  # UUID String(36) (Epic 12)
     facility_name: Optional[str] = None
     referred_by: Optional[str] = None
     referral_source: Optional[str] = None
@@ -630,7 +630,10 @@ class LeadCreateRequest(BaseModel):
     chat_id: Optional[str] = None  # Chat ID
     lead_status_flag: Optional[str] = 'none'  # Visual flag: none, red, yellow, green
     disposition: Optional[str] = None  # Call disposition
-    facility_id: Optional[int] = None  # Facility ID
+    # Facility ID — String(36) UUID under the multi-facility schema (Epic 12).
+    # Accepts ``str`` (canonical) or ``int`` (legacy clients that still send
+    # the dropped Integer column value; coerced via the validator below).
+    facility_id: Optional[str] = None
     facility_name: Optional[str] = None  # Facility name
     referred_by: Optional[str] = None  # Referred by person/entity
     referral_source: Optional[str] = None  # Referral source category

@@ -14,9 +14,16 @@ from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
+from .helpers import (
+    get_user_or_api_key,
+    get_org_id_for_user,
+    get_lead_or_403,
+    get_optional_facility_context,
+    check_lead_facility_id_access,
+)
 from app.db.session import get_db
 from app.models.sqlalchemy_models import CRMLeadFollower, User
+from app.core.facility_context import FacilityContext
 
 
 router = APIRouter(tags=["CRM - Followers"])
@@ -52,6 +59,7 @@ async def follow_lead(
     lead_id: int = Path(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Follow a lead to receive notifications on changes."""
     if not current_user:
@@ -59,6 +67,7 @@ async def follow_lead(
 
     org_id = get_org_id_for_user(current_user, db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     # Check if already following
     existing = db.query(CRMLeadFollower).filter(
@@ -86,6 +95,7 @@ async def unfollow_lead(
     lead_id: int = Path(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Unfollow a lead to stop receiving notifications."""
     if not current_user:
@@ -93,6 +103,7 @@ async def unfollow_lead(
 
     org_id = get_org_id_for_user(current_user, db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     deleted = db.query(CRMLeadFollower).filter(
         CRMLeadFollower.lead_id == lead.id,
@@ -113,6 +124,7 @@ async def get_follow_status(
     lead_id: int = Path(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """Check if the current user follows this lead."""
     if not current_user:
@@ -120,6 +132,7 @@ async def get_follow_status(
 
     org_id = get_org_id_for_user(current_user, db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     is_following = db.query(CRMLeadFollower).filter(
         CRMLeadFollower.lead_id == lead.id,
@@ -136,10 +149,12 @@ async def list_followers(
     lead_id: int = Path(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_user_or_api_key),
+    facility_ctx: Optional[FacilityContext] = Depends(get_optional_facility_context),
 ):
     """List all users following this lead."""
     org_id = get_org_id_for_user(current_user, db)
     lead = get_lead_or_403(lead_id, org_id, db)
+    check_lead_facility_id_access(lead, facility_ctx)
 
     followers = db.query(CRMLeadFollower).filter(
         CRMLeadFollower.lead_id == lead.id,
