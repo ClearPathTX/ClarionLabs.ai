@@ -656,6 +656,7 @@ class CampaignPerformance(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    facility_id = Column(String(36), ForeignKey('facilities.id'), nullable=True, index=True)
     customer_id = Column(BigInteger, index=True)
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String)
@@ -2718,6 +2719,7 @@ class MetaAdsInsightsDaily(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    facility_id = Column(String(36), ForeignKey('facilities.id'), nullable=True, index=True)
     ad_id = Column(String(50), nullable=True, index=True)
     account_id = Column(String(50), nullable=False, index=True)
     campaign_id = Column(String(50), nullable=False, index=True)
@@ -5874,6 +5876,7 @@ class SynthReportTakeaway(Base):
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    facility_id = Column(String(36), ForeignKey("facilities.id"), nullable=True, index=True)
     generated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     period_start = Column(DateTime(timezone=True), nullable=False)
     period_end = Column(DateTime(timezone=True), nullable=False)

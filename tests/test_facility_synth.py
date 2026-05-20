@@ -117,41 +117,28 @@ def test_list_facilities_for_org_handles_missing_facility_table():
 # 2. _facility_filter_if_supported
 # ---------------------------------------------------------------------------
 
-def test_facility_filter_returns_none_when_facility_id_is_none():
-    clause = worker._facility_filter_if_supported(OrganizationSalesforceLead, None)
-    assert clause is None
-
-
-def test_facility_filter_returns_none_when_model_lacks_column():
-    """When the underlying model has no `facility_id` column, the helper
-    must return None so the caller falls back to org-only filtering.
-
-    We construct a stub class (rather than asserting on a real ORM model)
-    because the parent branch's schema may or may not have `facility_id`
-    on OrganizationSalesforceLead depending on which phase shipped first.
-    A synthetic stub pins the helper's contract regardless."""
-
-    class _NoFacilityModel:
-        organization_id = "stub"
-
-    assert not hasattr(_NoFacilityModel, "facility_id")
-    clause = worker._facility_filter_if_supported(_NoFacilityModel, "fac-1")
-    assert clause is None
-
-
-def test_facility_filter_returns_clause_when_model_supports_column():
-    """Stub a class with a `facility_id` "column" and verify the helper
-    produces an `==` comparison expression."""
-
-    class _StubCol:
-        def __eq__(self, other):
-            return ("eq", other)
-
-    class _Stub:
-        facility_id = _StubCol()
-
-    clause = worker._facility_filter_if_supported(_Stub, "fac-1")
-    assert clause == ("eq", "fac-1")
+def test_substrate_tables_have_facility_id():
+    """The 4 tables the synth worker reads must all expose facility_id on
+    the ORM. Stand-in helpers (`_facility_filter_if_supported`,
+    `_HAS_TAKEAWAY_FACILITY`) were removed in migration 223 once the
+    substrate completed — the worker now references `Model.facility_id`
+    directly. This test guards against a regression where someone drops
+    the column from one of the models."""
+    from app.models.sqlalchemy_models import (
+        CampaignPerformance,
+        MetaAdsInsightsDaily,
+        OrganizationSalesforceLead,
+        OrganizationSalesforceOpportunity,
+        SynthReportTakeaway,
+    )
+    for model in (
+        SynthReportTakeaway,
+        OrganizationSalesforceLead,
+        OrganizationSalesforceOpportunity,
+        CampaignPerformance,
+        MetaAdsInsightsDaily,
+    ):
+        assert hasattr(model, "facility_id"), f"{model.__name__} missing facility_id"
 
 
 # ---------------------------------------------------------------------------
@@ -234,20 +221,18 @@ def test_aggregate_run_when_org_has_no_facilities(mock_list, mock_gen):
 
 
 # ---------------------------------------------------------------------------
-# 5. Takeaway persistence — sentinel embedded when column is absent.
+# 5. Takeaway persistence — facility_id is stamped directly on the row.
 # ---------------------------------------------------------------------------
 
 @patch("app.workers.synth_takeaway_tasks._call_clarion")
 @patch("app.workers.synth_takeaway_tasks.format_recent_anomalies", return_value="")
 @patch("app.workers.synth_takeaway_tasks._fetch_google_ads_data")
 @patch("app.workers.synth_takeaway_tasks.get_org_scoped_session")
-def test_generate_for_org_and_type_stamps_facility_sentinel(
+def test_generate_for_org_and_type_writes_facility_id_on_row(
     mock_session, mock_fetch, mock_anomalies, mock_clarion
 ):
-    """When the row schema doesn't yet have facility_id (this branch's state),
-    the worker stamps `_facility_id` / `_facility_name` into each insight so
-    consumers can distinguish per-facility rows."""
-    # Capture the takeaway object the worker persists.
+    """The worker persists facility_id directly on the SynthReportTakeaway
+    row via the constructor kwarg (no setattr, no sentinel-in-JSON)."""
     captured: list = []
 
     fake_db = MagicMock()
@@ -261,40 +246,27 @@ def test_generate_for_org_and_type_stamps_facility_sentinel(
         "recommended_actions": [],
     }
 
-    # Force the "no column" path so the sentinel branch fires.
-    with patch.object(worker, "_HAS_TAKEAWAY_FACILITY", False):
-        ok = worker._generate_for_org_and_type(
-            org_id="org-A",
-            org_name="Org Alpha",
-            report_type="google_ads",
-            start_date=datetime.now(timezone.utc) - timedelta(days=7),
-            end_date=datetime.now(timezone.utc),
-            window_slug="7d",
-            window_days=7,
-            facility_id="fac-1",
-            facility_name="Facility One",
-        )
+    ok = worker._generate_for_org_and_type(
+        org_id="org-A",
+        org_name="Org Alpha",
+        report_type="google_ads",
+        start_date=datetime.now(timezone.utc) - timedelta(days=7),
+        end_date=datetime.now(timezone.utc),
+        window_slug="7d",
+        window_days=7,
+        facility_id="fac-1",
+        facility_name="Facility One",
+    )
 
     assert ok is True
     assert len(captured) == 1
     row = captured[0]
     assert isinstance(row, SynthReportTakeaway)
     assert row.organization_id == "org-A"
-    # Insights now carry the per-facility sentinel.
-    assert row.insights[0]["_facility_id"] == "fac-1"
-    assert row.insights[0]["_facility_name"] == "Facility One"
-
-
-# ---------------------------------------------------------------------------
-# 6. Schema sanity — confirm the SynthReportTakeaway column flag stays in
-#    sync with reality. If/when Phase 2 lands the column, the flag flips
-#    and the worker swaps to setattr() persistence. This test guards both
-#    states.
-# ---------------------------------------------------------------------------
-
-def test_takeaway_facility_flag_matches_schema():
-    has_col = "facility_id" in {c.name for c in SynthReportTakeaway.__table__.columns}
-    assert worker._HAS_TAKEAWAY_FACILITY is has_col
+    assert row.facility_id == "fac-1"
+    # Insights are stored as Clarion produced them — no sentinel injection.
+    assert "_facility_id" not in row.insights[0]
+    assert "_facility_name" not in row.insights[0]
 
 
 # ---------------------------------------------------------------------------

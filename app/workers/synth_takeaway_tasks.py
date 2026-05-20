@@ -42,37 +42,18 @@ from app.llm.prompts import (
 # Facility-awareness (Epic 12 Phase 3.6)
 # ---------------------------------------------------------------------------
 #
-# The intent is one takeaway row per (org, facility, report_type, window).
-# However the substrate this phase depends on — `synth_report_takeaways.facility_id`
-# (column), `OrganizationSalesforceLead.facility_id` (column),
-# `CampaignPerformance.facility_id`, `MetaAdsInsightsDaily.facility_id`, the
-# FacilityResolver service, and the get_facility_context FastAPI dep — does
-# not yet exist on this branch (see ORCHESTRATOR SPLICES below).
+# One takeaway row per (org, facility, report_type, window). The substrate
+# (`facility_id` columns on synth_report_takeaways + the 4 read-side tables
+# this worker queries) was completed in migration 223 — see
+# `app/core/tenant.py:apply_facility_filter` for the canonical helper used
+# by HTTP request handlers. This worker is sync (no Request, no Depends) so
+# it builds filters inline using the same `model.facility_id == :id` shape.
 #
-# To stay forward-compatible without breaking the existing single-row-per-org
-# behaviour, we:
-#   - Loop facilities per org when the `Facility` table has rows for that org.
-#   - Pass `facility_id` into the data fetchers; they apply a facility filter
-#     ONLY on columns that exist (introspected via `hasattr(model, "facility_id")`).
-#   - Persist `facility_id` on the takeaway row via `setattr` when the column
-#     exists; if not, embed `{"facility_id": ...}` in the insights JSON payload
-#     so downstream consumers can still distinguish per-facility rows.
-#   - Fall back to a single "org-aggregate" row (facility_id=None) when the
-#     org has zero facilities — current production behaviour is preserved.
+# Orgs with zero active facilities still produce one aggregate row
+# (facility_id=None) so existing single-tenant orgs keep working.
 #
-# Tests in tests/test_facility_synth.py pin all four behaviours.
+# Tests in tests/test_facility_synth.py pin per-facility + aggregate rows.
 # ---------------------------------------------------------------------------
-
-
-def _takeaway_supports_facility() -> bool:
-    """True if SynthReportTakeaway has a real `facility_id` column on it.
-
-    Mapped at import time so the worker doesn't pay a reflection cost per row.
-    """
-    return "facility_id" in {c.name for c in SynthReportTakeaway.__table__.columns}
-
-
-_HAS_TAKEAWAY_FACILITY = _takeaway_supports_facility()
 
 
 def _list_facilities_for_org(db: Session, org_id: str) -> list[tuple[Optional[str], Optional[str]]]:
@@ -118,21 +99,6 @@ def resolve_facility_scope(
     if not raw or raw.lower() in {"all", "aggregate", "*"}:
         return None
     return raw
-
-
-def _facility_filter_if_supported(model, facility_id: Optional[str]):
-    """Return a SQLAlchemy filter expression for `model.facility_id == :id`,
-    or `None` when `facility_id` is None OR the model lacks the column.
-
-    This is the worker's local stand-in for the missing
-    `app.core.tenant.apply_facility_filter` substrate. When that substrate
-    lands, callers can swap to it.
-    """
-    if facility_id is None:
-        return None
-    if not hasattr(model, "facility_id"):
-        return None
-    return model.facility_id == facility_id
 
 
 class ClarionSynthFailure(RuntimeError):
@@ -214,39 +180,24 @@ def _run_takeaway_generation(window_slug: str, window_days: int) -> dict:
                     try:
                         start_date = end_date - timedelta(days=window_days)
 
-                        # Dedupe: facility-scoped when the column exists, org-wide
-                        # otherwise. The IS NOT DISTINCT FROM check handles the
-                        # NULL-equality case for the aggregate row.
-                        if _HAS_TAKEAWAY_FACILITY:
-                            existing = db.execute(text("""
-                                SELECT 1 FROM synth_report_takeaways
-                                WHERE organization_id = :org_id
-                                  AND report_type = :rt
-                                  AND window = :win
-                                  AND facility_id IS NOT DISTINCT FROM :fid
-                                  AND generated_at >= :cutoff
-                                LIMIT 1
-                            """), {
-                                "org_id": org_id,
-                                "rt": report_type,
-                                "win": window_slug,
-                                "fid": facility_id,
-                                "cutoff": dedupe_cutoff,
-                            }).fetchone()
-                        else:
-                            existing = db.execute(text("""
-                                SELECT 1 FROM synth_report_takeaways
-                                WHERE organization_id = :org_id
-                                  AND report_type = :rt
-                                  AND window = :win
-                                  AND generated_at >= :cutoff
-                                LIMIT 1
-                            """), {
-                                "org_id": org_id,
-                                "rt": report_type,
-                                "win": window_slug,
-                                "cutoff": dedupe_cutoff,
-                            }).fetchone()
+                        # Dedupe per (org, facility, report_type, window).
+                        # IS NOT DISTINCT FROM gives NULL = NULL equality so
+                        # the aggregate row (facility_id=NULL) dedupes correctly.
+                        existing = db.execute(text("""
+                            SELECT 1 FROM synth_report_takeaways
+                            WHERE organization_id = :org_id
+                              AND report_type = :rt
+                              AND window = :win
+                              AND facility_id IS NOT DISTINCT FROM :fid
+                              AND generated_at >= :cutoff
+                            LIMIT 1
+                        """), {
+                            "org_id": org_id,
+                            "rt": report_type,
+                            "win": window_slug,
+                            "fid": facility_id,
+                            "cutoff": dedupe_cutoff,
+                        }).fetchone()
 
                         if existing:
                             results["skipped"] += 1
@@ -423,18 +374,9 @@ def _generate_for_org_and_type(
         insights = insights_json.get("insights", [])
         recommended = insights_json.get("recommended_actions", [])
 
-        # When the schema does NOT yet have a `facility_id` column we still
-        # need consumers (read endpoint, frontend) to be able to tell rows
-        # apart. Stamp a sentinel on the insights JSON so the API can route
-        # without a migration. Removed automatically once the substrate lands.
-        if not _HAS_TAKEAWAY_FACILITY and facility_id:
-            insights = [
-                {**(i if isinstance(i, dict) else {"body": str(i)}), "_facility_id": facility_id, "_facility_name": facility_name}
-                for i in insights
-            ]
-
         takeaway = SynthReportTakeaway(
             organization_id=org_id,
+            facility_id=facility_id,
             period_start=start_date,
             period_end=end_date,
             report_type=report_type,
@@ -443,11 +385,6 @@ def _generate_for_org_and_type(
             recommended_actions=recommended,
             model_used=settings.ANTHROPIC_MODEL,
         )
-        # Set facility_id via setattr — if Phase 2 added the column it'll
-        # land in the table; otherwise SQLAlchemy ignores unknown attrs at
-        # construction time. Using setattr keeps the worker forward-compatible.
-        if _HAS_TAKEAWAY_FACILITY:
-            setattr(takeaway, "facility_id", facility_id)
 
         db.add(takeaway)
         db.commit()
@@ -486,9 +423,8 @@ def _fetch_sf_leads_data(
         OrganizationSalesforceLead.created_date >= start_date,
         OrganizationSalesforceLead.created_date <= end_date,
     ]
-    facility_clause = _facility_filter_if_supported(OrganizationSalesforceLead, facility_id)
-    if facility_clause is not None:
-        base.append(facility_clause)
+    if facility_id is not None:
+        base.append(OrganizationSalesforceLead.facility_id == facility_id)
     total = db.query(func.count(OrganizationSalesforceLead.id)).filter(*base).scalar() or 0
     if total == 0:
         return None
@@ -513,8 +449,8 @@ def _fetch_sf_leads_data(
         OrganizationSalesforceLead.created_date >= start_date - timedelta(days=window_days),
         OrganizationSalesforceLead.created_date < start_date,
     ]
-    if facility_clause is not None:
-        prior_filter.append(facility_clause)
+    if facility_id is not None:
+        prior_filter.append(OrganizationSalesforceLead.facility_id == facility_id)
     prior_total = db.query(func.count(OrganizationSalesforceLead.id)).filter(*prior_filter).scalar() or 0
 
     facility_line = f"Facility: {facility_name}" if facility_name else "Facility: (org-aggregate)"
@@ -559,9 +495,8 @@ def _fetch_sf_opps_data(
         OrganizationSalesforceOpportunity.created_date >= start_date,
         OrganizationSalesforceOpportunity.created_date <= end_date,
     ]
-    facility_clause = _facility_filter_if_supported(OrganizationSalesforceOpportunity, facility_id)
-    if facility_clause is not None:
-        base.append(facility_clause)
+    if facility_id is not None:
+        base.append(OrganizationSalesforceOpportunity.facility_id == facility_id)
     total = db.query(func.count(OrganizationSalesforceOpportunity.id)).filter(*base).scalar() or 0
     if total == 0:
         return None
@@ -581,8 +516,8 @@ def _fetch_sf_opps_data(
         OrganizationSalesforceOpportunity.created_date >= start_date - timedelta(days=window_days),
         OrganizationSalesforceOpportunity.created_date < start_date,
     ]
-    if facility_clause is not None:
-        prior_filter.append(facility_clause)
+    if facility_id is not None:
+        prior_filter.append(OrganizationSalesforceOpportunity.facility_id == facility_id)
     prior_total = db.query(func.count(OrganizationSalesforceOpportunity.id)).filter(*prior_filter).scalar() or 0
 
     facility_line = f"Facility: {facility_name}" if facility_name else "Facility: (org-aggregate)"
@@ -622,9 +557,8 @@ def _fetch_google_ads_data(
         CampaignPerformance.date >= start_date,
         CampaignPerformance.date <= end_date,
     ]
-    facility_clause = _facility_filter_if_supported(CampaignPerformance, facility_id)
-    if facility_clause is not None:
-        base_filter.append(facility_clause)
+    if facility_id is not None:
+        base_filter.append(CampaignPerformance.facility_id == facility_id)
 
     rows = db.query(
         CampaignPerformance.campaign_name,
@@ -669,8 +603,8 @@ def _fetch_google_ads_data(
         CampaignPerformance.date >= start_date - timedelta(days=window_days),
         CampaignPerformance.date < start_date,
     ]
-    if facility_clause is not None:
-        prior_filter.append(facility_clause)
+    if facility_id is not None:
+        prior_filter.append(CampaignPerformance.facility_id == facility_id)
     prior_spend = db.query(func.coalesce(func.sum(CampaignPerformance.cost_micros), 0)).filter(*prior_filter).scalar()
     prior_spend_usd = float(prior_spend or 0) / 1e6
     lines.extend(["", f"Prior {window_days}-day spend: ${prior_spend_usd:,.2f}", f"Current {window_days}-day spend: ${total_spend:,.2f}"])
@@ -696,9 +630,8 @@ def _fetch_meta_ads_data(
         MetaAdsInsightsDaily.date >= start_date,
         MetaAdsInsightsDaily.date <= end_date,
     ]
-    facility_clause = _facility_filter_if_supported(MetaAdsInsightsDaily, facility_id)
-    if facility_clause is not None:
-        base_filter.append(facility_clause)
+    if facility_id is not None:
+        base_filter.append(MetaAdsInsightsDaily.facility_id == facility_id)
 
     rows = db.query(
         MetaAdsInsightsDaily.campaign_id,
@@ -744,8 +677,8 @@ def _fetch_meta_ads_data(
         MetaAdsInsightsDaily.date >= start_date - timedelta(days=window_days),
         MetaAdsInsightsDaily.date < start_date,
     ]
-    if facility_clause is not None:
-        prior_filter.append(facility_clause)
+    if facility_id is not None:
+        prior_filter.append(MetaAdsInsightsDaily.facility_id == facility_id)
     prior_spend = db.query(func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0)).filter(*prior_filter).scalar()
     prior_spend_usd = float(prior_spend or 0)
     lines.extend(["", f"Prior {window_days}-day spend: ${prior_spend_usd:,.2f}", f"Current {window_days}-day spend: ${total_spend:,.2f}"])
