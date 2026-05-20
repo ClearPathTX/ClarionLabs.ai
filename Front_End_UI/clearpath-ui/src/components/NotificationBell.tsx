@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Bell, Check, CheckCheck, X, TrendingUp, AlertTriangle, Info } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import notificationApi, { type Notification, type NotificationStats } from '../services/notificationApi';
 
 const NotificationBell: React.FC = () => {
@@ -9,6 +10,7 @@ const NotificationBell: React.FC = () => {
   const [stats, setStats] = useState<NotificationStats | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0 });
+  const navigate = useNavigate();
 
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -94,6 +96,22 @@ const NotificationBell: React.FC = () => {
       }
     } catch (error) {
       console.error('Failed to mark all as read:', error);
+    }
+  };
+
+  // Click on the notification body — if extra_data carries a deep_link
+  // (Phase 4.7 unmapped-campaign notification), navigate there and mark
+  // the notification read.
+  const handleNotificationClick = async (notification: Notification) => {
+    const deepLink = (notification.extra_data as { deep_link?: string } | null | undefined)?.deep_link;
+    if (!deepLink) return;
+    try {
+      if (!notification.is_read) {
+        await handleMarkAsRead(notification.id);
+      }
+    } finally {
+      setIsOpen(false);
+      navigate(deepLink);
     }
   };
 
@@ -194,12 +212,17 @@ const NotificationBell: React.FC = () => {
             </div>
           ) : (
             <div className="divide-y divide-navy-500/30">
-              {notifications.map(notification => (
+              {notifications.map(notification => {
+                const hasDeepLink = Boolean(
+                  (notification.extra_data as { deep_link?: string } | null | undefined)?.deep_link
+                );
+                return (
                 <div
                   key={notification.id}
+                  onClick={hasDeepLink ? () => handleNotificationClick(notification) : undefined}
                   className={`p-4 transition-all hover:bg-navy-700/50 ${
                     !notification.is_read ? 'bg-navy-700/30' : ''
-                  }`}
+                  } ${hasDeepLink ? 'cursor-pointer' : ''}`}
                 >
                   <div className="flex items-start gap-3">
                     <div className="flex-shrink-0 mt-1">
@@ -214,7 +237,10 @@ const NotificationBell: React.FC = () => {
                           {notification.title}
                         </h4>
                         <button
-                          onClick={() => handleDeleteNotification(notification.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteNotification(notification.id);
+                          }}
                           className="flex-shrink-0 text-gray-500 hover:text-red-400 transition-colors"
                         >
                           <X className="w-4 h-4" />
@@ -250,7 +276,10 @@ const NotificationBell: React.FC = () => {
                         </span>
                         {!notification.is_read && (
                           <button
-                            onClick={() => handleMarkAsRead(notification.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleMarkAsRead(notification.id);
+                            }}
                             className="flex items-center gap-1 text-xs text-primary-400 hover:text-primary-300 transition-colors"
                           >
                             <Check className="w-3 h-3" />
@@ -261,7 +290,8 @@ const NotificationBell: React.FC = () => {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

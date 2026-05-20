@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import {
   DndContext,
@@ -84,6 +85,33 @@ export function FacilitiesPage() {
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  // Phase 4.7 — when arriving from an "unmapped campaign" notification,
+  // ?open_override=<platform>:<account_id>:<campaign_id> auto-opens the
+  // override modal pre-filled with the new campaign so the admin can map
+  // it with one click.
+  const [searchParams, setSearchParams] = useSearchParams()
+  useEffect(() => {
+    const raw = searchParams.get('open_override')
+    if (!raw) return
+    const parts = raw.split(':')
+    if (parts.length < 3) return
+    const [platform, account_id, ...campaignParts] = parts
+    const campaign_id = campaignParts.join(':')
+    if (!platform || !account_id || !campaign_id) return
+    setOverrideForm((prev) => ({
+      ...prev,
+      platform: (platform === 'google' ? 'google' : 'meta') as 'google' | 'meta',
+      account_id,
+      campaign_id,
+      campaign_name: prev.campaign_name || '',
+    }))
+    setOverrideOpen(true)
+    // Strip the param so a remount or back-nav doesn't reopen the modal.
+    const next = new URLSearchParams(searchParams)
+    next.delete('open_override')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
 
   const defaultFacility = useMemo(
     () => facilities.find((f) => f.is_default) ?? null,

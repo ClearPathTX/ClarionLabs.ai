@@ -525,3 +525,169 @@ class TestLogAuditFacilityId:
 
         assert len(captured) == 1
         assert captured[0].facility_id is None
+
+
+# ---------------------------------------------------------------------------
+# 4.7 — Unmapped-campaign notifications
+# ---------------------------------------------------------------------------
+
+
+class TestUnmappedCampaignNotification:
+    """`notify_unmapped_campaign` only fires when the campaign is NEW to a
+    SHARED ad account (an account with ≥1 override row already). Dedupes
+    within a 24h window."""
+
+    def _build_db(
+        self,
+        *,
+        is_shared=False,
+        already_mapped=False,
+        recent_notification=False,
+    ):
+        """MagicMock db that routes each query chain to the right scalar/first."""
+        from app.models.sqlalchemy_models import (
+            FacilityCampaignOverride,
+            Notification,
+        )
+
+        db = MagicMock()
+        call_log = {"_mapped_check": 0, "_shared_check": 0, "_dedup_check": 0}
+
+        def _query_side_effect(target):
+            chain = MagicMock()
+            if target is FacilityCampaignOverride.id:
+                # The helper queries this twice with different filters:
+                # 1. campaign-already-mapped check
+                # 2. shared-account check
+                # Track call order via a counter.
+                def _filter_side_effect(*args, **kwargs):
+                    sub = MagicMock()
+                    if call_log["_mapped_check"] == 0:
+                        call_log["_mapped_check"] = 1
+                        sub.limit.return_value.first.return_value = (
+                            object() if already_mapped else None
+                        )
+                    else:
+                        call_log["_shared_check"] += 1
+                        sub.limit.return_value.first.return_value = (
+                            object() if is_shared else None
+                        )
+                    return sub
+
+                chain.filter.side_effect = _filter_side_effect
+                return chain
+            if target is Notification.id:
+                chain.filter.return_value.filter.return_value.limit.return_value.first.return_value = (
+                    object() if recent_notification else None
+                )
+                # Some code paths skip the inner JSONB filter and just hit
+                # base.limit().first(); cover both.
+                chain.filter.return_value.limit.return_value.first.return_value = (
+                    object() if recent_notification else None
+                )
+                return chain
+            return chain
+
+        db.query.side_effect = _query_side_effect
+        return db
+
+    def test_no_fire_on_non_shared_account(self):
+        """An account with zero override rows is single-facility — no notify."""
+        from app.services.facility_notification_service import notify_unmapped_campaign
+
+        db = self._build_db(is_shared=False)
+        with patch(
+            "app.services.facility_notification_service.notify_managers"
+        ) as mock_notify:
+            fired = notify_unmapped_campaign(
+                db,
+                organization_id="org-A",
+                platform="meta",
+                account_id="act-1",
+                campaign_id="camp-99",
+                campaign_name="My Campaign",
+            )
+        assert fired is False
+        mock_notify.assert_not_called()
+
+    def test_fires_on_shared_account_new_campaign(self):
+        """Shared account + new campaign + no recent notify → fire."""
+        from app.services.facility_notification_service import notify_unmapped_campaign
+
+        db = self._build_db(is_shared=True, recent_notification=False)
+        with patch(
+            "app.services.facility_notification_service.notify_managers"
+        ) as mock_notify:
+            fired = notify_unmapped_campaign(
+                db,
+                organization_id="org-A",
+                platform="meta",
+                account_id="act-1",
+                campaign_id="camp-99",
+                campaign_name="My Campaign",
+            )
+        assert fired is True
+        mock_notify.assert_called_once()
+        # extra_data should carry the deep_link
+        call_kwargs = mock_notify.call_args.kwargs
+        assert call_kwargs["event_type"] == "unmapped_campaign"
+        assert "deep_link" in call_kwargs["extra_data"]
+        assert "meta:act-1:camp-99" in call_kwargs["extra_data"]["deep_link"]
+
+    def test_no_fire_when_already_mapped(self):
+        """Campaign that already has an override row → no notify (it's
+        mapped, just wasn't routed for this lead because the per-lead
+        path used the campaign's own facility)."""
+        from app.services.facility_notification_service import notify_unmapped_campaign
+
+        db = self._build_db(is_shared=True, already_mapped=True)
+        with patch(
+            "app.services.facility_notification_service.notify_managers"
+        ) as mock_notify:
+            fired = notify_unmapped_campaign(
+                db,
+                organization_id="org-A",
+                platform="meta",
+                account_id="act-1",
+                campaign_id="camp-99",
+                campaign_name="My Campaign",
+            )
+        assert fired is False
+        mock_notify.assert_not_called()
+
+    def test_dedup_within_24h(self):
+        """Already notified within 24h → suppress repeat."""
+        from app.services.facility_notification_service import notify_unmapped_campaign
+
+        db = self._build_db(is_shared=True, recent_notification=True)
+        with patch(
+            "app.services.facility_notification_service.notify_managers"
+        ) as mock_notify:
+            fired = notify_unmapped_campaign(
+                db,
+                organization_id="org-A",
+                platform="meta",
+                account_id="act-1",
+                campaign_id="camp-99",
+                campaign_name="My Campaign",
+            )
+        assert fired is False
+        mock_notify.assert_not_called()
+
+    def test_no_fire_when_campaign_id_missing(self):
+        from app.services.facility_notification_service import notify_unmapped_campaign
+
+        db = self._build_db(is_shared=True)
+        with patch(
+            "app.services.facility_notification_service.notify_managers"
+        ) as mock_notify:
+            fired = notify_unmapped_campaign(
+                db,
+                organization_id="org-A",
+                platform="meta",
+                account_id="act-1",
+                campaign_id=None,
+                campaign_name="My Campaign",
+            )
+        assert fired is False
+        mock_notify.assert_not_called()

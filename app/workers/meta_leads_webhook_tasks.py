@@ -256,6 +256,37 @@ def fetch_and_store_meta_lead(
                 f"(page={page_id}, form={actual_form_id})"
             )
 
+            # ── Phase 4.7 — unmapped-campaign notification ──────────
+            # If the campaign is new to a shared Meta account (an account
+            # that already has at least one override row), alert org
+            # admins so they can route it. Safe: fails silently.
+            try:
+                campaign_id_for_notify = lead_data.get("campaign_id")
+                if campaign_id_for_notify:
+                    account_id_for_notify = (
+                        db.query(MetaAdsCampaign.account_id)
+                        .filter(MetaAdsCampaign.campaign_id == str(campaign_id_for_notify))
+                        .scalar()
+                    )
+                    if account_id_for_notify:
+                        from app.services.facility_notification_service import (
+                            notify_unmapped_campaign,
+                        )
+                        notify_unmapped_campaign(
+                            db,
+                            organization_id=organization_id,
+                            platform="meta",
+                            account_id=account_id_for_notify,
+                            campaign_id=str(campaign_id_for_notify),
+                            campaign_name=lead_data.get("campaign_name"),
+                        )
+                        db.commit()
+            except Exception as notify_err:
+                logger.warning(
+                    f"unmapped_campaign notify failed for org {organization_id} "
+                    f"campaign={lead_data.get('campaign_id')}: {notify_err}"
+                )
+
             # ── Create linked CRM prospect ──────────────────────────
             try:
                 from app.services.crm_prospect_intake import create_prospect_from_source
