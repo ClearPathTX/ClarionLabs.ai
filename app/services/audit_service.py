@@ -58,16 +58,24 @@ def log_audit(
     resource_id: Optional[str] = None,
     ip_address: Optional[str] = None,
     changes: Optional[dict] = None,
+    facility_id: Optional[str] = None,
 ):
     """
     Write an audit entry to the same db session.
 
     Commits atomically with the caller's data mutation.
     Wrapped in try/except so audit failure never blocks operations.
+
+    facility_id (Epic 12 Phase 4.6): when set, stamps the resource's
+    facility on the audit row so compliance queries can filter at the
+    audit_log level. Pass the *resource's* facility (e.g. lead.facility_id)
+    rather than the actor's request context — bulk updates may touch
+    resources across multiple facilities.
     """
     try:
         entry = AuditLog(
             organization_id=org_id,
+            facility_id=facility_id,
             user_id=user_id,
             action=action,
             resource_type=resource_type,

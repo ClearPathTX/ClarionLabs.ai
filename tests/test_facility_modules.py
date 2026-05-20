@@ -480,3 +480,48 @@ class TestMetaLeadFacilityResolution:
             resolver=resolver,
         )
         assert result is None
+
+
+# ---------------------------------------------------------------------------
+# 4.6 — Audit log accepts and persists facility_id
+# ---------------------------------------------------------------------------
+
+
+class TestLogAuditFacilityId:
+    """`log_audit()` accepts the new facility_id kwarg and stamps it on
+    the AuditLog row going into the session."""
+
+    def test_facility_id_kwarg_stamped_on_row(self):
+        from app.services.audit_service import log_audit, ACTION_CREATE
+
+        db = MagicMock()
+        captured = []
+        db.add.side_effect = lambda obj: captured.append(obj)
+
+        log_audit(
+            db, "org-A", user_id=1,
+            action=ACTION_CREATE, resource_type="CRMLead",
+            resource_id="42", ip_address="127.0.0.1",
+            facility_id="fac-X",
+        )
+
+        assert len(captured) == 1
+        row = captured[0]
+        assert row.organization_id == "org-A"
+        assert row.facility_id == "fac-X"
+        assert row.action == "create"
+        assert row.resource_type == "CRMLead"
+
+    def test_facility_id_defaults_to_none(self):
+        """Existing call sites that don't pass facility_id still work — the
+        row is written with facility_id=None (unscoped audit entry)."""
+        from app.services.audit_service import log_audit, ACTION_VIEW
+
+        db = MagicMock()
+        captured = []
+        db.add.side_effect = lambda obj: captured.append(obj)
+
+        log_audit(db, "org-A", user_id=1, action=ACTION_VIEW, resource_type="lead_list")
+
+        assert len(captured) == 1
+        assert captured[0].facility_id is None

@@ -300,7 +300,8 @@ async def get_leads(
         log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
                   ACTION_VIEW, "lead_list", ip_address=get_client_ip(request),
                   changes={"status": status, "search": search, "date_from": str(date_from) if date_from else None,
-                           "date_to": str(date_to) if date_to else None, "page": page, "results": total})
+                           "date_to": str(date_to) if date_to else None, "page": page, "results": total},
+                  facility_id=facility_ctx.facility_id if facility_ctx else None)
 
         # Build list items with lightweight completeness score
         lead_items = []
@@ -372,7 +373,8 @@ async def get_deleted_leads(
 
         log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
                   ACTION_VIEW, "deleted_leads", ip_address=get_client_ip(request),
-                  changes={"page": page, "results": total})
+                  changes={"page": page, "results": total},
+                  facility_id=facility_ctx.facility_id if facility_ctx else None)
 
         return LeadsListResponse(
             leads=[LeadListItem.model_validate(lead) for lead in leads],
@@ -589,6 +591,7 @@ async def get_my_leads(
             db, org_id, user.id if user else None, ACTION_VIEW, "my_leads",
             ip_address=get_client_ip(request),
             changes={"bucket": bucket, "created": created, "owner": owner, "total": total},
+            facility_id=facility_ctx.facility_id if facility_ctx else None,
         )
 
         total_pages = (total + page_size - 1) // page_size if page_size else 1
@@ -667,6 +670,7 @@ async def bulk_assign_lead_label(
         db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead_bulk_label",
         resource_id=f"bulk:{len(leads)}", ip_address=get_client_ip(request),
         changes={"tag": data.tag, "updated_count": updated},
+        facility_id=facility_ctx.facility_id if facility_ctx else None,
     )
     return BulkLeadLabelResponse(updated_count=updated)
 
@@ -750,6 +754,7 @@ async def bulk_send_lead_email(
         db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead_bulk_email",
         resource_id=f"bulk_email:{sent}", ip_address=get_client_ip(request),
         changes={"sent": sent, "failed": failed, "skipped": skipped},
+        facility_id=facility_ctx.facility_id if facility_ctx else None,
     )
     return BulkLeadEmailResponse(sent_count=sent, failed_count=failed, skipped_no_email=skipped)
 
@@ -890,6 +895,7 @@ async def import_leads_csv(
             db, org_id, user.id if user else None, ACTION_CREATE, "CRMLead_import",
             ip_address=get_client_ip(request),
             changes={"created": created, "errors_count": len(errors)},
+            facility_id=resolved_facility_id,
         )
         db.commit()
 
@@ -926,7 +932,8 @@ async def get_lead_by_id(
         # HIPAA audit: log PHI access
         log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
                   ACTION_VIEW, "lead", resource_id=str(lead_id),
-                  ip_address=get_client_ip(request))
+                  ip_address=get_client_ip(request),
+                  facility_id=getattr(lead, "facility_id", None))
 
         # Convert to dict for potential enrichment
         lead_data = LeadDetail.model_validate(lead).model_dump()
@@ -1097,7 +1104,8 @@ async def create_lead(
 
         db.add(new_lead)
         log_audit(db, org_id, user.id if user else None, ACTION_CREATE, "CRMLead",
-                  resource_id=lead_id, ip_address=get_client_ip(request))
+                  resource_id=lead_id, ip_address=get_client_ip(request),
+                  facility_id=getattr(new_lead, "facility_id", None))
         db.commit()
         db.refresh(new_lead)
 
@@ -1195,7 +1203,8 @@ async def bulk_update_leads(
         log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead_bulk",
                   ip_address=get_client_ip(request),
                   changes={"lead_ids": bulk_data.lead_ids, "updates": bulk_data.updates,
-                           "updated_count": updated_count, "failed_count": len(failed_ids)})
+                           "updated_count": updated_count, "failed_count": len(failed_ids)},
+                  facility_id=facility_ctx.facility_id if facility_ctx else None)
         db.commit()
 
         logger.info(f"Bulk updated {updated_count} leads, {len(failed_ids)} failed")
@@ -1272,7 +1281,8 @@ async def bulk_delete_leads(
         log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMLead_bulk",
                   ip_address=get_client_ip(request),
                   changes={"lead_ids": bulk_data.lead_ids, "deleted_count": updated_count,
-                           "failed_count": len(failed_ids)})
+                           "failed_count": len(failed_ids)},
+                  facility_id=facility_ctx.facility_id if facility_ctx else None)
         db.commit()
 
         logger.info(f"Bulk deleted {updated_count} leads, {len(failed_ids)} failed")
@@ -1323,7 +1333,8 @@ async def delete_lead(
         lead.updated_at = datetime.now()
 
         log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMLead",
-                  resource_id=str(lead_id), ip_address=get_client_ip(request))
+                  resource_id=str(lead_id), ip_address=get_client_ip(request),
+                  facility_id=getattr(lead, "facility_id", None))
         db.commit()
 
         logger.info(f"Soft deleted lead {lead_id} by user {user.id if user else 'API'}")
@@ -1365,7 +1376,8 @@ async def restore_lead(
 
         log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead",
                   resource_id=str(lead_id), ip_address=get_client_ip(request),
-                  changes={"action": "restore", "is_deleted": {"old": True, "new": False}})
+                  changes={"action": "restore", "is_deleted": {"old": True, "new": False}},
+                  facility_id=getattr(lead, "facility_id", None))
         db.commit()
         db.refresh(lead)
 
@@ -1610,7 +1622,8 @@ async def update_lead_status(
         lead.updated_at = datetime.now()
 
         log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead",
-                  resource_id=str(lead_id), ip_address=get_client_ip(request))
+                  resource_id=str(lead_id), ip_address=get_client_ip(request),
+                  facility_id=getattr(lead, "facility_id", None))
         db.commit()
         db.refresh(lead)
 
@@ -1736,7 +1749,8 @@ async def get_lead_calls(
         # HIPAA audit: log call record access
         log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
                   ACTION_VIEW, "call_records", resource_id=str(lead_id),
-                  ip_address=get_client_ip(request))
+                  ip_address=get_client_ip(request),
+                  facility_id=getattr(lead, "facility_id", None))
 
         if not lead.gclid:
             return []
@@ -1991,6 +2005,7 @@ async def refer_out_lead(
         ACTION_UPDATE, "lead", resource_id=str(lead_id),
         ip_address=get_client_ip(request),
         changes={"action": "refer_out", "referral_org": data.referral_org},
+        facility_id=getattr(lead, "facility_id", None),
     )
 
     # Fire notification to managers

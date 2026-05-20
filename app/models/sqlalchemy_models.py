@@ -4859,6 +4859,10 @@ class AuditLog(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    # Multi-facility tenancy (Epic 12 Phase 4.6). No FK — audit rows must
+    # survive facility deletion. Nullable so api-key / all-facilities paths
+    # can still write audit entries unscoped.
+    facility_id = Column(String(36), nullable=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
 
     # Action details
