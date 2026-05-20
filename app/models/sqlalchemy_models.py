@@ -4570,6 +4570,10 @@ class OrganizationGoogleAdsAccount(Base):
 
     id = Column(String(36), primary_key=True, default=_generate_uuid)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Multi-facility tenancy (Epic 12 Phase 2.1). Set on insert by the sync
+    # layer via FacilityResolver.resolve_account_to_facility; existing rows
+    # backfilled to the org's default facility via migration 210.
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
     oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     customer_id = Column(BigInteger, nullable=False)  # Google Ads customer ID
     customer_name = Column(String(255), nullable=True)
@@ -4632,6 +4636,8 @@ class OrganizationMetaAdsAccount(Base):
 
     id = Column(String(36), primary_key=True, default=_generate_uuid)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Multi-facility tenancy (Epic 12 Phase 2.1).
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
     oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     account_id = Column(String(50), nullable=False)
     account_name = Column(String(255), nullable=True)
@@ -4677,6 +4683,8 @@ class OrganizationGA4Account(Base):
 
     id = Column(String(36), primary_key=True, default=_generate_uuid)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Multi-facility tenancy (Epic 12 Phase 2.1).
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
     oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     property_id = Column(String(50), nullable=False)  # GA4 property ID (e.g., "123456789")
     property_name = Column(String(255), nullable=True)
