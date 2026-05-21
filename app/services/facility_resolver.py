@@ -78,10 +78,15 @@ class FacilityResolver:
         self._account_to_facility: Optional[dict[_AccountKey, str]] = None
         self._campaign_to_facility: Optional[dict[_CampaignKey, str]] = None
         self._lead_source_rows: Optional[list[tuple[str, Optional[str], Optional[str], str]]] = None
+        # CTM tracking-number → facility cache. The key is the formatted
+        # phone number as it appears on call_level_data.tracking_number;
+        # the value is the owning facility from organization_ctm_tracking_numbers.
+        self._tracking_to_facility: Optional[dict[str, str]] = None
         if prewarmed:
             self._load_account_cache()
             self._load_campaign_cache()
             self._load_lead_source_cache()
+            self._load_tracking_cache()
 
     # ── Construction ──────────────────────────────────────────────────────
 
@@ -183,6 +188,39 @@ class FacilityResolver:
             for source_value, filter_field, filter_value, facility_id in rows
         ]
 
+    def _load_tracking_cache(self) -> None:
+        """Load active CTM tracking numbers → facility mapping for the org.
+
+        `call_level_data.tracking_number` carries the formatted phone
+        number as written by the CTM sync. We join through the matching
+        `organization_ctm_tracking_numbers.phone_number` row to derive
+        facility at read time, instead of stamping `call_level_data`
+        with a facility column.
+
+        Skip rows where `facility_id IS NULL` — that tracking number
+        isn't assigned to a facility yet, so a derivation lookup should
+        return None (caller decides how to treat NULL: include in all-
+        facilities aggregate, exclude in specific-facility queries).
+        """
+        cache: dict[str, str] = {}
+        rows = self.db.execute(
+            text(
+                """
+                SELECT phone_number, facility_id
+                FROM organization_ctm_tracking_numbers
+                WHERE organization_id = :org_id
+                  AND is_active = true
+                  AND facility_id IS NOT NULL
+                """
+            ),
+            {"org_id": self.organization_id},
+        ).fetchall()
+        for phone_number, facility_id in rows:
+            if phone_number:
+                cache[phone_number] = facility_id
+
+        self._tracking_to_facility = cache
+
     # ── Phase 3 read-path methods ─────────────────────────────────────────
 
     def get_facility_campaign_scope(
@@ -269,6 +307,42 @@ class FacilityResolver:
         if override:
             return override
         return self.resolve_account_to_facility(platform, account_id)
+
+    def resolve_tracking_number_to_facility(
+        self, phone_number: str
+    ) -> Optional[str]:
+        """Resolve a CTM tracking number (formatted phone) to its facility.
+
+        Used by `app/services/facility_derivation.py::derive_call_facility`
+        to derive the facility for `call_level_data` rows at read time.
+
+        Returns None if the tracking number isn't assigned to a facility
+        (the mapping row is missing or facility_id IS NULL). Callers in
+        all-facilities mode should treat None as "visible"; callers in
+        specific-facility mode should treat None as "filtered out".
+        """
+        if not phone_number:
+            return None
+        if self._tracking_to_facility is None:
+            self._load_tracking_cache()
+        return (self._tracking_to_facility or {}).get(phone_number)
+
+    def get_facility_tracking_numbers(
+        self, facility_id: str
+    ) -> list[str]:
+        """Return the formatted phone numbers routed to this facility.
+
+        Used by derivation helpers that need an `IN (...)` filter over
+        the facility's CTM tracking numbers (cheaper than a JOIN when
+        the facility owns ≤100 numbers — which is the common case).
+        """
+        if self._tracking_to_facility is None:
+            self._load_tracking_cache()
+        return [
+            phone_number
+            for phone_number, f_id in (self._tracking_to_facility or {}).items()
+            if f_id == facility_id
+        ]
 
     def resolve_lead_source_to_facility(
         self,
