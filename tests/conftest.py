@@ -114,6 +114,17 @@ def _compile_textclause_sqlite(element, compiler, **kw):
     text = element.text
     # Drop Postgres cast suffixes (e.g. ::jsonb, ::uuid). Defaults like 'now()'
     # stay as bare text; SQLite parses them as functions / literals just fine.
+    #
+    # IMPORTANT: only fire the rewrite when the text actually contains a
+    # `::cast` pattern. Otherwise this shim wraps every runtime text()
+    # query and SQLAlchemy 2.0 doesn't know how to thread bind parameters
+    # through the rewritten string — `text('SELECT :org_id')` would lose
+    # its `:org_id` placeholder and SQLite would error with
+    # "Incorrect number of bindings supplied". The cast pattern is only
+    # used in `server_default` strings, never in runtime queries, so
+    # gating on its presence avoids the runtime-query breakage.
+    if "::" not in text:
+        return compiler.visit_textclause(element, **kw)
     return _PG_CAST.sub("", text)
 
 
@@ -175,6 +186,7 @@ from app.models.sqlalchemy_models import (
     # / UserFacilityAssignment FK into Facility; ad-account tables carry
     # facility_id FKs that the assignment endpoint flips.
     Facility, UserFacilityAssignment, FacilityCampaignOverride,
+    FacilityLeadSourceOverride,
     OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
@@ -286,6 +298,7 @@ _TEST_TABLES = [
     Facility.__table__,
     UserFacilityAssignment.__table__,
     FacilityCampaignOverride.__table__,
+    FacilityLeadSourceOverride.__table__,
     OrganizationGoogleAdsAccount.__table__,
     OrganizationMetaAdsAccount.__table__,
 ]
@@ -374,6 +387,23 @@ def test_engine():
         _table.indexes.update(_new_indexes)
 
     Base.metadata.create_all(bind=engine, tables=_TEST_TABLES)
+
+    # The resolver queries `organization_ctm_tracking_numbers` directly via
+    # `db.execute(text(...))` — no ORM model exists for that table in this
+    # repo, so `create_all` can't pick it up. Create a minimal SQLite-compatible
+    # version so the resolver's `_load_tracking_cache` doesn't error under
+    # tenant-isolation tests. Production schema is created by alembic
+    # migration 206 / 208 (Phase 2.1).
+    with engine.begin() as conn:
+        conn.execute(_TextClause("""
+            CREATE TABLE IF NOT EXISTS organization_ctm_tracking_numbers (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL,
+                facility_id TEXT,
+                phone_number TEXT,
+                is_active BOOLEAN NOT NULL DEFAULT 1
+            )
+        """))
     yield engine
 
 

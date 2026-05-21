@@ -112,10 +112,14 @@ class FacilityResolver:
         """
         cache: dict[_AccountKey, str] = {}
 
+        # `customer_id` is BIGINT in Postgres but TEXT-keyed in the cache.
+        # Cast in Python (not via `::text` in SQL) so the same query works
+        # under SQLite (where the `::text` cast collides with SQLAlchemy's
+        # `text()` named-param parser — `:text` is treated as a bind).
         google_rows = self.db.execute(
             text(
                 """
-                SELECT customer_id::text, facility_id
+                SELECT customer_id, facility_id
                 FROM organization_google_ads_accounts
                 WHERE organization_id = :org_id
                   AND facility_id IS NOT NULL
@@ -124,7 +128,7 @@ class FacilityResolver:
             {"org_id": self.organization_id},
         ).fetchall()
         for customer_id, facility_id in google_rows:
-            cache[("google", customer_id)] = facility_id
+            cache[("google", str(customer_id))] = facility_id
 
         meta_rows = self.db.execute(
             text(
