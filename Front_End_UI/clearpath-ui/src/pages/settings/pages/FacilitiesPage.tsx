@@ -774,7 +774,7 @@ function FacilityGoalsRow({
   current: Record<string, FacilityGoalSummary>
   onChanged: () => void
 }) {
-  const { showToast } = useToast()
+  const { success, error: toastError } = useToast()
   const [open, setOpen] = useState(false)
   const [draftMetric, setDraftMetric] = useState<FacilityGoalMetric>('cpl')
   const [draftValue, setDraftValue] = useState('')
@@ -786,7 +786,7 @@ function FacilityGoalsRow({
   const handleSave = async () => {
     const v = parseFloat(draftValue)
     if (!Number.isFinite(v) || v < 0) {
-      showToast('Enter a non-negative target value', { type: 'error' })
+      toastError('Enter a non-negative target value')
       return
     }
     setSaving(true)
@@ -796,15 +796,12 @@ function FacilityGoalsRow({
         target_value: v,
         period: draftPeriod,
       })
-      showToast(`Goal set for ${facility.name}`, { type: 'success' })
+      success(`Goal set for ${facility.name}`)
       setDraftValue('')
       setOpen(false)
       onChanged()
     } catch (e) {
-      showToast(
-        e instanceof Error ? e.message : 'Failed to save goal',
-        { type: 'error' },
-      )
+      toastError(e instanceof Error ? e.message : 'Failed to save goal')
     } finally {
       setSaving(false)
     }
@@ -816,13 +813,10 @@ function FacilityGoalsRow({
     if (!window.confirm(`Clear ${metric} goal for ${facility.name}?`)) return
     try {
       await saasApi.deleteFacilityGoal(facility.id, summary.goal_id)
-      showToast('Goal cleared', { type: 'success' })
+      success('Goal cleared')
       onChanged()
     } catch (e) {
-      showToast(
-        e instanceof Error ? e.message : 'Failed to clear goal',
-        { type: 'error' },
-      )
+      toastError(e instanceof Error ? e.message : 'Failed to clear goal')
     }
   }
 
