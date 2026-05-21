@@ -405,10 +405,14 @@ export function BNotesBubble() {
   return (
     <div
       style={containerStyle}
-      className="flex flex-col rounded-2xl shadow-2xl border border-base-300 bg-base-100 overflow-hidden"
+      className="flex flex-col rounded-2xl shadow-2xl overflow-hidden border
+                 border-slate-200 dark:border-slate-700
+                 bg-white dark:bg-slate-900
+                 text-slate-900 dark:text-slate-100"
     >
       {/* Header — drag handle. Logo-themed: dark glassy fill + iridescent
-          top rim, matching the bubble FAB. */}
+          top rim, matching the bubble FAB. Stays dark in both light + dark
+          mode so the logo feel is consistent with the bubble. */}
       <div
         className="relative flex items-center gap-2 px-3 py-2 text-white cursor-move select-none"
         style={{
@@ -420,7 +424,7 @@ export function BNotesBubble() {
         onPointerUp={onDragPointerUp}
         onPointerCancel={onDragPointerUp}
       >
-        {/* Iridescent top-rim strip — same pastel conic palette as the FAB. */}
+        {/* Iridescent top-rim strip — same pastel palette as the FAB. */}
         <div
           aria-hidden
           className="absolute inset-x-0 top-0 h-[2px]"
@@ -446,8 +450,10 @@ export function BNotesBubble() {
       {/* Body */}
       <div className="flex-1 flex min-h-0">
         {/* Sidebar: past notes */}
-        <div className="w-40 shrink-0 border-r border-base-300 flex flex-col bg-base-200/40">
-          <div className="px-2 py-2 border-b border-base-300 flex items-center gap-1">
+        <div className="w-40 shrink-0 flex flex-col
+                        border-r border-slate-200 dark:border-slate-700
+                        bg-slate-50 dark:bg-slate-800/60">
+          <div className="px-2 py-2 border-b border-slate-200 dark:border-slate-700 flex items-center gap-1">
             <button
               type="button"
               onClick={handleNew}
@@ -459,10 +465,10 @@ export function BNotesBubble() {
           </div>
           <div className="flex-1 overflow-y-auto">
             {loading && notes.length === 0 && (
-              <div className="p-3 text-xs opacity-60">Loading…</div>
+              <div className="p-3 text-xs text-slate-500 dark:text-slate-400">Loading…</div>
             )}
             {!loading && notes.length === 0 && (
-              <div className="p-3 text-xs opacity-60">
+              <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
                 No notes yet. Click "+ New" to start.
               </div>
             )}
@@ -472,12 +478,18 @@ export function BNotesBubble() {
                 type="button"
                 onClick={() => setActiveId(n.id)}
                 className={
-                  'w-full text-left px-2 py-2 border-b border-base-300/60 hover:bg-base-300/40 ' +
-                  (n.id === activeId ? 'bg-base-300/60' : '')
+                  'w-full text-left px-2 py-2 border-b ' +
+                  'border-slate-200/70 dark:border-slate-700/60 ' +
+                  'hover:bg-slate-100 dark:hover:bg-slate-700/50 ' +
+                  (n.id === activeId
+                    ? 'bg-slate-200/80 dark:bg-slate-700/70'
+                    : '')
                 }
               >
-                <div className="text-xs font-semibold truncate">{n.title || 'Untitled'}</div>
-                <div className="text-[10px] opacity-50 truncate">
+                <div className="text-xs font-semibold truncate text-slate-900 dark:text-slate-100">
+                  {n.title || 'Untitled'}
+                </div>
+                <div className="text-[10px] truncate text-slate-500 dark:text-slate-400">
                   {new Date(n.updated_at).toLocaleString()}
                 </div>
               </button>
@@ -486,7 +498,8 @@ export function BNotesBubble() {
         </div>
 
         {/* Editor */}
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0
+                        bg-white dark:bg-slate-900">
           {activeNote ? (
             <>
               <input
@@ -494,22 +507,35 @@ export function BNotesBubble() {
                 value={draftTitle}
                 onChange={(e) => setDraftTitle(e.target.value)}
                 placeholder="Untitled"
-                className="input input-sm input-ghost focus:outline-none border-b border-base-300 rounded-none px-3 font-semibold"
+                className="px-3 py-2 font-semibold text-sm
+                           bg-transparent
+                           text-slate-900 dark:text-slate-100
+                           placeholder:text-slate-400 dark:placeholder:text-slate-500
+                           border-b border-slate-200 dark:border-slate-700
+                           focus:outline-none"
               />
               <textarea
                 value={draftBody}
                 onChange={(e) => setDraftBody(e.target.value)}
                 placeholder="Write your notes here…"
-                className="textarea flex-1 w-full resize-none focus:outline-none rounded-none border-0 text-sm leading-relaxed"
+                className="flex-1 w-full resize-none px-3 py-2 text-sm leading-relaxed
+                           bg-transparent
+                           text-slate-900 dark:text-slate-100
+                           placeholder:text-slate-400 dark:placeholder:text-slate-500
+                           border-0 focus:outline-none"
               />
-              <div className="flex items-center gap-2 px-3 py-1.5 border-t border-base-300 bg-base-200/40 text-[11px] opacity-60">
+              <div className="flex items-center gap-2 px-3 py-1.5 text-[11px]
+                              border-t border-slate-200 dark:border-slate-700
+                              bg-slate-50 dark:bg-slate-800/40
+                              text-slate-500 dark:text-slate-400">
                 <span>
                   {dirtyRef.current ? 'Saving…' : 'Saved'}
                 </span>
                 <div className="flex-1" />
                 <button
                   type="button"
-                  className="btn btn-xs btn-ghost text-error"
+                  className="px-2 py-0.5 rounded text-red-600 dark:text-red-400
+                             hover:bg-red-50 dark:hover:bg-red-900/30 font-medium"
                   onClick={handleDelete}
                   title="Delete this note"
                 >
@@ -518,7 +544,8 @@ export function BNotesBubble() {
               </div>
             </>
           ) : (
-            <div className="flex-1 flex items-center justify-center p-4 text-sm opacity-60 text-center">
+            <div className="flex-1 flex items-center justify-center p-4 text-sm text-center
+                            text-slate-500 dark:text-slate-400">
               No note selected.
               <br />
               Click "+ New" to start one.
@@ -528,7 +555,10 @@ export function BNotesBubble() {
       </div>
 
       {error && (
-        <div className="px-3 py-1 text-[11px] text-error bg-error/10 border-t border-error/20">
+        <div className="px-3 py-1 text-[11px] border-t
+                        text-red-700 dark:text-red-300
+                        bg-red-50 dark:bg-red-900/30
+                        border-red-200 dark:border-red-800">
           {error}
         </div>
       )}
