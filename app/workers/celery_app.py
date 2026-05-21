@@ -624,6 +624,16 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=3, minute=15),
         'options': {'expires': 3000},
     },
+    # Epic 12 Phase 5.4 — cross-facility variance alerting. Runs daily
+    # at 03:20 UTC, sandwiched between the time-series anomaly task
+    # (03:15) and the daily brief generator (03:30) so its findings
+    # are folded into the same-day brief automatically via the shared
+    # notification_type='anomaly_detected' read path.
+    'detect-facility-variance-daily': {
+        'task': 'app.workers.facility_variance_tasks.detect_facility_variance',
+        'schedule': crontab(hour=3, minute=20),
+        'options': {'expires': 3000},
+    },
     # Phase 7 — workflow multipliers. tick_template_schedules fires every
     # minute, picks up template_schedules rows whose next_run_at has passed,
     # and enqueues per-row run_template. The minute cadence is the polling
