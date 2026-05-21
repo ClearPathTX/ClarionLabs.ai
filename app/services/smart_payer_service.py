@@ -131,10 +131,15 @@ BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
     "RDC": {"name": "BlueCross BlueShield of Tennessee", "state": "TN"},
     "BCT": {"name": "BlueCross BlueShield of Tennessee", "state": "TN"},
     "QTN": {"name": "BlueCross BlueShield of Tennessee", "state": "TN"},
-    # Anthem BCBS California
+    # Anthem BCBS California — direct stedi_id="LAESW" routes around the
+    # BCBS-TX BlueCard hub (QDTRP), which otherwise returns the responding
+    # plan as "Blue Cross Blue Shield of Texas" with the real home plan
+    # buried in administered_by. Confirmed against a live 271 for PWF on
+    # 2026-05-21 (Deanna Giron).
     "PFH": {"name": "Anthem Blue Cross of California", "state": "CA"},
     "MBJ": {"name": "Anthem Blue Cross of California", "state": "CA"},
     "BCL": {"name": "Anthem Blue Cross of California", "state": "CA"},
+    "PWF": {"name": "Anthem Blue Cross of California", "state": "CA", "stedi_id": "LAESW"},
     # Anthem BCBS Georgia
     "KNS": {"name": "Anthem Blue Cross Blue Shield of Georgia", "state": "GA"},
     "BCG": {"name": "Anthem Blue Cross Blue Shield of Georgia", "state": "GA"},
@@ -306,36 +311,120 @@ class SmartPayerService:
             return prefix[:3]  # Standard BlueCard prefix is 3 chars
         return ""
 
-    def lookup_bcbs_by_prefix(self, member_id: str) -> Optional[Dict[str, str]]:
+    def lookup_bcbs_by_prefix(self, member_id: str, db: Optional[Any] = None) -> Optional[Dict[str, str]]:
         """
         Look up BCBS home plan from member ID alpha prefix.
 
-        Returns dict with 'name' and 'state' if prefix is known, else None.
-        Falls back to searching Stedi with the prefix if not in local map.
+        Resolution order:
+          1. Static BCBS_ALPHA_PREFIX_MAP (curated, in-code).
+          2. Learned mappings table (`bcbs_prefix_mappings`) populated from prior
+             271 responses where `administered_by_name` identified the real home
+             plan. Only consulted when `db` is provided.
+          3. BlueCard hub fallback (QDTRP). The 271's `administered_by_name` will
+             identify the real plan — record_learned_mapping() persists it so the
+             next check for the same prefix routes direct.
+
+        Returns dict with 'name', 'state', 'stedi_id' if known, else the QDTRP
+        fallback. Never returns None for a valid BCBS-shaped member ID.
         """
         prefix = self.extract_bcbs_alpha_prefix(member_id)
         if not prefix:
             return None
 
-        # Check local prefix map first (fast, no API call)
+        # 1. Static map (fast, no API or DB hit)
         if prefix in BCBS_ALPHA_PREFIX_MAP:
-            logger.info(f"BCBS alpha prefix '{prefix}' matched: {BCBS_ALPHA_PREFIX_MAP[prefix]['name']}")
+            logger.info(f"BCBS alpha prefix '{prefix}' matched (static): {BCBS_ALPHA_PREFIX_MAP[prefix]['name']}")
             return BCBS_ALPHA_PREFIX_MAP[prefix]
 
-        # No 2-char fallback — sharing 2 letters doesn't mean same home plan
-        # (e.g. YQJ=BCBS ND vs YQD=BCBS MI). When the exact 3-char prefix is
-        # unknown, fall through to the BlueCard hub below; the 271 "Party
-        # Performing Verification" field identifies the real home plan.
+        # 2. Learned mappings from prior 271s
+        if db is not None:
+            try:
+                from sqlalchemy import text as _sa_text
+                row = db.execute(
+                    _sa_text(
+                        "SELECT home_plan_name, home_plan_state, stedi_payer_id "
+                        "FROM bcbs_prefix_mappings WHERE prefix = :prefix"
+                    ),
+                    {"prefix": prefix},
+                ).first()
+                if row and row[2]:  # stedi_payer_id must be present to route direct
+                    logger.info(
+                        f"BCBS alpha prefix '{prefix}' matched (learned): {row[0]} "
+                        f"→ {row[2]}"
+                    )
+                    return {"name": row[0], "state": row[1], "stedi_id": row[2]}
+            except Exception as e:
+                logger.warning(f"Learned-mappings lookup failed for prefix '{prefix}': {e}")
 
-        # Unknown prefix but it still looks like a BlueCard ID (alpha chars + digits).
-        # Route via BCBS Texas (QDTRP) — the BlueCard routing hub handles all unknown home plans.
-        # The 271 response will include "Party Performing Verification" identifying the real plan,
-        # which we capture and display as "Administered By".
+        # 3. Fallback to the BCBS-TX BlueCard hub. The 271's `administered_by_name`
+        # will identify the real home plan; record_learned_mapping() should be
+        # called by the caller after the response to cache the discovery.
         logger.info(
-            f"BCBS alpha prefix '{prefix}' not in local map — routing via BlueCard (BCBS Texas). "
+            f"BCBS alpha prefix '{prefix}' not in static or learned map — routing via BlueCard (BCBS Texas). "
             f"'Administered By' in 271 response will identify the actual home plan."
         )
         return {"name": "Blue Cross Blue Shield of Texas", "state": "TX", "stedi_id": "QDTRP"}
+
+    def record_learned_mapping(
+        self,
+        db: Any,
+        member_id: str,
+        home_plan_name: str,
+        home_plan_state: Optional[str] = None,
+        stedi_payer_id: Optional[str] = None,
+    ) -> None:
+        """
+        Cache a learned prefix → home plan mapping from a 271 response.
+
+        Called after a BlueCard hub query (QDTRP) returns `administered_by_name`
+        identifying the real home plan. Subsequent lookups for the same prefix
+        will then route direct via lookup_bcbs_by_prefix's learned-map branch.
+
+        Idempotent: ON CONFLICT updates last_seen_at + seen_count.
+        """
+        prefix = self.extract_bcbs_alpha_prefix(member_id)
+        if not prefix:
+            return
+        # Don't cache static entries — the in-code map is authoritative for those.
+        if prefix in BCBS_ALPHA_PREFIX_MAP:
+            return
+        if not home_plan_name:
+            return
+        try:
+            from sqlalchemy import text as _sa_text
+            db.execute(
+                _sa_text(
+                    """
+                    INSERT INTO bcbs_prefix_mappings
+                        (prefix, home_plan_name, home_plan_state, stedi_payer_id, source, first_seen_at, last_seen_at, seen_count)
+                    VALUES
+                        (:prefix, :name, :state, :stedi_id, 'learned', NOW(), NOW(), 1)
+                    ON CONFLICT (prefix) DO UPDATE SET
+                        home_plan_name = EXCLUDED.home_plan_name,
+                        home_plan_state = COALESCE(EXCLUDED.home_plan_state, bcbs_prefix_mappings.home_plan_state),
+                        stedi_payer_id = COALESCE(EXCLUDED.stedi_payer_id, bcbs_prefix_mappings.stedi_payer_id),
+                        last_seen_at = NOW(),
+                        seen_count = bcbs_prefix_mappings.seen_count + 1
+                    """
+                ),
+                {
+                    "prefix": prefix,
+                    "name": home_plan_name,
+                    "state": home_plan_state,
+                    "stedi_id": stedi_payer_id,
+                },
+            )
+            db.commit()
+            logger.info(
+                f"Recorded learned BCBS prefix mapping: {prefix} → {home_plan_name} "
+                f"(stedi_id={stedi_payer_id or 'none'})"
+            )
+        except Exception as e:
+            logger.warning(f"Failed to record learned BCBS prefix mapping '{prefix}': {e}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
     async def search_payers_async(
         self,

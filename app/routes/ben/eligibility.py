@@ -390,32 +390,42 @@ async def check_eligibility(
                 smart = get_smart_payer_service()
                 prefix_3 = smart.extract_bcbs_alpha_prefix(policy.member_id)
                 from app.services.smart_payer_service import BCBS_ALPHA_PREFIX_MAP
-                is_hard_hit = bool(prefix_3) and prefix_3 in BCBS_ALPHA_PREFIX_MAP
-                if is_hard_hit:
-                    prefix_info = BCBS_ALPHA_PREFIX_MAP[prefix_3]
-                    if prefix_info.get("stedi_id"):
-                        prefix_resolved_payer_id = prefix_info["stedi_id"]
-                        prefix_resolved_name = prefix_info.get("name")
+                # lookup_bcbs_by_prefix cascades: static map → learned mappings
+                # (bcbs_prefix_mappings table populated from prior 271 responses)
+                # → BlueCard hub fallback (QDTRP). Treat the hub fallback as NOT
+                # authoritative — only static + learned home-plan hits override
+                # the stored payer_id. The fallback path is handled separately
+                # by the post-271 administered_by learning logic below.
+                prefix_info = smart.lookup_bcbs_by_prefix(policy.member_id, db=db)
+                is_hub_fallback = (
+                    prefix_info is not None
+                    and prefix_info.get("stedi_id") == "QDTRP"
+                    and prefix_3 not in BCBS_ALPHA_PREFIX_MAP
+                )
+                if prefix_info and not is_hub_fallback and prefix_info.get("stedi_id"):
+                    prefix_resolved_payer_id = prefix_info["stedi_id"]
+                    prefix_resolved_name = prefix_info.get("name")
+                    logger.info(
+                        f"BCBS prefix '{prefix_3}' is authoritative → routing to "
+                        f"{prefix_resolved_payer_id} ({prefix_resolved_name}) — "
+                        f"overrides stored policy.payer_id={policy.payer_id!r}"
+                    )
+                elif prefix_info and not is_hub_fallback and prefix_info.get("name"):
+                    # Static-map hit without hardcoded ID; search Stedi for that
+                    # specific plan name (constrained by state).
+                    plan_results = smart.search_payers(
+                        prefix_info["name"],
+                        state=prefix_info.get("state"),
+                        limit=3,
+                    )
+                    if plan_results:
+                        prefix_resolved_payer_id = plan_results[0].id
+                        prefix_resolved_name = plan_results[0].name
                         logger.info(
-                            f"BCBS prefix '{prefix_3}' is authoritative → routing to "
-                            f"{prefix_resolved_payer_id} ({prefix_resolved_name}) — "
-                            f"overrides stored policy.payer_id={policy.payer_id!r}"
+                            f"BCBS prefix '{prefix_3}' → {prefix_resolved_payer_id} "
+                            f"({plan_results[0].name}) via prefix→search "
+                            f"(prefix-suggested {prefix_info['name']})"
                         )
-                    elif prefix_info.get("name"):
-                        # No hardcoded ID; search Stedi for that specific plan name (constrained by state)
-                        plan_results = smart.search_payers(
-                            prefix_info["name"],
-                            state=prefix_info.get("state"),
-                            limit=3,
-                        )
-                        if plan_results:
-                            prefix_resolved_payer_id = plan_results[0].id
-                            prefix_resolved_name = plan_results[0].name
-                            logger.info(
-                                f"BCBS prefix '{prefix_3}' → {prefix_resolved_payer_id} "
-                                f"({plan_results[0].name}) via prefix→search "
-                                f"(prefix-suggested {prefix_info['name']})"
-                            )
             except Exception as pe:
                 logger.warning(f"BCBS prefix lookup failed for '{mask_member_id(policy.member_id)}': {pe}")
 
@@ -610,6 +620,42 @@ async def check_eligibility(
         db_check.payer_name_from_response = parsed.get("payer_name_from_response")
         db_check.payer_id_from_response = parsed.get("payer_id_from_response")
         db_check.payer_contact_info = parsed.get("payer_contact_info")
+
+        # BlueCard hub correction + learning. When the 270 was routed via the BCBS-TX
+        # BlueCard hub (QDTRP) because the member ID's prefix isn't in our static or
+        # learned map, the 271's payer.name comes back as "Blue Cross Blue Shield of
+        # Texas" but the real home plan is in administered_by_name (e.g. "Anthem Blue
+        # Cross of California" for a PWF prefix). Prefer administered_by_name as the
+        # authoritative payer in that case, and persist the prefix → home-plan
+        # mapping in bcbs_prefix_mappings so the NEXT check for the same prefix
+        # routes direct to the home plan instead of via the hub.
+        administered_by_from_stedi = parsed.get("administered_by_name")
+        routed_via_bluecard_hub = resolved_payer_id == "QDTRP"
+        payer_name_from_stedi_raw = parsed.get("payer_name_from_response")
+        if (
+            routed_via_bluecard_hub
+            and administered_by_from_stedi
+            and administered_by_from_stedi.strip().lower() != (payer_name_from_stedi_raw or "").strip().lower()
+        ):
+            admin_norm = normalize_insurance(administered_by_from_stedi)
+            authoritative_payer_name = admin_norm.canonical_name or administered_by_from_stedi
+            logger.info(
+                f"BlueCard hub correction: 271 payer='{payer_name_from_stedi_raw}' but "
+                f"administered_by='{administered_by_from_stedi}'. Treating "
+                f"'{authoritative_payer_name}' as authoritative payer for policy {policy.id}."
+            )
+            parsed["payer_name_from_response"] = authoritative_payer_name
+            try:
+                smart_learn = get_smart_payer_service()
+                smart_learn.record_learned_mapping(
+                    db=db,
+                    member_id=policy.member_id or "",
+                    home_plan_name=authoritative_payer_name,
+                    home_plan_state=admin_norm.state_hint,
+                    stedi_payer_id=admin_norm.stedi_payer_id,
+                )
+            except Exception as learn_err:
+                logger.warning(f"Failed to persist learned BCBS mapping: {learn_err}")
 
         # If Stedi returned a payer name that differs from what was stored on the policy,
         # update the policy — Stedi's 271 response is authoritative for *generic*

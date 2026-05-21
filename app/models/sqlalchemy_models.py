@@ -3949,6 +3949,29 @@ class BenBenefit(Base):
     )
 
 
+class BcbsPrefixMapping(Base):
+    """Learned BlueCard alpha-prefix → home plan mappings.
+
+    The static BCBS_ALPHA_PREFIX_MAP in smart_payer_service.py covers prefixes
+    we've explicitly catalogued. When a 271 comes back via the BlueCard hub
+    (QDTRP) with `administered_by_name` pointing at a known home plan, we
+    cache the prefix → home plan here so subsequent checks route direct
+    instead of hitting the thin BlueCard hub path. Global table (no
+    organization scope): prefix → home plan is a universal property of the
+    BlueCard system, not org-specific.
+    """
+    __tablename__ = "bcbs_prefix_mappings"
+
+    prefix = Column(String(5), primary_key=True)
+    home_plan_name = Column(String(255), nullable=False)
+    home_plan_state = Column(String(2), nullable=True)
+    stedi_payer_id = Column(String(50), nullable=True)
+    source = Column(String(20), nullable=False, default="learned")  # 'learned' | 'manual'
+    first_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    seen_count = Column(Integer, nullable=False, default=1)
+
+
 class BenCheckHistory(Base):
     """Audit log of eligibility check activity"""
     __tablename__ = "ben_check_history"
