@@ -90,6 +90,7 @@ class User(Base):
     # Phase 7 — owned templates and per-message notes (cascade-on-user-delete).
     templates = relationship("Template", back_populates="owner", cascade="all, delete-orphan", foreign_keys="Template.owner_user_id")
     message_notes = relationship("MessageNote", back_populates="author", cascade="all, delete-orphan", foreign_keys="MessageNote.author_user_id")
+    b_notes = relationship("BNote", back_populates="author", cascade="all, delete-orphan", foreign_keys="BNote.author_user_id")
     # Phase 8 — chart annotations the user authored. CASCADE on user delete
     # so an offboarded user's annotations are removed (operational events
     # tied to a deleted user have no audit value).
@@ -1352,6 +1353,43 @@ class MessageNote(Base):
         Index('ix_message_notes_message_author', 'message_id', 'author_user_id',
               postgresql_where=sa.text('deleted_at IS NULL')),
         Index('ix_message_notes_author_created', 'author_user_id', 'created_at',
+              postgresql_where=sa.text('deleted_at IS NULL')),
+    )
+
+
+class BNote(Base):
+    """B Notes — per-user, free-floating notepad bubble.
+
+    A standalone notepad surface mounted in App.tsx that follows the user
+    across every page. Distinct from MessageNote (which is anchored to a
+    specific assistant message). Each user has many notes; the bubble UI
+    shows a list + an editor.
+
+    Per-user-per-org scoped. RLS is enforced via `organization_id` like
+    every other tenant-owned table.
+    """
+    __tablename__ = "b_notes"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    author_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    title = Column(String(200), nullable=False, default='Untitled', server_default='Untitled')
+    body = Column(Text, nullable=False, default='', server_default='')
+
+    created_at = Column(DateTime(timezone=True), nullable=False,
+                        default=lambda: datetime.now(timezone.utc),
+                        server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False,
+                        default=lambda: datetime.now(timezone.utc),
+                        onupdate=lambda: datetime.now(timezone.utc),
+                        server_default=sa.text('now()'))
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    author = relationship('User', back_populates='b_notes')
+
+    __table_args__ = (
+        Index('ix_b_notes_author_updated', 'author_user_id', 'updated_at',
               postgresql_where=sa.text('deleted_at IS NULL')),
     )
 

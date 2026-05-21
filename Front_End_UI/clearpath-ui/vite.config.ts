@@ -64,6 +64,7 @@ export default defineConfig({
       '/synth-report': proxyConfig,
       '/live-coach': spaProxyConfig,
       '/command-center': proxyConfig,
+      '/b-notes': proxyConfig,
 
       // --- Routes that share a prefix with SPA pages ---
       // Bypass returns index.html for browser navigation (text/html)
