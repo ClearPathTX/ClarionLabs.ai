@@ -767,28 +767,28 @@ async def check_eligibility(
         db_check.payer_id_from_response = parsed.get("payer_id_from_response")
         db_check.payer_contact_info = parsed.get("payer_contact_info")
 
-        # BlueCard hub correction + learning. When the 270 was routed via the BCBS-TX
-        # BlueCard hub (QDTRP) because the member ID's prefix isn't in our static or
-        # learned map, the 271's payer.name comes back as "Blue Cross Blue Shield of
-        # Texas" but the real home plan is in administered_by_name (e.g. "Anthem Blue
-        # Cross of California" for a PWF prefix). Prefer administered_by_name as the
-        # authoritative payer in that case, and persist the prefix → home-plan
-        # mapping in bcbs_prefix_mappings so the NEXT check for the same prefix
-        # routes direct to the home plan instead of via the hub.
+        # BlueCard administered-by correction + learning. When ANY Blues plan routes
+        # the inquiry via BlueCard (not just QDTRP), the 271 returns:
+        #   payer.name          = responding Blues partner (BCBS-TX, BCBS-IL, etc.)
+        #   administered_by     = real home plan that owns the policy (Florida Blue,
+        #                         Anthem CA, etc.)
+        # Prefer administered_by as the authoritative payer whenever it differs from
+        # the responder's name, regardless of which trading-partner ID we hit. Persist
+        # the prefix → home-plan mapping so the NEXT check for the same prefix routes
+        # direct to the home plan instead of through whichever BlueCard partner
+        # answered this time.
         administered_by_from_stedi = parsed.get("administered_by_name")
-        routed_via_bluecard_hub = resolved_payer_id == "QDTRP"
         payer_name_from_stedi_raw = parsed.get("payer_name_from_response")
         if (
-            routed_via_bluecard_hub
-            and administered_by_from_stedi
+            administered_by_from_stedi
             and administered_by_from_stedi.strip().lower() != (payer_name_from_stedi_raw or "").strip().lower()
         ):
             admin_norm = normalize_insurance(administered_by_from_stedi)
             authoritative_payer_name = admin_norm.canonical_name or administered_by_from_stedi
             logger.info(
-                f"BlueCard hub correction: 271 payer='{payer_name_from_stedi_raw}' but "
-                f"administered_by='{administered_by_from_stedi}'. Treating "
-                f"'{authoritative_payer_name}' as authoritative payer for policy {policy.id}."
+                f"BlueCard administered-by correction: 271 responder='{payer_name_from_stedi_raw}' "
+                f"(routed via {resolved_payer_id}) but administered_by='{administered_by_from_stedi}'. "
+                f"Treating '{authoritative_payer_name}' as authoritative payer for policy {policy.id}."
             )
             parsed["payer_name_from_response"] = authoritative_payer_name
             try:
