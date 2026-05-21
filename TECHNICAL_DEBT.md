@@ -6,6 +6,23 @@ and a one-paragraph migration plan.
 
 ---
 
+## 0. Facility attribution model (rearchitected — informational only)
+
+The Phase 4 plan originally stamped `facility_id` on every sync row at
+write time and required CPTS Backend / Meta Pipeline to know our mapping
+rules. That was reversed: attribution is now derived at READ time via
+`app/services/facility_derivation.py` + `FacilityResolver` caches. See
+`docs/multi-facility/derivation-architecture.md` for the keep-vs-derive
+split and how to add new fact tables.
+
+Tickets 4.1 (CTM), 4.2 (Salesforce), 4.4 (Google Ads) become obsolete —
+no sync-side work is required. The mapping change is instant when an
+override row is updated; no backfill, no worker.
+
+This entry is informational. There is no debt to pay off.
+
+---
+
 ## 1. `facility_registry.py` → `FacilityResolver` consolidation
 
 **Files affected:** `app/llm/facility_registry.py` (the file itself, 1015
