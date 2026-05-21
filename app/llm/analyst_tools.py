@@ -477,6 +477,61 @@ ANALYST_TOOL_DEFINITIONS.append(
 )
 
 
+# Phase 5.3 — compare_facilities. Lets users ask the analyst to rank
+# their facilities by any metric. Org-admin-only; the handler returns
+# a graceful access error when called by a facility-scoped user.
+ANALYST_TOOL_DEFINITIONS.append(
+    {
+        "name": "compare_facilities",
+        "description": (
+            "Compare performance across the user's facilities. Use when the "
+            "user asks to rank, compare, or contrast facilities (e.g., "
+            "'which of my facilities had the worst CPL?', 'rank my "
+            "facilities by spend last month'). The user must be an org "
+            "admin / owner — facility-scoped users get a polite refusal."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "metric": {
+                    "type": "string",
+                    "enum": [
+                        "spend",
+                        "leads",
+                        "cpl",
+                        "admit_rate",
+                        "conversion_rate",
+                    ],
+                    "description": "Metric to rank facilities by.",
+                },
+                "start_date": {
+                    "type": "string",
+                    "description": "Inclusive start date (YYYY-MM-DD).",
+                },
+                "end_date": {
+                    "type": "string",
+                    "description": "Inclusive end date (YYYY-MM-DD).",
+                },
+                "sort_order": {
+                    "type": "string",
+                    "enum": ["best_to_worst", "worst_to_best"],
+                    "description": (
+                        "Sort direction. For CPL (lower is better), "
+                        "best_to_worst returns lowest first; for the other "
+                        "metrics, highest first."
+                    ),
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max facilities to return (default 10).",
+                },
+            },
+            "required": ["metric", "start_date", "end_date"],
+        },
+    }
+)
+
+
 def get_analyst_tool_definitions() -> List[Dict[str, Any]]:
     """Return a copy of tool definitions for the Anthropic API."""
     return list(ANALYST_TOOL_DEFINITIONS)
@@ -777,6 +832,8 @@ class AnalystToolExecutor:
             # threads. Returns a small JSON-stringified payload Claude
             # can paraphrase in its narrative.
             "recall_project_thread": self._handle_recall_project_thread,
+            # Phase 5.3 — cross-facility ranking for org admins.
+            "compare_facilities": self._handle_compare_facilities,
         }
 
         handler = handlers.get(name)
@@ -1688,6 +1745,128 @@ class AnalystToolExecutor:
             return None
         ids = [str(r[0]) for r in rows if r[0] is not None]
         return ids or None
+
+    # -----------------------------------------------------------------
+    # Phase 5.3 — compare_facilities
+    # -----------------------------------------------------------------
+
+    async def _handle_compare_facilities(self, params: Dict[str, Any]) -> str:
+        """Rank the org's facilities by a metric over a date window.
+
+        Org admin / owner only. Facility-scoped users get a polite
+        access-error string the LLM can paraphrase.
+
+        Returns JSON the LLM can narrate. Shape:
+            {"metric": str, "sort_order": str, "limit": int,
+             "ranked": [
+                {"facility_id": ..., "facility_name": ..., "value": ...,
+                 "rank": ..., "percentile": ..., "winner": bool,
+                 "delta_vs_org_avg": ...}, ...
+             ],
+             "org_aggregate": ..., "alerts": [...]}
+        """
+        # Auth gate. We don't have a TenantContext here — fall back to a
+        # role lookup against OrganizationMember for self.user_id.
+        try:
+            from app.models.sqlalchemy_models import OrganizationMember
+
+            membership = (
+                self.db.query(OrganizationMember)
+                .filter(
+                    OrganizationMember.user_id == self.user_id,
+                    OrganizationMember.organization_id == self.organization_id,
+                )
+                .first()
+            )
+            role = (membership.role if membership else None) or ""
+        except Exception as e:
+            logger.warning(f"compare_facilities auth lookup failed: {e}")
+            role = ""
+
+        if role not in ("owner", "admin"):
+            return json.dumps(
+                {
+                    "error": (
+                        "Cross-facility comparison is only available to org "
+                        "admins and owners. You'll need to ask an admin to "
+                        "share the comparison, or scope your question to a "
+                        "single facility."
+                    )
+                }
+            )
+
+        metric = params.get("metric")
+        start_date = _parse_date(params.get("start_date"))
+        end_date = _parse_date(params.get("end_date"))
+        sort_order = params.get("sort_order", "best_to_worst")
+        limit = int(params.get("limit", 10) or 10)
+
+        from app.services.benchmark_service import (
+            SUPPORTED_METRICS,
+            compute_facility_benchmark,
+        )
+
+        if metric not in SUPPORTED_METRICS:
+            return json.dumps(
+                {
+                    "error": (
+                        f"Unknown metric: {metric}. Supported: "
+                        + ", ".join(SUPPORTED_METRICS)
+                    )
+                }
+            )
+
+        try:
+            payload = compute_facility_benchmark(
+                self.db,
+                org_id=self.organization_id,
+                start_date=start_date,
+                end_date=end_date,
+                metrics=[metric],
+            )
+        except Exception as e:
+            logger.exception(f"compare_facilities benchmark failed: {e}")
+            return json.dumps({"error": "Benchmark computation failed."})
+
+        # Sort by the chosen metric in the requested direction.
+        # `best_to_worst` means rank=1 first; the rank already accounts
+        # for whether lower is better (CPL) or higher is better.
+        ranked = sorted(
+            [
+                {
+                    "facility_id": f["id"],
+                    "facility_name": f["name"],
+                    "is_default": f["is_default"],
+                    "value": f["metrics"][metric]["value"],
+                    "rank": f["metrics"][metric]["rank"],
+                    "percentile": f["metrics"][metric]["percentile"],
+                    "winner": f["metrics"][metric]["winner"],
+                    "delta_vs_org_avg": f["delta_vs_org_avg"][metric],
+                }
+                for f in payload["facilities"]
+            ],
+            key=lambda x: (
+                x["rank"] is None,
+                (x["rank"] or 9999)
+                if sort_order == "best_to_worst"
+                else -(x["rank"] or 0),
+            ),
+        )
+
+        return json.dumps(
+            {
+                "metric": metric,
+                "sort_order": sort_order,
+                "limit": limit,
+                "date_range": payload["date_range"],
+                "ranked": ranked[:limit],
+                "org_aggregate": payload["org_aggregate"].get(metric),
+                "alerts": [
+                    a for a in payload["alerts"] if a["metric"] == metric
+                ],
+            },
+            default=str,
+        )
 
 
 # ---------------------------------------------------------------------------
