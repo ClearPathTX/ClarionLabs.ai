@@ -140,6 +140,14 @@ BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
     "MBJ": {"name": "Anthem Blue Cross of California", "state": "CA"},
     "BCL": {"name": "Anthem Blue Cross of California", "state": "CA"},
     "PWF": {"name": "Anthem Blue Cross of California", "state": "CA", "stedi_id": "LAESW"},
+    # Blue Shield of California (distinct from Anthem Blue Cross of CA — they
+    # are two separate payers serving the same state). Stedi ID="TAUOB".
+    # VBG confirmed against a live 271 on 2026-05-21 (Esther Vargas, employer
+    # group W0128567 "COMMUNITY HUMAN SERVICES" — a CA-based nonprofit).
+    # The public BlueCard directory reported VBG as Anthem BCBS Maine, but
+    # Stedi's 271 returned BSCA's CMS ID 100935 with a CA employer group —
+    # the empirical 271 wins over scraped directory data.
+    "VBG": {"name": "Blue Shield of California", "state": "CA", "stedi_id": "TAUOB"},
     # Anthem BCBS Georgia
     "KNS": {"name": "Anthem Blue Cross Blue Shield of Georgia", "state": "GA"},
     "BCG": {"name": "Anthem Blue Cross Blue Shield of Georgia", "state": "GA"},
