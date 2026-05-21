@@ -630,11 +630,21 @@ def _safe_bigints(values: list[Any]) -> list[int]:
 def _ctm_snapshot(db, org_id: str, facility_id: str) -> dict | None:
     """7-day CTM rollup. call_level_data is the tracked-call source.
 
-    call_level_data carries a `facility_id` column (Epic 12 Phase 2.3),
-    so the scope is a direct equality filter — no resolver needed. Rows
-    with a NULL facility_id (legacy / pre-backfill) are dropped from the
-    per-facility rollup; they'd otherwise count toward every facility.
+    Phase 4 rearchitect: call_level_data no longer carries `facility_id`.
+    We derive facility at read time by filtering on `tracking_number IN
+    (numbers routed to this facility)`. Tracking numbers come from
+    organization_ctm_tracking_numbers via FacilityResolver, which is
+    the source of truth for the (formatted phone) → facility mapping.
+
+    A facility with no tracking numbers → returns None (no rollup).
     """
+    from app.services.facility_resolver import FacilityResolver
+
+    resolver = FacilityResolver.warm_for_org(db, org_id)
+    tracking_numbers = resolver.get_facility_tracking_numbers(facility_id)
+    if not tracking_numbers:
+        return None  # facility has no CTM presence — skip cleanly
+
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=7)
     prior_start = now - timedelta(days=14)
@@ -652,10 +662,11 @@ def _ctm_snapshot(db, org_id: str, facility_id: str) -> dict | None:
         WHERE organization_id = :org
           AND call_datetime >= :start
           AND call_datetime < :end
-          AND facility_id = :facility
+          AND tracking_number = ANY(:tracking_numbers)
     """), {
         "org": org_id, "start": start, "end": now,
-        "today_start": today_start, "facility": facility_id,
+        "today_start": today_start,
+        "tracking_numbers": tracking_numbers,
     }).fetchone()
 
     prior = db.execute(text("""
@@ -668,10 +679,10 @@ def _ctm_snapshot(db, org_id: str, facility_id: str) -> dict | None:
         WHERE organization_id = :org
           AND call_datetime >= :start
           AND call_datetime < :end
-          AND facility_id = :facility
+          AND tracking_number = ANY(:tracking_numbers)
     """), {
         "org": org_id, "start": prior_start, "end": start,
-        "facility": facility_id,
+        "tracking_numbers": tracking_numbers,
     }).fetchone()
 
     total = int(row[0] or 0)

@@ -417,19 +417,38 @@ def _fetch_sf_leads_data(
     facility_name: Optional[str] = None,
 ) -> Optional[str]:
     """Fetch SF Leads data and format as text."""
+    from app.services.facility_derivation import derive_sf_lead_facility
+    from app.services.facility_resolver import FacilityResolver
+
     ctx = OrgSFContext(db, org_id)
-    base = [
-        OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_date,
-        OrganizationSalesforceLead.created_date <= end_date,
-    ]
-    if facility_id is not None:
-        base.append(OrganizationSalesforceLead.facility_id == facility_id)
-    total = db.query(func.count(OrganizationSalesforceLead.id)).filter(*base).scalar() or 0
+    resolver = FacilityResolver.warm_for_org(db, org_id)
+
+    def _scope(q):
+        """Apply org + facility scoping to a query (Phase 4 rearchitect:
+        facility derived from facility_lead_source_overrides, not stamped)."""
+        q = q.filter(OrganizationSalesforceLead.organization_id == org_id)
+        return derive_sf_lead_facility(q, facility_id, resolver)
+
+    def _date_range(q, start, end):
+        return q.filter(
+            OrganizationSalesforceLead.created_date >= start,
+            OrganizationSalesforceLead.created_date <= end,
+        )
+
+    base_q = _date_range(_scope(db.query(OrganizationSalesforceLead)), start_date, end_date)
+
+    total = base_q.with_entities(func.count(OrganizationSalesforceLead.id)).scalar() or 0
     if total == 0:
         return None
 
-    funnel_rows = db.query(OrganizationSalesforceLead.stage_status, func.count(OrganizationSalesforceLead.id).label("cnt")).filter(*base).group_by(OrganizationSalesforceLead.stage_status).all()
+    funnel_rows = (
+        base_q.with_entities(
+            OrganizationSalesforceLead.stage_status,
+            func.count(OrganizationSalesforceLead.id).label("cnt"),
+        )
+        .group_by(OrganizationSalesforceLead.stage_status)
+        .all()
+    )
     funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
     for r in funnel_rows:
         fs = ctx.lead_value_to_funnel.get(r.stage_status)
@@ -437,21 +456,42 @@ def _fetch_sf_leads_data(
             funnel[fs] += r.cnt
     funnel["new"] = total
 
-    source_rows = db.query(OrganizationSalesforceLead.lead_source, func.count(OrganizationSalesforceLead.id).label("cnt")).filter(*base).group_by(OrganizationSalesforceLead.lead_source).all()
+    source_rows = (
+        base_q.with_entities(
+            OrganizationSalesforceLead.lead_source,
+            func.count(OrganizationSalesforceLead.id).label("cnt"),
+        )
+        .group_by(OrganizationSalesforceLead.lead_source)
+        .all()
+    )
     source_by_group = defaultdict(int)
     for r in source_rows:
         source_by_group[ctx.source_value_to_group.get(r.lead_source, "other")] += r.cnt
 
-    referred_out = db.query(func.count(OrganizationSalesforceLead.id)).filter(*base, func.lower(OrganizationSalesforceLead.stage_status) == "referred out").scalar() or 0
-    converted = db.query(func.count(OrganizationSalesforceLead.id)).filter(*base, OrganizationSalesforceLead.is_converted == True).scalar() or 0  # noqa
-    prior_filter = [
-        OrganizationSalesforceLead.organization_id == org_id,
-        OrganizationSalesforceLead.created_date >= start_date - timedelta(days=window_days),
-        OrganizationSalesforceLead.created_date < start_date,
-    ]
-    if facility_id is not None:
-        prior_filter.append(OrganizationSalesforceLead.facility_id == facility_id)
-    prior_total = db.query(func.count(OrganizationSalesforceLead.id)).filter(*prior_filter).scalar() or 0
+    referred_out = (
+        base_q.with_entities(func.count(OrganizationSalesforceLead.id))
+        .filter(func.lower(OrganizationSalesforceLead.stage_status) == "referred out")
+        .scalar()
+        or 0
+    )
+    converted = (
+        base_q.with_entities(func.count(OrganizationSalesforceLead.id))
+        .filter(OrganizationSalesforceLead.is_converted == True)  # noqa
+        .scalar()
+        or 0
+    )
+    prior_q = _date_range(
+        _scope(db.query(OrganizationSalesforceLead)),
+        start_date - timedelta(days=window_days),
+        start_date,
+    )
+    # _date_range uses `<=` for the upper bound which is fine for the
+    # "prior" window since start_date isn't included in the live window
+    # (we filter `< start_date` here by using `created_date <= start - epsilon`
+    # implicitly via the next-day boundary — but to match the previous
+    # behavior exactly, we re-filter:
+    prior_q = prior_q.filter(OrganizationSalesforceLead.created_date < start_date)
+    prior_total = prior_q.with_entities(func.count(OrganizationSalesforceLead.id)).scalar() or 0
 
     facility_line = f"Facility: {facility_name}" if facility_name else "Facility: (org-aggregate)"
     lines = [
@@ -552,21 +592,31 @@ def _fetch_google_ads_data(
     facility_name: Optional[str] = None,
 ) -> Optional[str]:
     """Fetch Google Ads data and format as text."""
-    base_filter = [
-        CampaignPerformance.organization_id == org_id,
+    from app.services.facility_derivation import derive_campaign_perf_facility
+    from app.services.facility_resolver import FacilityResolver
+
+    resolver = FacilityResolver.warm_for_org(db, org_id)
+
+    def _scope(q):
+        q = q.filter(CampaignPerformance.organization_id == org_id)
+        return derive_campaign_perf_facility(q, facility_id, resolver)
+
+    base_q = _scope(db.query(CampaignPerformance)).filter(
         CampaignPerformance.date >= start_date,
         CampaignPerformance.date <= end_date,
-    ]
-    if facility_id is not None:
-        base_filter.append(CampaignPerformance.facility_id == facility_id)
+    )
 
-    rows = db.query(
-        CampaignPerformance.campaign_name,
-        func.sum(CampaignPerformance.cost_micros).label("spend_micros"),
-        func.sum(CampaignPerformance.clicks).label("clicks"),
-        func.sum(CampaignPerformance.impressions).label("impressions"),
-        func.sum(CampaignPerformance.conversions).label("conversions"),
-    ).filter(*base_filter).group_by(CampaignPerformance.campaign_name).all()
+    rows = (
+        base_q.with_entities(
+            CampaignPerformance.campaign_name,
+            func.sum(CampaignPerformance.cost_micros).label("spend_micros"),
+            func.sum(CampaignPerformance.clicks).label("clicks"),
+            func.sum(CampaignPerformance.impressions).label("impressions"),
+            func.sum(CampaignPerformance.conversions).label("conversions"),
+        )
+        .group_by(CampaignPerformance.campaign_name)
+        .all()
+    )
 
     if not rows:
         return None
@@ -598,14 +648,13 @@ def _fetch_google_ads_data(
         lines.append(f"  {r.campaign_name}: ${spend:,.2f} spend, {clicks:,} clicks, {conv:.0f} conv")
 
     # Prior period
-    prior_filter = [
-        CampaignPerformance.organization_id == org_id,
+    prior_q = _scope(db.query(CampaignPerformance)).filter(
         CampaignPerformance.date >= start_date - timedelta(days=window_days),
         CampaignPerformance.date < start_date,
-    ]
-    if facility_id is not None:
-        prior_filter.append(CampaignPerformance.facility_id == facility_id)
-    prior_spend = db.query(func.coalesce(func.sum(CampaignPerformance.cost_micros), 0)).filter(*prior_filter).scalar()
+    )
+    prior_spend = prior_q.with_entities(
+        func.coalesce(func.sum(CampaignPerformance.cost_micros), 0)
+    ).scalar()
     prior_spend_usd = float(prior_spend or 0) / 1e6
     lines.extend(["", f"Prior {window_days}-day spend: ${prior_spend_usd:,.2f}", f"Current {window_days}-day spend: ${total_spend:,.2f}"])
     if prior_spend_usd > 0:
@@ -625,20 +674,30 @@ def _fetch_meta_ads_data(
     facility_name: Optional[str] = None,
 ) -> Optional[str]:
     """Fetch Meta Ads data and format as text."""
-    base_filter = [
-        MetaAdsInsightsDaily.organization_id == org_id,
+    from app.services.facility_derivation import derive_meta_insights_facility
+    from app.services.facility_resolver import FacilityResolver
+
+    resolver = FacilityResolver.warm_for_org(db, org_id)
+
+    def _scope(q):
+        q = q.filter(MetaAdsInsightsDaily.organization_id == org_id)
+        return derive_meta_insights_facility(q, facility_id, resolver)
+
+    base_q = _scope(db.query(MetaAdsInsightsDaily)).filter(
         MetaAdsInsightsDaily.date >= start_date,
         MetaAdsInsightsDaily.date <= end_date,
-    ]
-    if facility_id is not None:
-        base_filter.append(MetaAdsInsightsDaily.facility_id == facility_id)
+    )
 
-    rows = db.query(
-        MetaAdsInsightsDaily.campaign_id,
-        func.sum(MetaAdsInsightsDaily.spend).label("spend"),
-        func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
-        func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
-    ).filter(*base_filter).group_by(MetaAdsInsightsDaily.campaign_id).all()
+    rows = (
+        base_q.with_entities(
+            MetaAdsInsightsDaily.campaign_id,
+            func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+            func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
+            func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
+        )
+        .group_by(MetaAdsInsightsDaily.campaign_id)
+        .all()
+    )
 
     if not rows:
         return None
@@ -672,14 +731,13 @@ def _fetch_meta_ads_data(
         lines.append(f"  {name}: ${spend:,.2f} spend, {clicks:,} clicks")
 
     # Prior period
-    prior_filter = [
-        MetaAdsInsightsDaily.organization_id == org_id,
+    prior_q = _scope(db.query(MetaAdsInsightsDaily)).filter(
         MetaAdsInsightsDaily.date >= start_date - timedelta(days=window_days),
         MetaAdsInsightsDaily.date < start_date,
-    ]
-    if facility_id is not None:
-        prior_filter.append(MetaAdsInsightsDaily.facility_id == facility_id)
-    prior_spend = db.query(func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0)).filter(*prior_filter).scalar()
+    )
+    prior_spend = prior_q.with_entities(
+        func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0)
+    ).scalar()
     prior_spend_usd = float(prior_spend or 0)
     lines.extend(["", f"Prior {window_days}-day spend: ${prior_spend_usd:,.2f}", f"Current {window_days}-day spend: ${total_spend:,.2f}"])
     if prior_spend_usd > 0:

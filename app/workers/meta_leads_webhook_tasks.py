@@ -194,9 +194,12 @@ def fetch_and_store_meta_lead(
         # Get form_id from lead data if not in webhook
         actual_form_id = form_id or lead_data.get("form_id")
 
-        # Phase 4 (4.3) — resolve facility before insert.
-        # warm_for_org pre-loads the per-org account + campaign-override caches
-        # in 2 SELECTs so per-lead resolve_campaign_to_facility is O(1).
+        # Phase 4 rearchitect — facility is derived at READ time from
+        # campaign_id → account → override, NOT stamped on this row.
+        # The resolver is still warm-loaded so the CRM-side stamping
+        # (see create_prospect_from_source below) and the 4.7
+        # unmapped-campaign notification can use it without an extra
+        # DB round-trip.
         resolver = FacilityResolver.warm_for_org(db, organization_id)
         resolved_facility_id = _resolve_meta_lead_facility(
             db,
@@ -205,10 +208,9 @@ def fetch_and_store_meta_lead(
             resolver=resolver,
         )
 
-        # Create the lead record
+        # Create the lead record (no facility_id — derived at read time)
         meta_lead = OrganizationMetaLead(
             organization_id=organization_id,
-            facility_id=resolved_facility_id,
             meta_lead_id=leadgen_id,
             form_id=actual_form_id,
             page_id=page_id,

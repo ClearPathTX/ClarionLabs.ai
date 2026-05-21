@@ -369,9 +369,11 @@ class TestGoogleSnapshotFacilityScope:
 
 
 class TestCtmSnapshotFacilityScope:
-    """`_ctm_snapshot` filters by facility_id directly on call_level_data."""
+    """`_ctm_snapshot` filters by tracking_number list derived from the
+    facility's CTM tracking numbers (Phase 4 rearchitect — facility_id
+    no longer stamped on call_level_data, derived via resolver instead)."""
 
-    def test_query_includes_facility_filter(self):
+    def test_query_includes_tracking_number_filter(self):
         from app.workers.clarion_brief_tasks import _ctm_snapshot
 
         # First SELECT: current window. Second SELECT: prior window.
@@ -383,24 +385,69 @@ class TestCtmSnapshotFacilityScope:
         db = MagicMock()
         db.execute.side_effect = [current, prior]
 
-        snapshot = _ctm_snapshot(db, "org-1", "fac-1")
+        # _ctm_snapshot now resolves the facility's tracking numbers via
+        # the resolver before issuing the raw-SQL window query. We patch
+        # FacilityResolver.warm_for_org to return a mock that yields a
+        # known list of phone numbers.
+        from unittest.mock import patch
+        with patch(
+            "app.services.facility_resolver.FacilityResolver.warm_for_org"
+        ) as mock_warm:
+            mock_resolver = MagicMock()
+            mock_resolver.get_facility_tracking_numbers.return_value = [
+                "+18445551234",
+                "+18445555678",
+            ]
+            mock_warm.return_value = mock_resolver
+
+            snapshot = _ctm_snapshot(db, "org-1", "fac-1")
+
         assert snapshot is not None
         assert snapshot["calls_total"] == 10
 
         sql = str(db.execute.call_args_list[0][0][0])
-        assert "facility_id = :facility" in sql
+        assert "tracking_number = ANY(:tracking_numbers)" in sql
         params = db.execute.call_args_list[0][0][1]
-        assert params["facility"] == "fac-1"
+        assert params["tracking_numbers"] == ["+18445551234", "+18445555678"]
+        # facility_id no longer in params
+        assert "facility" not in params
+
+    def test_returns_none_when_facility_has_no_tracking_numbers(self):
+        """A facility with zero tracking numbers skips the CTM snapshot
+        entirely (no DB hit, returns None)."""
+        from app.workers.clarion_brief_tasks import _ctm_snapshot
+        from unittest.mock import patch
+
+        db = MagicMock()
+        with patch(
+            "app.services.facility_resolver.FacilityResolver.warm_for_org"
+        ) as mock_warm:
+            mock_resolver = MagicMock()
+            mock_resolver.get_facility_tracking_numbers.return_value = []
+            mock_warm.return_value = mock_resolver
+
+            snapshot = _ctm_snapshot(db, "org-1", "fac-1")
+        assert snapshot is None
+        db.execute.assert_not_called()
 
     def test_returns_none_when_zero_calls(self):
+        """Facility HAS tracking numbers but no calls landed in the window."""
         from app.workers.clarion_brief_tasks import _ctm_snapshot
+        from unittest.mock import patch
 
         current = MagicMock()
         current.fetchone.return_value = (0, 0, 0, 0)
         db = MagicMock()
         db.execute.return_value = current
 
-        snapshot = _ctm_snapshot(db, "org-1", "fac-1")
+        with patch(
+            "app.services.facility_resolver.FacilityResolver.warm_for_org"
+        ) as mock_warm:
+            mock_resolver = MagicMock()
+            mock_resolver.get_facility_tracking_numbers.return_value = ["+18445551234"]
+            mock_warm.return_value = mock_resolver
+
+            snapshot = _ctm_snapshot(db, "org-1", "fac-1")
         assert snapshot is None
 
 
