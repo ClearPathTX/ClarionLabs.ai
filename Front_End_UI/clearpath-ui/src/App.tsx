@@ -124,6 +124,7 @@ import { CoachingProvider } from './contexts/CoachingContext'
 import { CoachingBar } from './components/calls/CoachingBar'
 import { CoachingModal } from './components/calls/CoachingModal'
 import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
+import { BNotesBubble } from './components/BNotesBubble'
 import { MiniCallBar } from './components/calls/MiniCallBar'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
@@ -350,6 +351,7 @@ function App() {
           <MessengerWidgetProvider>
           <TourProvider>
           <PersistentDialerHost />
+          <BNotesBubble />
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}

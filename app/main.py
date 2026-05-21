@@ -27,7 +27,7 @@ from app.routes.auto_dialer import router as auto_dialer_router
 from app.routes.schedule import router as schedule_router
 from app.routes.analyst_api import router as analyst_router
 # Phase 7 Track A1 — workflow-multiplier routers (templates + schedules + notes).
-from app.routes import templates_api, notes_api
+from app.routes import templates_api, notes_api, b_notes_api
 # Phase 8 Track A1 — chart annotations + analysis share-link routers.
 from app.routes import chart_annotations_api, analysis_share_api
 from app.routes.command_center_api import router as command_center_router
@@ -161,6 +161,7 @@ app.include_router(notification_api.router)  # Notification endpoints
 # Phase 7 Track A1 — workflow multipliers.
 app.include_router(templates_api.router)  # Saved analyses (templates) + schedules + runs
 app.include_router(notes_api.router)      # Inline per-message notes + FTS search
+app.include_router(b_notes_api.router)    # B Notes — floating user notepad
 # Phase 8 / Phase 10 — annotations + share-this-analysis.
 app.include_router(chart_annotations_api.router)  # Per-org chart annotations (operational events)
 app.include_router(analysis_share_api.router)     # PDF + public-link share for assistant messages

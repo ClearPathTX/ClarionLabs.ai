@@ -159,6 +159,8 @@ from app.models.sqlalchemy_models import (
     UserPreferences, MetaAdsInsightsDaily,
     # Phase 7 — workflow multipliers (templates / schedules / runs / notes).
     Template, TemplateSchedule, TemplateRun, MessageNote,
+    # B Notes — floating user notepad.
+    BNote,
     # Phase 8 / Phase 10 — chart annotations + analysis share-link.
     ChartAnnotation, AnalysisShareLink,
     # Schedule module — org-scoped shifts + slots + audit log.
@@ -269,6 +271,7 @@ _TEST_TABLES = [
     TemplateSchedule.__table__,
     TemplateRun.__table__,
     MessageNote.__table__,
+    BNote.__table__,
     # Phase 8 / Phase 10 — chart annotations FK to User; analysis-share-links
     # FK to Message + Conversation + User. Both register cleanly after the
     # Phase 7 set above.
@@ -323,6 +326,7 @@ from app.routes import (
     saas_invitation_api,
     saas_api,
     saas_baa_api,
+    b_notes_api,
 )
 from app.routes.crm import router as crm_router
 from app.routes.ben import router as ben_router
@@ -341,6 +345,7 @@ app.include_router(saas_invitation_api.router)
 app.include_router(saas_api.router)
 app.include_router(saas_baa_api.router)
 app.include_router(ben_router)
+app.include_router(b_notes_api.router)
 
 
 # ---------------------------------------------------------------------------
