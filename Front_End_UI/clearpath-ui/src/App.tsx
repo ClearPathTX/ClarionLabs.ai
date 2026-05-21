@@ -166,6 +166,7 @@ const MetaAccountPicker = lazyNamed(() => import('./pages/saas/MetaAccountPicker
 const MetaPagePicker = lazyNamed(() => import('./pages/saas/MetaPagePicker'), 'MetaPagePicker')
 const SaaSMetaDashboard = lazyNamed(() => import('./pages/saas/SaaSMetaDashboard'), 'SaaSMetaDashboard')
 const SaaSGoogleAdsDashboard = lazyNamed(() => import('./pages/saas/SaaSGoogleAdsDashboard'), 'SaaSGoogleAdsDashboard')
+const BenchmarkPage = lazy(() => import('./pages/saas/BenchmarkPage'))
 const SaaSSyncDashboard = lazyNamed(() => import('./pages/saas/SaaSSyncDashboard'), 'SaaSSyncDashboard')
 const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboard'), 'SaaSUsageDashboard')
 // SaaSUnifiedSettings retired — /saas/settings now mounts the unified Settings
@@ -533,6 +534,7 @@ function App() {
         <Route path="/saas/analyst/templates/:id" element={<SaaSProtectedRoute><TemplateDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analyst/template-runs/:id" element={<SaaSProtectedRoute><TemplateRunDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/benchmark" element={<SaaSProtectedRoute><BenchmarkPage /></SaaSProtectedRoute>} />  {/* Epic 12 Phase 5.2 */}
         <Route path="/saas/analytics/campaign/:campaignId" element={<SaaSProtectedRoute><GoogleAdsCampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics/campaign/:campaignId/ad-group/:adGroupId" element={<SaaSProtectedRoute><GoogleAdsAdGroupDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics/campaign/:campaignId/ad-group/:adGroupId/ad/:adId" element={<SaaSProtectedRoute><GoogleAdsAdDetail /></SaaSProtectedRoute>} />
