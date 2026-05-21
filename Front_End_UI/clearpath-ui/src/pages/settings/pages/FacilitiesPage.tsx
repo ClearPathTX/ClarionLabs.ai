@@ -19,8 +19,21 @@ import { useToast } from '../../../components/ui/Toast'
 import {
   saasApi,
   type FacilityCampaignOverrideCreate,
+  type FacilityGoalMetric,
+  type FacilityGoalPeriod,
+  type FacilityGoalSummary,
   type TenantFacility,
 } from '../../../services/saasApi'
+
+const GOAL_METRICS: { value: FacilityGoalMetric; label: string }[] = [
+  { value: 'cpl', label: 'CPL (lower is better)' },
+  { value: 'spend_cap', label: 'Spend cap' },
+  { value: 'leads_target', label: 'Leads target' },
+  { value: 'admit_rate', label: 'Admit rate' },
+  { value: 'conversion_rate', label: 'Conversion rate' },
+]
+
+const GOAL_PERIODS: FacilityGoalPeriod[] = ['weekly', 'monthly', 'quarterly']
 
 /**
  * FacilitiesPage — Settings → Facilities admin.
@@ -69,12 +82,21 @@ export function FacilitiesPage() {
   })
   const [overrideSubmitting, setOverrideSubmitting] = useState(false)
 
+  // F.4 — per-facility goals (Phase 5.5)
+  const [goalsByFacility, setGoalsByFacility] = useState<
+    Record<string, Record<string, FacilityGoalSummary>>
+  >({})
+
   const refresh = useCallback(async () => {
     setLoading(true)
     setErr(null)
     try {
-      const rows = await saasApi.listTenantFacilities()
+      const [rows, goals] = await Promise.all([
+        saasApi.listTenantFacilities(),
+        saasApi.getCurrentFacilityGoals().catch(() => ({})),
+      ])
       setFacilities(rows)
+      setGoalsByFacility(goals as Record<string, Record<string, FacilityGoalSummary>>)
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to load facilities')
     } finally {
@@ -505,6 +527,32 @@ export function FacilitiesPage() {
         </div>
       </div>
 
+      {/* F.4 — Per-facility goals (Epic 12 Phase 5.5) */}
+      <div className="card">
+        <div className="card-head">
+          <div className="card-icon ok"><Icon name="target" size={20} /></div>
+          <div className="card-titles">
+            <div className="card-eyebrow">F.4 · Goals</div>
+            <h3 className="card-title">Per-facility targets</h3>
+            <p className="card-sub">
+              Set a target for each metric per facility. Targets appear on
+              the benchmark dashboard and the analyst uses them when
+              answering "are we on track?" questions.
+            </p>
+          </div>
+        </div>
+        <div style={{ padding: 16, display: 'grid', gap: 12 }}>
+          {facilities.map((f) => (
+            <FacilityGoalsRow
+              key={f.id}
+              facility={f}
+              current={goalsByFacility[f.id] ?? {}}
+              onChanged={() => void refresh()}
+            />
+          ))}
+        </div>
+      </div>
+
       {/* Modal */}
       {overrideOpen && (
         <div
@@ -709,6 +757,201 @@ export function DraggableAccountCard({
       <div style={{ fontFamily: 'var(--f-mono)', fontSize: 11, color: 'var(--ink-mute)' }}>
         {platform} · {accountId}
       </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// F.4 — per-facility goals row (Epic 12 Phase 5.5)
+// ---------------------------------------------------------------------------
+
+function FacilityGoalsRow({
+  facility,
+  current,
+  onChanged,
+}: {
+  facility: TenantFacility
+  current: Record<string, FacilityGoalSummary>
+  onChanged: () => void
+}) {
+  const { showToast } = useToast()
+  const [open, setOpen] = useState(false)
+  const [draftMetric, setDraftMetric] = useState<FacilityGoalMetric>('cpl')
+  const [draftValue, setDraftValue] = useState('')
+  const [draftPeriod, setDraftPeriod] = useState<FacilityGoalPeriod>('monthly')
+  const [saving, setSaving] = useState(false)
+
+  const existingMetrics = Object.keys(current)
+
+  const handleSave = async () => {
+    const v = parseFloat(draftValue)
+    if (!Number.isFinite(v) || v < 0) {
+      showToast('Enter a non-negative target value', { type: 'error' })
+      return
+    }
+    setSaving(true)
+    try {
+      await saasApi.createFacilityGoal(facility.id, {
+        metric: draftMetric,
+        target_value: v,
+        period: draftPeriod,
+      })
+      showToast(`Goal set for ${facility.name}`, { type: 'success' })
+      setDraftValue('')
+      setOpen(false)
+      onChanged()
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : 'Failed to save goal',
+        { type: 'error' },
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleClear = async (metric: string) => {
+    const summary = current[metric]
+    if (!summary) return
+    if (!window.confirm(`Clear ${metric} goal for ${facility.name}?`)) return
+    try {
+      await saasApi.deleteFacilityGoal(facility.id, summary.goal_id)
+      showToast('Goal cleared', { type: 'success' })
+      onChanged()
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : 'Failed to clear goal',
+        { type: 'error' },
+      )
+    }
+  }
+
+  return (
+    <div
+      style={{
+        border: '1px solid var(--hairline)',
+        background: 'var(--surface)',
+        borderRadius: 'var(--r-md)',
+        padding: 12,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ fontWeight: 600, fontSize: 13 }}>
+          {facility.name}
+          {facility.is_default && (
+            <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--ink-mute)' }}>
+              · default
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => setOpen((o) => !o)}
+        >
+          {open ? 'Cancel' : '+ Set goal'}
+        </button>
+      </div>
+
+      {/* Current goals */}
+      {existingMetrics.length > 0 && (
+        <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
+          {existingMetrics.map((metric) => {
+            const summary = current[metric]
+            return (
+              <div
+                key={metric}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  fontSize: 12,
+                  color: 'var(--ink-mute)',
+                  padding: '4px 8px',
+                  background: 'var(--surface-2)',
+                  borderRadius: 'var(--r-sm)',
+                }}
+              >
+                <span>
+                  <strong style={{ color: 'var(--ink)' }}>{metric}</strong>: target{' '}
+                  {summary.target_value} per {summary.period}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void handleClear(metric)}
+                  style={{ color: 'var(--danger)' }}
+                >
+                  Clear
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {open && (
+        <div
+          style={{
+            marginTop: 12,
+            padding: 10,
+            border: '1px solid var(--accent-line)',
+            borderRadius: 'var(--r-sm)',
+            display: 'grid',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+            <select
+              className="input input-sm"
+              value={draftMetric}
+              onChange={(e) => setDraftMetric(e.target.value as FacilityGoalMetric)}
+            >
+              {GOAL_METRICS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <input
+              className="input input-sm"
+              type="number"
+              step="0.01"
+              min="0"
+              placeholder="Target value"
+              value={draftValue}
+              onChange={(e) => setDraftValue(e.target.value)}
+            />
+            <select
+              className="input input-sm"
+              value={draftPeriod}
+              onChange={(e) => setDraftPeriod(e.target.value as FacilityGoalPeriod)}
+            >
+              {GOAL_PERIODS.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void handleSave()}
+              disabled={saving}
+            >
+              {saving ? 'Saving…' : 'Save goal'}
+            </button>
+          </div>
+          {existingMetrics.includes(draftMetric) && (
+            <div style={{ fontSize: 11, color: 'var(--warn)' }}>
+              Note: Saving will replace the current goal for this metric.
+              The old target will be archived in history.
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

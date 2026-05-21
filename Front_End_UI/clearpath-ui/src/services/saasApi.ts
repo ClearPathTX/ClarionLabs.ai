@@ -433,6 +433,49 @@ export interface FacilityCampaignOverrideCreate {
   campaign_name?: string | null
 }
 
+// Per-facility goals (Epic 12 Phase 5.5)
+export type FacilityGoalMetric =
+  | 'cpl'
+  | 'spend_cap'
+  | 'leads_target'
+  | 'admit_rate'
+  | 'conversion_rate'
+
+export type FacilityGoalPeriod = 'weekly' | 'monthly' | 'quarterly'
+
+export interface FacilityGoal {
+  id: string
+  organization_id: string
+  facility_id: string
+  metric: FacilityGoalMetric
+  target_value: number | string  // Decimal serializes as string in some paths
+  period: FacilityGoalPeriod
+  effective_from: string  // ISO date
+  effective_to: string | null
+  is_active: boolean
+  created_at: string
+  created_by_user_id: number | null
+}
+
+export interface FacilityGoalCreate {
+  metric: FacilityGoalMetric
+  target_value: number
+  period: FacilityGoalPeriod
+  effective_from?: string  // ISO date — defaults to today server-side
+}
+
+export interface FacilityGoalUpdate {
+  target_value?: number
+  period?: FacilityGoalPeriod
+}
+
+export interface FacilityGoalSummary {
+  goal_id: string
+  target_value: number
+  period: FacilityGoalPeriod
+  effective_from: string
+}
+
 export interface CapabilityCatalogItem {
   key: string
   category: string
@@ -2055,6 +2098,67 @@ class SaaSApiService {
       const err = await response.json().catch(() => ({ detail: 'Failed to delete override' }))
       throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to delete override')
     }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Per-facility goals (Epic 12 Phase 5.5)
+  // ===========================================================================
+
+  async listFacilityGoals(facilityId: string, activeOnly = false): Promise<FacilityGoal[]> {
+    const qs = activeOnly ? '?active_only=true' : ''
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}/goals${qs}`,
+    )
+    if (!response.ok) throw new Error('Failed to load facility goals')
+    return response.json()
+  }
+
+  async createFacilityGoal(
+    facilityId: string,
+    input: FacilityGoalCreate,
+  ): Promise<FacilityGoal> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}/goals`,
+      { method: 'POST', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to create goal' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to create goal')
+    }
+    return response.json()
+  }
+
+  async updateFacilityGoal(
+    facilityId: string,
+    goalId: string,
+    input: FacilityGoalUpdate,
+  ): Promise<FacilityGoal> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}/goals/${goalId}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to update goal' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to update goal')
+    }
+    return response.json()
+  }
+
+  async deleteFacilityGoal(facilityId: string, goalId: string): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}/goals/${goalId}`,
+      { method: 'DELETE' },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to delete goal' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to delete goal')
+    }
+  }
+
+  async getCurrentFacilityGoals(): Promise<Record<string, Record<string, FacilityGoalSummary>>> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/facilities/goals/current`)
+    if (!response.ok) throw new Error('Failed to load current facility goals')
     return response.json()
   }
 

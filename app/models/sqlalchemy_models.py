@@ -3509,6 +3509,66 @@ class FacilityLeadSourceOverride(Base):
     )
 
 
+class FacilityGoal(Base):
+    """Per-facility per-metric goals (Epic 12 Phase 5.5).
+
+    Each row is a goal that was active over a specific date range.
+    Goals are versioned — when a target is updated, the old row's
+    `effective_to` is set to today and a new row is created. Historical
+    lookup is preserved.
+
+    Consumed by:
+      - Benchmark dashboard: overlay target reference lines per metric.
+      - Analyst tool: answer "are we on target?" questions.
+      - Per-facility dashboards: "actual vs target" widget.
+    """
+
+    __tablename__ = "facility_goals"
+
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    metric = Column(String(64), nullable=False)  # cpl, spend_cap, leads_target, admit_rate, conversion_rate
+    target_value = Column(Numeric(14, 4), nullable=False)
+    period = Column(String(10), nullable=False)  # weekly | monthly | quarterly
+    effective_from = Column(Date, nullable=False)
+    effective_to = Column(Date, nullable=True)  # NULL = current
+    is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    __table_args__ = (
+        sa.CheckConstraint(
+            "period IN ('weekly', 'monthly', 'quarterly')",
+            name="ck_facility_goals_period",
+        ),
+        Index(
+            "idx_facility_goals_lookup",
+            "facility_id",
+            "metric",
+            "is_active",
+        ),
+    )
+
+
 # =============================================================================
 # DIALER FACILITIES (POWER DIALER TREATMENT CENTERS)
 # =============================================================================
