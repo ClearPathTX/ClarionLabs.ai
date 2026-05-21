@@ -364,12 +364,33 @@ class SmartPayerService:
             except Exception as e:
                 logger.warning(f"Learned-mappings lookup failed for prefix '{prefix}': {e}")
 
-        # 3. Fallback to the BCBS-TX BlueCard hub. The 271's `administered_by_name`
+        # 3. Stedi payer search — ask Stedi if any payer record advertises this
+        # alpha prefix via its aliases. Cheaper than a full 270 round-trip, and
+        # often returns a usable home-plan stedi_id when the prefix is documented
+        # in Stedi's directory but missing from our static map.
+        try:
+            search_results = self.search_payers(prefix, limit=10)
+            # Prefer results whose aliases contain the prefix (high-confidence match)
+            for payer in search_results:
+                aliases_upper = [str(a).strip().upper() for a in (payer.aliases or [])]
+                if prefix in aliases_upper:
+                    logger.info(
+                        f"BCBS alpha prefix '{prefix}' matched via Stedi search aliases: "
+                        f"{payer.name} ({payer.id})"
+                    )
+                    state = payer.states[0] if payer.states else None
+                    return {"name": payer.name, "state": state, "stedi_id": payer.id}
+        except Exception as e:
+            logger.warning(f"Stedi payer search fallback failed for prefix '{prefix}': {e}")
+
+        # 4. Last resort: BCBS-TX BlueCard hub. The 271's `administered_by_name`
         # will identify the real home plan; record_learned_mapping() should be
-        # called by the caller after the response to cache the discovery.
+        # called by the caller after the response to cache the discovery so the
+        # next check for the same prefix routes direct.
         logger.info(
-            f"BCBS alpha prefix '{prefix}' not in static or learned map — routing via BlueCard (BCBS Texas). "
-            f"'Administered By' in 271 response will identify the actual home plan."
+            f"BCBS alpha prefix '{prefix}' not in static, learned map, or Stedi search "
+            f"— routing via BlueCard (BCBS Texas). 'Administered By' in 271 response "
+            f"will identify the actual home plan."
         )
         return {"name": "Blue Cross Blue Shield of Texas", "state": "TX", "stedi_id": "QDTRP"}
 

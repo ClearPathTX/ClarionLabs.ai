@@ -89,6 +89,121 @@ def _normalize_name_for_match(s: Optional[str]) -> str:
     return cleaned
 
 
+# AAA codes that indicate the *direct* payer route is unviable for this provider
+# (NPI not enrolled, payer doesn't accept this transaction) — but the BCBS-TX
+# BlueCard hub (QDTRP) can answer on the home plan's behalf. Used by
+# _maybe_bluecard_hub_retry below.
+_AAA_CODES_RETRY_VIA_HUB = frozenset({"50", "51", "43"})
+
+
+async def _maybe_bluecard_hub_retry(
+    *,
+    parsed: dict,
+    response_payload: dict,
+    request_payload: dict,
+    check_label: str,
+    payer_id: str,
+    member_id: Optional[str],
+    first_name: str,
+    last_name: str,
+    date_of_birth,
+    gender: Optional[str],
+    service_type_codes: Optional[List[str]],
+    date_of_service=None,
+    subscriber_first_name: Optional[str] = None,
+    subscriber_last_name: Optional[str] = None,
+    subscriber_dob=None,
+    subscriber_relationship: Optional[str] = None,
+    provider_name: Optional[str] = None,
+    provider_npi: Optional[str] = None,
+    provider_taxonomy: Optional[str] = None,
+    policy_context: Optional[Dict[str, Any]] = None,
+):
+    """
+    If a direct BCBS payer route returned an AAA error indicating the *provider*
+    can't query that payer directly (codes 50/51/43), retry via the BCBS-TX
+    BlueCard hub (QDTRP) which routes the inquiry through the BCBS Association's
+    BlueCard network. Common for facilities not enrolled with every regional
+    Blues plan — the hub is the universal fallback.
+
+    Only fires when:
+      - The direct route was a non-QDTRP Blues plan (already-hub responses
+        wouldn't have a hub to retry to).
+      - The 271 carries an AAA error in `_AAA_CODES_RETRY_VIA_HUB`.
+
+    Returns (parsed, response_payload, request_payload) — unchanged if not a
+    retriable AAA, or if the hub retry didn't return usable data.
+    """
+    if not member_id:
+        return parsed, response_payload, request_payload
+    # Don't retry the hub against itself.
+    if (payer_id or "").upper() == "QDTRP":
+        return parsed, response_payload, request_payload
+    error_code = parsed.get("payer_error_code")
+    if error_code not in _AAA_CODES_RETRY_VIA_HUB:
+        return parsed, response_payload, request_payload
+
+    logger.info(
+        f"{check_label} direct payer {payer_id} returned AAA code {error_code} "
+        f"({parsed.get('payer_error_description') or 'no description'}). "
+        f"Retrying via QDTRP BlueCard hub."
+    )
+    try:
+        hub_req, hub_resp = await stedi_service.check_eligibility(
+            payer_id="QDTRP",
+            member_id=member_id,
+            first_name=first_name,
+            last_name=last_name,
+            date_of_birth=date_of_birth,
+            gender=gender,
+            service_type_codes=service_type_codes or ["30"],
+            date_of_service=date_of_service,
+            subscriber_first_name=subscriber_first_name,
+            subscriber_last_name=subscriber_last_name,
+            subscriber_dob=subscriber_dob,
+            subscriber_relationship=subscriber_relationship,
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+        )
+        if not hub_resp:
+            logger.info(f"{check_label} hub retry returned empty payload — keeping direct response.")
+            return parsed, response_payload, request_payload
+
+        hub_parsed = stedi_service.parse_response(
+            hub_resp,
+            policy_context=policy_context,
+            requested_service_type_codes=service_type_codes or ["30"],
+            member_id=member_id,
+        )
+
+        # Accept the hub response if it cleared the AAA AND returned actual coverage
+        # data (plan_status, benefits, or an active flag). Otherwise the direct
+        # response is no worse than what we'd replace it with.
+        hub_aaa = hub_parsed.get("payer_error_code")
+        hub_has_data = (
+            hub_parsed.get("is_active") is not None
+            or hub_parsed.get("plan_name")
+            or hub_parsed.get("group_number_from_response")
+            or len(hub_resp.get("benefitsInformation", []) or []) > 0
+        )
+        if hub_aaa is None and hub_has_data:
+            logger.info(
+                f"{check_label} hub retry succeeded — replacing direct response. "
+                f"administered_by={hub_parsed.get('administered_by_name')!r}"
+            )
+            return hub_parsed, hub_resp, hub_req
+
+        logger.info(
+            f"{check_label} hub retry didn't yield usable data "
+            f"(hub_aaa={hub_aaa}, has_data={hub_has_data}) — keeping direct response."
+        )
+    except Exception as e:
+        logger.warning(f"{check_label} hub retry failed: {e}")
+
+    return parsed, response_payload, request_payload
+
+
 async def _maybe_fep_dependent_retry(
     *,
     parsed: dict,
@@ -527,8 +642,39 @@ async def check_eligibility(
             member_id=policy.member_id,
         )
 
-        # FEP family enrollment retry first — may replace `parsed` with the
-        # right patient's data before we evaluate BH carve-out.
+        # BlueCard hub fallback retry — when a direct BCBS route fails with an
+        # AAA code that says this provider can't query that payer (50/51/43),
+        # retry via QDTRP. Runs before FEP/BH retries so they see the hub data.
+        parsed, response_payload, request_payload = await _maybe_bluecard_hub_retry(
+            parsed=parsed,
+            response_payload=response_payload,
+            request_payload=request_payload,
+            check_label=f"Check {check_id}",
+            payer_id=resolved_payer_id,
+            member_id=policy.member_id,
+            first_name=patient.first_name,
+            last_name=patient.last_name,
+            date_of_birth=patient.date_of_birth,
+            gender=patient.gender,
+            service_type_codes=service_codes_to_use,
+            date_of_service=request.date_of_service,
+            subscriber_first_name=policy.subscriber_first_name,
+            subscriber_last_name=policy.subscriber_last_name,
+            subscriber_dob=policy.subscriber_dob,
+            subscriber_relationship=policy.subscriber_relationship,
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+            policy_context=policy_context,
+        )
+        # When the hub retry replaced our route, treat downstream BlueCard-hub
+        # learning + administered_by overwrite as if we routed via QDTRP from
+        # the start.
+        if response_payload is not None and (response_payload.get("tradingPartnerServiceId") or "").upper() == "QDTRP":
+            resolved_payer_id = "QDTRP"
+
+        # FEP family enrollment retry — may replace `parsed` with the right
+        # patient's data before we evaluate BH carve-out.
         parsed, response_payload, request_payload = await _maybe_fep_dependent_retry(
             parsed=parsed,
             response_payload=response_payload,
