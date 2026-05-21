@@ -31,6 +31,7 @@ from app.core.tiers import (
     included_vob_for,
     included_tokens_for,
 )
+from app.services.facility_tier_service import get_facility_pricing_snapshot
 
 from app.core.saas_security import get_current_saas_user
 from app.services.stripe_service import (
@@ -138,6 +139,15 @@ class SubscriptionStatusResponse(BaseModel):
     tier_annual_price_cents: int
     vob_usage: UsageSnapshot
     token_usage: UsageSnapshot
+    # Epic 12 Phase 6 — per-facility usage. `included` is the tier's free
+    # allotment; `overage` is the count past it; `tier_extra_monthly_cents`
+    # is what the org will be billed for that overage.
+    facility_usage: UsageSnapshot
+    tier_extra_monthly_cents: int = 0
+    # Effective hard cap (`facility_cap_override` if set, else the tier
+    # default). `None` = unlimited (Enterprise / override=unlimited).
+    facility_cap: Optional[int] = None
+    facility_cap_override_active: bool = False
 
 
 class CreateCustomerResponse(BaseModel):
@@ -502,6 +512,7 @@ async def get_subscription_status(
     org = _get_user_org(current_user.id, db)
     tier = get_tier_or_default(org.subscription_tier)
     period_start = _period_start_for_org(org)
+    facility_snapshot = get_facility_pricing_snapshot(db, org)
 
     return SubscriptionStatusResponse(
         subscription_tier=org.subscription_tier,
@@ -520,6 +531,14 @@ async def get_subscription_status(
         token_usage=_token_usage_for(
             org.id, period_start, included_tokens_for(org.subscription_tier), db
         ),
+        facility_usage=UsageSnapshot(
+            used=facility_snapshot["used"],
+            included=facility_snapshot["included"],
+            overage=facility_snapshot["overage"],
+        ),
+        tier_extra_monthly_cents=facility_snapshot["monthly_extra_cents"],
+        facility_cap=facility_snapshot["cap"],
+        facility_cap_override_active=facility_snapshot["override_active"],
     )
 
 
@@ -621,6 +640,13 @@ async def get_billing_plans(
             "annual_price_cents": t.annual_price_cents,
             "vob_checks_included": t.vob_checks_included,
             "analyst_tokens_included": t.analyst_tokens_included,
+            # Epic 12 Phase 6 — per-facility pricing. `facilities_included`
+            # is the free allotment; `per_extra_facility_cents` is the
+            # monthly overage charge. Enterprise reports the unlimited
+            # sentinel so the frontend can render "Unlimited" rather than
+            # a huge integer.
+            "facilities_included": t.facilities_included,
+            "per_extra_facility_cents": t.per_extra_facility_cents,
             "is_self_serve": t.is_self_serve,
             "features": list(t.features),
         }

@@ -182,6 +182,96 @@ function UsageTile({ label, used, included, fmt, hint }: UsageTileProps) {
 
 
 // ============================================================================
+// Facility usage tile (Epic 12 Phase 6)
+//
+// Wraps UsageTile so the "Unlimited" rendering for Enterprise / overridden
+// orgs doesn't pollute the generic tile. Three rendering modes:
+//   - Unlimited (cap === null)                  → big "∞" with no bar
+//   - Cap exceeded (used > cap)                 → crit bar + overage hint
+//   - Within cap                                → standard usage tile
+// ============================================================================
+
+interface FacilityUsageTileProps {
+  usage: { used: number; included: number; overage: number }
+  cap: number | null
+  overrideActive: boolean
+  extraMonthlyCents: number
+}
+
+function FacilityUsageTile({
+  usage,
+  cap,
+  overrideActive,
+  extraMonthlyCents,
+}: FacilityUsageTileProps) {
+  // Unlimited — Enterprise tier or admin override marked unlimited. Skip the
+  // bar entirely; a percentage doesn't mean anything for unbounded.
+  if (cap === null) {
+    return (
+      <div
+        style={{
+          background: 'var(--surface-2)',
+          border: '1px solid var(--hairline)',
+          borderRadius: 'var(--r-md)',
+          padding: 16,
+        }}
+      >
+        <div
+          style={{
+            fontFamily: 'var(--f-mono)',
+            fontSize: 10,
+            letterSpacing: '0.16em',
+            textTransform: 'uppercase',
+            color: 'var(--ink-mute)',
+            marginBottom: 8,
+          }}
+        >
+          Facilities
+        </div>
+        <div
+          style={{
+            fontFamily: 'var(--f-display)',
+            fontSize: 22,
+            fontWeight: 700,
+            color: 'var(--ink)',
+            marginBottom: 8,
+          }}
+        >
+          {usage.used.toLocaleString()}{' '}
+          <span style={{ fontWeight: 400, color: 'var(--ink-mute)', fontSize: 14 }}>
+            / Unlimited
+          </span>
+        </div>
+        <div style={{ fontSize: 11, color: 'var(--ink-mute)' }}>
+          {overrideActive ? 'Custom contract' : 'Enterprise plan'}
+        </div>
+      </div>
+    )
+  }
+
+  // Capped — render through UsageTile with `included` as the *effective* cap.
+  // The tier's free allotment may be lower than `cap` when an override is in
+  // place; the hint surfaces the overage cost when applicable.
+  const hint =
+    extraMonthlyCents > 0
+      ? `${usage.overage.toLocaleString()} extra · $${(
+          extraMonthlyCents / 100
+        ).toLocaleString()}/mo`
+      : `${Math.max(0, cap - usage.used).toLocaleString()} remaining`
+
+  return (
+    <UsageTile
+      label="Facilities"
+      used={usage.used}
+      included={cap}
+      fmt={(n) => n.toLocaleString()}
+      hint={hint}
+    />
+  )
+}
+
+
+// ============================================================================
 // Page
 // ============================================================================
 
@@ -318,6 +408,34 @@ export function BillingPage() {
                       : 'Active subscription. Use Manage subscription to change plan, payment method, or download invoices.'}
                 </p>
 
+                {/* Epic 12 Phase 6 — itemized monthly cost when extra
+                    facilities are being billed. Hidden by default; only
+                    shows when overage is non-zero. */}
+                {sub && sub.tier_extra_monthly_cents > 0 && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      padding: '8px 12px',
+                      background: 'var(--surface-3)',
+                      borderRadius: 'var(--r-sm)',
+                      fontSize: 12,
+                      color: 'var(--ink-mute)',
+                      fontFamily: 'var(--f-mono)',
+                    }}
+                  >
+                    {fmtAmount(sub.tier_monthly_price_cents)} ({tierName}) +{' '}
+                    {sub.facility_usage.overage}{' '}
+                    {sub.facility_usage.overage === 1 ? 'extra facility' : 'extra facilities'} (
+                    {fmtAmount(sub.tier_extra_monthly_cents)}) ={' '}
+                    <strong style={{ color: 'var(--ink)' }}>
+                      {fmtAmount(
+                        sub.tier_monthly_price_cents + sub.tier_extra_monthly_cents,
+                      )}
+                    </strong>
+                    /mo
+                  </div>
+                )}
+
                 {/* Usage tiles. Always render — even for legacy customers
                     so they can see how their consumption compares to the
                     Operator caps they're benefiting from. */}
@@ -352,6 +470,18 @@ export function BillingPage() {
                           : `${fmtTokens(sub.token_usage.included - sub.token_usage.used)} remaining`
                       }
                     />
+                    {/* Epic 12 Phase 6 — facility usage. Renders "Unlimited"
+                        for Enterprise / overridden orgs by passing the
+                        effective cap (which may be `null`) to the tile
+                        wrapper below the regular UsageTile.            */}
+                    {sub?.facility_usage && (
+                      <FacilityUsageTile
+                        usage={sub.facility_usage}
+                        cap={sub.facility_cap}
+                        overrideActive={sub.facility_cap_override_active}
+                        extraMonthlyCents={sub.tier_extra_monthly_cents}
+                      />
+                    )}
                   </div>
                 )}
 

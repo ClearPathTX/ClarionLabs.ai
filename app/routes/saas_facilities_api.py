@@ -50,6 +50,7 @@ from app.services.audit_service import (
     get_client_ip,
     log_audit,
 )
+from app.services.facility_tier_service import check_can_add_facility
 
 router = APIRouter(prefix="/saas/facilities", tags=["SaaS Facilities"])
 
@@ -247,6 +248,11 @@ async def create_facility(
     ctx: TenantContext = Depends(require_admin_role),
     db: Session = Depends(get_db),
 ) -> FacilityOut:
+    # Epic 12 Phase 6 — enforce per-tier facility cap before any other work.
+    # Raises HTTPException(402) with upgrade hints when the org has hit its
+    # cap; Enterprise / override=unlimited orgs short-circuit through.
+    check_can_add_facility(db, ctx.organization)
+
     slug = body.slug or _slugify(body.name)
     _ensure_unique_slug(db, ctx.org_id, slug)
 

@@ -332,6 +332,19 @@ export interface SubscriptionStatus {
   vob_usage: UsageSnapshot
   /** Analyst tokens used this billing period vs included cap. */
   token_usage: UsageSnapshot
+  /** Active facilities vs the tier's free allotment (Epic 12 Phase 6).
+   *  `included` is the tier default; `overage` counts the chargeable
+   *  facilities beyond it. Enterprise / unlimited orgs report
+   *  `included = Number.MAX_SAFE_INTEGER` and `overage = 0`. */
+  facility_usage: UsageSnapshot
+  /** Monthly overage in cents for extra facilities. Zero when the org is
+   *  within their bundle, or when an admin override is in effect. */
+  tier_extra_monthly_cents: number
+  /** Effective hard cap. `null` = unlimited. May exceed `facility_usage.included`
+   *  when a sales override has been applied. */
+  facility_cap: number | null
+  /** True when the cap above came from `facility_cap_override`, not the tier. */
+  facility_cap_override_active: boolean
 }
 
 /** Plan in the public catalog returned by /saas/billing/plans. */
@@ -343,6 +356,12 @@ export interface BillingPlan {
   annual_price_cents: number
   vob_checks_included: number
   analyst_tokens_included: number
+  /** Free facility allotment included with the tier (Epic 12 Phase 6).
+   *  Enterprise returns `Number.MAX_SAFE_INTEGER` (the JSON form of Python's
+   *  `sys.maxsize`) — render as "Unlimited". */
+  facilities_included: number
+  /** Monthly charge per facility above the free allotment, in cents. */
+  per_extra_facility_cents: number
   is_self_serve: boolean
   features: string[]
 }
@@ -3102,6 +3121,27 @@ class SaaSApiService {
       body: JSON.stringify(data)
     })
     if (!response.ok) throw new Error('Failed to test routing rule')
+    return response.json()
+  }
+
+  // =========================================================================
+  // Admin — cross-org overrides (Epic 12 Phase 6, platform admin only)
+  // =========================================================================
+
+  /** Set or clear the per-org facility-cap override. Pass `cap=null` to clear. */
+  async setFacilityCapOverride(
+    orgId: string,
+    cap: number | null,
+    reason: string,
+  ): Promise<{ org_id: string; facility_cap_override: number | null }> {
+    const response = await this.authenticatedFetch(
+      `${API_URL}/admin/orgs/${orgId}/facility-cap-override`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ cap, reason }),
+      },
+    )
+    if (!response.ok) throw new Error('Failed to update facility cap override')
     return response.json()
   }
 }

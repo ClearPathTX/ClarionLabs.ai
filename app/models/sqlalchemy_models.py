@@ -4619,6 +4619,12 @@ class Organization(Base):
     # New orgs created after the migration get `is_legacy=False`.
     is_legacy = Column(Boolean, default=False, nullable=False, server_default='false')
 
+    # Epic 12 Phase 6 — sales/admin override for the per-facility cap. NULL = use
+    # the tier's `facilities_included` default. An integer = hard cap that
+    # supersedes the tier (e.g. grandfathered Operator with 25 free facilities).
+    # Read via `app/services/facility_tier_service.get_facility_cap`.
+    facility_cap_override = Column(Integer, nullable=True)
+
     # CTM integration — keyword to match source column in call_level_data
     # e.g. "flagler" matches "Flagler Health & Wellness - Meta Ads"
     ctm_source_keyword = Column(String(100), nullable=True)
