@@ -174,10 +174,22 @@ export function BNotesBubble() {
         )
         dirtyRef.current = false
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Save failed')
+        // 404 on PATCH means the note doesn't exist server-side anymore —
+        // typically a stale localStorage activeId from a different env or a
+        // note that was deleted in another tab. Silently drop the local
+        // ghost and refresh from the server instead of surfacing the error.
+        const msg = e instanceof Error ? e.message : ''
+        if (msg.toLowerCase().includes('not found')) {
+          dirtyRef.current = false
+          setNotes((prev) => prev.filter((n) => n.id !== activeNote.id))
+          setActiveId((cur) => (cur === activeNote.id ? null : cur))
+          void loadNotes()
+          return
+        }
+        setError(msg || 'Save failed')
       }
     }, 600)
-  }, [activeNote, draftTitle, draftBody])
+  }, [activeNote, draftTitle, draftBody, loadNotes])
 
   useEffect(() => {
     queueSave()
