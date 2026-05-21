@@ -161,6 +161,9 @@ from app.models.sqlalchemy_models import (
     Template, TemplateSchedule, TemplateRun, MessageNote,
     # Phase 8 / Phase 10 — chart annotations + analysis share-link.
     ChartAnnotation, AnalysisShareLink,
+    # Schedule module — org-scoped shifts + slots + audit log.
+    ScheduleTemplate, ScheduleTemplateSlot, ScheduleShift, ScheduleSlot,
+    ScheduleEventLog,
     # BAA — click-through acceptance + posture + sub-processors.
     # require_capability touches RoleCapability + UserGroupCapabilityOverride
     # unconditionally; we register them so the gate doesn't 500 in tests.
@@ -271,6 +274,14 @@ _TEST_TABLES = [
     # Phase 7 set above.
     ChartAnnotation.__table__,
     AnalysisShareLink.__table__,
+    # Schedule module — FK chain: templates → template_slots, shifts →
+    # template (nullable) + slots, event_logs → templates+shifts+slots
+    # (all nullable). Register parents first under SQLite FK enforcement.
+    ScheduleTemplate.__table__,
+    ScheduleTemplateSlot.__table__,
+    ScheduleShift.__table__,
+    ScheduleSlot.__table__,
+    ScheduleEventLog.__table__,
     # --- RBAC capability tables (require_capability touches these on every
     # gated route, so they must exist under SQLite even if a test doesn't
     # seed any rows). FK chain: Capability (key) <- RoleCapability,
@@ -302,6 +313,7 @@ _TEST_TABLES = [
 
 # Import only the route modules needed for tenant isolation tests
 from app.routes import (
+    auth_api,
     conversation_api,
     notification_api,
     message_templates_api,
@@ -317,6 +329,7 @@ from app.routes.ben import router as ben_router
 
 # Build a minimal FastAPI app with just the routers under test
 app = FastAPI(title="Tenant Isolation Test App")
+app.include_router(auth_api.router)
 app.include_router(conversation_api.router)
 app.include_router(notification_api.router)
 app.include_router(message_templates_api.router)

@@ -176,6 +176,8 @@ const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboa
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
+const Schedule = lazyNamed(() => import('./pages/Schedule'), 'Schedule')
+const ScheduleTemplates = lazyNamed(() => import('./pages/ScheduleTemplates'), 'ScheduleTemplates')
 const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
 const SaaSBillerQueue = lazyNamed(() => import('./pages/saas/biller/SaaSBillerQueue'), 'SaaSBillerQueue')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
@@ -452,6 +454,10 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
+        {/* Schedule - org-scoped shift management + slot self-claim */}
+        <Route path="/schedule" element={<ProtectedRoute><Schedule /></ProtectedRoute>} />
+        <Route path="/schedule/templates" element={<ProtectedRoute><AdminOnlyGuard><ScheduleTemplates /></AdminOnlyGuard></ProtectedRoute>} />
+
         {/* Auto-Dialer — actual page is mounted by <PersistentDialerHost/>
             (App root, lazy: only mounts after first visit) so the rep can
             navigate elsewhere mid-call without dropping audio. The host
@@ -588,6 +594,8 @@ function App() {
         <Route path="/saas/audit" element={<SaaSProtectedRoute><SaaSAdminRoute><AuditLog /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/ben" element={<SaaSProtectedRoute><SaaSBEN /></SaaSProtectedRoute>} />
         <Route path="/saas/messages" element={<SaaSProtectedRoute><SaaSMessages /></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule" element={<SaaSProtectedRoute><Schedule /></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule/templates" element={<SaaSProtectedRoute><SaaSAdminRoute><ScheduleTemplates /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
         <Route path="/verify-email" element={<SaaSVerifyEmail />} />

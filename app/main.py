@@ -24,6 +24,7 @@ from app.routes.prospector import router as prospector_router
 from app.routes.device_api import router as device_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
+from app.routes.schedule import router as schedule_router
 from app.routes.analyst_api import router as analyst_router
 # Phase 7 Track A1 — workflow-multiplier routers (templates + schedules + notes).
 from app.routes import templates_api, notes_api
@@ -189,6 +190,7 @@ app.include_router(ben_router)  # B.E.N. - Benefits Eligibility Navigator (modul
 app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(auto_dialer_router)  # Auto-Dialer - Transfer dialer for live reps (modular)
+app.include_router(schedule_router)  # Schedule - Org admin shift management + rep slot self-claim
 app.include_router(device_router)  # Device API - Mac Mini agent communication (heartbeat, message queue)
 app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Lead management, stats, status updates
 app.include_router(message_templates_api.router)  # Message Templates - Mac Mini iMessage auto-messaging for leads

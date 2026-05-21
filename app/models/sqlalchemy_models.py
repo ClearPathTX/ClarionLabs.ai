@@ -317,10 +317,12 @@ class CRMEnhancement(Base):
     ec1_phone = Column(String(50))
     ec1_email = Column(String(255))
     ec1_relationship = Column(String(100))
+    ec1_email_opt_in = Column(Boolean, default=True, server_default=sa.text('true'))
     ec2_name = Column(String(255))
     ec2_phone = Column(String(50))
     ec2_email = Column(String(255))
     ec2_relationship = Column(String(100))
+    ec2_email_opt_in = Column(Boolean, default=True, server_default=sa.text('true'))
 
     # Insurance Information
     verify_tx_link = Column(String(500))
@@ -7583,4 +7585,224 @@ class UserGroupCapabilityOverride(Base):
             'organization_id', 'user_group_id', 'capability_key',
             name='uq_user_group_capability_override',
         ),
+    )
+
+
+# =============================================================================
+# Schedule module — org-scoped shifts, slots, recurring templates, audit log.
+# Gated by RBAC capabilities `schedule.view` and `schedule.admin`.
+# =============================================================================
+
+class ScheduleTemplate(Base):
+    """
+    Recurring shift template. Admins define a pattern (RRULE string + start/end
+    time + per-instance slot blueprint) and expand it into individual
+    `schedule_shift` rows on a rolling horizon.
+
+    Editing a template does NOT retroactively change already-materialized
+    shifts — they keep their original values. Only unmaterialized future
+    instances pick up the change on the next expansion run.
+    """
+    __tablename__ = "schedule_templates"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    pick_mode = Column(String(20), nullable=False, default='open_claim')  # open_claim | assigned
+    recurrence_rule = Column(Text, nullable=False)  # iCal RRULE e.g. "FREQ=WEEKLY;BYDAY=MO,WE,FR"
+    start_date = Column(Date, nullable=False)
+    end_date = Column(Date, nullable=True)
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    timezone = Column(String(64), nullable=False, default='America/New_York')
+    status = Column(String(20), nullable=False, default='active')  # active | archived
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    slots = relationship(
+        "ScheduleTemplateSlot",
+        back_populates="template",
+        cascade="all, delete-orphan",
+    )
+
+
+class ScheduleTemplateSlot(Base):
+    """
+    Per-template slot blueprint. Each row materializes into `count` rows
+    of `schedule_slot` for every shift instance the template generates.
+
+    When `assigned_user_id` is set, expansion creates the slots in
+    status='assigned' (instead of 'open') with the rep pre-filled — useful
+    for recurring shifts that always belong to the same person.
+    """
+    __tablename__ = "schedule_template_slots"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    template_id = Column(
+        String(36), ForeignKey("schedule_templates.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    task_name = Column(String(120), nullable=False)
+    count = Column(Integer, nullable=False, default=1)
+    notes = Column(Text, nullable=True)
+    assigned_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+
+    template = relationship("ScheduleTemplate", back_populates="slots")
+
+
+class ScheduleShift(Base):
+    """
+    A single dated shift instance. Created directly (one-off) or by expanding
+    a `ScheduleTemplate`. Holds the shift's date, time window, pick mode, and
+    publication status. Slots hang off this row.
+    """
+    __tablename__ = "schedule_shifts"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    template_id = Column(
+        String(36), ForeignKey("schedule_templates.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    shift_date = Column(Date, nullable=False, index=True)
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    timezone = Column(String(64), nullable=False, default='America/New_York')
+    pick_mode = Column(String(20), nullable=False, default='open_claim')  # open_claim | assigned
+    status = Column(String(20), nullable=False, default='draft')  # draft | published | cancelled
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    published_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    slots = relationship(
+        "ScheduleSlot",
+        back_populates="shift",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        Index('ix_schedule_shifts_org_date', 'organization_id', 'shift_date'),
+        UniqueConstraint(
+            'organization_id', 'template_id', 'shift_date',
+            name='uq_schedule_shift_template_instance',
+        ),
+    )
+
+
+class ScheduleSlot(Base):
+    """
+    Individual claimable/assigned position within a shift. A shift has one
+    or more slots; each slot is either open (claimable), claimed (rep took
+    an open slot), assigned (admin placed a rep), released, or cancelled.
+
+    Claiming is serialized via `SELECT ... FOR UPDATE` on this row in the
+    service layer to prevent two reps double-claiming the same slot.
+    """
+    __tablename__ = "schedule_slots"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    shift_id = Column(
+        String(36), ForeignKey("schedule_shifts.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    task_name = Column(String(120), nullable=False)
+    assigned_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    status = Column(String(20), nullable=False, default='open')  # open | claimed | assigned | released | cancelled
+    claimed_at = Column(DateTime, nullable=True)
+    assigned_at = Column(DateTime, nullable=True)
+    assigned_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    notes = Column(Text, nullable=True)
+    # Clock-in / clock-out timestamps for time tracking. Non-null
+    # clocked_in_at + null clocked_out_at = currently on the clock.
+    clocked_in_at = Column(DateTime, nullable=True)
+    clocked_out_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    shift = relationship("ScheduleShift", back_populates="slots")
+
+    __table_args__ = (
+        Index('ix_schedule_slots_assignee_status', 'assigned_user_id', 'status'),
+    )
+
+
+class ScheduleDropRequest(Base):
+    """
+    Rep-initiated, admin-resolved request to release a claimed slot.
+
+    Reps can't self-release once they've claimed a slot — they submit a
+    drop request which an org admin reviews. Approval calls the standard
+    unassign path; denial leaves the slot owned by the rep.
+
+    One active (`status='pending'`) row per (slot, rep). Resolved rows
+    are kept for the audit trail.
+    """
+    __tablename__ = "schedule_drop_requests"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    slot_id = Column(
+        String(36), ForeignKey("schedule_slots.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    shift_id = Column(
+        String(36), ForeignKey("schedule_shifts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rep_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    reason = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default='pending')  # pending | approved | denied | cancelled
+    resolved_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    resolved_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ScheduleEventLog(Base):
+    """
+    Audit trail of every schedule state transition: template create/archive,
+    shift publish/cancel, slot claim/release/assign/reassign. Written in the
+    same transaction as the state change.
+    """
+    __tablename__ = "schedule_event_logs"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    template_id = Column(String(36), ForeignKey("schedule_templates.id", ondelete="SET NULL"), nullable=True)
+    shift_id = Column(String(36), ForeignKey("schedule_shifts.id", ondelete="SET NULL"), nullable=True)
+    slot_id = Column(String(36), ForeignKey("schedule_slots.id", ondelete="SET NULL"), nullable=True)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    action = Column(String(40), nullable=False)
+    payload = Column(JSONB, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_schedule_event_logs_org_created', 'organization_id', 'created_at'),
     )

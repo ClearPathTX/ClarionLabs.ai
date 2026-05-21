@@ -173,10 +173,12 @@ class LeadDetail(BaseModel):
     ec1_phone: Optional[str] = None
     ec1_email: Optional[str] = None
     ec1_relationship: Optional[str] = None
+    ec1_email_opt_in: Optional[bool] = None
     ec2_name: Optional[str] = None
     ec2_phone: Optional[str] = None
     ec2_email: Optional[str] = None
     ec2_relationship: Optional[str] = None
+    ec2_email_opt_in: Optional[bool] = None
 
     # Insurance Information
     verify_tx_link: Optional[str] = None
@@ -419,10 +421,12 @@ class LeadUpdateRequest(BaseModel):
     ec1_phone: Optional[str] = None
     ec1_email: Optional[str] = None
     ec1_relationship: Optional[str] = None
+    ec1_email_opt_in: Optional[bool] = None
     ec2_name: Optional[str] = None
     ec2_phone: Optional[str] = None
     ec2_email: Optional[str] = None
     ec2_relationship: Optional[str] = None
+    ec2_email_opt_in: Optional[bool] = None
 
     # Insurance Information
     verify_tx_link: Optional[str] = None

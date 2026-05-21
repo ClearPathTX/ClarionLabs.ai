@@ -127,6 +127,12 @@ CAPABILITIES: list[Capability] = [
     Capability("settings.rbac.manage", "Team", "Manage RBAC",
                "Toggle capability flags on the role + group matrix."),
 
+    # Schedule
+    Capability("schedule.view", "Schedule", "View schedule",
+               "View the team schedule, see open slots, claim open slots, release own claimed slots."),
+    Capability("schedule.admin", "Schedule", "Administer schedule",
+               "Create templates and shifts, publish, assign reps, cancel shifts."),
+
     # Compliance
     Capability("settings.baa.view", "Compliance", "View BAA",
                "See current BAA document and signatories."),
@@ -165,6 +171,7 @@ _ADMIN_ALLOWED = {
     "synth_report.view",
     "ben.vob.run", "ben.policy.rank",
     "integrations.connect", "integrations.disconnect",
+    "schedule.view", "schedule.admin",
     "settings.org.view", "settings.org.edit",
     "settings.billing.view", "settings.billing.manage",
     "settings.team.invite", "settings.team.remove",
@@ -188,6 +195,7 @@ _MANAGER_ALLOWED = {
     "analytics.dashboard.view", "analytics.export.run",
     "synth_report.view",
     "ben.vob.run", "ben.policy.rank",
+    "schedule.view", "schedule.admin",
     "settings.org.view",
     "settings.baa.view",
     "audit.log.view",
@@ -201,6 +209,7 @@ _REP_ALLOWED = {
     "dialer.session.start",
     "ben.vob.run",
     "analytics.dashboard.view",
+    "schedule.view",
     "settings.org.view",
     "settings.baa.view",
 }

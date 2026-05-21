@@ -77,6 +77,7 @@ export default defineConfig({
       '/recommendations': spaProxyConfig,
       '/ben': spaProxyConfig,
       '/auto-dialer': spaProxyConfig,
+      '/schedule': spaProxyConfig,
       // WebSocket routes — must use wsProxyConfig for upgrade handling
       '/rep': wsProxyConfig,
       '/admin/ws': wsProxyConfig,

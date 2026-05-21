@@ -20,6 +20,7 @@ import {
   TrendingUp,
   Sparkles,
   Webhook,
+  Calendar,
 } from 'lucide-react'
 import { authApi } from '../services/authApi'
 
@@ -203,6 +204,16 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         icon: CheckSquare,
         path: '/tasks',
         gradient: 'from-amber-500 to-orange-600',
+        requiresAdmin: false,
+        repAccessible: true,
+      },
+      {
+        id: 'schedule',
+        title: 'Schedule',
+        description: 'Shifts & slot self-claim',
+        icon: Calendar,
+        path: '/schedule',
+        gradient: 'from-blue-500 to-indigo-600',
         requiresAdmin: false,
         repAccessible: true,
       },
@@ -429,6 +440,15 @@ export const saasModuleCategories: Record<string, ModuleCategory> = {
         icon: MessagesSquare,
         path: '/saas/messages',
         gradient: 'from-violet-500 to-purple-600',
+        saasRepAccessible: true,
+      },
+      {
+        id: 'saas-schedule',
+        title: 'Schedule',
+        description: 'Shifts & slot self-claim',
+        icon: Calendar,
+        path: '/saas/schedule',
+        gradient: 'from-blue-500 to-indigo-600',
         saasRepAccessible: true,
       },
     ],

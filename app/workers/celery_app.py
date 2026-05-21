@@ -93,6 +93,8 @@ INCLUDE_MODULES = [
     # Dialer watchdog — hard-kills stuck calls when a rep's tab dies
     # while awaiting_decision=True.
     'app.workers.dialer_watchdog_tasks',
+    # Schedule module — publish fanout, daily reminders, template auto-expand.
+    'app.workers.schedule_tasks',
 ]
 
 # Create Celery app
@@ -171,6 +173,7 @@ celery_config['task_routes'] = {
     'app.workers.thread_memory_tasks.*':            {'queue': 'batch'},
     'app.workers.project_memory_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
+    'app.workers.schedule_tasks.*':                 {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
@@ -645,6 +648,31 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.dialer_watchdog_tasks.kill_stuck_calls',
         'schedule': _jitter(15.0),
         'options': {'expires': 14},
+    },
+    # =========================================================================
+    # SCHEDULE MODULE — daily reminders + template auto-expand
+    # Mirror of the entries in app/core/task_manager.py — keep the two in sync.
+    # =========================================================================
+    # One-day-out reminder to reps with claimed/assigned slots tomorrow.
+    # 13:00 UTC ≈ 8-9 AM ET — early enough to plan a swap if needed.
+    'send-shift-reminders': {
+        'task': 'app.workers.schedule_tasks.send_shift_reminders',
+        'schedule': crontab(hour=13, minute=0),
+        'options': {'expires': 3600},
+    },
+    # Roll the materialization horizon forward by 4 weeks for every active
+    # template. Idempotent — already-materialized dates are skipped.
+    'expand-active-templates': {
+        'task': 'app.workers.schedule_tasks.expand_active_templates',
+        'schedule': crontab(hour=2, minute=0),
+        'options': {'expires': 7200},
+    },
+    # Weekly digest of upcoming shifts for each rep with assignments.
+    # Sunday 18:00 UTC ≈ 1-2 PM ET on Sunday — lands before the work week.
+    'send-weekly-schedule-digest': {
+        'task': 'app.workers.schedule_tasks.send_weekly_schedule_digest',
+        'schedule': crontab(day_of_week=0, hour=18, minute=0),
+        'options': {'expires': 7200},
     },
 }
 
