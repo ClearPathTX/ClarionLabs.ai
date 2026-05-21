@@ -1,7 +1,7 @@
 """Create bcbs_prefix_mappings table for learned alpha-prefix → home plan routing.
 
-Revision ID: 229_bcbs_prefix_learned
-Revises: 228_create_facility_goals
+Revision ID: 212_bcbs_prefix_learned
+Revises: 211_merge_ec_optin_and_schedule
 
 The static BCBS_ALPHA_PREFIX_MAP in app/services/smart_payer_service.py covers
 the prefixes we've explicitly catalogued. When a 271 comes back via the BlueCard
@@ -17,8 +17,8 @@ Idempotent: CREATE TABLE IF NOT EXISTS.
 from alembic import op
 
 
-revision = "229_bcbs_prefix_learned"
-down_revision = "228_create_facility_goals"
+revision = "212_bcbs_prefix_learned"
+down_revision = "211_merge_ec_optin_and_schedule"
 branch_labels = None
 depends_on = None
 
