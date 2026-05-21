@@ -222,6 +222,8 @@ app.include_router(saas_invitation_api.router)  # SaaS Team - Invitations and me
 app.include_router(saas_usage_api.router)  # SaaS Usage - Usage metering dashboard
 app.include_router(saas_admin_api.router)  # SaaS Admin - Org admin console endpoints
 app.include_router(saas_facilities_api.router)  # SaaS Facilities - Tenant-tier facility CRUD + ad-account assignment (Epic 12 Phase 2b)
+from app.routes import benchmark_api
+app.include_router(benchmark_api.router, prefix="/benchmark")  # Cross-Facility Benchmarking (Epic 12 Phase 5.1)
 app.include_router(saas_user_groups_api.router)  # SaaS User Groups - Org-scoped named user groups
 app.include_router(saas_baa_api.router)  # SaaS BAA - HIPAA compliance posture, document, signatories, sub-processors
 app.include_router(sso_api.router)  # SSO/SAML - Enterprise Single Sign-On authentication
