@@ -117,28 +117,49 @@ def test_list_facilities_for_org_handles_missing_facility_table():
 # 2. _facility_filter_if_supported
 # ---------------------------------------------------------------------------
 
-def test_substrate_tables_have_facility_id():
-    """The 4 tables the synth worker reads must all expose facility_id on
-    the ORM. Stand-in helpers (`_facility_filter_if_supported`,
-    `_HAS_TAKEAWAY_FACILITY`) were removed in migration 223 once the
-    substrate completed — the worker now references `Model.facility_id`
-    directly. This test guards against a regression where someone drops
-    the column from one of the models."""
+def test_synth_substrate_facility_split():
+    """Phase 4 rearchitect: only identity-style tables keep facility_id;
+    the sync-written tables now derive facility via the helpers in
+    app/services/facility_derivation.py.
+
+    Keep:
+      - SynthReportTakeaway: generated per-facility, no upstream
+      - OrganizationSalesforceOpportunity: kept by Phase 3.6 (different
+        sibling table than the SF leads one)
+
+    Drop (do NOT carry a facility_id column):
+      - CampaignPerformance
+      - MetaAdsInsightsDaily
+      - OrganizationSalesforceLead
+      - OrganizationMetaLead
+      - CallLevelData
+    """
     from app.models.sqlalchemy_models import (
+        CallLevelData,
         CampaignPerformance,
         MetaAdsInsightsDaily,
+        OrganizationMetaLead,
         OrganizationSalesforceLead,
         OrganizationSalesforceOpportunity,
         SynthReportTakeaway,
     )
+    # Identity-style tables: facility_id stays.
+    for model in (SynthReportTakeaway, OrganizationSalesforceOpportunity):
+        assert hasattr(model, "facility_id"), (
+            f"{model.__name__} missing facility_id (Phase 4 keeps this column)"
+        )
+    # Sync-written tables: facility is derived at read time.
     for model in (
-        SynthReportTakeaway,
-        OrganizationSalesforceLead,
-        OrganizationSalesforceOpportunity,
+        CallLevelData,
         CampaignPerformance,
         MetaAdsInsightsDaily,
+        OrganizationMetaLead,
+        OrganizationSalesforceLead,
     ):
-        assert hasattr(model, "facility_id"), f"{model.__name__} missing facility_id"
+        assert not hasattr(model, "facility_id"), (
+            f"{model.__name__} still carries facility_id — Phase 4 rearchitect "
+            "moves it to read-time derivation via FacilityResolver"
+        )
 
 
 # ---------------------------------------------------------------------------

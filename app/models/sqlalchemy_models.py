@@ -539,8 +539,8 @@ class CallLevelData(Base):
     gclid = Column(String, index=True)
     call_id = Column(BigInteger, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    # Multi-facility tenancy (Epic 12 Phase 2.3).
-    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Facility is derived at read time from tracking_number → organization_ctm_tracking_numbers.facility_id
+    # (Epic 12 Phase 4 rearchitect). No stored facility_id column.
     caller_phone = Column(EncryptedString)
     caller_phone_hash = Column(String(64), nullable=True)
     call_datetime = Column(DateTime, index=True)
@@ -656,7 +656,9 @@ class CampaignPerformance(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    facility_id = Column(String(36), ForeignKey('facilities.id'), nullable=True, index=True)
+    # Facility is derived at read time from customer_id / campaign_id via
+    # organization_google_ads_accounts + facility_campaign_overrides
+    # (Epic 12 Phase 4 rearchitect). No stored facility_id column.
     customer_id = Column(BigInteger, index=True)
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String)
@@ -2720,7 +2722,9 @@ class MetaAdsInsightsDaily(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    facility_id = Column(String(36), ForeignKey('facilities.id'), nullable=True, index=True)
+    # Facility is derived at read time from account_id / campaign_id via
+    # organization_meta_ads_accounts + facility_campaign_overrides
+    # (Epic 12 Phase 4 rearchitect). No stored facility_id column.
     ad_id = Column(String(50), nullable=True, index=True)
     account_id = Column(String(50), nullable=False, index=True)
     campaign_id = Column(String(50), nullable=False, index=True)
@@ -5106,10 +5110,9 @@ class OrganizationSalesforceLead(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
-    # Multi-facility tenancy (Epic 12 Phase 2.2). Backfill prioritizes
-    # campaign_id → google/meta bridge → ad-account → facility, falling back
-    # to org default.
-    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Facility is derived at read time from lead_source via
+    # facility_lead_source_overrides (Epic 12 Phase 4 rearchitect).
+    # No stored facility_id column.
     salesforce_id = Column(String(18), nullable=False)
     source_salesforce_id = Column(String(18), nullable=True)  # Original SF ID from source org (cross-org transfer)
     is_deleted = Column(Boolean, default=False)
@@ -6302,9 +6305,9 @@ class OrganizationMetaLead(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
-    # Multi-facility tenancy (Epic 12 Phase 2.2). Backfill via campaign_id
-    # → meta_ads_campaigns → ad-account → facility_id; fallback to org default.
-    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Facility is derived at read time from campaign_id via
+    # organization_meta_ads_accounts + facility_campaign_overrides
+    # (Epic 12 Phase 4 rearchitect). No stored facility_id column.
 
     # Meta identifiers
     meta_lead_id = Column(String(50), nullable=False, index=True)
