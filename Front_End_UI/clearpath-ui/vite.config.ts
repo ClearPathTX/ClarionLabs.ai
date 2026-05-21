@@ -64,7 +64,12 @@ export default defineConfig({
       '/synth-report': proxyConfig,
       '/live-coach': spaProxyConfig,
       '/command-center': proxyConfig,
-      '/b-notes': proxyConfig,
+      // B Notes — frontend uses /api/b-notes (prod nginx strips /api).
+      // Vite rewrites it here in dev so the path reaches the backend cleanly.
+      '/api/b-notes': {
+        ...proxyConfig,
+        rewrite: (path: string) => path.replace(/^\/api/, ''),
+      },
 
       // --- Routes that share a prefix with SPA pages ---
       // Bypass returns index.html for browser navigation (text/html)

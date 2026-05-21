@@ -46,14 +46,14 @@ async function _json<T>(res: Response): Promise<T> {
 
 const bNotesApi = {
   async list(): Promise<BNote[]> {
-    const res = await apiFetch(`${API_BASE}/b-notes`, {
+    const res = await apiFetch(`${API_BASE}/api/b-notes`, {
       headers: getAuthHeaders(),
     })
     return _json<BNote[]>(res)
   },
 
   async create(input: { title?: string; body?: string }): Promise<BNote> {
-    const res = await apiFetch(`${API_BASE}/b-notes`, {
+    const res = await apiFetch(`${API_BASE}/api/b-notes`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(input),
@@ -62,7 +62,7 @@ const bNotesApi = {
   },
 
   async update(noteId: number, input: { title?: string; body?: string }): Promise<BNote> {
-    const res = await apiFetch(`${API_BASE}/b-notes/${noteId}`, {
+    const res = await apiFetch(`${API_BASE}/api/b-notes/${noteId}`, {
       method: 'PATCH',
       headers: getAuthHeaders(),
       body: JSON.stringify(input),
@@ -71,7 +71,7 @@ const bNotesApi = {
   },
 
   async remove(noteId: number): Promise<void> {
-    const res = await apiFetch(`${API_BASE}/b-notes/${noteId}`, {
+    const res = await apiFetch(`${API_BASE}/api/b-notes/${noteId}`, {
       method: 'DELETE',
       headers: getAuthHeaders(),
     })
