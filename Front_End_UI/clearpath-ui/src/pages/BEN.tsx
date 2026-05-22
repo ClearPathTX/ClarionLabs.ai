@@ -4082,14 +4082,15 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
             <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Insurance</h3>
             {(() => {
-              // payer_name_from_response is the authoritative home-plan identity:
-              // the backend resolves it from the member-ID alpha prefix (deterministic),
-              // falling back to the 271's payer.name only when the prefix is unknown.
-              // The entered payer_name on the policy form is unreliable — agents
-              // routinely mis-label BlueCard products (e.g. "BCBS of Texas" on a
-              // BLUEOPTIONS card that's actually a Florida Blue policy). Fall back
-              // to it only when no verification has run yet.
-              const payer = currentCheck.payer_name_from_response || currentCheck.payer_name
+              // Prefer the policy's payer_name: the route layer already overwrites
+              // it with the home-plan name when the BCBS alpha-prefix resolver fires
+              // or when the stored value is non-canonical, so it's the trusted
+              // home-plan identity post-verification. payer_name_from_response is
+              // the 271's payer.name — for BlueCard it's the routing partner, and
+              // for delegated plans like GEHA it's the administrator (UMR), neither
+              // of which is the patient-facing plan. Use it only as a last-resort
+              // fallback when the policy somehow has no name.
+              const payer = currentCheck.payer_name || currentCheck.payer_name_from_response
               const plan = currentCheck.plan_name
               const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
               return (
@@ -4691,9 +4692,10 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           {/* Right Column - Insurance Info */}
           <div className="space-y-4">
             {(() => {
-              // Same precedence rule as the Summary card — trust the 271, fall
-              // back to entered payer_name only when Stedi hasn't answered.
-              const payer = currentCheck.payer_name_from_response || currentCheck.payer_name || '-'
+              // Same precedence rule as the Summary card — prefer the policy's
+              // payer_name (canonicalized by the route on every check), fall back
+              // to the 271 payer.name only when the policy has no name on file.
+              const payer = currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
               const plan = currentCheck.plan_name
               const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
               const combined = isPlanInformative ? `${payer} — ${plan}` : payer
@@ -6193,9 +6195,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="text-right">
                     <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Payer</p>
                     {(() => {
-                      // Same precedence rule as the Summary card — trust the 271,
-                      // fall back to entered payer_name only when Stedi hasn't answered.
-                      const payer = currentCheck.payer_name_from_response || currentCheck.payer_name || '-'
+                      // Match the queue list — show the policy's payer_name
+                      // (canonicalized by the route on every check). The 271's
+                      // payer.name lives in payer_name_from_response and is the
+                      // administrator / BlueCard partner, not the patient-facing
+                      // plan, so we only fall back to it when the policy has no
+                      // name on file.
+                      const payer = currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
                       return (
                         <p className="text-sm text-(--ink) font-medium">{payer}</p>
                       )
