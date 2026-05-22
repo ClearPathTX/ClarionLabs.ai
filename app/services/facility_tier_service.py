@@ -149,7 +149,10 @@ def check_can_add_facility(db: Session, org) -> None:
             "per_extra_facility_cents": facility_overage_price_cents(org.subscription_tier),
             # Upgrade hint — frontend uses this to deep-link to the right tier
             # on the Pricing page. None when there is no higher tier to suggest.
-            "upgrade_path": _suggest_upgrade_tier(org.subscription_tier),
+            # Use the resolved tier key (`tier.key`) rather than the raw
+            # `org.subscription_tier`, otherwise legacy values like
+            # 'professional' miss the ladder lookup and return None.
+            "upgrade_path": _suggest_upgrade_tier(tier.key),
         },
     )
 
