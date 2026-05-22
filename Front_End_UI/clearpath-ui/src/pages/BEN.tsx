@@ -115,6 +115,11 @@ interface EligibilityCheck {
   status: string
   is_active?: boolean
   coverage_status?: string
+  // ASO (self-insured trust) flag. Backend sets true when the carrier returns
+  // is_active=true + group_number + no cost data + an EB*U Contact Following
+  // Entity segment — the trust's SPD owns benefit terms, not the carrier's
+  // claims system. Triggers the Self-Insured Trust Plan banner.
+  is_aso?: boolean | null
   // Plan-status matcher outputs (ClickUp 86e12jq67). matched_plan_status is one of
   // "Active" | "Inactive" | "Mixed" | "Unknown" (null for legacy rows). When the
   // entered policy can't be reliably matched to a specific planStatus entry and
@@ -341,6 +346,7 @@ interface EligibilityListItem {
   status: string
   is_active?: boolean
   coverage_status?: string
+  is_aso?: boolean | null
   created_at: string
   // New fields for enhanced list view
   plan_type?: string
@@ -623,6 +629,16 @@ export const shouldSuppressBenefitDetails = (
   return (check.coverage_status || '').toLowerCase() === 'payer rejected'
 }
 
+// ASO (Administrative Services Only / self-insured trust) — backend sets
+// is_aso=true when the 271 confirms Active + group + network but carries no
+// cost data and includes an EB*U "Contact Following Entity" segment. The
+// trust's SPD owns benefit terms, so EDI cleverness can't surface them.
+// Renders a dedicated Trust Plan Info card with the customer-service phone
+// instead of the empty "Coverage Status Unknown" panel.
+// See app/services/stedi_service.py `_detect_aso_thin_pattern` for the rule.
+export const isAsoCheck = (check: { is_aso?: boolean | null }): boolean =>
+  check.is_aso === true
+
 // Parse user-entered DOB in a variety of formats → ISO YYYY-MM-DD.
 // Accepts: MM/DD/YYYY, M/D/YYYY, MM-DD-YYYY, MM/DD/YY, YYYY-MM-DD, YYYYMMDD.
 // Returns the original string unchanged if unparseable so in-progress typing isn't lost.
@@ -790,7 +806,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
   // List filter/search state
   const [listSearch, setListSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'error'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'error' | 'aso'>('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [sortBy, setSortBy] = useState<'date' | 'name' | 'status' | 'payer' | 'facility'>('date')
@@ -1234,6 +1250,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         if (statusFilter === 'active') return c.status === 'success' && c.is_active
         if (statusFilter === 'inactive') return c.status === 'success' && !c.is_active
         if (statusFilter === 'error') return c.status === 'error'
+        if (statusFilter === 'aso') return c.is_aso === true
         return true
       })
     }
@@ -3534,7 +3551,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <kbd>⌘K</kbd>
           </div>
           <div className="ben-chip-row">
-            {([['all', 'All'], ['active', 'Active'], ['inactive', 'Inactive'], ['error', 'Follow-up']] as const).map(([k, l]) => (
+            {([['all', 'All'], ['active', 'Active'], ['inactive', 'Inactive'], ['error', 'Follow-up'], ['aso', 'ASO']] as const).map(([k, l]) => (
               <button
                 key={k}
                 className={'ben-chip ' + (statusFilter === k ? 'active' : '')}
@@ -3915,6 +3932,17 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             body = status === 'Mixed'
               ? 'The payer returned multiple plans for this member, but we could not match any of them to the policy you entered. Verify the patient\'s policy details and re-run, or call the payer directly.'
               : 'The payer did not return usable plan-status data. Verify with the payer directly.'
+          } else if (isAsoCheck(currentCheck)) {
+            // ASO/self-insured trust — carrier confirms Active + group but
+            // benefit terms live in the trust's SPD. The 271 is intentionally
+            // thin; the dedicated Trust Plan Info card below surfaces the
+            // trust admin's customer-service phone.
+            bg = 'bg-blue-500/10 border-blue-500/30'
+            iconBg = 'bg-blue-500/20'
+            textColor = 'text-blue-400'
+            Icon = Info
+            heading = 'Self-Insured Trust Plan'
+            body = 'Carrier confirmed eligibility and network coverage, but benefits are administered by the trust — not the carrier. Call the customer-service number below for plan terms (copays, deductibles, prior auth).'
           } else if (isMatchedActive && noCoverageFound) {
             bg = 'bg-gray-500/10 border-gray-500/30'
             iconBg = 'bg-gray-500/20'
@@ -3988,6 +4016,69 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Trust Plan Info card — surfaces the group/plan/admin details and
+            the EB*U Contact Following Entity phone the agent needs to call.
+            Renders only for ASO checks; the empty-benefits and financial
+            summary blocks below are already gated off because rehabBenefits
+            is empty for these responses. */}
+        {isAsoCheck(currentCheck) && (
+          <div className="p-5 bg-blue-500/5 border border-blue-500/30 rounded-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 bg-blue-500/15 rounded-lg flex-shrink-0">
+                <Info className="w-5 h-5 text-blue-400" />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-lg font-semibold text-blue-400">Trust Plan Information</h3>
+                <p className="text-sm text-(--ink-soft) mt-1">
+                  Use the group and plan details below when calling the trust's customer service to verify benefits.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+              {currentCheck.subscriber_group_number && (
+                <div className="p-3 bg-(--surface)/40 rounded-lg border border-(--hairline)">
+                  <div className="text-xs text-(--ink-mute) uppercase tracking-wide">Group Number</div>
+                  <div className="font-mono text-white mt-1">{currentCheck.subscriber_group_number}</div>
+                </div>
+              )}
+              {currentCheck.group_name && (
+                <div className="p-3 bg-(--surface)/40 rounded-lg border border-(--hairline)">
+                  <div className="text-xs text-(--ink-mute) uppercase tracking-wide">Group Name</div>
+                  <div className="text-white mt-1">{currentCheck.group_name}</div>
+                </div>
+              )}
+              {currentCheck.plan_name && (
+                <div className="p-3 bg-(--surface)/40 rounded-lg border border-(--hairline)">
+                  <div className="text-xs text-(--ink-mute) uppercase tracking-wide">Plan Name</div>
+                  <div className="text-white mt-1">{currentCheck.plan_name}</div>
+                </div>
+              )}
+              {(currentCheck.administered_by_name || currentCheck.payer_name_from_response) && (
+                <div className="p-3 bg-(--surface)/40 rounded-lg border border-(--hairline)">
+                  <div className="text-xs text-(--ink-mute) uppercase tracking-wide">Administered By</div>
+                  <div className="text-white mt-1">{currentCheck.administered_by_name || currentCheck.payer_name_from_response}</div>
+                </div>
+              )}
+            </div>
+            {currentCheck.payer_contact_info?.phone && (
+              <div className="p-4 bg-blue-500/10 border border-blue-500/40 rounded-lg flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs text-blue-300 uppercase tracking-wide">Trust Customer Service</div>
+                  <a
+                    href={`tel:${currentCheck.payer_contact_info.phone}`}
+                    className="text-xl font-semibold text-blue-300 hover:text-blue-200 transition-colors mt-1 inline-block"
+                  >
+                    {currentCheck.payer_contact_info.phone}
+                  </a>
+                </div>
+                <div className="text-xs text-(--ink-soft) text-right max-w-xs">
+                  Call to confirm copay, deductible, coinsurance, prior-auth requirements, and in-network status for your facility.
+                </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getCoverageStatusUI, shouldSuppressBenefitDetails } from '../BEN'
+import { getCoverageStatusUI, shouldSuppressBenefitDetails, isAsoCheck } from '../BEN'
 
 describe('getCoverageStatusUI', () => {
   it('returns ACTIVE + emerald for is_active=true with Active coverage_status', () => {
@@ -124,5 +124,36 @@ describe('shouldSuppressBenefitDetails', () => {
         coverage_status: 'payer rejected',
       }),
     ).toBe(true)
+  })
+})
+
+// ASO (self-insured trust) flag. Backend `_detect_aso_thin_pattern` sets is_aso
+// when the 271 confirms Active + group + network but carries no cost data and an
+// EB*U "Contact Following Entity" segment. Frontend just consumes the boolean —
+// the helper exists for unit-testable filter logic + the hero branch guard.
+describe('isAsoCheck', () => {
+  it('returns true when is_aso is exactly true', () => {
+    expect(isAsoCheck({ is_aso: true })).toBe(true)
+  })
+
+  it('returns false when is_aso is false', () => {
+    expect(isAsoCheck({ is_aso: false })).toBe(false)
+  })
+
+  it('returns false when is_aso is null — legacy pre-detector row, do not assume ASO', () => {
+    expect(isAsoCheck({ is_aso: null })).toBe(false)
+  })
+
+  it('returns false when is_aso is undefined / omitted', () => {
+    expect(isAsoCheck({})).toBe(false)
+    expect(isAsoCheck({ is_aso: undefined })).toBe(false)
+  })
+
+  it('only accepts strict boolean true — falsy/truthy coercion does not apply', () => {
+    // Backend writes a real Python bool, which serializes to a real JSON boolean.
+    // If we ever see a truthy string here something is wrong upstream — better to
+    // miss the banner than to falsely claim ASO and quote the wrong workflow.
+    expect(isAsoCheck({ is_aso: 1 as unknown as boolean })).toBe(false)
+    expect(isAsoCheck({ is_aso: 'true' as unknown as boolean })).toBe(false)
   })
 })

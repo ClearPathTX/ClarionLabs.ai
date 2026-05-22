@@ -739,6 +739,7 @@ async def check_eligibility(
         db_check.matched_plan_status = parsed.get("matched_plan_status")
         db_check.matched_plan_details = parsed.get("matched_plan_details")
         db_check.other_active_plans = parsed.get("other_active_plans")
+        db_check.is_aso = parsed.get("is_aso")
         db_check.payer_error_code = parsed.get("payer_error_code")
         db_check.payer_error_description = parsed.get("payer_error_description")
         db_check.payer_error_resolution = parsed.get("payer_error_resolution")
@@ -1125,6 +1126,7 @@ async def list_eligibility_checks(
     patient_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None, description="pending, success, error"),
     coverage_status: Optional[str] = Query(None, description="active, inactive"),
+    is_aso: Optional[bool] = Query(None, description="Filter by ASO/self-insured trust plan flag"),
     payer_name: Optional[str] = Query(None, description="Filter by insurance company name (partial match)"),
     facility_name: Optional[str] = Query(None, description="Filter by facility name (partial match)"),
     plan_type: Optional[str] = Query(None, description="Filter by plan type: PPO, HMO, etc."),
@@ -1152,6 +1154,10 @@ async def list_eligibility_checks(
             query = query.filter(BenEligibilityCheck.is_active == True)
         elif coverage_status.lower() == 'inactive':
             query = query.filter(BenEligibilityCheck.is_active == False)
+
+    # ASO filter — true/false explicit, null left alone
+    if is_aso is not None:
+        query = query.filter(BenEligibilityCheck.is_aso == is_aso)
 
     # Payer name filter (partial match)
     if payer_name:
@@ -1214,6 +1220,7 @@ async def list_eligibility_checks(
                     status=check.status,
                     is_active=check.is_active,
                     coverage_status=check.coverage_status,
+                    is_aso=check.is_aso,
                     created_at=check.created_at,
                     plan_type=check.plan_type,
                     facility_name=check.provider_name_used,
@@ -1234,6 +1241,7 @@ async def list_eligibility_checks(
                 status=check.status,
                 is_active=check.is_active,
                 coverage_status=check.coverage_status,
+                is_aso=check.is_aso,
                 created_at=check.created_at,
                 # New fields
                 plan_type=check.plan_type or policy.plan_type,
@@ -1945,6 +1953,7 @@ async def smart_verify(
                 requested_by=str(ctx.user.id) if ctx.user else None,
                 is_active=parsed.get("is_active"),
                 coverage_status=parsed.get("coverage_status"),
+                is_aso=parsed.get("is_aso"),
                 payer_error_code=parsed.get("payer_error_code"),
                 payer_error_description=parsed.get("payer_error_description"),
                 payer_error_resolution=parsed.get("payer_error_resolution"),
@@ -2105,6 +2114,7 @@ async def smart_verify(
         check_id=saved_check_id,
         is_active=parsed.get("is_active"),
         coverage_status=parsed.get("coverage_status"),
+        is_aso=parsed.get("is_aso"),
         plan_name=parsed.get("plan_name"),
         plan_type=parsed.get("plan_type"),
         plan_begin_date=parsed.get("plan_begin_date"),

@@ -51,6 +51,7 @@ export interface EligibilityCheck {
   status: string
   is_active?: boolean
   coverage_status?: string
+  is_aso?: boolean | null
   plan_name?: string
   plan_type?: string
   payer_name_from_response?: string

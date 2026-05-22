@@ -3593,6 +3593,203 @@ class TestE2EWorkflows:
 
 
 # ===========================================================================
+# Section 29 — ASO (self-insured trust) detection
+# ===========================================================================
+
+
+class TestAsoThinPatternDetector:
+    """`stedi_service._detect_aso_thin_pattern` identifies the thin-Active
+    response shape characteristic of ASO/self-insured trust plans.
+
+    Pattern (all must hold):
+      - is_active is True
+      - group_number is present
+      - no benefit cost fields populated
+      - at least one benefitsInformation entry with code "U"
+    """
+
+    @staticmethod
+    def _parsed(**overrides):
+        """Minimal parsed dict with the fields the detector reads."""
+        base = {
+            "is_active": True,
+            "subscriber_group_number": "P88833",
+            "group_number_from_response": None,
+            "copay_amount": None,
+            "coinsurance_percent": None,
+            "copay_oon_amount": None,
+            "coinsurance_oon_percent": None,
+            "ind_deductible_total": None,
+            "ind_deductible_remaining": None,
+            "fam_deductible_total": None,
+            "fam_deductible_remaining": None,
+            "ind_deductible_oon_total": None,
+            "fam_deductible_oon_total": None,
+            "ind_oop_max": None,
+            "ind_oop_remaining": None,
+            "fam_oop_max": None,
+            "fam_oop_remaining": None,
+            "mh_copay": None,
+            "mh_coinsurance_percent": None,
+            "sa_copay": None,
+            "sa_coinsurance_percent": None,
+        }
+        base.update(overrides)
+        return base
+
+    @staticmethod
+    def _response(eb_codes):
+        """Minimal raw 271 dict with the given EB codes."""
+        return {"benefitsInformation": [{"code": c} for c in eb_codes]}
+
+    def test_classic_aso_thin_active_pattern_is_detected(self):
+        """The SMW Local 73 / P88833 pattern: Active + group + EB*1 (Active
+        Coverage) + EB*U (Contact Following Entity) + no cost data."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(),
+            self._response(["1", "U", "V", "P"]),
+        )
+        assert result is True
+
+    def test_inactive_is_never_aso(self):
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(is_active=False),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_unknown_status_is_never_aso(self):
+        """is_active=None (Unknown / not yet determined) shouldn't trigger."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(is_active=None),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_missing_group_number_is_never_aso(self):
+        """Without a group_number we can't direct the agent to a specific
+        trust's customer-service — too thin to claim ASO with confidence."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(subscriber_group_number=None, group_number_from_response=None),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_populated_copay_disqualifies_aso(self):
+        """If the carrier surfaced a copay, the 271 isn't thin — not ASO."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(copay_amount=30.0),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_populated_deductible_disqualifies_aso(self):
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(ind_deductible_total=2000.0),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_populated_mh_copay_disqualifies_aso(self):
+        """MH-specific cost data still means the carrier surfaced benefits."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(mh_copay=40.0),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_no_contact_following_entity_segment_disqualifies_aso(self):
+        """EB*U is the carrier explicitly redirecting to the trust's
+        administrator. Without it, the thin-Active shape could mean other
+        things (Stedi quirk, partial response) — don't claim ASO."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(),
+            self._response(["1", "V", "P"]),
+        )
+        assert result is False
+
+    def test_group_number_from_response_alternative_path(self):
+        """Some 271s populate planInformation.groupNumber instead of
+        subscriber.groupNumber. Either source should be acceptable."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(
+                subscriber_group_number=None,
+                group_number_from_response="P88833",
+            ),
+            self._response(["1", "U"]),
+        )
+        assert result is True
+
+
+class TestAsoEndToEndParseResponse:
+    """parse_response sets is_aso correctly on the parsed dict."""
+
+    def test_parse_response_sets_is_aso_on_synthetic_aso_271(self):
+        """Synthetic BCBS IL / SMW-style 271 — Active, group P88833, EB*U,
+        no cost data — should come out with parsed['is_aso'] == True."""
+        from app.services.stedi_service import StediService
+
+        svc = StediService.__new__(StediService)  # skip __init__ (no API key needed)
+        response = {
+            "planStatus": [{"statusCode": "1", "status": "Active Coverage"}],
+            "subscriber": {
+                "firstName": "JESUS",
+                "lastName": "MURILLO",
+                "groupNumber": "P88833",
+            },
+            "payer": {"name": "BLUE CROSS AND BLUE SHIELD OF ILLINOIS"},
+            "benefitsInformation": [
+                {"code": "1", "serviceTypeCodes": ["30"], "planCoverage": "PREFERRED PROVIDER OPTION PLUS MEDICAL"},
+                {"code": "U", "name": "Contact Following Entity for Eligibility or Benefit Info"},
+                {"code": "V", "name": "Cannot Process"},
+                {"code": "P", "name": "Benefit Disclaimer"},
+            ],
+        }
+        parsed = svc.parse_response(response)
+        assert parsed["is_aso"] is True
+
+    def test_parse_response_fully_insured_response_is_not_aso(self):
+        """Same shape but with a copay → not ASO."""
+        from app.services.stedi_service import StediService
+
+        svc = StediService.__new__(StediService)
+        response = {
+            "planStatus": [{"statusCode": "1", "status": "Active Coverage"}],
+            "subscriber": {
+                "firstName": "JANE",
+                "lastName": "DOE",
+                "groupNumber": "12345",
+            },
+            "payer": {"name": "AETNA"},
+            "benefitsInformation": [
+                {"code": "1", "serviceTypeCodes": ["30"]},
+                {"code": "B", "serviceTypeCodes": ["MH"], "benefitAmount": "30", "name": "Co-Payment"},
+                {"code": "U"},
+            ],
+        }
+        parsed = svc.parse_response(response)
+        assert parsed["is_aso"] is False
+
+
+# ===========================================================================
 # Section 28 — Ambetter / normalizer-backed payer resolution
 # ===========================================================================
 

@@ -1117,6 +1117,9 @@ class StediService:
             # policy.payer_name even past the "already canonical" guard.
             "payer_name_resolved_from_prefix": False,
 
+            # ASO (self-insured trust) detection. See _detect_aso_thin_pattern.
+            "is_aso": None,
+
             # Additional plan details
             "plan_number": None,
             "group_number_from_response": None,
@@ -1794,7 +1797,61 @@ class StediService:
             if parsed["plan_type"] and parsed["plan_name"]:
                 break
 
+        parsed["is_aso"] = self._detect_aso_thin_pattern(parsed, response)
+
         return parsed
+
+    @staticmethod
+    def _detect_aso_thin_pattern(parsed: Dict[str, Any], response: Dict[str, Any]) -> bool:
+        """ASO (self-insured trust) plans: the carrier (BCBS, Aetna, etc.) admins
+        the network and confirms eligibility, but the trust's SPD owns benefit
+        terms — so the 271 comes back Active with a group/plan name and an
+        EB*U "Contact Following Entity" pointing to customer service, but no
+        copay/deductible/coinsurance fields populated.
+
+        EDI cleverness won't surface those benefits (per-STC retries return the
+        same thin response — see scripts/bcbs_il_stc_probe.py). The UI needs to
+        render a dedicated banner instead of an empty benefits panel.
+
+        Conservative detection — all must hold:
+          - is_active is True (carrier confirmed eligibility)
+          - group_number present (subscriber.groupNumber or planInformation)
+          - no cost data populated on any standard benefit field
+          - at least one benefitsInformation entry with code "U" (Contact
+            Following Entity for Eligibility or Benefit Info)
+        """
+        if parsed.get("is_active") is not True:
+            return False
+
+        group_number = parsed.get("subscriber_group_number") or parsed.get("group_number_from_response")
+        if not group_number:
+            return False
+
+        # If any cost-bearing field is populated, the carrier did surface
+        # benefits — this is not an ASO thin-Active case.
+        cost_fields = (
+            "copay_amount", "coinsurance_percent",
+            "copay_oon_amount", "coinsurance_oon_percent",
+            "ind_deductible_total", "ind_deductible_remaining",
+            "fam_deductible_total", "fam_deductible_remaining",
+            "ind_deductible_oon_total", "fam_deductible_oon_total",
+            "ind_oop_max", "ind_oop_remaining",
+            "fam_oop_max", "fam_oop_remaining",
+            "mh_copay", "mh_coinsurance_percent",
+            "sa_copay", "sa_coinsurance_percent",
+        )
+        if any(parsed.get(f) is not None for f in cost_fields):
+            return False
+
+        benefits_info = response.get("benefitsInformation", []) or []
+        has_contact_following_entity = any(
+            isinstance(b, dict) and b.get("code") == "U"
+            for b in benefits_info
+        )
+        if not has_contact_following_entity:
+            return False
+
+        return True
 
     def _process_benefit(
         self,
