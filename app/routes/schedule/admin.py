@@ -57,13 +57,14 @@ def create_shift(
 def list_admin_shifts(
     start: date = Query(..., description="Inclusive range start (YYYY-MM-DD)"),
     end: date = Query(..., description="Inclusive range end (YYYY-MM-DD)"),
+    include_cancelled: bool = Query(False, description="Surface cancelled shifts (default: hidden)"),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(require_capability("schedule.admin")),
 ) -> ShiftListResponse:
-    """All shifts in the org within the date range, with slots embedded."""
+    """All non-cancelled shifts in the org within the date range, with slots embedded."""
     if end < start:
         raise HTTPException(status_code=400, detail="end must be on or after start")
-    shifts = schedule_service.list_admin_shifts(db, ctx, start, end)
+    shifts = schedule_service.list_admin_shifts(db, ctx, start, end, include_cancelled=include_cancelled)
     return ShiftListResponse(start=start, end=end, shifts=shifts)
 
 
