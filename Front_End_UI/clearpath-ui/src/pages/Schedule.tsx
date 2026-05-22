@@ -295,14 +295,17 @@ export function Schedule() {
                   </span>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => navigate(isSaas ? '/saas/schedule/templates' : '/schedule/templates')}
-                className="flex items-center gap-2 px-3 py-2 text-sm rounded-lg border border-(--hairline-2) text-(--text-2) hover:bg-(--surface-3) transition-colors"
+              {/* Full-page navigation (not react-router) — bypasses any
+                  in-memory router state that was causing the Templates link
+                  to land on /home for some sessions. ProtectedRoute still
+                  gates the destination route. */}
+              <a
+                href={isSaas ? '/saas/schedule/templates' : '/schedule/templates'}
+                className="flex items-center gap-2 px-3 py-2 text-sm rounded-lg border border-(--hairline-2) text-(--text-2) hover:bg-(--surface-3) transition-colors no-underline"
               >
                 <ListTree className="w-4 h-4" />
                 Templates
-              </button>
+              </a>
               <button
                 type="button"
                 onClick={() => setBuilderOpen(true)}
