@@ -56,8 +56,10 @@ from app.models.sqlalchemy_models import (
     CTMTrackingNumberMapping,
     CTMLeadRoutingRule,
     CtmFormReactor,
+    Facility,
     User,
 )
+from app.core.constants import INTERNAL_ORG_ID
 from app.services.organization_service import initialize_organization_settings
 
 # =============================================================================
@@ -211,6 +213,56 @@ PAYERS = [
 # Seed Functions
 # =============================================================================
 
+def seed_internal_org(db: Session) -> None:
+    """Ensure the ClearPath internal sentinel org exists.
+
+    The auth audit logger attributes pre-tenant-resolution events
+    (login_success, login_failure, sso events) to INTERNAL_ORG_ID via a
+    foreign-key reference. If this row is missing, every login flow 500s
+    on the audit_log INSERT. Prod has the row; fresh dev DBs do not, so
+    the seeder bootstraps it.
+    """
+    if db.query(Organization).filter(Organization.id == INTERNAL_ORG_ID).first():
+        return
+    db.add(Organization(
+        id=INTERNAL_ORG_ID,
+        name="ClearPath Solutions (Internal)",
+        slug="clearpath-internal",
+        industry="internal",
+        status="active",
+        subscription_tier="internal",   # maps to Enterprise via get_tier_or_default
+        subscription_status="active",
+        settings={},
+        add_ons={},
+    ))
+    db.commit()
+    logger.info(f"Created INTERNAL_ORG sentinel row: {INTERNAL_ORG_ID}")
+
+
+def seed_demo_facilities(db: Session) -> None:
+    """Seed Facility rows for the demo org from the FACILITIES catalog.
+
+    Phase 6 made facilities load-bearing for billing, benchmark, and the
+    compare_facilities analyst tool. Without real Facility rows the demo
+    org cannot exercise any of those flows. The first facility is marked
+    is_default=True (one-per-org partial unique index from migration).
+    """
+    existing = db.query(Facility).filter(Facility.organization_id == DEMO_ORG_ID).count()
+    if existing:
+        return
+    for idx, f in enumerate(FACILITIES):
+        db.add(Facility(
+            id=_demo_uuid(f"facility-{idx}"),
+            organization_id=DEMO_ORG_ID,
+            name=f["name"],
+            slug=f"demo-facility-{idx}",
+            is_active=True,
+            is_default=(idx == 0),
+        ))
+    db.commit()
+    logger.info(f"Created {len(FACILITIES)} demo facilities for {DEMO_ORG_ID}")
+
+
 def seed_demo_organization(db: Session) -> tuple:
     """Create or update the demo Organization, User, and OrganizationMember."""
     # Check if already exists
@@ -235,7 +287,10 @@ def seed_demo_organization(db: Session) -> tuple:
             "zip": "33480",
         },
         phone="(555) 100-0001",
-        subscription_tier="professional",
+        # Business tier matches the 3 demo facilities (cap=3) and leaves the
+        # Phase 6 gate exercisable: seeding the 4th facility from the UI
+        # returns 402 + upgrade modal as expected.
+        subscription_tier="business",
         subscription_status="active",
         trial_ends_at=datetime.utcnow() + timedelta(days=365),
         status="active",
@@ -1404,11 +1459,7 @@ def seed_demo_meta_ads(db: Session) -> None:
                         video_id=video_id,
                         account_id=DEMO_META_ACCOUNT_ID,
                         title=f"{facility['name']} - {headline}",
-                        description=body,
                         length_seconds=round(rng.uniform(15.0, 45.0), 1),
-                        format="MP4",
-                        width=1080,
-                        height=1080,
                         s3_thumbnail_path=f"thumbnails/{DEMO_META_ACCOUNT_ID}/{video_id}_thumb.jpg",
                         s3_video_path=f"videos/{DEMO_META_ACCOUNT_ID}/{video_id}.mp4",
                         thumbnail_url=f"https://scontent.fdemo.fbcdn.net/{video_id}_thumb.jpg",
@@ -2311,7 +2362,9 @@ def seed_demo_ben(db: Session) -> None:
 def seed_all_demo_data(db: Session) -> None:
     """Seed all demo data. Idempotent — skips tables that already have demo data."""
     logger.info("Starting demo data seed...")
+    seed_internal_org(db)
     org, user = seed_demo_organization(db)
+    seed_demo_facilities(db)
 
     # Each seed function is isolated so a failure in one doesn't prevent the rest
     # Seed CRM picklist defaults for the demo org
