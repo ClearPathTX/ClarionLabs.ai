@@ -1,9 +1,10 @@
-import { useState, useEffect, useRef } from 'react'
+import { useCallback, useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { HelpCircle, X, Search, ChevronRight, MessageSquare, Sparkles, BookOpen } from 'lucide-react'
+import { Search, ChevronRight, MessageSquare, Sparkles, BookOpen } from 'lucide-react'
 import { ContactSupportModal } from './ContactSupportModal'
 import { FeatureRequestModal } from './FeatureRequestModal'
 import { HELP_ARTICLES } from '../../content/help/articles'
+import { useWidgetLauncher } from '../../contexts/WidgetLauncherContext'
 
 const POPULAR_SLUGS = [
   'ai-analyst-overview',
@@ -16,12 +17,14 @@ const POPULAR_SLUGS = [
 export const HelpWidget = () => {
   const navigate = useNavigate()
   const location = useLocation()
-  const [isOpen, setIsOpen] = useState(false)
+  // Open state is driven by WidgetLauncher; this widget no longer owns a FAB.
+  const launcher = useWidgetLauncher()
+  const isOpen = launcher.open === 'help'
+  const closePanel = useCallback(() => launcher.closeWidget(), [launcher])
   const [searchQuery, setSearchQuery] = useState('')
   const [showContactModal, setShowContactModal] = useState(false)
   const [showFeatureModal, setShowFeatureModal] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
 
   // Help center has two routes: /saas/help (SaaS surface, behind
   // SaaSProtectedRoute) and /help (staff surface, behind ProtectedRoute).
@@ -32,30 +35,30 @@ export const HelpWidget = () => {
   const helpUrlFor = (slug?: string) =>
     slug ? `${helpBase}?article=${encodeURIComponent(slug)}` : helpBase
 
-  // Click outside to close
+  // Click outside the panel closes it. The launcher button lives outside the
+  // panel; clicking it (to open another widget) also closes this one, which
+  // is the desired switch-widget behavior — closeWidget() before the
+  // launcher's openWidget() runs is harmless.
   useEffect(() => {
     if (!isOpen) return
     const handleClick = (e: MouseEvent) => {
-      if (
-        panelRef.current && !panelRef.current.contains(e.target as Node) &&
-        buttonRef.current && !buttonRef.current.contains(e.target as Node)
-      ) {
-        setIsOpen(false)
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+        closePanel()
       }
     }
     document.addEventListener('mousedown', handleClick)
     return () => document.removeEventListener('mousedown', handleClick)
-  }, [isOpen])
+  }, [isOpen, closePanel])
 
   // Escape to close
   useEffect(() => {
     if (!isOpen) return
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false)
+      if (e.key === 'Escape') closePanel()
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [isOpen])
+  }, [isOpen, closePanel])
 
   const popularArticles = POPULAR_SLUGS
     .map((slug) => HELP_ARTICLES.find((a) => a.slug === slug))
@@ -73,21 +76,7 @@ export const HelpWidget = () => {
 
   return (
     <>
-      {/* Floating Button — uses design-system surface tokens so it tracks
-          light/dark, sized 44px and tucked into the bottom-right corner.
-          The previous gradient cyan blob fought with page chrome; this
-          one reads as an unobtrusive utility chip. */}
-      <button
-        ref={buttonRef}
-        onClick={() => setIsOpen(!isOpen)}
-        aria-label="Open help"
-        data-open={isOpen}
-        className="clarion-help-button"
-      >
-        {isOpen ? <X size={18} /> : <HelpCircle size={18} />}
-      </button>
-
-      {/* Slide-out Panel */}
+      {/* FAB removed — opening is owned by WidgetLauncher. */}
       {isOpen && (
         <div ref={panelRef} className="clarion-help-panel" role="dialog" aria-label="Help">
           <div className="clarion-help-panel__header">
@@ -120,7 +109,7 @@ export const HelpWidget = () => {
                 <button
                   key={article.slug}
                   onClick={() => {
-                    setIsOpen(false)
+                    closePanel()
                     navigate(helpUrlFor(article.slug))
                   }}
                   className="clarion-help-item"
@@ -134,21 +123,21 @@ export const HelpWidget = () => {
 
           <div className="clarion-help-actions">
             <button
-              onClick={() => { setIsOpen(false); navigate(helpUrlFor()) }}
+              onClick={() => { closePanel(); navigate(helpUrlFor()) }}
               className="clarion-help-action"
             >
               <BookOpen size={14} className="clarion-help-action__icon" />
               View all articles
             </button>
             <button
-              onClick={() => { setIsOpen(false); setShowContactModal(true) }}
+              onClick={() => { closePanel(); setShowContactModal(true) }}
               className="clarion-help-action"
             >
               <MessageSquare size={14} className="clarion-help-action__icon" />
               Contact support
             </button>
             <button
-              onClick={() => { setIsOpen(false); setShowFeatureModal(true) }}
+              onClick={() => { closePanel(); setShowFeatureModal(true) }}
               className="clarion-help-action"
             >
               <Sparkles size={14} className="clarion-help-action__icon clarion-help-action__icon--warn" />

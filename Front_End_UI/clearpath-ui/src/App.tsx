@@ -126,6 +126,9 @@ import { CoachingModal } from './components/calls/CoachingModal'
 import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
 import { BNotesBubble } from './components/BNotesBubble'
 import { MiniCallBar } from './components/calls/MiniCallBar'
+import { WidgetLauncherProvider } from './contexts/WidgetLauncherContext'
+import { WidgetLauncher } from './components/WidgetLauncher'
+import { NewMessageToastWatcher } from './components/NewMessageToastWatcher'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 const Landing = lazyNamed(() => import('./pages/Landing'), 'Landing')
@@ -226,19 +229,11 @@ const SaaSGlobalBannersMount = () => {
   return <SaaSGlobalBanners />
 }
 
-/** HelpWidget renders ONLY on the Mission Control dashboards. Inner
- *  pages (CRM, dialer, modules, etc.) have their own context and the
- *  floating button was getting in the way of in-page UI. If we ever
- *  want help across more pages, add them to this allowlist — explicit
- *  beats spreading the widget everywhere again. */
-const HELP_WIDGET_PATHS = [
-  '/home', '/saas/dashboard',
-  '/pulse', '/saas/pulse',
-  '/synth-report', '/saas/synth-report',
-]
+/** HelpWidget renders anywhere the user is authenticated — the route gate
+ *  was removed when the standalone FAB was retired (the WidgetLauncher now
+ *  owns the bottom-right corner, so HelpWidget can't crowd page content the
+ *  way the previous floating button did). */
 const HelpWidgetGlobal = () => {
-  const location = useLocation()
-  if (!HELP_WIDGET_PATHS.includes(location.pathname)) return null
   if (!authApi.isAuthenticated()) return null
   return <HelpWidget />
 }
@@ -349,6 +344,7 @@ function App() {
           <AnalystWidgetProvider>
           <BENWidgetProvider>
           <MessengerWidgetProvider>
+          <WidgetLauncherProvider>
           <TourProvider>
           <PersistentDialerHost />
           <BNotesBubble />
@@ -615,6 +611,8 @@ function App() {
               <AnalystWidgetGlobal />
               <BENWidgetGlobal />
               <MessengerWidgetGlobal />
+              <WidgetLauncher />
+              <NewMessageToastWatcher />
               <MiniCallBar />
               <CoachingBar />
               <CoachingModal />
@@ -622,6 +620,7 @@ function App() {
           )}
           <CookieConsentBanner />
           </TourProvider>
+          </WidgetLauncherProvider>
           </MessengerWidgetProvider>
           </BENWidgetProvider>
           </AnalystWidgetProvider>

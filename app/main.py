@@ -162,6 +162,12 @@ app.include_router(notification_api.router)  # Notification endpoints
 app.include_router(templates_api.router)  # Saved analyses (templates) + schedules + runs
 app.include_router(notes_api.router)      # Inline per-message notes + FTS search
 app.include_router(b_notes_api.router)    # B Notes — floating user notepad
+# Also mount under /api so the frontend's /api/b-notes path resolves when
+# requests go directly to the backend (e.g. local dev with VITE_API_URL set
+# to http://localhost:8000, bypassing the Vite proxy that strips /api). Prod
+# nginx strips /api before forwarding, so the bare-path mount covers prod;
+# the /api mount covers direct-backend dev.
+app.include_router(b_notes_api.router, prefix="/api")
 # Phase 8 / Phase 10 — annotations + share-this-analysis.
 app.include_router(chart_annotations_api.router)  # Per-org chart annotations (operational events)
 app.include_router(analysis_share_api.router)     # PDF + public-link share for assistant messages
