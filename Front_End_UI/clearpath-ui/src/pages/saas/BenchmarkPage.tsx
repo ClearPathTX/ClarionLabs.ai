@@ -7,7 +7,7 @@
  * so they don't see an empty page.
  *
  * Layout: table view of facilities × metrics with rank badges, delta vs.
- * org avg, and an alerts panel for outliers (|z| > 2 vs peer facilities).
+ * org total, and an alerts panel for outliers (|z| > 2 vs peer facilities).
  * Row click switches facility context and navigates to /saas/dashboard.
  * "Ask Clarion" CTA seeds the analyst with a comparison prompt.
  */
@@ -298,7 +298,7 @@ function BenchmarkPage() {
                         </div>
                         {cell?.rank && (
                           <div style={{ fontSize: 11, color: 'var(--ink-mute)' }}>
-                            #{cell.rank} · {formatDelta(m, delta)} vs avg
+                            #{cell.rank} · {formatDelta(m, delta)} vs org total
                           </div>
                         )}
                       </td>
