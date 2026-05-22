@@ -14,8 +14,10 @@ from fastapi import APIRouter
 
 from .admin import router as admin_router
 from .rep import router as rep_router
+from .rotation import router as rotation_router
 
 
 router = APIRouter(prefix="/schedule", tags=["Schedule"])
 router.include_router(admin_router)
 router.include_router(rep_router)
+router.include_router(rotation_router)

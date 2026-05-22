@@ -182,6 +182,9 @@ const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
 const Schedule = lazyNamed(() => import('./pages/Schedule'), 'Schedule')
 const ScheduleTemplates = lazyNamed(() => import('./pages/ScheduleTemplates'), 'ScheduleTemplates')
+const Rotations = lazyNamed(() => import('./pages/Rotations'), 'Rotations')
+const RotationBuilder = lazyNamed(() => import('./pages/RotationBuilder'), 'RotationBuilder')
+const ScheduleSettings = lazyNamed(() => import('./pages/ScheduleSettings'), 'ScheduleSettings')
 const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
 const SaaSBillerQueue = lazyNamed(() => import('./pages/saas/biller/SaaSBillerQueue'), 'SaaSBillerQueue')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
@@ -459,6 +462,9 @@ function App() {
             on /schedule — to /home. */}
         <Route path="/schedule" element={<ProtectedRoute><Schedule /></ProtectedRoute>} />
         <Route path="/schedule/templates" element={<ProtectedRoute><ScheduleTemplates /></ProtectedRoute>} />
+        <Route path="/schedule/rotations" element={<ProtectedRoute><Rotations /></ProtectedRoute>} />
+        <Route path="/schedule/rotations/:rotationId" element={<ProtectedRoute><RotationBuilder /></ProtectedRoute>} />
+        <Route path="/schedule/settings" element={<ProtectedRoute><ScheduleSettings /></ProtectedRoute>} />
 
         {/* Auto-Dialer — actual page is mounted by <PersistentDialerHost/>
             (App root, lazy: only mounts after first visit) so the rep can
@@ -598,6 +604,9 @@ function App() {
         <Route path="/saas/messages" element={<SaaSProtectedRoute><SaaSMessages /></SaaSProtectedRoute>} />
         <Route path="/saas/schedule" element={<SaaSProtectedRoute><Schedule /></SaaSProtectedRoute>} />
         <Route path="/saas/schedule/templates" element={<SaaSProtectedRoute><SaaSAdminRoute><ScheduleTemplates /></SaaSAdminRoute></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule/rotations" element={<SaaSProtectedRoute><Rotations /></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule/rotations/:rotationId" element={<SaaSProtectedRoute><RotationBuilder /></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule/settings" element={<SaaSProtectedRoute><ScheduleSettings /></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
         <Route path="/verify-email" element={<SaaSVerifyEmail />} />

@@ -1,13 +1,11 @@
 /**
- * Admin modal — create a one-off shift.
+ * Admin modal — create one or more shifts in a single week.
  *
- * Phase 2 scope: name, description, date, time window, pick mode, and a
- * dynamic list of task slots (task name + count). Submit creates a draft;
- * an inline "publish on save" toggle, when on, fires the publish call
- * right after creation so admins can do both with one click.
- *
- * Layout + design tokens match `CreateLeadModal.tsx` so the modal feels
- * native to the rest of the app.
+ * Pick the "Week of" anchor + which days of the week the shift runs on,
+ * then the modal resolves each selected day to its actual date in that
+ * week and creates one shift per resolved date. Single-day creation is
+ * the default (today's weekday checked, one shift created); multi-day
+ * (e.g. Wed/Thu/Fri) is one click per chip.
  */
 import { useState, type FormEvent } from 'react'
 import { Plus, Trash2, UserCircle2, X } from 'lucide-react'
@@ -35,9 +33,42 @@ interface SlotBuilderRow extends SlotInput {
   assigned_user_id?: number | null
 }
 
-function todayISO(): string {
-  return new Date().toISOString().slice(0, 10)
+function toLocalISO(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
+
+function todayISO(): string {
+  return toLocalISO(new Date())
+}
+
+/** Monday of the week containing `iso` (YYYY-MM-DD), in local time. */
+function mondayOfWeek(iso: string): string {
+  const d = new Date(iso + 'T00:00:00')
+  const dayIdx = d.getDay() // 0=Sun … 6=Sat
+  const offset = (dayIdx + 6) % 7
+  d.setDate(d.getDate() - offset)
+  return toLocalISO(d)
+}
+
+function addDays(iso: string, n: number): string {
+  const d = new Date(iso + 'T00:00:00')
+  d.setDate(d.getDate() + n)
+  return toLocalISO(d)
+}
+
+type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6
+const WEEKDAY_CHIPS: { idx: Weekday; short: string; full: string }[] = [
+  { idx: 1, short: 'Mon', full: 'Monday' },
+  { idx: 2, short: 'Tue', full: 'Tuesday' },
+  { idx: 3, short: 'Wed', full: 'Wednesday' },
+  { idx: 4, short: 'Thu', full: 'Thursday' },
+  { idx: 5, short: 'Fri', full: 'Friday' },
+  { idx: 6, short: 'Sat', full: 'Saturday' },
+  { idx: 0, short: 'Sun', full: 'Sunday' },
+]
 
 const EMPTY_SLOT: SlotBuilderRow = { task_name: '', count: 1, notes: null, assigned_user_id: null }
 
@@ -47,9 +78,19 @@ export function ShiftBuilderModal({
   onCreated,
   defaultDate,
 }: ShiftBuilderModalProps) {
+  const initialAnchor = defaultDate ?? todayISO()
+  const initialWeekday = new Date(initialAnchor + 'T00:00:00').getDay() as Weekday
+
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [shiftDate, setShiftDate] = useState(defaultDate ?? todayISO())
+  const [weekAnchor, setWeekAnchor] = useState(initialAnchor)
+  const [selectedWeekdays, setSelectedWeekdays] = useState<Set<Weekday>>(
+    () => new Set([initialWeekday]),
+  )
+  // Number of consecutive weeks to repeat the selected weekdays across.
+  // 1 = just this week (the historical behavior). Capped at 26 (half a
+  // year) so a typo doesn't generate 10,000 shifts.
+  const [repeatWeeks, setRepeatWeeks] = useState(1)
   const [startTime, setStartTime] = useState('08:00')
   const [endTime, setEndTime] = useState('12:00')
   const [pickMode, setPickMode] = useState<PickMode>('open_claim')
@@ -63,10 +104,28 @@ export function ShiftBuilderModal({
 
   if (!isOpen) return null
 
+  /** Resolve selected weekdays to actual dates across the anchor's week
+   *  and the next ``repeatWeeks - 1`` weeks. One date per (week, weekday). */
+  function resolvedDates(): string[] {
+    const firstMonday = mondayOfWeek(weekAnchor)
+    const offsetForDay = (day: Weekday): number => (day === 0 ? 6 : day - 1)
+    const weeks = Math.max(1, Math.min(26, Math.floor(repeatWeeks) || 1))
+    const out: string[] = []
+    for (let w = 0; w < weeks; w += 1) {
+      for (const day of selectedWeekdays) {
+        out.push(addDays(firstMonday, w * 7 + offsetForDay(day)))
+      }
+    }
+    return Array.from(new Set(out)).sort()
+  }
+
   function resetAndClose() {
+    const anchor = defaultDate ?? todayISO()
     setName('')
     setDescription('')
-    setShiftDate(defaultDate ?? todayISO())
+    setWeekAnchor(anchor)
+    setSelectedWeekdays(new Set([new Date(anchor + 'T00:00:00').getDay() as Weekday]))
+    setRepeatWeeks(1)
     setStartTime('08:00')
     setEndTime('12:00')
     setPickMode('open_claim')
@@ -75,6 +134,15 @@ export function ShiftBuilderModal({
     setError(null)
     setSubmitting(false)
     onClose()
+  }
+
+  function toggleWeekday(day: Weekday) {
+    setSelectedWeekdays((prev) => {
+      const next = new Set(prev)
+      if (next.has(day)) next.delete(day)
+      else next.add(day)
+      return next
+    })
   }
 
   function updateSlot(index: number, patch: Partial<SlotBuilderRow>) {
@@ -100,6 +168,10 @@ export function ShiftBuilderModal({
       setError('End time must be after start time')
       return
     }
+    if (selectedWeekdays.size === 0) {
+      setError('Pick at least one day of the week')
+      return
+    }
     const cleaned = slots
       .map((s) => ({ ...s, task_name: s.task_name.trim() }))
       .filter((s) => s.task_name)
@@ -118,6 +190,12 @@ export function ShiftBuilderModal({
       }
     }
 
+    const dates = resolvedDates()
+    if (dates.length === 0) {
+      setError('Could not resolve any dates from the selected days')
+      return
+    }
+
     // The backend only accepts the public SlotInput shape — strip our local
     // assigned_user_id before sending. We'll apply assignments in a second
     // pass below using the slot IDs returned from the create call.
@@ -127,55 +205,58 @@ export function ShiftBuilderModal({
       notes,
     }))
 
-    const payload: ShiftCreateRequest = {
-      name: name.trim(),
-      description: description.trim() || null,
-      shift_date: shiftDate,
-      start_time: `${startTime}:00`,
-      end_time: `${endTime}:00`,
-      pick_mode: pickMode,
-      slots: slotPayload,
-    }
-
     try {
       setSubmitting(true)
-      let shift = await scheduleApi.createShift(payload)
-
-      // In assigned mode, walk the materialized slots and assign each one
-      // to the rep the admin picked. The backend creates `count` rows per
-      // input row, all sharing the same task_name — we hand them out in
-      // order so a single input row with count=3 hits 3 different reps
-      // *iff* the admin added 3 separate input rows; otherwise the same
-      // rep fills the N copies (count > 1 + one rep = bulk assignment).
-      if (pickMode === 'assigned') {
-        // Build a queue of (slot_id) per task_name from the materialized slots.
-        const byTask: Record<string, string[]> = {}
-        for (const slot of shift.slots) {
-          ;(byTask[slot.task_name] ||= []).push(slot.id)
+      let lastShift: ShiftRead | null = null
+      for (const date of dates) {
+        const payload: ShiftCreateRequest = {
+          name: name.trim(),
+          description: description.trim() || null,
+          shift_date: date,
+          start_time: `${startTime}:00`,
+          end_time: `${endTime}:00`,
+          pick_mode: pickMode,
+          slots: slotPayload,
         }
-        for (const input of cleaned) {
-          if (!input.assigned_user_id) continue
-          const queue = byTask[input.task_name] || []
-          // Each input row takes `count` slot IDs off its task's queue.
-          for (let i = 0; i < input.count && queue.length > 0; i += 1) {
-            const slotId = queue.shift()!
-            await scheduleApi.assignSlot(slotId, { user_id: input.assigned_user_id })
+        let shift = await scheduleApi.createShift(payload)
+
+        // In assigned mode, walk the materialized slots and assign each one
+        // to the rep the admin picked. The backend creates `count` rows per
+        // input row, all sharing the same task_name — we hand them out in
+        // order so a single input row with count=3 hits 3 different reps
+        // *iff* the admin added 3 separate input rows; otherwise the same
+        // rep fills the N copies (count > 1 + one rep = bulk assignment).
+        if (pickMode === 'assigned') {
+          const byTask: Record<string, string[]> = {}
+          for (const slot of shift.slots) {
+            ;(byTask[slot.task_name] ||= []).push(slot.id)
+          }
+          for (const input of cleaned) {
+            if (!input.assigned_user_id) continue
+            const queue = byTask[input.task_name] || []
+            for (let i = 0; i < input.count && queue.length > 0; i += 1) {
+              const slotId = queue.shift()!
+              await scheduleApi.assignSlot(slotId, { user_id: input.assigned_user_id })
+            }
           }
         }
-        // Re-fetch via publish or one of the existing endpoints isn't ideal;
-        // for the immediate update we just rely on the parent's refresh.
-      }
 
-      if (publishNow) {
-        shift = await scheduleApi.publishShift(shift.id)
+        if (publishNow) {
+          shift = await scheduleApi.publishShift(shift.id)
+        }
+        lastShift = shift
       }
-      onCreated(shift)
+      if (lastShift) onCreated(lastShift)
       resetAndClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create shift')
       setSubmitting(false)
     }
   }
+
+  const dates = resolvedDates()
+  const hasPastDate = dates.some((d) => d < todayISO())
+  const dateCount = dates.length
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
@@ -231,38 +312,127 @@ export function ShiftBuilderModal({
             </section>
 
             <section className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline-2)">
-              <h3 className="text-sm font-semibold text-(--ink) mb-3">When</h3>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-semibold text-(--ink)">When</h3>
+                {dateCount > 1 && (
+                  <span className="text-[11px] text-(--text-3)">
+                    {dateCount} shifts will be created
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-medium text-(--text-2) mb-1">Date</label>
-                  <input
-                    type="date"
-                    value={shiftDate}
-                    onChange={(e) => setShiftDate(e.target.value)}
-                    className="w-full bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
-                    required
-                  />
+                  <label className="block text-xs font-medium text-(--text-2) mb-1">
+                    Days of the week
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {WEEKDAY_CHIPS.map(({ idx, short, full }) => {
+                      const on = selectedWeekdays.has(idx)
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => toggleWeekday(idx)}
+                          title={full}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors ${
+                            on
+                              ? 'bg-(--accent-soft) text-(--accent) border-(--accent-line)'
+                              : 'bg-(--surface) text-(--text-2) border-(--hairline-2) hover:bg-(--surface-3)'
+                          }`}
+                        >
+                          {short}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-(--text-2) mb-1">Start</label>
-                  <input
-                    type="time"
-                    value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                    className="w-full bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
-                    required
-                  />
+
+                <div className="grid grid-cols-4 gap-3">
+                  <div className="col-span-2">
+                    <label className="block text-xs font-medium text-(--text-2) mb-1">
+                      Week of
+                    </label>
+                    <input
+                      type="date"
+                      value={weekAnchor}
+                      onChange={(e) => setWeekAnchor(e.target.value)}
+                      className={`w-full bg-(--surface) border rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50 ${
+                        hasPastDate ? 'border-amber-400' : 'border-(--hairline-2)'
+                      }`}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-(--text-2) mb-1">
+                      Repeat for
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        max={26}
+                        value={repeatWeeks}
+                        onChange={(e) =>
+                          setRepeatWeeks(
+                            Math.max(1, Math.min(26, parseInt(e.target.value, 10) || 1)),
+                          )
+                        }
+                        className="w-16 bg-(--surface) border border-(--hairline-2) rounded-lg px-2 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                        required
+                      />
+                      <span className="text-xs text-(--text-2)">
+                        wk{repeatWeeks === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-(--text-2) mb-1">Start</label>
+                    <input
+                      type="time"
+                      value={startTime}
+                      onChange={(e) => setStartTime(e.target.value)}
+                      className="w-full bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                      required
+                    />
+                  </div>
                 </div>
+
                 <div>
                   <label className="block text-xs font-medium text-(--text-2) mb-1">End</label>
                   <input
                     type="time"
                     value={endTime}
                     onChange={(e) => setEndTime(e.target.value)}
-                    className="w-full bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                    className="w-32 bg-(--surface) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
                     required
                   />
                 </div>
+
+                {dateCount > 0 && (() => {
+                  // Truncate long preview lists so a Mon-Fri × 26-week run
+                  // (130 shifts) doesn't blow out the modal.
+                  const fmt = (iso: string) =>
+                    new Date(iso + 'T00:00:00').toLocaleDateString(undefined, {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                    })
+                  const PREVIEW_LIMIT = 6
+                  const preview = dates.slice(0, PREVIEW_LIMIT).map(fmt).join(' · ')
+                  const overflow = dates.length - PREVIEW_LIMIT
+                  return (
+                    <p className="text-[11px] text-(--text-3)">
+                      Creates {dateCount} shift{dateCount === 1 ? '' : 's'}: {preview}
+                      {overflow > 0 ? ` · +${overflow} more` : ''}
+                    </p>
+                  )
+                })()}
+                {hasPastDate && (
+                  <p className="text-[11px] text-amber-600">
+                    One or more dates land in the past — double-check the &ldquo;Week of&rdquo; date.
+                  </p>
+                )}
               </div>
             </section>
 
@@ -420,7 +590,11 @@ export function ShiftBuilderModal({
               disabled={submitting}
               className="px-4 py-2 text-sm font-medium bg-(--accent-soft) text-(--accent) border border-(--accent-line) rounded-lg hover:bg-(--accent-soft) disabled:opacity-50"
             >
-              {submitting ? 'Saving…' : publishNow ? 'Save & publish' : 'Save draft'}
+              {submitting
+                ? 'Saving…'
+                : `${publishNow ? 'Save & publish' : 'Save draft'}${
+                    dateCount > 1 ? ` (${dateCount})` : ''
+                  }`}
             </button>
           </div>
         </form>

@@ -7742,6 +7742,10 @@ class ScheduleShift(Base):
         String(36), ForeignKey("schedule_templates.id", ondelete="SET NULL"),
         nullable=True, index=True,
     )
+    rotation_id = Column(
+        String(36), ForeignKey("schedule_rotations.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
     name = Column(String(120), nullable=False)
     description = Column(Text, nullable=True)
     shift_date = Column(Date, nullable=False, index=True)
@@ -7874,3 +7878,163 @@ class ScheduleEventLog(Base):
     __table_args__ = (
         Index('ix_schedule_event_logs_org_created', 'organization_id', 'created_at'),
     )
+
+
+# ----------------------------------------------------------------------------
+# Schedule Rotation Engine (migration 215)
+#
+# Layered on top of the template/shift/slot system above. A Rotation is a
+# named N-week pattern of (rep, weekday, shift_type) assignments. When
+# activated, it materializes into the existing schedule_shifts +
+# schedule_slots tables — so all downstream flows (claim, drop, clock-in/out,
+# notifications) work without change. The constraint profile + rep
+# attributes feed the validator and auto-fill algorithm.
+# ----------------------------------------------------------------------------
+
+
+class ScheduleConstraintProfile(Base):
+    """
+    Per-org defaults for scheduling rules. Captures target headcount per
+    (weekday, shift), priority-day tiers, hard rules (40-hr/wk, 2-day-off,
+    director coverage), and soft rules (tier-1 anchoring, new-hire pairing).
+
+    A single `is_default=True` profile per org is enforced by partial unique
+    index. Rotations can either point at a profile (full reuse) or
+    override individual fields via `constraint_overrides` JSONB.
+    """
+    __tablename__ = "schedule_constraint_profiles"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    name = Column(String(120), nullable=False)
+    is_default = Column(Boolean, nullable=False, default=False)
+    # {"mon": {"M": 6, "E": 6}, "tue": {"M": 4, "E": 5}, ...}
+    target_headcount = Column(JSONB, nullable=False, default=dict)
+    # {"highest": ["mon","fri"], "secondary": ["sat","sun"], "third": ["tue","wed","thu"]}
+    priority_tiers = Column(JSONB, nullable=False, default=dict)
+    require_2_consecutive_off = Column(Boolean, nullable=False, default=True)
+    forbid_e_to_m_turnaround = Column(Boolean, nullable=False, default=True)
+    require_director_daily = Column(Boolean, nullable=False, default=True)
+    forbid_directors_off_same_day = Column(Boolean, nullable=False, default=True)
+    max_shifts_per_week = Column(Integer, nullable=False, default=5)
+    shift_hours = Column(Integer, nullable=False, default=8)
+    # ["mon","fri"]
+    tier1_anchor_days = Column(JSONB, nullable=False, default=list)
+    pair_new_hires_with_tier1 = Column(Boolean, nullable=False, default=True)
+    # ["mon-tue","tue-wed","wed-thu","thu-fri","sat-sun"]
+    allowed_off_patterns = Column(JSONB, nullable=False, default=list)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class ScheduleRepAttribute(Base):
+    """
+    Per-org, per-user scheduling attributes consumed by the validator and
+    auto-fill. A user can have different attributes in different orgs
+    (multi-tenant) — e.g. Tier-1 in their primary org, regular in another.
+
+    Tiers: anchor (top closer) | closer | regular | trainee.
+    Preferred shift: M | E | either.
+    Rotation group: A | B | auto (auto = let the generator decide).
+    """
+    __tablename__ = "schedule_rep_attributes"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    tier = Column(String(20), nullable=False, default="regular")
+    is_director = Column(Boolean, nullable=False, default=False)
+    preferred_shift = Column(String(10), nullable=False, default="either")
+    eligible_shifts = Column(JSONB, nullable=False, default=lambda: ["M", "E"])
+    rotation_group = Column(String(10), nullable=False, default="auto")
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_rep_attr_org_user"),
+    )
+
+
+class ScheduleRotation(Base):
+    """
+    Named N-week shift pattern. The 2-week admissions rotation from the
+    Clear Path workbook is the canonical example: 12 reps, 5x8h/week,
+    alternating weekend groups. Status flow: draft -> active -> archived.
+
+    Activation materializes the pattern into schedule_shifts + schedule_slots
+    on a rolling horizon (controlled by the nightly expand_active_rotations
+    beat task). Editing a rotation only affects future materializations;
+    already-materialized shifts keep their original state.
+    """
+    __tablename__ = "schedule_rotations"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default="draft")  # draft|active|archived
+    period_weeks = Column(Integer, nullable=False, default=2)
+    effective_start = Column(Date, nullable=False)
+    end_date = Column(Date, nullable=True)
+    constraint_profile_id = Column(
+        String(36), ForeignKey("schedule_constraint_profiles.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    constraint_overrides = Column(JSONB, nullable=False, default=dict)
+    morning_start = Column(Time, nullable=False)
+    morning_end = Column(Time, nullable=False)
+    evening_start = Column(Time, nullable=False)
+    evening_end = Column(Time, nullable=False)
+    timezone = Column(String(64), nullable=False, default="America/New_York")
+    pick_mode = Column(String(20), nullable=False, default="assigned")
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    activated_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    slots = relationship(
+        "ScheduleRotationSlot",
+        back_populates="rotation",
+        cascade="all, delete-orphan",
+    )
+
+
+class ScheduleRotationSlot(Base):
+    """
+    Single (rotation, week_index, weekday, user) entry in the rotation
+    pattern. shift_type ∈ {M, E, OFF}. OFF rows are kept explicitly so the
+    validator can detect "2 consecutive days off" without inferring from
+    missing rows.
+
+    weekday: 0=Mon ... 6=Sun. week_index: 0..(period_weeks - 1).
+    """
+    __tablename__ = "schedule_rotation_slots"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    rotation_id = Column(
+        String(36), ForeignKey("schedule_rotations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    week_index = Column(Integer, nullable=False)
+    weekday = Column(Integer, nullable=False)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True, index=True,
+    )
+    shift_type = Column(String(10), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    rotation = relationship("ScheduleRotation", back_populates="slots")

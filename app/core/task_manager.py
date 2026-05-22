@@ -635,4 +635,11 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(day_of_week=0, hour=18, minute=0),
         'options': {'expires': 7200}
     },
+    # Rotation engine — materializes the next 4 weeks of shifts for every
+    # active ScheduleRotation. Runs 15 minutes after template expansion.
+    'expand-active-rotations': {
+        'task': 'app.workers.schedule_tasks.expand_active_rotations',
+        'schedule': crontab(hour=2, minute=15),
+        'options': {'expires': 7200}
+    },
 }

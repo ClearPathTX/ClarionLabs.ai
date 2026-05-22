@@ -674,6 +674,14 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(day_of_week=0, hour=18, minute=0),
         'options': {'expires': 7200},
     },
+    # Roll the rotation materialization horizon forward by 4 weeks for every
+    # active rotation. Runs 15 minutes after template expansion to avoid
+    # contention. Idempotent — existing shifts are skipped.
+    'expand-active-rotations': {
+        'task': 'app.workers.schedule_tasks.expand_active_rotations',
+        'schedule': crontab(hour=2, minute=15),
+        'options': {'expires': 7200},
+    },
 }
 
 # Import task_failure signal handler so it registers at worker boot

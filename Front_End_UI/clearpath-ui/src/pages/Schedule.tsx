@@ -301,6 +301,14 @@ export function Schedule() {
               </button>
               <button
                 type="button"
+                onClick={() => navigate(isSaas ? '/saas/schedule/rotations' : '/schedule/rotations')}
+                className="flex items-center gap-2 px-3 py-2 text-sm rounded-lg border border-(--hairline-2) text-(--text-2) hover:bg-(--surface-3) transition-colors"
+              >
+                <ListTree className="w-4 h-4" />
+                Rotations
+              </button>
+              <button
+                type="button"
                 onClick={() => setBuilderOpen(true)}
                 className="flex items-center gap-2 px-3 py-2 bg-(--accent-soft) text-(--accent) text-sm rounded-lg border border-(--accent-line) hover:bg-(--accent-soft)"
               >
