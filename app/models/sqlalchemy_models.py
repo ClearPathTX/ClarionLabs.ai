@@ -7797,6 +7797,46 @@ class CTMTrackingNumberMapping(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class OrganizationCTMTrackingNumber(Base):
+    """CTM tracking numbers per organization (production table).
+
+    This is the live table written by the CTM sync (CPTS Backend) and
+    read by the CTM webhook + audit script. The earlier
+    `CTMTrackingNumberMapping` model targets a different table that is
+    not currently in use; new code should bind to THIS model.
+    """
+    __tablename__ = "organization_ctm_tracking_numbers"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, index=True)
+    ctm_number_id = Column(String(100), nullable=False)
+    ctm_account_id = Column(String(50), nullable=False)
+    ctm_source_id = Column(String(100), nullable=True)
+    phone_number = Column(String(20), nullable=False)
+    formatted_number = Column(String(30), nullable=True)
+    country_code = Column(String(5), nullable=True)
+    name = Column(String(255), nullable=True)
+    is_active = Column(Boolean, default=True)
+    routing_type = Column(String(50), nullable=True)
+    source_name = Column(String(255), nullable=True)
+    total_calls = Column(Integer, default=0)
+    total_minutes = Column(Integer, default=0)
+    purchased_at = Column(DateTime(timezone=True), nullable=True)
+    discovered_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    last_updated = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    # Multi-facility (Epic 12). FK ON DELETE SET NULL — facility removal
+    # nulls the assignment rather than orphaning the tracking number.
+    facility_id = Column(String(36), ForeignKey("facilities.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "ctm_number_id", name="uq_user_ctm_number"),
+        Index("ix_user_ctm_numbers_phone", "organization_id", "phone_number"),
+        Index("ix_user_ctm_numbers_source", "organization_id", "ctm_source_id"),
+        # The basic (organization_id) index is already covered by the
+        # column-level index=True above — no separate declaration needed.
+    )
+
+
 class CTMLeadRoutingRule(Base):
     """Per-org rules for assigning CTM-sourced leads to reps/queues.
 

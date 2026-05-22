@@ -36,11 +36,19 @@ from sqlalchemy.orm import Session
 from app.core.feature_gate import require_admin_role
 from app.core.tenant import TenantContext, require_access
 from app.db.session import get_db
+from sqlalchemy import func
+
 from app.models.sqlalchemy_models import (
     Facility,
     FacilityCampaignOverride,
+    FacilityLeadSourceOverride,
+    OrganizationCTMTrackingNumber,
+    OrganizationGA4Account,
     OrganizationGoogleAdsAccount,
+    OrganizationMember,
     OrganizationMetaAdsAccount,
+    OrganizationSalesforceLead,
+    User,
     UserFacilityAssignment,
 )
 from app.services.audit_service import (
@@ -50,6 +58,7 @@ from app.services.audit_service import (
     get_client_ip,
     log_audit,
 )
+from app.services.facility_recommendation import compute_recommendations
 from app.services.facility_tier_service import check_can_add_facility
 
 router = APIRouter(prefix="/saas/facilities", tags=["SaaS Facilities"])
@@ -135,6 +144,136 @@ class CampaignOverrideCreate(BaseModel):
     account_id: str = Field(min_length=1, max_length=64)
     campaign_id: str = Field(min_length=1, max_length=64)
     campaign_name: Optional[str] = Field(default=None, max_length=255)
+
+
+class UserFacilityAssignmentOut(BaseModel):
+    id: str
+    user_id: int
+    facility_id: str
+    role: Literal["viewer", "editor", "admin"]
+    user_email: Optional[str] = None
+    user_full_name: Optional[str] = None
+    created_at: datetime
+    model_config = {"from_attributes": True}
+
+
+class UserFacilityAssignmentCreate(BaseModel):
+    user_id: int
+    role: Literal["viewer", "editor", "admin"]
+
+
+class UserFacilityAssignmentUpdate(BaseModel):
+    role: Literal["viewer", "editor", "admin"]
+
+
+class LeadSourceOverrideOut(BaseModel):
+    id: str
+    organization_id: str
+    facility_id: str
+    source_value: str
+    filter_field: Optional[str] = None
+    filter_value: Optional[str] = None
+    is_active: bool
+    created_at: datetime
+    model_config = {"from_attributes": True}
+
+
+class LeadSourceOverrideCreate(BaseModel):
+    facility_id: str
+    source_value: str = Field(min_length=1, max_length=255)
+    filter_field: Optional[str] = Field(default=None, max_length=64)
+    filter_value: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("filter_value")
+    @classmethod
+    def _paired_with_field(cls, v, info):
+        # Match the DB check constraint: both NULL or both set
+        ff = info.data.get("filter_field")
+        if (ff is None) != (v is None):
+            raise ValueError("filter_field and filter_value must be both set or both null")
+        return v
+
+
+class LeadSourceOverrideUpdate(BaseModel):
+    facility_id: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+# ---- Inventory schemas ----
+
+
+class GoogleAccountInventory(BaseModel):
+    customer_id: str  # stringified BigInteger
+    customer_name: Optional[str] = None
+    facility_id: Optional[str] = None
+    is_active: bool
+
+
+class MetaAccountInventory(BaseModel):
+    account_id: str
+    account_name: Optional[str] = None
+    facility_id: Optional[str] = None
+    is_active: bool
+
+
+class GA4PropertyInventory(BaseModel):
+    property_id: str
+    property_name: Optional[str] = None
+    facility_id: Optional[str] = None
+    is_active: bool
+
+
+class CTMTrackingNumberInventory(BaseModel):
+    ctm_number_id: str         # was ctm_tracking_number_id
+    phone_number: str
+    formatted_number: Optional[str] = None
+    name: Optional[str] = None  # CTM-assigned friendly name (was source_label)
+    source_name: Optional[str] = None
+    facility_id: Optional[str] = None
+    is_active: bool
+
+
+class SFLeadSourceInventory(BaseModel):
+    source_value: str
+    lead_count: int  # distinct count of leads with this source
+    override_id: Optional[str] = None  # the FacilityLeadSourceOverride row id if mapped
+    facility_id: Optional[str] = None  # from override (if mapped)
+
+
+class InventoryOut(BaseModel):
+    google_accounts: List[GoogleAccountInventory]
+    meta_accounts: List[MetaAccountInventory]
+    ga4_properties: List[GA4PropertyInventory]
+    ctm_tracking_numbers: List[CTMTrackingNumberInventory]
+    salesforce_lead_sources: List[SFLeadSourceInventory]
+
+
+# ---- Recommendations schemas ----
+
+
+class ExistingMatchOut(BaseModel):
+    platform: Literal["google", "meta"]
+    account_id: str
+    account_name: str
+    facility_id: str
+    facility_name: str
+    score: float
+
+
+class ProposalEvidenceOut(BaseModel):
+    platform: Literal["google", "meta"]
+    account_id: str
+    account_name: str
+
+
+class NewFacilityProposalOut(BaseModel):
+    proposed_name: str
+    evidence: List[ProposalEvidenceOut]
+
+
+class RecommendationsOut(BaseModel):
+    existing_matches: List[ExistingMatchOut]
+    new_facility_proposals: List[NewFacilityProposalOut]
 
 
 # =============================================================================
@@ -435,8 +574,9 @@ def _resolve_account_row(
 ):
     """Look up the ad account row for `(org, platform, account_id)`.
 
-    Returns the SQLAlchemy row (Google or Meta). Raises 404 if not found
-    or platform is unrecognized.
+    Returns the SQLAlchemy row (Google, Meta, GA4, or CTM). Raises 404 if
+    not found or platform is unrecognized. Accepted platforms: 'google',
+    'meta', 'ga4', 'ctm'.
     """
     if platform == "google":
         # The Google customer_id is a BigInteger but the URL passes it
@@ -465,10 +605,31 @@ def _resolve_account_row(
             )
             .first()
         )
+    elif platform == "ga4":
+        row = (
+            db.query(OrganizationGA4Account)
+            .filter(
+                OrganizationGA4Account.organization_id == org_id,
+                OrganizationGA4Account.property_id == account_id,
+            )
+            .first()
+        )
+    elif platform == "ctm":
+        row = (
+            db.query(OrganizationCTMTrackingNumber)
+            .filter(
+                OrganizationCTMTrackingNumber.organization_id == org_id,
+                OrganizationCTMTrackingNumber.ctm_number_id == account_id,
+            )
+            .first()
+        )
     else:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported platform '{platform}' (expected 'google' or 'meta')",
+            detail=(
+                f"Unsupported platform '{platform}' "
+                "(expected 'google', 'meta', 'ga4', or 'ctm')"
+            ),
         )
 
     if row is None:
@@ -644,3 +805,583 @@ async def delete_campaign_override(
     db.delete(override)
     db.commit()
     return {"status": "deleted", "id": override_id}
+
+
+# =============================================================================
+# Section: User-Facility Assignments
+# =============================================================================
+
+
+def _ufa_to_out(row: UserFacilityAssignment, user: Optional[User]) -> UserFacilityAssignmentOut:
+    """Hydrate a UFA row + joined User into the response schema."""
+    return UserFacilityAssignmentOut(
+        id=row.id,
+        user_id=row.user_id,
+        facility_id=row.facility_id,
+        role=row.role,
+        user_email=user.email if user is not None else None,
+        user_full_name=user.full_name if user is not None else None,
+        created_at=row.created_at,
+    )
+
+
+@router.get(
+    "/{facility_id}/users",
+    response_model=List[UserFacilityAssignmentOut],
+)
+async def list_facility_users(
+    facility_id: str,
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+) -> List[UserFacilityAssignmentOut]:
+    """List every user-facility assignment for `facility_id`."""
+    _facility_or_404(db, ctx.org_id, facility_id)
+    rows = (
+        db.query(UserFacilityAssignment, User)
+        .outerjoin(User, User.id == UserFacilityAssignment.user_id)
+        .filter(UserFacilityAssignment.facility_id == facility_id)
+        .order_by(UserFacilityAssignment.created_at.asc())
+        .all()
+    )
+    return [_ufa_to_out(ufa, user) for (ufa, user) in rows]
+
+
+@router.post(
+    "/{facility_id}/users",
+    response_model=UserFacilityAssignmentOut,
+    status_code=201,
+    dependencies=[Depends(require_access("banner_only"))],
+)
+async def create_facility_user_assignment(
+    facility_id: str,
+    body: UserFacilityAssignmentCreate,
+    http_request: Request,
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+) -> UserFacilityAssignmentOut:
+    """Grant a user role-scoped access to `facility_id`.
+
+    The target user must already be an active member of the organization
+    (via `organization_members`). Duplicate (user, facility) pairs return
+    409 to keep error messaging cleaner than the underlying unique
+    constraint violation.
+    """
+    _facility_or_404(db, ctx.org_id, facility_id)
+
+    # Validate target user belongs to the org.
+    member = (
+        db.query(OrganizationMember)
+        .filter(
+            OrganizationMember.organization_id == ctx.org_id,
+            OrganizationMember.user_id == body.user_id,
+            OrganizationMember.status == "active",
+        )
+        .first()
+    )
+    if member is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Target user is not an active member of this organization",
+        )
+
+    # Duplicate guard — the table has a unique constraint on (user_id,
+    # facility_id) but we want a clean 409 instead of a 500/IntegrityError.
+    existing = (
+        db.query(UserFacilityAssignment)
+        .filter(
+            UserFacilityAssignment.user_id == body.user_id,
+            UserFacilityAssignment.facility_id == facility_id,
+        )
+        .first()
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="User is already assigned to this facility — patch the existing assignment instead.",
+        )
+
+    now = datetime.utcnow()
+    ufa = UserFacilityAssignment(
+        id=str(uuid.uuid4()),
+        user_id=body.user_id,
+        facility_id=facility_id,
+        role=body.role,
+        assigned_by_user_id=ctx.user.id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(ufa)
+    db.flush()
+
+    log_audit(
+        db,
+        ctx.org_id,
+        ctx.user.id,
+        ACTION_CREATE,
+        "user_facility_assignment",
+        resource_id=ufa.id,
+        ip_address=get_client_ip(http_request),
+        changes={
+            "user_id": body.user_id,
+            "facility_id": facility_id,
+            "role": body.role,
+        },
+    )
+    db.commit()
+    db.refresh(ufa)
+
+    user = db.query(User).filter(User.id == ufa.user_id).first()
+    return _ufa_to_out(ufa, user)
+
+
+@router.patch(
+    "/{facility_id}/users/{assignment_id}",
+    response_model=UserFacilityAssignmentOut,
+    dependencies=[Depends(require_access("banner_only"))],
+)
+async def update_facility_user_assignment(
+    facility_id: str,
+    assignment_id: str,
+    body: UserFacilityAssignmentUpdate,
+    http_request: Request,
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+) -> UserFacilityAssignmentOut:
+    """Update the role on an existing user-facility assignment."""
+    _facility_or_404(db, ctx.org_id, facility_id)
+
+    ufa = (
+        db.query(UserFacilityAssignment)
+        .filter(
+            UserFacilityAssignment.id == assignment_id,
+            UserFacilityAssignment.facility_id == facility_id,
+        )
+        .first()
+    )
+    if ufa is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+
+    changes: dict = {}
+    if body.role != ufa.role:
+        changes["role"] = {"old": ufa.role, "new": body.role}
+        ufa.role = body.role
+
+    ufa.updated_at = datetime.utcnow()
+
+    if changes:
+        log_audit(
+            db,
+            ctx.org_id,
+            ctx.user.id,
+            ACTION_UPDATE,
+            "user_facility_assignment",
+            resource_id=ufa.id,
+            ip_address=get_client_ip(http_request),
+            changes=changes,
+        )
+    db.commit()
+    db.refresh(ufa)
+
+    user = db.query(User).filter(User.id == ufa.user_id).first()
+    return _ufa_to_out(ufa, user)
+
+
+@router.delete(
+    "/{facility_id}/users/{assignment_id}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
+async def delete_facility_user_assignment(
+    facility_id: str,
+    assignment_id: str,
+    http_request: Request,
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+):
+    """Hard-delete a user-facility assignment.
+
+    The table is a pure join — `ondelete='CASCADE'` from both the user
+    and facility FKs makes soft-delete unnecessary.
+    """
+    _facility_or_404(db, ctx.org_id, facility_id)
+
+    ufa = (
+        db.query(UserFacilityAssignment)
+        .filter(
+            UserFacilityAssignment.id == assignment_id,
+            UserFacilityAssignment.facility_id == facility_id,
+        )
+        .first()
+    )
+    if ufa is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+
+    log_audit(
+        db,
+        ctx.org_id,
+        ctx.user.id,
+        ACTION_DELETE,
+        "user_facility_assignment",
+        resource_id=ufa.id,
+        ip_address=get_client_ip(http_request),
+        changes={
+            "user_id": ufa.user_id,
+            "facility_id": ufa.facility_id,
+            "role": ufa.role,
+        },
+    )
+    db.delete(ufa)
+    db.commit()
+    return {"status": "deleted", "id": assignment_id}
+
+
+# =============================================================================
+# Section: Salesforce Lead Source Overrides
+# =============================================================================
+
+
+@router.get(
+    "/lead-source-overrides",
+    response_model=List[LeadSourceOverrideOut],
+)
+async def list_lead_source_overrides(
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+) -> List[LeadSourceOverrideOut]:
+    """List every Salesforce lead-source → facility mapping for the org."""
+    rows = (
+        db.query(FacilityLeadSourceOverride)
+        .filter(FacilityLeadSourceOverride.organization_id == ctx.org_id)
+        .order_by(
+            FacilityLeadSourceOverride.source_value.asc(),
+            FacilityLeadSourceOverride.created_at.desc(),
+        )
+        .all()
+    )
+    return [LeadSourceOverrideOut.model_validate(r) for r in rows]
+
+
+@router.post(
+    "/lead-source-overrides",
+    response_model=LeadSourceOverrideOut,
+    status_code=201,
+    dependencies=[Depends(require_access("banner_only"))],
+)
+async def create_lead_source_override(
+    body: LeadSourceOverrideCreate,
+    http_request: Request,
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+) -> LeadSourceOverrideOut:
+    """Map an SF `lead_source` value (optionally filtered) to a facility."""
+    _facility_or_404(db, ctx.org_id, body.facility_id)
+
+    # Reject duplicates at the route — there is no DB-level unique constraint
+    # on (org, source_value, filter_field, filter_value) but conceptually only
+    # one row should map a given source+filter pair to a facility.
+    dup_q = db.query(FacilityLeadSourceOverride).filter(
+        FacilityLeadSourceOverride.organization_id == ctx.org_id,
+        FacilityLeadSourceOverride.source_value == body.source_value,
+    )
+    if body.filter_field is None:
+        dup_q = dup_q.filter(FacilityLeadSourceOverride.filter_field.is_(None))
+    else:
+        dup_q = dup_q.filter(
+            FacilityLeadSourceOverride.filter_field == body.filter_field
+        )
+    if body.filter_value is None:
+        dup_q = dup_q.filter(FacilityLeadSourceOverride.filter_value.is_(None))
+    else:
+        dup_q = dup_q.filter(
+            FacilityLeadSourceOverride.filter_value == body.filter_value
+        )
+    existing = dup_q.first()
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="An override for this source already exists",
+        )
+
+    now = datetime.utcnow()
+    override = FacilityLeadSourceOverride(
+        id=str(uuid.uuid4()),
+        organization_id=ctx.org_id,
+        facility_id=body.facility_id,
+        source_value=body.source_value,
+        filter_field=body.filter_field,
+        filter_value=body.filter_value,
+        is_active=True,
+        created_by_user_id=ctx.user.id,
+        created_at=now,
+    )
+    db.add(override)
+    db.flush()
+
+    log_audit(
+        db,
+        ctx.org_id,
+        ctx.user.id,
+        ACTION_CREATE,
+        "facility_lead_source_override",
+        resource_id=override.id,
+        ip_address=get_client_ip(http_request),
+        changes={
+            "facility_id": body.facility_id,
+            "source_value": body.source_value,
+            "filter_field": body.filter_field,
+            "filter_value": body.filter_value,
+        },
+    )
+    db.commit()
+    db.refresh(override)
+    return LeadSourceOverrideOut.model_validate(override)
+
+
+@router.patch(
+    "/lead-source-overrides/{override_id}",
+    response_model=LeadSourceOverrideOut,
+    dependencies=[Depends(require_access("banner_only"))],
+)
+async def update_lead_source_override(
+    override_id: str,
+    body: LeadSourceOverrideUpdate,
+    http_request: Request,
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+) -> LeadSourceOverrideOut:
+    """Update facility assignment or active flag on an override."""
+    override = (
+        db.query(FacilityLeadSourceOverride)
+        .filter(
+            FacilityLeadSourceOverride.id == override_id,
+            FacilityLeadSourceOverride.organization_id == ctx.org_id,
+        )
+        .first()
+    )
+    if override is None:
+        raise HTTPException(status_code=404, detail="Override not found")
+
+    changes: dict = {}
+    if body.facility_id is not None and body.facility_id != override.facility_id:
+        _facility_or_404(db, ctx.org_id, body.facility_id)
+        changes["facility_id"] = {"old": override.facility_id, "new": body.facility_id}
+        override.facility_id = body.facility_id
+
+    if body.is_active is not None and body.is_active != override.is_active:
+        changes["is_active"] = {"old": override.is_active, "new": body.is_active}
+        override.is_active = body.is_active
+
+    if changes:
+        log_audit(
+            db,
+            ctx.org_id,
+            ctx.user.id,
+            ACTION_UPDATE,
+            "facility_lead_source_override",
+            resource_id=override.id,
+            ip_address=get_client_ip(http_request),
+            changes=changes,
+        )
+    db.commit()
+    db.refresh(override)
+    return LeadSourceOverrideOut.model_validate(override)
+
+
+@router.delete(
+    "/lead-source-overrides/{override_id}",
+    dependencies=[Depends(require_access("banner_only"))],
+)
+async def delete_lead_source_override(
+    override_id: str,
+    http_request: Request,
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+):
+    """Hard-delete an SF lead-source → facility mapping."""
+    override = (
+        db.query(FacilityLeadSourceOverride)
+        .filter(
+            FacilityLeadSourceOverride.id == override_id,
+            FacilityLeadSourceOverride.organization_id == ctx.org_id,
+        )
+        .first()
+    )
+    if override is None:
+        raise HTTPException(status_code=404, detail="Override not found")
+
+    log_audit(
+        db,
+        ctx.org_id,
+        ctx.user.id,
+        ACTION_DELETE,
+        "facility_lead_source_override",
+        resource_id=override.id,
+        ip_address=get_client_ip(http_request),
+        changes={
+            "facility_id": override.facility_id,
+            "source_value": override.source_value,
+        },
+    )
+    db.delete(override)
+    db.commit()
+    return {"status": "deleted", "id": override_id}
+
+
+# =============================================================================
+# Section: Inventory
+# =============================================================================
+
+
+@router.get("/inventory", response_model=InventoryOut)
+async def get_inventory(
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+) -> InventoryOut:
+    """Return everything the Settings → Facilities page needs to map.
+
+    Five separate queries — one per attribution source — joined client-side
+    in the UI. The SF lead-source query is capped at 200 distinct values to
+    keep the response bounded for noisy orgs.
+    """
+    google_rows = (
+        db.query(OrganizationGoogleAdsAccount)
+        .filter(OrganizationGoogleAdsAccount.organization_id == ctx.org_id)
+        .order_by(OrganizationGoogleAdsAccount.customer_name.asc())
+        .all()
+    )
+    google_accounts = [
+        GoogleAccountInventory(
+            customer_id=str(r.customer_id),
+            customer_name=r.customer_name,
+            facility_id=r.facility_id,
+            is_active=bool(r.is_active),
+        )
+        for r in google_rows
+    ]
+
+    meta_rows = (
+        db.query(OrganizationMetaAdsAccount)
+        .filter(OrganizationMetaAdsAccount.organization_id == ctx.org_id)
+        .order_by(OrganizationMetaAdsAccount.account_name.asc())
+        .all()
+    )
+    meta_accounts = [
+        MetaAccountInventory(
+            account_id=r.account_id,
+            account_name=r.account_name,
+            facility_id=r.facility_id,
+            is_active=bool(r.is_active),
+        )
+        for r in meta_rows
+    ]
+
+    ga4_rows = (
+        db.query(OrganizationGA4Account)
+        .filter(OrganizationGA4Account.organization_id == ctx.org_id)
+        .order_by(OrganizationGA4Account.property_name.asc())
+        .all()
+    )
+    ga4_properties = [
+        GA4PropertyInventory(
+            property_id=r.property_id,
+            property_name=r.property_name,
+            facility_id=r.facility_id,
+            is_active=bool(r.is_active),
+        )
+        for r in ga4_rows
+    ]
+
+    ctm_rows = (
+        db.query(OrganizationCTMTrackingNumber)
+        .filter(
+            OrganizationCTMTrackingNumber.organization_id == ctx.org_id,
+            OrganizationCTMTrackingNumber.is_active == True,  # noqa: E712
+        )
+        .order_by(OrganizationCTMTrackingNumber.name.asc())
+        .all()
+    )
+    ctm_tracking_numbers = [
+        CTMTrackingNumberInventory(
+            ctm_number_id=r.ctm_number_id,
+            phone_number=r.phone_number,
+            formatted_number=r.formatted_number,
+            name=r.name,
+            source_name=r.source_name,
+            facility_id=r.facility_id,
+            is_active=bool(r.is_active),
+        )
+        for r in ctm_rows
+    ]
+
+    # SF lead sources — group-by lead_source with a 200-row cap so a noisy
+    # org with thousands of distinct sources doesn't kill the request. Then
+    # second-pass lookup against FacilityLeadSourceOverride to attach the
+    # override + facility (if mapped).
+    source_count_rows = (
+        db.query(
+            OrganizationSalesforceLead.lead_source,
+            func.count(OrganizationSalesforceLead.id),
+        )
+        .filter(
+            OrganizationSalesforceLead.organization_id == ctx.org_id,
+            OrganizationSalesforceLead.lead_source.isnot(None),
+        )
+        .group_by(OrganizationSalesforceLead.lead_source)
+        .order_by(func.count(OrganizationSalesforceLead.id).desc())
+        .limit(200)
+        .all()
+    )
+
+    override_rows = (
+        db.query(FacilityLeadSourceOverride)
+        .filter(FacilityLeadSourceOverride.organization_id == ctx.org_id)
+        .all()
+    )
+    # Index by source_value — multiple overrides may exist for the same
+    # source if they differ by filter_field/filter_value, but the inventory
+    # endpoint surfaces "is this source mapped at all?" so we take the first.
+    override_by_source: dict[str, FacilityLeadSourceOverride] = {}
+    for o in override_rows:
+        override_by_source.setdefault(o.source_value, o)
+
+    salesforce_lead_sources: List[SFLeadSourceInventory] = []
+    for source_value, lead_count in source_count_rows:
+        override = override_by_source.get(source_value)
+        salesforce_lead_sources.append(
+            SFLeadSourceInventory(
+                source_value=source_value,
+                lead_count=int(lead_count or 0),
+                override_id=override.id if override is not None else None,
+                facility_id=override.facility_id if override is not None else None,
+            )
+        )
+
+    return InventoryOut(
+        google_accounts=google_accounts,
+        meta_accounts=meta_accounts,
+        ga4_properties=ga4_properties,
+        ctm_tracking_numbers=ctm_tracking_numbers,
+        salesforce_lead_sources=salesforce_lead_sources,
+    )
+
+
+# =============================================================================
+# Section: Recommendations
+# =============================================================================
+
+
+@router.get("/recommendations", response_model=RecommendationsOut)
+async def get_recommendations(
+    ctx: TenantContext = Depends(require_admin_role),
+    db: Session = Depends(get_db),
+) -> RecommendationsOut:
+    """Suggest facility mappings for unmapped Google + Meta ad accounts.
+
+    Two outputs:
+      - `existing_matches`: each unmapped account's best fuzzy match to an
+        existing facility (when score >= 0.85).
+      - `new_facility_proposals`: clusters of unmapped accounts with a
+        shared normalized stem and no existing-facility match — the
+        operator should probably create a facility for each cluster.
+    """
+    payload = compute_recommendations(db, ctx.org_id)
+    return RecommendationsOut.model_validate(payload)
