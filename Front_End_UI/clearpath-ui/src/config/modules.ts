@@ -20,6 +20,7 @@ import {
   TrendingUp,
   Sparkles,
   Webhook,
+  Calendar,
 } from 'lucide-react'
 import { authApi } from '../services/authApi'
 
@@ -207,6 +208,16 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         repAccessible: true,
       },
       {
+        id: 'schedule',
+        title: 'Schedule',
+        description: 'Shifts & slot self-claim',
+        icon: Calendar,
+        path: '/schedule',
+        gradient: 'from-blue-500 to-indigo-600',
+        requiresAdmin: false,
+        repAccessible: true,
+      },
+      {
         id: 'messages',
         title: 'Messages',
         description: 'Team chat & DMs',
@@ -232,6 +243,16 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         icon: Phone,
         path: '/auto-dialer',
         gradient: 'from-orange-500 to-red-600',
+        requiresAdmin: false,
+        repAccessible: true,
+      },
+      {
+        id: 'live-calls',
+        title: 'Live Calls',
+        description: 'Listen in & coach reps in real time',
+        icon: Phone,
+        path: '/live-calls',
+        gradient: 'from-rose-500 to-orange-500',
         requiresAdmin: false,
         repAccessible: true,
       },
@@ -419,6 +440,15 @@ export const saasModuleCategories: Record<string, ModuleCategory> = {
         icon: MessagesSquare,
         path: '/saas/messages',
         gradient: 'from-violet-500 to-purple-600',
+        saasRepAccessible: true,
+      },
+      {
+        id: 'saas-schedule',
+        title: 'Schedule',
+        description: 'Shifts & slot self-claim',
+        icon: Calendar,
+        path: '/saas/schedule',
+        gradient: 'from-blue-500 to-indigo-600',
         saasRepAccessible: true,
       },
     ],

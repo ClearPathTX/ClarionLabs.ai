@@ -76,6 +76,39 @@ def _emit_digest_counters(counters: dict, execution_id: str) -> None:
     except Exception as e:
         logger.warning(f"Digest metrics: failed to write counters ({e})")
 
+
+def _emit_digest_sentinel(execution_id: str) -> None:
+    """R9: floor counter incremented BEFORE any real work begins.
+
+    Distinguishes 'task didn't run' from 'ran but Redis was down at emit
+    time' from 'ran but crashed mid-flight'. If even this fails, we log
+    a CRITICAL so the silence is loud.
+
+    Key shape: digest_run_sentinel:<iso_week> (INCR + EXPIRE).
+    """
+    rc = _get_redis_metrics_client()
+    if rc is None:
+        logger.critical(
+            "Digest sentinel: Redis client unavailable at startup — "
+            f"execution_id={execution_id} will produce NO metrics. "
+            "If the digest succeeds, only logs will record it."
+        )
+        return
+    try:
+        iso_year, iso_week, _ = datetime.now(timezone.utc).isocalendar()
+        key = f"digest_run_sentinel:{iso_year}-W{iso_week:02d}"
+        rc.incr(key)
+        rc.expire(key, _DIGEST_METRIC_TTL_SECONDS)
+        # Also pin the execution_id under the sentinel hash so we can correlate
+        # to the (possibly missing) per-execution counter row above.
+        rc.sadd(f"{key}:execution_ids", execution_id)
+        rc.expire(f"{key}:execution_ids", _DIGEST_METRIC_TTL_SECONDS)
+    except Exception as e:
+        logger.critical(
+            f"Digest sentinel: failed to increment floor counter "
+            f"execution_id={execution_id}: {e}. Run is opaque."
+        )
+
 # Max parallel Claude calls during weekly digest. 5 is a safe default —
 # Anthropic's rate limits on Sonnet 4.5 easily handle this, and at 30s per
 # digest we drain 10 orgs in ~60s instead of 300s serially.
@@ -117,6 +150,14 @@ def generate_weekly_digests(self):
     calls Claude for a structured digest, stores as Notification,
     and sends email to org admins/owners.
     """
+    # R9: increment the sentinel floor counter BEFORE any other work, so a
+    # crash mid-flight still leaves a Redis trace that the task started.
+    # execution_id is derived from Celery task id; falls back to a UTC stamp
+    # if running outside Celery (e.g. manual invocation, tests).
+    sentinel_execution_id = (getattr(self, "request", None) and self.request.id) or \
+                             datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    _emit_digest_sentinel(sentinel_execution_id)
+
     db = get_unscoped_session()
     try:
         logger.info("Starting weekly insight digest generation")

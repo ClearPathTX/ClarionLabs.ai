@@ -298,6 +298,13 @@ class Settings(BaseSettings):
         "AWS_SES_SIGNATURE_VERIFY_ENABLED", "true"
     ).lower() == "true"
 
+    # Email rate limits (per hour). Two-tier defense against email storms —
+    # see app/services/email_rate_limit.py. Tunable per environment; the
+    # defaults are conservative (a single CRM rep should never hit them
+    # under normal use, but a runaway loop will trip within a minute).
+    EMAIL_RATE_LIMIT_PER_RECIPIENT_HOUR: int = int(os.getenv("EMAIL_RATE_LIMIT_PER_RECIPIENT_HOUR", "20"))
+    EMAIL_RATE_LIMIT_PER_ORG_HOUR: int       = int(os.getenv("EMAIL_RATE_LIMIT_PER_ORG_HOUR", "1000"))
+
     # Frontend URL (for password reset and email links)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 

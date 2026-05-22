@@ -101,6 +101,7 @@ const BEN = lazyNamed(() => import('./pages/BEN'), 'BEN')
 // host shows/hides the persistent mount based on pathname.
 const ActivityDashboard = lazyNamed(() => import('./pages/ActivityDashboard'), 'ActivityDashboard')
 const RepMonitor = lazyNamed(() => import('./pages/RepMonitor'), 'RepMonitor')
+const LiveCalls = lazyNamed(() => import('./pages/LiveCalls'), 'LiveCalls')
 const SMSInbox = lazyNamed(() => import('./pages/SMSInbox'), 'SMSInbox')
 const AdminSyncDashboard = lazyNamed(() => import('./pages/AdminSyncDashboard'), 'AdminSyncDashboard')
 const MessengerInbox = lazyNamed(() => import('./pages/MessengerInbox'), 'MessengerInbox')
@@ -120,8 +121,15 @@ import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { BENWidgetGlobal } from './components/BENWidgetGlobal'
 import { MessengerWidgetGlobal } from './components/MessengerWidgetGlobal'
 import { ActiveCallProvider } from './contexts/ActiveCallContext'
+import { CoachingProvider } from './contexts/CoachingContext'
+import { CoachingBar } from './components/calls/CoachingBar'
+import { CoachingModal } from './components/calls/CoachingModal'
 import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
+import { BNotesBubble } from './components/BNotesBubble'
 import { MiniCallBar } from './components/calls/MiniCallBar'
+import { WidgetLauncherProvider } from './contexts/WidgetLauncherContext'
+import { WidgetLauncher } from './components/WidgetLauncher'
+import { NewMessageToastWatcher } from './components/NewMessageToastWatcher'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 const Landing = lazyNamed(() => import('./pages/Landing'), 'Landing')
@@ -174,6 +182,8 @@ const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboa
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
+const Schedule = lazyNamed(() => import('./pages/Schedule'), 'Schedule')
+const ScheduleTemplates = lazyNamed(() => import('./pages/ScheduleTemplates'), 'ScheduleTemplates')
 const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
 const SaaSBillerQueue = lazyNamed(() => import('./pages/saas/biller/SaaSBillerQueue'), 'SaaSBillerQueue')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
@@ -221,19 +231,11 @@ const SaaSGlobalBannersMount = () => {
   return <SaaSGlobalBanners />
 }
 
-/** HelpWidget renders ONLY on the Mission Control dashboards. Inner
- *  pages (CRM, dialer, modules, etc.) have their own context and the
- *  floating button was getting in the way of in-page UI. If we ever
- *  want help across more pages, add them to this allowlist — explicit
- *  beats spreading the widget everywhere again. */
-const HELP_WIDGET_PATHS = [
-  '/home', '/saas/dashboard',
-  '/pulse', '/saas/pulse',
-  '/synth-report', '/saas/synth-report',
-]
+/** HelpWidget renders anywhere the user is authenticated — the route gate
+ *  was removed when the standalone FAB was retired (the WidgetLauncher now
+ *  owns the bottom-right corner, so HelpWidget can't crowd page content the
+ *  way the previous floating button did). */
 const HelpWidgetGlobal = () => {
-  const location = useLocation()
-  if (!HELP_WIDGET_PATHS.includes(location.pathname)) return null
   if (!authApi.isAuthenticated()) return null
   return <HelpWidget />
 }
@@ -341,11 +343,14 @@ function App() {
         <FacilityProvider>
         <BrowserRouter>
           <ActiveCallProvider>
+          <CoachingProvider>
           <AnalystWidgetProvider>
           <BENWidgetProvider>
           <MessengerWidgetProvider>
+          <WidgetLauncherProvider>
           <TourProvider>
           <PersistentDialerHost />
+          <BNotesBubble />
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
@@ -450,6 +455,10 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
+        {/* Schedule - org-scoped shift management + slot self-claim */}
+        <Route path="/schedule" element={<ProtectedRoute><Schedule /></ProtectedRoute>} />
+        <Route path="/schedule/templates" element={<ProtectedRoute><AdminOnlyGuard><ScheduleTemplates /></AdminOnlyGuard></ProtectedRoute>} />
+
         {/* Auto-Dialer — actual page is mounted by <PersistentDialerHost/>
             (App root, lazy: only mounts after first visit) so the rep can
             navigate elsewhere mid-call without dropping audio. The host
@@ -493,6 +502,9 @@ function App() {
 
         {/* Rep Monitor - admin only */}
         <Route path="/rep-monitor" element={<ProtectedRoute><MediaGeneratorGuard><AdminOnlyGuard><RepMonitor /></AdminOnlyGuard></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Live Calls (Feature 1: listen-in / whisper coaching) - all org members */}
+        <Route path="/live-calls" element={<ProtectedRoute><MediaGeneratorGuard><LiveCalls /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Sync Monitor - admin only (unified sync dashboard) */}
         <Route path="/sync-monitor" element={<ProtectedRoute><AdminOnlyGuard><AdminSyncDashboard /></AdminOnlyGuard></ProtectedRoute>} />
@@ -584,6 +596,8 @@ function App() {
         <Route path="/saas/audit" element={<SaaSProtectedRoute><SaaSAdminRoute><AuditLog /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/ben" element={<SaaSProtectedRoute><SaaSBEN /></SaaSProtectedRoute>} />
         <Route path="/saas/messages" element={<SaaSProtectedRoute><SaaSMessages /></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule" element={<SaaSProtectedRoute><Schedule /></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule/templates" element={<SaaSProtectedRoute><SaaSAdminRoute><ScheduleTemplates /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
         <Route path="/verify-email" element={<SaaSVerifyEmail />} />
@@ -601,14 +615,20 @@ function App() {
               <AnalystWidgetGlobal />
               <BENWidgetGlobal />
               <MessengerWidgetGlobal />
+              <WidgetLauncher />
+              <NewMessageToastWatcher />
               <MiniCallBar />
+              <CoachingBar />
+              <CoachingModal />
             </>
           )}
           <CookieConsentBanner />
           </TourProvider>
+          </WidgetLauncherProvider>
           </MessengerWidgetProvider>
           </BENWidgetProvider>
           </AnalystWidgetProvider>
+          </CoachingProvider>
           </ActiveCallProvider>
         </BrowserRouter>
         </FacilityProvider>

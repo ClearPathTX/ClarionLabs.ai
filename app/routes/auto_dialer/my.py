@@ -910,6 +910,810 @@ async def cancel_warm_transfer(
 
 
 # =============================================================================
+# 3-Way Conference Endpoints
+# =============================================================================
+#
+# Same Twilio Conference primitive as warm transfer, but the rep STAYS on the
+# call after the third party joins (instead of dropping like a true transfer).
+# Reuses the warm-transfer Redis key with a `kind="three_way"` field so the
+# existing /webhook/conference-status cleanup applies unchanged. Guards prevent
+# stacking a conference on top of a warm transfer (and vice versa).
+
+@router.post("/my/conference-add")
+async def conference_add_third_party(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Start a 3-way conference: move lead into a Conference, bring rep in, dial
+    a third party in. Unlike warm transfer, the rep stays on the call after
+    the third party joins; the conference is ended explicitly via
+    /my/conference-end (hang up everyone) or /my/conference-hangup-third-party
+    (drop only the third party, keep rep+lead).
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from app.core.pii_masking import mask_phone
+    from twilio.rest import Client
+    import uuid
+    from datetime import datetime
+
+    body = await request.json()
+    transfer_to = body.get("transfer_to", "").strip()
+    if not transfer_to:
+        raise HTTPException(status_code=400, detail="transfer_to is required")
+
+    # Normalize phone
+    digits = "".join(c for c in transfer_to if c.isdigit())
+    if len(digits) == 10:
+        digits = "1" + digits
+    if not digits.startswith("1") or len(digits) != 11:
+        raise HTTPException(status_code=400, detail="Invalid phone number format")
+    transfer_to_e164 = f"+{digits}"
+
+    store = get_dialer_store()
+    rep_id = current_user.id
+
+    # Find active call
+    active_call_list = store.get_all_active_calls(rep_id)
+    if not active_call_list:
+        raise HTTPException(status_code=404, detail="No active call found")
+
+    call_record = active_call_list[0]
+    call_sid = call_record.call_sid
+
+    # Under eager Conference (Feature 1), every active call already has a
+    # `kind="live_call"` record — the lead and rep are already in a Conference.
+    # Adding a third party means dialing them into the EXISTING conference,
+    # not building a new one. Branch behavior based on what's in Redis.
+    existing = store.get_warm_transfer(call_sid)
+    existing_kind = existing.get("kind") if existing else None
+
+    if existing_kind in ("warm_transfer", "three_way"):
+        # Another transfer/conference is already running for this call — the
+        # rep needs to finish/cancel it before starting a new conference flow.
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot start conference: {existing_kind} already in progress for this call",
+        )
+
+    # Caller ID for the outbound conference legs (must be a Twilio-owned or
+    # verified number — Twilio rejects spoofing arbitrary lead phone numbers).
+    caller_id = (
+        getattr(call_record, 'from_number', None)
+        or settings.TWILIO_FROM_NUMBER
+        or settings.TWILIO_WEBHOOK_BASE_URL  # sentinel fallback, never reached normally
+    )
+
+    webhook_base = settings.TWILIO_WEBHOOK_BASE_URL
+    client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+
+    # FAST PATH: eager-Conference mode (existing live_call). Lead + rep are
+    # already in a Conference; we only need to dial the third party in.
+    if existing_kind == "live_call":
+        conference_name = existing.get("conference_name")
+        if not conference_name:
+            raise HTTPException(
+                status_code=500,
+                detail="live_call record missing conference_name",
+            )
+
+        try:
+            dest_call = client.calls.create(
+                to=transfer_to_e164,
+                from_=caller_id,
+                twiml=(
+                    f'<Response>'
+                    f'<Dial>'
+                    f'<Conference '
+                    f'endConferenceOnExit="false" '
+                    f'startConferenceOnEnter="true" '
+                    f'waitUrl="http://com.twilio.sounds.music.s3.amazonaws.com/ClockworkWaltz.mp3">'
+                    f'{conference_name}'
+                    f'</Conference>'
+                    f'</Dial>'
+                    f'</Response>'
+                ),
+                status_callback=f"{webhook_base}/auto-dialer/webhook/destination-status?call_sid={call_sid}",
+                status_callback_method="POST",
+                status_callback_event=["initiated", "ringing", "answered", "completed"],
+                timeout=30,
+            )
+            dest_call_sid = dest_call.sid
+            logger.info(
+                f"[CONF-3WAY] (eager) dest_dialed rep_id={rep_id} "
+                f"call_sid={call_sid} conference={conference_name} "
+                f"dest_call_sid={dest_call_sid} dest={mask_phone(transfer_to_e164)}"
+            )
+        except Exception as e:
+            logger.error(
+                f"[CONF-3WAY] (eager) FAILED dest_dial rep_id={rep_id} "
+                f"call_sid={call_sid} conference={conference_name} "
+                f"dest={mask_phone(transfer_to_e164)} err={e}",
+                exc_info=True,
+            )
+            raise HTTPException(status_code=500, detail=f"Third party dial failed: {e}")
+
+        # Upgrade the live_call record to a three_way so the hangup-third-party
+        # and conference-end endpoints recognize it. Preserve coach_participants
+        # so anyone listening in stays listening through the conference-in.
+        existing["kind"] = "three_way"
+        existing["dest_call_sid"] = dest_call_sid
+        existing["transfer_to"] = transfer_to_e164
+        store.set_warm_transfer(call_sid, existing)
+
+        return {
+            "status": "ok",
+            "call_sid": call_sid,
+            "conference_name": conference_name,
+            "rep_call_sid": existing.get("rep_call_sid"),
+            "dest_call_sid": dest_call_sid,
+        }
+
+    # LEGACY PATH (no Redis record): the call was bridged via <Dial><Client>
+    # and never went through eager Conference promotion. Run the full 3-step
+    # build that warm transfer / Feature 2 used. This path is still useful
+    # if eager-Conference is ever disabled.
+    # `cf_` prefix distinguishes 3-way conferences from `wt_` warm transfers in logs.
+    conference_name = f"cf_{call_sid[:12]}_{uuid.uuid4().hex[:8]}"
+
+    # Step 1: Redirect lead's call into the conference.
+    lead_twiml = (
+        f'<Response>'
+        f'<Dial>'
+        f'<Conference '
+        f'endConferenceOnExit="false" '
+        f'startConferenceOnEnter="true" '
+        f'waitUrl="http://com.twilio.sounds.music.s3.amazonaws.com/ClockworkWaltz.mp3" '
+        f'statusCallback="{webhook_base}/auto-dialer/webhook/conference-status?call_sid={call_sid}" '
+        f'statusCallbackMethod="POST" '
+        f'statusCallbackEvent="join leave end">'
+        f'{conference_name}'
+        f'</Conference>'
+        f'</Dial>'
+        f'</Response>'
+    )
+    try:
+        client.calls(call_sid).update(twiml=lead_twiml)
+        logger.info(
+            f"[CONF-3WAY] step=1/3 lead_redirected rep_id={rep_id} "
+            f"call_sid={call_sid} conference={conference_name} "
+            f"dest={mask_phone(transfer_to_e164)}"
+        )
+    except Exception as e:
+        logger.error(
+            f"[CONF-3WAY] step=1/3 FAILED lead_redirect "
+            f"rep_id={rep_id} call_sid={call_sid} conference={conference_name} "
+            f"dest={mask_phone(transfer_to_e164)} caller_id={mask_phone(caller_id)} "
+            f"err_type={type(e).__name__} err={e} "
+            f"state=no_disruption_call_still_with_rep",
+            exc_info=True,
+        )
+        raise HTTPException(status_code=500, detail=f"Conference start failed: {e}")
+
+    # Step 2: Bring rep into the conference (call rep's browser Client)
+    rep_join_twiml = (
+        f'<Response>'
+        f'<Dial>'
+        f'<Conference endConferenceOnExit="false" startConferenceOnEnter="true">'
+        f'{conference_name}'
+        f'</Conference>'
+        f'</Dial>'
+        f'</Response>'
+    )
+    try:
+        rep_call = client.calls.create(
+            to=f"client:rep_{rep_id}",
+            from_=caller_id,
+            twiml=rep_join_twiml,
+        )
+        rep_call_sid = rep_call.sid
+        logger.info(
+            f"[CONF-3WAY] step=2/3 rep_dialed rep_id={rep_id} "
+            f"call_sid={call_sid} conference={conference_name} "
+            f"rep_call_sid={rep_call_sid}"
+        )
+    except Exception as e:
+        logger.error(
+            f"[CONF-3WAY] step=2/3 FAILED rep_dial "
+            f"rep_id={rep_id} call_sid={call_sid} conference={conference_name} "
+            f"caller_id={mask_phone(caller_id)} "
+            f"err_type={type(e).__name__} err={e} "
+            f"state=lead_in_conference_alone_with_hold_music",
+            exc_info=True,
+        )
+        raise HTTPException(status_code=500, detail=f"Rep join failed: {e}")
+
+    # Step 3: Dial third party into conference
+    dest_twiml = (
+        f'<Response>'
+        f'<Dial>'
+        f'<Conference '
+        f'endConferenceOnExit="false" '
+        f'startConferenceOnEnter="true" '
+        f'waitUrl="http://com.twilio.sounds.music.s3.amazonaws.com/ClockworkWaltz.mp3">'
+        f'{conference_name}'
+        f'</Conference>'
+        f'</Dial>'
+        f'</Response>'
+    )
+    try:
+        dest_call = client.calls.create(
+            to=transfer_to_e164,
+            from_=caller_id,
+            twiml=dest_twiml,
+            status_callback=f"{webhook_base}/auto-dialer/webhook/destination-status?call_sid={call_sid}",
+            status_callback_method="POST",
+            status_callback_event=["initiated", "ringing", "answered", "completed"],
+            timeout=30,
+        )
+        dest_call_sid = dest_call.sid
+        logger.info(
+            f"[CONF-3WAY] step=3/3 dest_dialed rep_id={rep_id} "
+            f"call_sid={call_sid} conference={conference_name} "
+            f"dest_call_sid={dest_call_sid} dest={mask_phone(transfer_to_e164)}"
+        )
+    except Exception as e:
+        logger.error(
+            f"[CONF-3WAY] step=3/3 FAILED dest_dial "
+            f"rep_id={rep_id} call_sid={call_sid} conference={conference_name} "
+            f"rep_call_sid={rep_call_sid} dest={mask_phone(transfer_to_e164)} "
+            f"caller_id={mask_phone(caller_id)} "
+            f"err_type={type(e).__name__} err={e} "
+            f"state=lead_and_rep_in_conference_no_destination",
+            exc_info=True,
+        )
+        raise HTTPException(status_code=500, detail=f"Third party dial failed: {e}")
+
+    # Store conference state (same Redis key as warm transfer, distinguished by `kind`).
+    store.set_warm_transfer(call_sid, {
+        "conference_name": conference_name,
+        "rep_call_sid": rep_call_sid,
+        "dest_call_sid": dest_call_sid,
+        "transfer_to": transfer_to_e164,
+        "rep_id": rep_id,
+        "started_at": datetime.utcnow().isoformat(),
+        "kind": "three_way",
+    })
+
+    return {
+        "status": "ok",
+        "call_sid": call_sid,
+        "conference_name": conference_name,
+        "rep_call_sid": rep_call_sid,
+        "dest_call_sid": dest_call_sid,
+    }
+
+
+@router.post("/my/conference-hangup-third-party")
+async def conference_hangup_third_party(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Drop only the third party from the conference. Rep + lead remain on the
+    call. Cleans up the conference Redis state — the conference itself stays
+    alive (rep + lead are still participants); the rep can hang up normally
+    or add another third party.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    body = await request.json()
+    call_sid = body.get("call_sid", "").strip()
+    if not call_sid:
+        raise HTTPException(status_code=400, detail="call_sid is required")
+
+    store = get_dialer_store()
+
+    wt = store.get_warm_transfer(call_sid)
+    if not wt:
+        raise HTTPException(status_code=404, detail="No conference in progress")
+
+    if wt.get("kind") != "three_way":
+        raise HTTPException(
+            status_code=409,
+            detail="Active record is a warm transfer, not a 3-way conference — use /my/cancel-warm-transfer",
+        )
+
+    dest_call_sid = wt.get("dest_call_sid")
+    rep_id_from_wt = wt.get("rep_id")
+
+    # End third party's leg — rep + lead remain in the conference
+    try:
+        client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+        client.calls(dest_call_sid).update(status="completed")
+        logger.info(
+            f"[CONF-3WAY] hangup_third_party dest_dropped rep_id={rep_id_from_wt} "
+            f"call_sid={call_sid} conference={wt['conference_name']} "
+            f"dest_call_sid={dest_call_sid}"
+        )
+    except Exception as e:
+        # Most common reason: destination already hung up or never answered.
+        logger.warning(
+            f"[CONF-3WAY] hangup_third_party dest_drop_failed (likely already ended) "
+            f"rep_id={rep_id_from_wt} call_sid={call_sid} conference={wt['conference_name']} "
+            f"dest_call_sid={dest_call_sid} err_type={type(e).__name__} err={e}"
+        )
+
+    # Clear conference state — rep + lead remain on the call via the conference.
+    store.delete_warm_transfer(call_sid)
+
+    return {"status": "ok", "third_party_dropped": True}
+
+
+@router.post("/my/conference-end")
+async def conference_end(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    End the entire 3-way conference: hang up everyone (rep, lead, third party).
+    The original lead-call CallSid is ended via Twilio REST; the existing
+    /webhook/status flow then writes call analytics as normal.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    body = await request.json()
+    call_sid = body.get("call_sid", "").strip()
+    if not call_sid:
+        raise HTTPException(status_code=400, detail="call_sid is required")
+
+    store = get_dialer_store()
+    rep_id = current_user.id
+
+    wt = store.get_warm_transfer(call_sid)
+    if not wt:
+        raise HTTPException(status_code=404, detail="No conference in progress")
+
+    if wt.get("kind") != "three_way":
+        raise HTTPException(
+            status_code=409,
+            detail="Active record is a warm transfer, not a 3-way conference",
+        )
+
+    rep_call_sid = wt.get("rep_call_sid")
+    dest_call_sid = wt.get("dest_call_sid")
+    conference_name = wt.get("conference_name")
+
+    client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+
+    # End all three legs explicitly. endConferenceOnExit="false" on each leg
+    # means we can't rely on one drop to end the conference — kill them all.
+    # Each is wrapped individually so one failure doesn't skip the others.
+    for sid_label, sid in [("lead", call_sid), ("rep", rep_call_sid), ("dest", dest_call_sid)]:
+        if not sid:
+            continue
+        try:
+            client.calls(sid).update(status="completed")
+            logger.info(
+                f"[CONF-3WAY] end {sid_label}_leg_ended rep_id={rep_id} "
+                f"call_sid={call_sid} conference={conference_name} sid={sid}"
+            )
+        except Exception as e:
+            logger.warning(
+                f"[CONF-3WAY] end {sid_label}_leg_end_failed (likely already ended) "
+                f"rep_id={rep_id} call_sid={call_sid} conference={conference_name} "
+                f"sid={sid} err_type={type(e).__name__} err={e}"
+            )
+
+    # Clean up Redis state. The /webhook/status flow will fire when Twilio
+    # confirms the lead call ended and run the usual analytics path —
+    # we don't write a separate outcome here (per plan: normal call outcome).
+    store.delete_warm_transfer(call_sid)
+    store.remove_active_call(rep_id, call_sid)
+    store.update_state_fields(rep_id, rep_available=True)
+    store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+
+    # Broadcast call_ended to the rep's frontend so the UI clears.
+    try:
+        from app.routes.admin_ws_api import broadcast_call_ended_to_rep
+        import asyncio
+        asyncio.create_task(broadcast_call_ended_to_rep(
+            rep_id=rep_id,
+            call_sid=call_sid,
+            reason="Conference ended",
+        ))
+    except Exception as e:
+        logger.warning(f"[CONF-3WAY] Failed to broadcast call_ended: {e}")
+
+    return {"status": "ok", "conference_ended": True}
+
+
+# =============================================================================
+# Listen-In / Whisper Coaching Endpoints (Feature 1)
+# =============================================================================
+#
+# Eager-Conference connect path means every rep<->lead call has a Conference
+# room any org member can join. Coaches join muted=True coaching=True so they
+# hear both sides but only the rep hears them. The same Redis record used by
+# warm-transfer / 3-way carries a coach_participants list so multiple coaches
+# can co-coach the same call.
+
+@router.post("/my/listen-in")
+async def listen_in_on_call(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Join an active call as a whisper-coach: hear both sides, audible only to
+    the rep. Open to any authenticated org member (per product decision); the
+    org-scope check below enforces tenant isolation.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    body = await request.json()
+    call_sid = (body.get("call_sid") or "").strip()
+    if not call_sid:
+        raise HTTPException(status_code=400, detail="call_sid is required")
+
+    store = get_dialer_store()
+
+    wt = store.get_warm_transfer(call_sid)
+    if not wt:
+        raise HTTPException(status_code=404, detail="No active conference for this call")
+    if wt.get("kind") not in ("live_call", "three_way"):
+        # Listen-in is fine on normal calls and on 3-way conferences; coach
+        # joins muted+coaching=true so they only whisper to the rep regardless
+        # of who else is in the conference. Warm transfers are excluded
+        # because the rep is about to drop off — coaching them is moot.
+        raise HTTPException(
+            status_code=409,
+            detail=f"Conference is a {wt.get('kind')}, not eligible for listen-in",
+        )
+
+    # Tenant guard: the call must belong to the coach's org.
+    redis_result = store.get_active_call(call_sid)
+    if not redis_result:
+        raise HTTPException(status_code=404, detail="Active call record not found")
+    _rep_id_for_call, call_record = redis_result
+    call_org_id = getattr(call_record, "organization_id", None)
+    if call_org_id and ctx.org_id and str(call_org_id) != str(ctx.org_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Call belongs to a different organization",
+        )
+
+    # Idempotency: if this user is already a coach participant, return the
+    # existing participant info rather than creating a duplicate leg.
+    coach_participants = wt.get("coach_participants", []) or []
+    coach_id = str(current_user.id)
+    for p in coach_participants:
+        if str(p.get("coach_id")) == coach_id:
+            return {
+                "status": "ok",
+                "already_coaching": True,
+                "coach_participant_sid": p.get("coach_call_sid"),
+            }
+
+    rep_call_sid = wt.get("rep_call_sid")
+    conference_name = wt.get("conference_name")
+    if not rep_call_sid or not conference_name:
+        raise HTTPException(
+            status_code=500,
+            detail="Conference record is incomplete (missing rep_call_sid or conference_name)",
+        )
+
+    caller_id = (
+        getattr(call_record, "from_number", None)
+        or settings.TWILIO_FROM_NUMBER
+    )
+    webhook_base = settings.TWILIO_WEBHOOK_BASE_URL
+    coach_name = current_user.full_name or current_user.email or f"User {current_user.id}"
+
+    client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+
+    # Dial the coach's browser into the conference as a whisper coach.
+    #
+    # Twilio whisper semantics: `coaching=True` + `call_sid_to_coach=<rep>`
+    # already means "this participant's audio is sent ONLY to the named
+    # rep, not to other participants" — the lead will not hear the coach.
+    # The coach hears the full mix (lead + rep).
+    #
+    # Earlier versions of this code also set `muted=True`, which is the
+    # wrong primitive — muted=True silences the participant for EVERY
+    # listener, so the rep heard nothing either. Coaching mode alone is
+    # the correct flag.
+    try:
+        coach_participant = client.conferences(conference_name).participants.create(
+            to=f"client:coach_{coach_id}",
+            from_=caller_id,
+            coaching=True,
+            call_sid_to_coach=rep_call_sid,
+            status_callback=(
+                f"{webhook_base}/auto-dialer/webhook/coach-participant-status"
+                f"?call_sid={call_sid}&coach_id={coach_id}"
+            ),
+            status_callback_method="POST",
+            status_callback_event=["initiated", "ringing", "answered", "completed"],
+        )
+        coach_call_sid = coach_participant.call_sid
+        logger.info(
+            f"[LISTEN-IN] coach_joined coach_id={coach_id} call_sid={call_sid} "
+            f"conference={conference_name} coach_call_sid={coach_call_sid}"
+        )
+    except Exception as e:
+        logger.error(
+            f"[LISTEN-IN] Failed to add coach participant for call_sid={call_sid} "
+            f"coach_id={coach_id} conference={conference_name}: {e}",
+            exc_info=True,
+        )
+        raise HTTPException(status_code=500, detail=f"Failed to join conference: {e}")
+
+    # Update Redis with the new coach participant.
+    coach_participants.append({
+        "coach_id": coach_id,
+        "coach_name": coach_name,
+        "coach_call_sid": coach_call_sid,
+    })
+    wt["coach_participants"] = coach_participants
+    store.set_warm_transfer(call_sid, wt)
+
+    # Broadcast `coach_joined` to the rep's WebSocket immediately so their
+    # ClaimModal shows the "Coaching: <name>" banner as soon as we've
+    # accepted the join. We DON'T wait for Twilio's participant in-progress
+    # event because (a) the coach-participant-status webhook subscribes to
+    # `answered`, not `in-progress`, so it wouldn't fire for the join itself,
+    # and (b) using the broadcast helper here goes through Redis pub/sub so
+    # the rep gets the event even if their WebSocket is bound to a different
+    # uvicorn worker than the one handling this request.
+    rep_id_for_broadcast = wt.get("rep_id")
+    if rep_id_for_broadcast is not None:
+        try:
+            from app.routes.admin_ws_api import broadcast_coach_joined_to_rep
+            try:
+                rep_id_int = int(rep_id_for_broadcast)
+            except (TypeError, ValueError):
+                rep_id_int = rep_id_for_broadcast  # let the broadcaster decide
+            await broadcast_coach_joined_to_rep(
+                rep_id=rep_id_int,
+                call_sid=call_sid,
+                coach_id=coach_id,
+                coach_name=coach_name,
+            )
+        except Exception as broadcast_err:
+            logger.warning(
+                f"[LISTEN-IN] coach_joined broadcast failed for "
+                f"rep_id={rep_id_for_broadcast} call_sid={call_sid}: {broadcast_err}"
+            )
+
+    # Audit trail — every listen-in is recorded with the coach's identity.
+    try:
+        with SessionLocal() as audit_db:
+            log_audit(
+                db=audit_db,
+                org_id=str(ctx.org_id) if ctx.org_id else "",
+                user_id=current_user.id,
+                action=ACTION_CREATE,
+                resource_type="dialer_listen_in",
+                resource_id=call_sid,
+                changes={
+                    "rep_id": wt.get("rep_id"),
+                    "conference_name": conference_name,
+                    "coach_call_sid": coach_call_sid,
+                },
+            )
+            audit_db.commit()
+    except Exception as audit_err:
+        # Audit failure should never block the coach from joining.
+        logger.warning(f"[LISTEN-IN] Audit log failed: {audit_err}")
+
+    return {
+        "status": "ok",
+        "coach_participant_sid": coach_call_sid,
+        "conference_name": conference_name,
+    }
+
+
+@router.post("/my/listen-out")
+async def listen_out_of_call(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Stop coaching: end the coach's participant leg. Rep + lead remain on the call.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    body = await request.json()
+    call_sid = (body.get("call_sid") or "").strip()
+    if not call_sid:
+        raise HTTPException(status_code=400, detail="call_sid is required")
+
+    store = get_dialer_store()
+    wt = store.get_warm_transfer(call_sid)
+    if not wt:
+        raise HTTPException(status_code=404, detail="No active conference for this call")
+
+    coach_id = str(current_user.id)
+    coach_participants = wt.get("coach_participants", []) or []
+    target = None
+    for p in coach_participants:
+        if str(p.get("coach_id")) == coach_id:
+            target = p
+            break
+    if not target:
+        raise HTTPException(status_code=404, detail="You are not currently coaching this call")
+
+    coach_call_sid = target.get("coach_call_sid")
+
+    try:
+        client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+        client.calls(coach_call_sid).update(status="completed")
+        logger.info(
+            f"[LISTEN-IN] coach_left coach_id={coach_id} call_sid={call_sid} "
+            f"coach_call_sid={coach_call_sid}"
+        )
+    except Exception as e:
+        # Common: coach's leg already ended (user hung up via browser).
+        logger.warning(
+            f"[LISTEN-IN] coach_leg_end_failed (likely already ended) "
+            f"coach_id={coach_id} coach_call_sid={coach_call_sid}: {e}"
+        )
+
+    # Remove from participants list immediately; the coach-participant-status
+    # webhook will also fire and clean up, but doing it here is faster for
+    # the live-calls UI to reflect.
+    wt["coach_participants"] = [
+        p for p in coach_participants if str(p.get("coach_id")) != coach_id
+    ]
+    store.set_warm_transfer(call_sid, wt)
+
+    # Broadcast `coach_left` to the rep so their ClaimModal banner clears.
+    # Same rationale as the join broadcast in /my/listen-in — goes through
+    # Redis pub/sub for cross-worker delivery.
+    rep_id_for_broadcast = wt.get("rep_id")
+    if rep_id_for_broadcast is not None:
+        try:
+            from app.routes.admin_ws_api import broadcast_coach_left_to_rep
+            try:
+                rep_id_int = int(rep_id_for_broadcast)
+            except (TypeError, ValueError):
+                rep_id_int = rep_id_for_broadcast
+            await broadcast_coach_left_to_rep(
+                rep_id=rep_id_int,
+                call_sid=call_sid,
+                coach_id=coach_id,
+                coach_name=target.get("coach_name"),
+            )
+        except Exception as broadcast_err:
+            logger.warning(
+                f"[LISTEN-IN] coach_left broadcast failed for "
+                f"rep_id={rep_id_for_broadcast} call_sid={call_sid}: {broadcast_err}"
+            )
+
+    try:
+        with SessionLocal() as audit_db:
+            log_audit(
+                db=audit_db,
+                org_id=str(ctx.org_id) if ctx.org_id else "",
+                user_id=current_user.id,
+                action=ACTION_DELETE,
+                resource_type="dialer_listen_in",
+                resource_id=call_sid,
+                changes={"coach_call_sid": coach_call_sid},
+            )
+            audit_db.commit()
+    except Exception as audit_err:
+        logger.warning(f"[LISTEN-IN] Audit log failed: {audit_err}")
+
+    return {"status": "ok", "stopped_coaching": True}
+
+
+@router.get("/my/live-calls")
+async def list_live_calls(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Return every currently active dialer call in the org, with full lead
+    context (phone, facility, form responses, campaign/ad/form, attempts)
+    plus conference + coach state so the live-calls page can render a rich
+    card and decide what action button to show per row.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+
+    if not ctx.org_id:
+        return {"calls": []}
+
+    store = get_dialer_store()
+    active = store.get_all_active_calls_for_org(str(ctx.org_id))
+
+    # Pull the rep's real name from the User table once per unique rep_id —
+    # call_record.transfer_to_name often holds the age-group label ("Age
+    # Group: Stale"), not the rep's human name. Defensive: only int IDs go
+    # into the IN-query (User.id is integer; mocked tests can pass strings),
+    # and the whole lookup is best-effort so a DB hiccup doesn't 500 the
+    # live-calls page.
+    rep_names: dict[int, str] = {}
+    try:
+        unique_rep_ids = {rid for rid, _ in active if isinstance(rid, int)}
+        if unique_rep_ids:
+            for u in db.query(User).filter(User.id.in_(unique_rep_ids)).all():
+                rep_names[u.id] = u.full_name or u.email or f"Rep {u.id}"
+    except Exception as e:
+        logger.warning(f"[LIVE-CALLS] User-name lookup failed; falling back to IDs: {e}")
+
+    out = []
+    coach_id = str(current_user.id)
+    for rep_id, call in active:
+        wt = store.get_warm_transfer(call.call_sid) or {}
+        coach_participants = wt.get("coach_participants", []) or []
+        kind = wt.get("kind", "")
+        # Show live calls and 3-way conferences (which started as live calls
+        # then had a third party added). Warm transfers are filtered out
+        # because the rep is about to drop off.
+        if kind not in ("live_call", "three_way", ""):
+            continue
+
+        # `transfer_to_name` is frequently overloaded with the age-group
+        # label ("Age Group: Stale"). Surface it as `age_group` and prefer
+        # the User-table name for `rep_name`.
+        raw_transfer_to_name = getattr(call, "transfer_to_name", None)
+        age_group = None
+        if raw_transfer_to_name and raw_transfer_to_name.lower().startswith("age group"):
+            age_group = raw_transfer_to_name.split(":", 1)[-1].strip() or raw_transfer_to_name
+
+        rep_name = rep_names.get(rep_id) or (
+            raw_transfer_to_name
+            if raw_transfer_to_name and not raw_transfer_to_name.lower().startswith("age group")
+            else None
+        ) or getattr(call, "agent_name", None) or f"Rep {rep_id}"
+
+        out.append({
+            "call_sid": call.call_sid,
+            "rep_id": rep_id,
+            "rep_name": rep_name,
+            # Lead identity
+            "lead_id": getattr(call, "lead_id", None),
+            "lead_name": getattr(call, "lead_name", None),
+            "lead_phone": getattr(call, "to_number", None),
+            "lead_state": getattr(call, "lead_state", None),
+            # Facility / source
+            "facility_name": getattr(call, "account_name", None),
+            "campaign_name": getattr(call, "campaign_name", None),
+            "ad_name": getattr(call, "ad_name", None),
+            "form_name": getattr(call, "form_name", None),
+            "form_responses": getattr(call, "form_responses", None),
+            # Cadence / context
+            "age_group": age_group,
+            "agent_id": getattr(call, "agent_id", None),
+            "agent_name": getattr(call, "agent_name", None),
+            "attempt_number": getattr(call, "attempt_number", None),
+            "retry_step": getattr(call, "retry_step", None),
+            # Salesforce link
+            "salesforce_lead_id": getattr(call, "salesforce_lead_id", None),
+            "salesforce_instance_url": getattr(call, "salesforce_instance_url", None),
+            # Call lifecycle
+            "status": getattr(call, "status", None),
+            "started_at": getattr(call, "started_at", None),
+            "answered_at": getattr(call, "answered_at", None),
+            "rep_picked_up_at": getattr(call, "rep_picked_up_at", None),
+            # Coach state
+            "is_conference_ready": bool(wt.get("conference_name")),
+            "kind": kind,
+            "active_coaches": [
+                {"coach_id": p.get("coach_id"), "coach_name": p.get("coach_name")}
+                for p in coach_participants
+            ],
+            "i_am_coaching": any(
+                str(p.get("coach_id")) == coach_id for p in coach_participants
+            ),
+        })
+    return {"calls": out}
+
+
+# =============================================================================
 # Test Call & Blocking Endpoints
 # =============================================================================
 

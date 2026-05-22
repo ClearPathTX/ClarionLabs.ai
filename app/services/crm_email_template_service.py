@@ -260,6 +260,83 @@ def render_and_send_template(
         return False
 
 
+# ─── Admit trigger orchestration ─────────────────────────────────────────
+
+def _resolve_facility_contact_email(org_settings: dict, facility_name: Optional[str]) -> Optional[str]:
+    """Pick the right admin-alert inbox for the lead's facility.
+
+    Multi-facility orgs populate crm.facility_contact_emails (a {facility_name:
+    email} map). Single-facility orgs use crm.facility_contact_email. The
+    per-facility entry wins when present; otherwise we fall back to the
+    legacy single value so existing orgs keep working without migration.
+    """
+    crm = (org_settings or {}).get("crm", {})
+    per_facility = crm.get("facility_contact_emails") or {}
+    if facility_name and isinstance(per_facility, dict):
+        email = per_facility.get(facility_name)
+        if email:
+            return email
+    return crm.get("facility_contact_email") or None
+
+
+def dispatch_admit_emails(db: Session, lead: CRMEnhancement) -> list[dict]:
+    """Fire every admit-triggered email and report what happened.
+
+    Returns a list of dicts: ``{template_type, recipient, success, error}``.
+    Callers persist these as system notes on the lead timeline so failures
+    are visible in the UI instead of silently logged.
+
+    Honours patient_email_opt_in, ec1_email_opt_in, ec2_email_opt_in. Routes
+    the admin alert via _resolve_facility_contact_email.
+    """
+    from app.models.sqlalchemy_models import Organization
+
+    facility = lead.facility_name
+    results: list[dict] = []
+
+    def _attempt(template_type: str, recipient: Optional[str]) -> None:
+        if not recipient:
+            return
+        try:
+            ok = render_and_send_template(db, lead, template_type, recipient, facility)
+            results.append({
+                "template_type": template_type,
+                "recipient": recipient,
+                "success": bool(ok),
+                "error": None if ok else "send returned False",
+            })
+        except Exception as exc:
+            results.append({
+                "template_type": template_type,
+                "recipient": recipient,
+                "success": False,
+                "error": str(exc),
+            })
+
+    # ── Welcome letter → patient ─────────────────────────────────────────
+    if getattr(lead, "patient_email_opt_in", True):
+        _attempt("welcome_letter", getattr(lead, "contact_email", None))
+
+    # ── Welcome letter → emergency contacts (each gated by its own opt-in) ─
+    if getattr(lead, "ec1_email_opt_in", True):
+        _attempt("welcome_letter", getattr(lead, "ec1_email", None))
+    if getattr(lead, "ec2_email_opt_in", True):
+        _attempt("welcome_letter", getattr(lead, "ec2_email", None))
+
+    # ── Admin alert → facility inbox (per-facility lookup w/ fallback) ───
+    org_id = lead.organization_id
+    if org_id:
+        try:
+            org = db.query(Organization).filter(Organization.id == org_id).first()
+            settings = (org.settings if org else {}) or {}
+        except Exception:
+            settings = {}
+        admin_recipient = _resolve_facility_contact_email(settings, facility)
+        _attempt("admin_alert", admin_recipient)
+
+    return results
+
+
 # ─── Default template HTML ───────────────────────────────────────────────
 # Converted from Flagler's Salesforce templates with {!Opportunity.X__c}
 # replaced by {{placeholder}} variables.

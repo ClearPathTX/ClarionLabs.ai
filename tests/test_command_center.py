@@ -189,6 +189,10 @@ def test_state_of_business_empty_payload_shape():
     assert set(payload.keys()) == {
         "computed_at", "window_days", "connections", "chips", "starters",
         "module_metrics",
+        # Epic 12 Phase 3.4 — empty payload now carries the resolved
+        # facility scope so the frontend can render the facility label
+        # even when there's no data yet.
+        "facility_scope",
     }
     assert payload["module_metrics"] == {}
     assert payload["window_days"] == 7

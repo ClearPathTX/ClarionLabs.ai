@@ -1030,6 +1030,7 @@ class StediService:
         response: Dict[str, Any],
         policy_context: Optional[Dict[str, Any]] = None,
         requested_service_type_codes: Optional[List[str]] = None,
+        member_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Parse Stedi 271 response into structured data.
@@ -1061,6 +1062,14 @@ class StediService:
         supplied alongside policy_context, the matcher uses it to filter out clearly
         unrelated planStatus entries (e.g. dental-only when the request was for
         behavioral health). Pass None to skip the STC filter.
+
+        ``member_id`` enables BCBS home-plan resolution via member-ID alpha prefix.
+        BlueCard 271s return the routing payer (e.g. "BCBSF") rather than the
+        patient's home plan. When a BCBS prefix is recognized, the resolved home
+        plan name overrides ``payer_name_from_response`` and the raw 271 payer name
+        is demoted to ``administered_by_name`` (if it differs and that field is
+        empty). Pass None for non-BCBS payers or call sites that don't have the
+        member ID handy. See ClickUp 86e1g2x35 for the data-driven replacement.
 
         Returns:
             Dict with parsed summary fields (includes ``matched_plan_status``,
@@ -1103,6 +1112,10 @@ class StediService:
             "payer_name_from_response": None,
             "payer_id_from_response": None,
             "payer_contact_info": None,
+            # True when payer_name_from_response was overridden by the BCBS
+            # member-ID alpha-prefix resolver. Tells the route layer to overwrite
+            # policy.payer_name even past the "already canonical" guard.
+            "payer_name_resolved_from_prefix": False,
 
             # Additional plan details
             "plan_number": None,
@@ -1389,12 +1402,65 @@ class StediService:
         payer = response.get("payer", {})
         if payer:
             raw_payer_name = payer.get("name")
+            normalized_271_name: Optional[str] = None
             if raw_payer_name:
                 normalized = normalize_insurance(raw_payer_name)
-                parsed["payer_name_from_response"] = normalized.canonical_name or raw_payer_name
+                normalized_271_name = normalized.canonical_name or raw_payer_name
+                parsed["payer_name_from_response"] = normalized_271_name
             else:
                 parsed["payer_name_from_response"] = raw_payer_name
             parsed["payer_id_from_response"] = payer.get("payerId")
+
+            # BCBS home-plan resolution via member-ID alpha prefix.
+            # The 271 payer.name is the BlueCard routing partner ("BCBSF" for any
+            # member whose request landed at Florida Blue's hub), not the patient's
+            # home plan. The alpha prefix on the member ID is the deterministic
+            # identifier: XJJ/VMY/etc. → Florida Blue; ZCO/QMP/etc. → BCBS-TX.
+            # When the prefix is recognized, override payer_name_from_response
+            # with the home plan and demote the 271 payer.name to administered_by_name.
+            # See ClickUp 86e1g2x35 for the data-driven replacement of the static dict.
+            if member_id:
+                try:
+                    from app.services.smart_payer_service import get_smart_payer_service
+                    smart = get_smart_payer_service()
+                    prefix_info = smart.lookup_bcbs_by_prefix(member_id)
+                    # Only override on a HARD hit (prefix in BCBS_ALPHA_PREFIX_MAP).
+                    # The lookup's last-resort fallback also returns a result
+                    # (defaulting to "Blue Cross Blue Shield of Texas") — that's the
+                    # exact landmine we're working around. Distinguish by checking
+                    # whether the lookup logged the canonical "matched" path: a hard
+                    # hit always has a 2-letter state code; the BlueCard-hub fallback
+                    # returns state="TX" too, but only as the routing partner. We
+                    # require the prefix to actually be in the local map.
+                    from app.services.smart_payer_service import BCBS_ALPHA_PREFIX_MAP
+                    prefix_3 = smart.extract_bcbs_alpha_prefix(member_id)
+                    is_hard_hit = bool(prefix_3) and prefix_3 in BCBS_ALPHA_PREFIX_MAP
+                    if is_hard_hit and prefix_info and prefix_info.get("name"):
+                        home_plan_name = prefix_info["name"]
+                        # Demote the raw 271 name into administered_by_name when it's
+                        # genuinely a different label and that slot isn't already used.
+                        if (
+                            normalized_271_name
+                            and normalized_271_name.strip().lower() != home_plan_name.strip().lower()
+                            and not parsed.get("administered_by_name")
+                        ):
+                            parsed["administered_by_name"] = normalized_271_name
+                            parsed["administered_by_id"] = payer.get("payerId")
+                        parsed["payer_name_from_response"] = home_plan_name
+                        # Sentinel — tells the route layer that the home-plan name
+                        # came from the deterministic alpha-prefix map, so it should
+                        # overwrite policy.payer_name even when the stored value
+                        # looks "canonical" (a canonically spelled wrong BCBS plan
+                        # is still wrong).
+                        parsed["payer_name_resolved_from_prefix"] = True
+                        logger.info(
+                            f"Resolved BCBS home plan via member-ID prefix '{prefix_3}' → '{home_plan_name}' "
+                            f"(271 payer.name was '{normalized_271_name}')"
+                        )
+                except Exception as e:
+                    # Resolution is best-effort — don't fail the whole parse on a
+                    # prefix-lookup hiccup. Fall through to the raw 271 name.
+                    logger.warning(f"BCBS prefix resolution skipped in parse_response: {e}")
 
             # Contact info - can be array or dict with 'contacts' key
             contact_info_raw = payer.get("contactInformation", [])

@@ -630,6 +630,59 @@ async def broadcast_call_ended_to_rep(rep_id: int, call_sid: str, reason: Option
         logger.warning(f"[PUBSUB] Failed to publish call_ended: {e}")
 
 
+async def broadcast_coach_joined_to_rep(
+    rep_id: int,
+    call_sid: str,
+    coach_id: str,
+    coach_name: Optional[str] = None,
+):
+    """
+    Notify a rep that a coach has joined their call. Drives the persistent
+    "Coaching: <name>" indicator and the join chime in the rep's UI.
+    """
+    payload = {
+        'type': 'coach_joined',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+        'coach_id': coach_id,
+        'coach_name': coach_name,
+    }
+    manager = RepWebSocketManager.get_instance()
+    await manager.send_to_rep(rep_id, payload)
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        from app.services.auto_dialer_service import INSTANCE_ID
+        get_dialer_store().publish_event('coach_joined', payload, source_instance=INSTANCE_ID)
+    except Exception as e:
+        logger.debug(f"[PUBSUB] coach_joined publish skipped: {e}")
+
+
+async def broadcast_coach_left_to_rep(
+    rep_id: int,
+    call_sid: str,
+    coach_id: str,
+    coach_name: Optional[str] = None,
+):
+    """Notify a rep that a coach has left their call."""
+    payload = {
+        'type': 'coach_left',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+        'coach_id': coach_id,
+        'coach_name': coach_name,
+    }
+    manager = RepWebSocketManager.get_instance()
+    await manager.send_to_rep(rep_id, payload)
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        from app.services.auto_dialer_service import INSTANCE_ID
+        get_dialer_store().publish_event('coach_left', payload, source_instance=INSTANCE_ID)
+    except Exception as e:
+        logger.debug(f"[PUBSUB] coach_left publish skipped: {e}")
+
+
 # Helper function for broadcasting from auto_dialer_service
 async def broadcast_to_admins(message: Dict[str, Any]):
     """

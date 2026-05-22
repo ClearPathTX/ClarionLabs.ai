@@ -3482,29 +3482,110 @@ class AutoDialerService:
         from twilio.twiml.voice_response import Dial
 
         if settings.DIALER_MODE == "standalone":
-            # STANDALONE MODE: Bridge call directly to rep's browser via Twilio Client.
-            # No CTM transfer — the rep's browser Device auto-accepts the call.
-            # 2-second pause covers fast voicemail detection (speech_threshold
-            # was tightened to 1800ms). Slower voicemails still get caught by
-            # the async-amd-result webhook which hangs up the call mid-bridge.
-            # Total time-to-audio: ~2s pause + ~2s Twilio Client ring ≈ 4s.
+            # STANDALONE MODE — EAGER CONFERENCE: put the lead into a Twilio
+            # Conference, then dial the rep into it as a separate participant.
+            # This enables listen-in / whisper coaching (Feature 1) by giving
+            # the call a join-able room from the moment AMD confirms a human.
+            #
+            # Tradeoff vs. the previous <Dial><Client> bridge:
+            #   + Coaches can join muted+coaching=true at any time.
+            #   - ~200-500ms added connect latency (separate REST API call
+            #     to dial the rep in vs. inline TwiML).
+            #   - ~2x per-minute Twilio voice cost: rep leg is now a
+            #     separately-billed Conference participant call.
+            # 2-second pause kept for the same voicemail-safety reason
+            # (speech_threshold = 1800ms; this window catches slow voicemail
+            # greetings before they get bridged to the rep).
+            import uuid as _uuid
+            import threading as _threading
+            from twilio.rest import Client as _TwilioClient
+
             client_identity = f"rep_{self._rep_id}"
-            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (2s AMD window)\n")
+            conference_name = f"live_{call_sid[:12]}_{_uuid.uuid4().hex[:8]}"
+            sys.stderr.write(
+                f"[ANSWERED] STANDALONE: Conference {conference_name} — "
+                f"lead {call_sid} entering, rep {client_identity} will be dialed in.\n"
+            )
             sys.stderr.flush()
 
             response.pause(length=2)
 
-            dial = Dial(
-                caller_id=caller_id_for_dial,
-                action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
-                timeout=30,
-            )
-            dial.client(
-                client_identity,
-                status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
-                status_callback_event="initiated ringing answered completed",
+            dial = Dial(caller_id=caller_id_for_dial, timeout=30)
+            dial.conference(
+                conference_name,
+                end_conference_on_exit=False,
+                start_conference_on_enter=True,
+                status_callback=f"{webhook_base}/auto-dialer/webhook/conference-status?call_sid={call_sid}",
+                status_callback_method="POST",
+                status_callback_event="join leave end",
             )
             response.append(dial)
+
+            # Dial the rep into the conference in a background thread so we
+            # can return TwiML to Twilio promptly. The REST API call typically
+            # takes 100-300ms; doing it inline would push our webhook response
+            # time past Twilio's expectations.
+            _rep_id_local = self._rep_id
+            _caller_id_local = caller_id_for_dial
+            _twilio_sid = settings.TWILIO_ACCOUNT_SID
+            _twilio_token = settings.TWILIO_AUTH_TOKEN
+
+            def _dial_rep_into_conference():
+                try:
+                    twilio_client = _TwilioClient(_twilio_sid, _twilio_token)
+                    rep_join_twiml = (
+                        f'<Response>'
+                        f'<Dial>'
+                        f'<Conference endConferenceOnExit="false" startConferenceOnEnter="true">'
+                        f'{conference_name}'
+                        f'</Conference>'
+                        f'</Dial>'
+                        f'</Response>'
+                    )
+                    rep_call = twilio_client.calls.create(
+                        to=f"client:{client_identity}",
+                        from_=_caller_id_local,
+                        twiml=rep_join_twiml,
+                        status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
+                        status_callback_method="POST",
+                        status_callback_event=["initiated", "ringing", "answered", "completed"],
+                    )
+                    # Store conference state so listen-in and the analytics
+                    # path can find the rep leg. The same Redis key as warm
+                    # transfer / 3-way is used; `kind` distinguishes them.
+                    try:
+                        self._store.set_warm_transfer(call_sid, {
+                            "conference_name": conference_name,
+                            "rep_call_sid": rep_call.sid,
+                            "rep_id": _rep_id_local,
+                            "started_at": datetime.utcnow().isoformat(),
+                            "kind": "live_call",
+                            "coach_participants": [],
+                        })
+                    except Exception as redis_err:
+                        sys.stderr.write(
+                            f"[ANSWERED] Failed to write live_call state to Redis "
+                            f"for {call_sid}: {redis_err}\n"
+                        )
+                        sys.stderr.flush()
+                    sys.stderr.write(
+                        f"[ANSWERED] Rep dialed into conference {conference_name} — "
+                        f"rep_call_sid={rep_call.sid}\n"
+                    )
+                    sys.stderr.flush()
+                except Exception as e:
+                    sys.stderr.write(
+                        f"[ANSWERED] FAILED to dial rep into conference "
+                        f"{conference_name} for {call_sid}: {type(e).__name__}: {e}\n"
+                    )
+                    sys.stderr.flush()
+                    logger.error(
+                        f"[ANSWERED] Failed to dial rep into conference "
+                        f"{conference_name}: {e}",
+                        exc_info=True,
+                    )
+
+            _threading.Thread(target=_dial_rep_into_conference, daemon=True).start()
         else:
             # CTM MODE: Transfer to CTM queue number or rep phone (original behavior)
             sys.stderr.write(f"[ANSWERED] CTM: Dialing {rep_number} with callerId={caller_id_for_dial} (lead phone: {lead_phone})\n")

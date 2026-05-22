@@ -57,12 +57,21 @@ def _check(status="success", is_active=None, coverage_status=None):
 
 
 class TestDeriveVobStatusFromEligibility(unittest.TestCase):
-    def test_active_coverage_advances_to_pending_approval(self):
-        # Stedi returned a clean Active verdict → skip biller's 'sent' inbox.
+    """Policy (2026-05-19, see vob_status_service.derive_vob_status_from_eligibility):
+    successful Stedi checks land at 'sent' so the biller works the queue
+    end-to-end — the biller, not Stedi, decides when a VOB moves to
+    pending_approval or denied. Only two paths short-circuit:
+
+      * is_active=False (or coverage_status='inactive') → denied
+      * Stedi error/timeout/None → in_progress (biller does manual lookup)
+    """
+
+    def test_active_coverage_lands_at_sent(self):
+        # Stedi says Active, but biller still owns the queue movement.
         status, verified = derive_vob_status_from_eligibility(
             _check(status="success", is_active=True, coverage_status="Active")
         )
-        self.assertEqual(status, VOB_STATUS_PENDING_APPROVAL)
+        self.assertEqual(status, VOB_STATUS_SENT)
         self.assertIsNone(verified)  # only manual approval flips vob_verified True
 
     def test_inactive_coverage_denied(self):
@@ -81,18 +90,18 @@ class TestDeriveVobStatusFromEligibility(unittest.TestCase):
         self.assertEqual(status, VOB_STATUS_DENIED)
         self.assertEqual(verified, False)
 
-    def test_mixed_coverage_goes_to_biller(self):
+    def test_mixed_coverage_lands_at_sent(self):
         status, verified = derive_vob_status_from_eligibility(
             _check(status="success", is_active=None, coverage_status="Mixed")
         )
-        self.assertEqual(status, VOB_STATUS_IN_PROGRESS)
+        self.assertEqual(status, VOB_STATUS_SENT)
         self.assertIsNone(verified)
 
-    def test_unknown_coverage_goes_to_biller(self):
+    def test_unknown_coverage_lands_at_sent(self):
         status, _ = derive_vob_status_from_eligibility(
             _check(status="success", is_active=None, coverage_status="Unknown")
         )
-        self.assertEqual(status, VOB_STATUS_IN_PROGRESS)
+        self.assertEqual(status, VOB_STATUS_SENT)
 
     def test_stedi_error_goes_to_biller(self):
         # Stedi failed — biller must do manual lookup. Don't sit at 'sent'.
@@ -109,8 +118,10 @@ class TestDeriveVobStatusFromEligibility(unittest.TestCase):
         self.assertEqual(status, VOB_STATUS_IN_PROGRESS)
 
     def test_null_check_safe(self):
+        # No eligibility record at all — default is 'sent' (nothing to lookup,
+        # biller proceeds manually but the VOB isn't flagged as a failed check).
         status, _ = derive_vob_status_from_eligibility(None)
-        self.assertEqual(status, VOB_STATUS_IN_PROGRESS)
+        self.assertEqual(status, VOB_STATUS_SENT)
 
     def test_case_insensitive_coverage_status(self):
         # The migration's SQL uses LOWER(TRIM(...)) — Python should match.
