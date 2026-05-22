@@ -202,3 +202,10 @@ monitoring/grafana_data/
 # Working directories (not for version control)
 images toedit/
 graphify-out/
+
+# Local docker-compose override (per-machine, never committed)
+docker-compose.override.yml
+
+# Local DB dumps (large, never commit)
+clarion.dump
+*.dump
