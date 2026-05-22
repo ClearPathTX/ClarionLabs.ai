@@ -11,6 +11,7 @@
  * email reminders.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Activity,
   Calendar as CalendarIcon,
@@ -74,6 +75,7 @@ function statusTone(status: string): string {
 }
 
 export function Schedule() {
+  const navigate = useNavigate()
   const toast = useToast()
   const isAdmin = authApi.isRepAdmin() || authApi.isAdmin()
   // Derive the prefix from the user's account type, not the URL. A SaaS user
@@ -293,17 +295,14 @@ export function Schedule() {
                   </span>
                 )}
               </button>
-              {/* Full-page navigation (not react-router) — bypasses any
-                  in-memory router state that was causing the Templates link
-                  to land on /home for some sessions. ProtectedRoute still
-                  gates the destination route. */}
-              <a
-                href={isSaas ? '/saas/schedule/templates' : '/schedule/templates'}
-                className="flex items-center gap-2 px-3 py-2 text-sm rounded-lg border border-(--hairline-2) text-(--text-2) hover:bg-(--surface-3) transition-colors no-underline"
+              <button
+                type="button"
+                onClick={() => navigate(isSaas ? '/saas/schedule/templates' : '/schedule/templates')}
+                className="flex items-center gap-2 px-3 py-2 text-sm rounded-lg border border-(--hairline-2) text-(--text-2) hover:bg-(--surface-3) transition-colors"
               >
                 <ListTree className="w-4 h-4" />
                 Templates
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => setBuilderOpen(true)}

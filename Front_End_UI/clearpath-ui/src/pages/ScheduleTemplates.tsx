@@ -8,6 +8,7 @@
  * unmaterialized future shifts).
  */
 import { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Archive, ChevronLeft, ListTree, Plus, Sparkles } from 'lucide-react'
 
 import { GlobalNav } from '../components/navigation/GlobalNav'
@@ -39,6 +40,7 @@ function isoPlusWeeks(weeks: number): string {
 }
 
 export function ScheduleTemplates() {
+  const navigate = useNavigate()
   const toast = useToast()
   // Derive from user type, not URL — keeps the "Back to schedule" link aimed
   // at the same side the rest of the app uses for this user (prevents the
@@ -129,15 +131,14 @@ export function ScheduleTemplates() {
       />
 
       <main className="mx-auto px-6 py-8 max-w-6xl">
-        {/* Hard navigation back to Schedule — same reason as the Templates
-            entry button: avoids any in-memory router redirect quirks. */}
-        <a
-          href={scheduleHomePath}
-          className="flex items-center gap-1 text-sm text-(--text-2) hover:text-(--text-1) mb-3 no-underline"
+        <button
+          type="button"
+          onClick={() => navigate(scheduleHomePath)}
+          className="flex items-center gap-1 text-sm text-(--text-2) hover:text-(--text-1) mb-3"
         >
           <ChevronLeft className="w-4 h-4" />
           Back to schedule
-        </a>
+        </button>
 
         <header className="flex items-center gap-3 mb-6">
           <ListTree className="w-6 h-6 text-(--accent)" />
