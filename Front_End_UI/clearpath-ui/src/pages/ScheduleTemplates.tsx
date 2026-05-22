@@ -14,7 +14,6 @@ import { Archive, ChevronLeft, ListTree, Plus, Sparkles } from 'lucide-react'
 import { GlobalNav } from '../components/navigation/GlobalNav'
 import { TemplateBuilderModal } from '../components/schedule/TemplateBuilderModal'
 import { useToast } from '../components/ui/Toast'
-import { authApi } from '../services/authApi'
 import { scheduleApi } from '../services/scheduleApi'
 import type { TemplateRead } from '../types/schedule'
 
@@ -42,11 +41,7 @@ function isoPlusWeeks(weeks: number): string {
 export function ScheduleTemplates() {
   const navigate = useNavigate()
   const toast = useToast()
-  // Derive from user type, not URL — keeps the "Back to schedule" link aimed
-  // at the same side the rest of the app uses for this user (prevents the
-  // ProtectedRoute bounce-loop when a SaaS user reaches this page via a
-  // stale /schedule/templates link).
-  const isSaas = authApi.isSaaS()
+  const isSaas = window.location.pathname.startsWith('/saas/')
   const scheduleHomePath = isSaas ? '/saas/schedule' : '/schedule'
 
   const [templates, setTemplates] = useState<TemplateRead[]>([])

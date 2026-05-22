@@ -68,21 +68,7 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
   }, [isAuthenticated])
 
   if (!isAuthenticated) {
-    // Stale SaaS markers can outlive saas_token when the token expires or
-    // is cleared in another tab. The bridge (above) sets `is_saas_user`,
-    // `auth_token`, and `auth_user` from saas_token on each render; if
-    // saas_token is now gone but those copies survive, the user gets
-    // trapped in a bounce: ProtectedRoute (on any internal route) sees
-    // `is_saas_user='true'` and redirects to /saas/dashboard, which sends
-    // them back here. Wipe the bridged state before redirecting so a
-    // fresh login starts from a clean slate.
-    try {
-      localStorage.removeItem('is_saas_user')
-      localStorage.removeItem('auth_token')
-      localStorage.removeItem('auth_user')
-    } catch {
-      // localStorage unavailable (private mode, sandboxed iframe) — best effort.
-    }
+    // Redirect to SaaS login, preserving the attempted URL
     return <Navigate to="/saas/login" state={{ from: location.pathname }} replace />
   }
 

@@ -78,11 +78,7 @@ export function Schedule() {
   const navigate = useNavigate()
   const toast = useToast()
   const isAdmin = authApi.isRepAdmin() || authApi.isAdmin()
-  // Derive the prefix from the user's account type, not the URL. A SaaS user
-  // who lands on /schedule via a stale bookmark would otherwise hit the
-  // internal /schedule/templates route on click and get bounced to
-  // /saas/dashboard by ProtectedRoute.
-  const isSaas = authApi.isSaaS()
+  const isSaas = window.location.pathname.startsWith('/saas/')
   const currentUserId = useMemo(() => {
     const user = authApi.getUser()
     if (!user) return null
