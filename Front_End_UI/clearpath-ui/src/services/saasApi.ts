@@ -452,6 +452,119 @@ export interface FacilityCampaignOverrideCreate {
   campaign_name?: string | null
 }
 
+// ============================================================================
+// Facilities Mapping Workbench (Epic 12 Phase 8a)
+// ============================================================================
+
+export type UFARole = 'viewer' | 'editor' | 'admin'
+
+export interface UserFacilityAssignment {
+  id: string
+  user_id: number
+  facility_id: string
+  role: UFARole
+  user_email: string | null
+  user_full_name: string | null
+  created_at: string
+}
+
+export interface UserFacilityAssignmentCreate {
+  user_id: number
+  role: UFARole
+}
+
+export interface UserFacilityAssignmentUpdate {
+  role: UFARole
+}
+
+export interface LeadSourceOverride {
+  id: string
+  organization_id: string
+  facility_id: string
+  source_value: string
+  filter_field: string | null
+  filter_value: string | null
+  is_active: boolean
+  created_at: string
+}
+
+export interface LeadSourceOverrideCreate {
+  facility_id: string
+  source_value: string
+  filter_field?: string | null
+  filter_value?: string | null
+}
+
+export interface LeadSourceOverrideUpdate {
+  facility_id?: string
+  is_active?: boolean
+}
+
+export interface GoogleAccountInventory {
+  customer_id: string
+  customer_name: string | null
+  facility_id: string | null
+  is_active: boolean
+}
+
+export interface MetaAccountInventory {
+  account_id: string
+  account_name: string | null
+  facility_id: string | null
+  is_active: boolean
+}
+
+export interface GA4PropertyInventory {
+  property_id: string
+  property_name: string | null
+  facility_id: string | null
+  is_active: boolean
+}
+
+export interface CTMTrackingNumberInventory {
+  ctm_number_id: string
+  phone_number: string
+  formatted_number: string | null
+  name: string | null
+  source_name: string | null
+  facility_id: string | null
+  is_active: boolean
+}
+
+export interface SFLeadSourceInventory {
+  source_value: string
+  lead_count: number
+  override_id: string | null
+  facility_id: string | null
+}
+
+export interface FacilityInventory {
+  google_accounts: GoogleAccountInventory[]
+  meta_accounts: MetaAccountInventory[]
+  ga4_properties: GA4PropertyInventory[]
+  ctm_tracking_numbers: CTMTrackingNumberInventory[]
+  salesforce_lead_sources: SFLeadSourceInventory[]
+}
+
+export interface FacilityRecommendationExisting {
+  platform: 'google' | 'meta'
+  account_id: string
+  account_name: string
+  facility_id: string
+  facility_name: string
+  score: number
+}
+
+export interface FacilityRecommendationProposal {
+  proposed_name: string
+  evidence: Array<{ platform: 'google' | 'meta'; account_id: string; account_name: string }>
+}
+
+export interface FacilityRecommendations {
+  existing_matches: FacilityRecommendationExisting[]
+  new_facility_proposals: FacilityRecommendationProposal[]
+}
+
 // Per-facility goals (Epic 12 Phase 5.5)
 export type FacilityGoalMetric =
   | 'cpl'
@@ -2079,7 +2192,7 @@ class SaaSApiService {
   }
 
   async reassignAdAccountFacility(
-    platform: 'google' | 'meta',
+    platform: 'google' | 'meta' | 'ga4' | 'ctm',
     accountId: string,
     facilityId: string | null,
   ): Promise<{ platform: string; account_id: string; facility_id: string | null }> {
@@ -2116,6 +2229,121 @@ class SaaSApiService {
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Failed to delete override' }))
       throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to delete override')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Facilities Mapping Workbench (Epic 12 Phase 8a)
+  // ===========================================================================
+
+  async getFacilityInventory(): Promise<FacilityInventory> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/facilities/inventory`)
+    if (!response.ok) throw new Error('Failed to load facility inventory')
+    return response.json()
+  }
+
+  async getFacilityRecommendations(): Promise<FacilityRecommendations> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/facilities/recommendations`)
+    if (!response.ok) throw new Error('Failed to load recommendations')
+    return response.json()
+  }
+
+  async listFacilityUserAssignments(facilityId: string): Promise<UserFacilityAssignment[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/facilities/${facilityId}/users`)
+    if (!response.ok) throw new Error('Failed to load facility users')
+    return response.json()
+  }
+
+  async createFacilityUserAssignment(
+    facilityId: string,
+    input: UserFacilityAssignmentCreate,
+  ): Promise<UserFacilityAssignment> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}/users`,
+      { method: 'POST', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to add user to facility' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to add user to facility')
+    }
+    return response.json()
+  }
+
+  async updateFacilityUserAssignment(
+    facilityId: string,
+    assignmentId: string,
+    input: UserFacilityAssignmentUpdate,
+  ): Promise<UserFacilityAssignment> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}/users/${assignmentId}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to update facility user' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to update facility user')
+    }
+    return response.json()
+  }
+
+  async deleteFacilityUserAssignment(
+    facilityId: string,
+    assignmentId: string,
+  ): Promise<{ status: string; id: string }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/${facilityId}/users/${assignmentId}`,
+      { method: 'DELETE' },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to remove facility user' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to remove facility user')
+    }
+    return response.json()
+  }
+
+  async listLeadSourceOverrides(): Promise<LeadSourceOverride[]> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/lead-source-overrides`,
+    )
+    if (!response.ok) throw new Error('Failed to load lead source overrides')
+    return response.json()
+  }
+
+  async createLeadSourceOverride(input: LeadSourceOverrideCreate): Promise<LeadSourceOverride> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/lead-source-overrides`,
+      { method: 'POST', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to create lead source override' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to create lead source override')
+    }
+    return response.json()
+  }
+
+  async updateLeadSourceOverride(
+    overrideId: string,
+    input: LeadSourceOverrideUpdate,
+  ): Promise<LeadSourceOverride> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/lead-source-overrides/${overrideId}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to update lead source override' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to update lead source override')
+    }
+    return response.json()
+  }
+
+  async deleteLeadSourceOverride(overrideId: string): Promise<{ status: string; id: string }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/lead-source-overrides/${overrideId}`,
+      { method: 'DELETE' },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to delete lead source override' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to delete lead source override')
     }
     return response.json()
   }
