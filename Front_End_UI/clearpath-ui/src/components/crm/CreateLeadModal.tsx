@@ -228,7 +228,6 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
     setLoading(true)
     try {
       const selectedCampaign = campaigns.find(c => c.id === Number(campaignId))
-      const selectedFacility = facilityOptions.find(f => f.value === facility)
 
       const leadData: LeadCreateRequest = {
         lead_source: leadSource,
@@ -246,7 +245,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
         // Salesforce-like fields
         lead_status_flag: leadStatusFlag,
         disposition: disposition || undefined,
-        facility_name: selectedFacility?.label || undefined,
+        facility_name: facility || undefined,
         referred_by: referredBy || undefined,
         referral_source: referredBy || undefined,
         alumni_followup_stage: alumniStage || undefined,

@@ -43,7 +43,7 @@ const ROUTE_TO_MODULE: Record<string, string> = {
   '/crm/dashboard': 'crm_dashboard',
   '/crm/call-notes-analytics': 'call_notes_analytics',
   '/meta-dashboard': 'meta_dashboard',
-  '/dashboard': 'google_dashboard',
+  '/google-ads-dashboard': 'google_dashboard',
   '/synth-report': 'synth_report',
   '/ctm-dashboard': 'ctm_dashboard',
   '/auto-dialer': 'auto_dialer',

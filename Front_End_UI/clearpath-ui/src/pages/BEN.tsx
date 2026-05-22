@@ -165,6 +165,7 @@ interface EligibilityCheck {
   dependent_name?: string
   dependent_relationship?: string
   dependent_dob_from_response?: string
+  dependent_address?: { line1?: string; line2?: string; city?: string; state?: string; zip?: string }
 
   // Payer info from response
   payer_name_from_response?: string
@@ -321,6 +322,10 @@ interface EligibilityCheck {
   prior_auth_phone?: string
   referral_required?: boolean
   payer_notes?: string
+  // HMO/EPO non-affiliated-provider remap signals — drive the "not contracted" banner
+  provider_affiliation_status?: 'affiliated' | 'non_affiliated' | null
+  plan_is_hmo_like?: boolean | null
+  non_affiliated_remap_applied?: boolean | null
   benefits?: Benefit[]
   created_at: string
   response_received_at?: string
@@ -544,12 +549,7 @@ export const filterBehavioralHealthBenefits = (
   serviceCodesUsed: string[],
 ): Benefit[] => {
   if (!benefits) return []
-  if (serviceCodesUsed.length > 0) {
-    return benefits.filter(b =>
-      b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
-    )
-  }
-  return benefits.filter(b =>
+  const keywordMatches = benefits.filter(b =>
     b.service_types?.some((st: string) =>
       st?.toLowerCase().includes('substance') ||
       st?.toLowerCase().includes('rehab') ||
@@ -566,6 +566,18 @@ export const filterBehavioralHealthBenefits = (
     b.name?.toLowerCase().includes('psychiatric') ||
     b.service_type_codes?.some(code => BEHAVIORAL_HEALTH_STCS.has(code))
   )
+  if (serviceCodesUsed.length > 0) {
+    // Prefer the exact STCs the request asked for. Fall back to the keyword +
+    // STC-allowlist match if the strict intersect is empty — otherwise a
+    // facility configured for ["MH"] would hide a 271 whose BH benefits came
+    // back tagged ["AI"]/["AK"], rendering as "Coverage Status Unknown" even
+    // though the policy clearly returned usable behavioral-health coverage.
+    const strict = benefits.filter(b =>
+      b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
+    )
+    if (strict.length > 0) return strict
+  }
+  return keywordMatches
 }
 
 // Tri/quad-state coverage status for the UI. Four end-states the agent acts on:
@@ -1100,11 +1112,16 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
     }
   }
 
-  // Debounced payer search
+  // Debounced payer search. autoSelect is false here because the user is
+  // actively typing — auto-collapsing the dropdown on the first high-confidence
+  // match (e.g. typing "Amb..." → auto-select Ambetter + show "Identified from
+  // Member ID" badge) is jarring and labels the source incorrectly. Auto-select
+  // only fires from the member-ID-driven path below, which is when "Identified
+  // from Member ID" is actually accurate.
   useEffect(() => {
     const timer = setTimeout(() => {
       if (showPayerDropdown) {
-        searchPayers(payerSearch, formData.state, true)
+        searchPayers(payerSearch, formData.state, false)
       }
     }, 300)
     return () => clearTimeout(timer)
@@ -2142,13 +2159,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="w-10 h-10 ben-gradient rounded-lg flex items-center justify-center">
               <Shield className="w-5 h-5 text-white" />
             </div>
-            <h2 className="text-xl font-semibold text-white">New Verification Search</h2>
+            <h2 className="text-xl font-semibold text-(--ink)">New Verification Search</h2>
           </div>
           <button
             onClick={() => setShowModal(false)}
             className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
           >
-            <X className="w-5 h-5 text-(--ink-soft) hover:text-white" />
+            <X className="w-5 h-5 text-(--ink-soft) hover:text-(--ink)" />
           </button>
         </div>
 
@@ -2171,7 +2188,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                     </svg>
-                    <span className="text-sm text-white">Identified from Member ID</span>
+                    <span className="text-sm text-(--ink)">Identified from Member ID</span>
                   </div>
                   <button type="button" className="text-xs text-[var(--accent)] underline hover:text-[var(--accent)]" onClick={() => { setPayerAutoMatched(false); setFormData({ ...formData, payer_id: '', payer_name: '' }); setPayerSearch(''); setShowPayerDropdown(true) }}>change</button>
                 </div>
@@ -2192,7 +2209,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     }
                   }}
                   onFocus={() => setShowPayerDropdown(true)}
-                  className="w-full pl-10 pr-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
+                  className="w-full pl-10 pr-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
                 />
                 {formData.payer_id && (
                   <button
@@ -2202,7 +2219,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       setPayerSearch('')
                       setPayerAutoMatched(false)
                     }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-(--ink-soft) hover:text-white"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-(--ink-soft) hover:text-(--ink)"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -2294,7 +2311,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 placeholder="Member Id"
                 value={formData.member_id}
                 onChange={(e) => setFormData({ ...formData, member_id: e.target.value })}
-                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
+                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
               />
             </div>
 
@@ -2307,7 +2324,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 placeholder="First Name"
                 value={formData.first_name}
                 onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
-                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
+                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
               />
             </div>
 
@@ -2320,7 +2337,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 placeholder="Last Name"
                 value={formData.last_name}
                 onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
-                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
+                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
               />
             </div>
 
@@ -2331,7 +2348,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <DobInput
                 value={formData.date_of_birth}
                 onChange={(iso) => setFormData({ ...formData, date_of_birth: iso })}
-                className="w-full px-4 py-3 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
+                className="w-full px-4 py-3 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
               />
             </div>
 
@@ -2343,13 +2360,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 type="date"
                 value={formData.as_of_date}
                 onChange={(e) => setFormData({ ...formData, as_of_date: e.target.value })}
-                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)] [color-scheme:dark]"
+                className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)] [color-scheme:dark]"
               />
             </div>
 
             {/* Dependent / Insurance Holder block */}
             <div className="border border-(--hairline) rounded-lg p-3 bg-(--canvas)/40">
-              <label className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
+              <label className="flex items-center gap-2 text-sm text-(--ink) cursor-pointer">
                 <input
                   type="checkbox"
                   checked={formData.is_dependent}
@@ -2365,7 +2382,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <select
                       value={formData.subscriber_relationship}
                       onChange={(e) => setFormData({ ...formData, subscriber_relationship: e.target.value })}
-                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                     >
                       <option value="Spouse">Spouse</option>
                       <option value="Child">Child</option>
@@ -2378,7 +2395,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       type="text"
                       value={formData.subscriber_first_name}
                       onChange={(e) => setFormData({ ...formData, subscriber_first_name: e.target.value })}
-                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                     />
                   </div>
                   <div>
@@ -2387,7 +2404,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       type="text"
                       value={formData.subscriber_last_name}
                       onChange={(e) => setFormData({ ...formData, subscriber_last_name: e.target.value })}
-                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      className="w-full px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                     />
                   </div>
                   <div className="col-span-2">
@@ -2395,7 +2412,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <DobInput
                       value={formData.subscriber_dob}
                       onChange={(iso) => setFormData({ ...formData, subscriber_dob: iso })}
-                      className="w-full px-3 py-2 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      className="w-full px-3 py-2 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                     />
                   </div>
                 </div>
@@ -2429,7 +2446,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                           })
                         }}
                       >
-                        <SelectTrigger className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]">
+                        <SelectTrigger className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]">
                           <SelectValue placeholder="Select Payer" />
                         </SelectTrigger>
                         <SelectContent>
@@ -2448,14 +2465,14 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                         placeholder="Group Number"
                         value={formData.group_number}
                         onChange={(e) => setFormData({ ...formData, group_number: e.target.value })}
-                        className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
+                        className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
                       />
                     </div>
 
                     <div className="mb-4">
                       <label className="block text-sm font-medium text-(--ink-soft) mb-1">Gender</label>
                       <Select value={formData.gender || '__none__'} onValueChange={(val) => setFormData({ ...formData, gender: val === '__none__' ? '' : val })}>
-                        <SelectTrigger className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]">
+                        <SelectTrigger className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]">
                           <SelectValue placeholder="Select Gender" />
                         </SelectTrigger>
                         <SelectContent>
@@ -2474,7 +2491,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                         placeholder="Phone Number"
                         value={formData.phone}
                         onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                        className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
+                        className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
                       />
                     </div>
 
@@ -2488,7 +2505,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                             placeholder="Street Address"
                             value={formData.address_line1}
                             onChange={(e) => setFormData({ ...formData, address_line1: e.target.value })}
-                            className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                            className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                           />
                         </div>
                         <div>
@@ -2497,12 +2514,12 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                             placeholder="City"
                             value={formData.city}
                             onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                            className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                            className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <Select value={formData.state || '__none__'} onValueChange={(val) => setFormData({ ...formData, state: val === '__none__' ? '' : val })}>
-                            <SelectTrigger className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]">
+                            <SelectTrigger className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]">
                               <SelectValue placeholder="State" />
                             </SelectTrigger>
                             <SelectContent>
@@ -2531,7 +2548,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                             placeholder="ZIP"
                             value={formData.zip_code}
                             onChange={(e) => setFormData({ ...formData, zip_code: e.target.value })}
-                            className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                            className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                             maxLength={10}
                           />
                         </div>
@@ -2576,13 +2593,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="w-10 h-10 ben-gradient rounded-lg flex items-center justify-center">
               <Search className="w-5 h-5 text-white" />
             </div>
-            <h2 className="text-xl font-semibold text-white">Insurance Discovery</h2>
+            <h2 className="text-xl font-semibold text-(--ink)">Insurance Discovery</h2>
           </div>
           <button
             onClick={() => { setShowDiscoveryModal(false); setDiscoveryResults(null); setDiscoveryError(null); }}
             className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
           >
-            <X className="w-5 h-5 text-(--ink-soft) hover:text-white" />
+            <X className="w-5 h-5 text-(--ink-soft) hover:text-(--ink)" />
           </button>
         </div>
 
@@ -2609,7 +2626,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     placeholder="First Name"
                     value={discoveryFormData.first_name}
                     onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, first_name: e.target.value })}
-                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
                 <div>
@@ -2621,7 +2638,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     placeholder="Last Name"
                     value={discoveryFormData.last_name}
                     onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, last_name: e.target.value })}
-                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className="w-full px-4 py-3 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
               </div>
@@ -2633,7 +2650,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <DobInput
                   value={discoveryFormData.date_of_birth}
                   onChange={(iso) => setDiscoveryFormData({ ...discoveryFormData, date_of_birth: iso })}
-                  className="w-full px-4 py-3 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  className="w-full px-4 py-3 pr-9 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
               </div>
 
@@ -2645,7 +2662,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     placeholder="Address Line 1"
                     value={discoveryFormData.address_line1}
                     onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, address_line1: e.target.value })}
-                    className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] text-sm"
+                    className="w-full px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] text-sm"
                   />
                   <div className="grid grid-cols-5 gap-2">
                     <input
@@ -2653,7 +2670,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       placeholder="City"
                       value={discoveryFormData.city}
                       onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, city: e.target.value })}
-                      className="col-span-2 px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] text-sm"
+                      className="col-span-2 px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] text-sm"
                     />
                     <input
                       type="text"
@@ -2661,7 +2678,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       maxLength={2}
                       value={discoveryFormData.state}
                       onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, state: e.target.value.toUpperCase() })}
-                      className="px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] text-sm"
+                      className="px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] text-sm"
                     />
                     <input
                       type="text"
@@ -2669,7 +2686,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       maxLength={5}
                       value={discoveryFormData.zip_code}
                       onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, zip_code: e.target.value })}
-                      className="col-span-2 px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-white placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] text-sm"
+                      className="col-span-2 px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder:text-(--ink-mute) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] text-sm"
                     />
                   </div>
                 </div>
@@ -2694,7 +2711,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       <div className="flex items-start justify-between">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-medium text-white">{coverage.payer_name}</span>
+                            <span className="font-medium text-(--ink)">{coverage.payer_name}</span>
                             {coverage.coverage_active ? (
                               <span className="px-2 py-0.5 bg-[var(--accent-soft)] text-[var(--accent)] text-xs rounded-full">Active</span>
                             ) : (
@@ -2721,7 +2738,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               )}
               <button
                 onClick={() => setDiscoveryResults(null)}
-                className="w-full mt-4 py-2 text-(--ink-soft) hover:text-white text-sm transition-colors"
+                className="w-full mt-4 py-2 text-(--ink-soft) hover:text-(--ink) text-sm transition-colors"
               >
                 ← Back to Search
               </button>
@@ -2763,13 +2780,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="w-10 h-10 bg-gradient-to-br from-[var(--accent-2)] to-[#E01766] rounded-lg flex items-center justify-center">
               <Layers className="w-5 h-5 text-white" />
             </div>
-            <h2 className="text-xl font-semibold text-white">Batch Eligibility Check</h2>
+            <h2 className="text-xl font-semibold text-(--ink)">Batch Eligibility Check</h2>
           </div>
           <button
             onClick={() => { setShowBatchModal(false); setBatchFile(null); setBatchResults(null); }}
             className="p-2 hover:bg-(--surface-2) rounded-lg transition-colors"
           >
-            <X className="w-5 h-5 text-(--ink-soft) hover:text-white" />
+            <X className="w-5 h-5 text-(--ink-soft) hover:text-(--ink)" />
           </button>
         </div>
 
@@ -2799,7 +2816,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <label htmlFor="batch-file-input" className="cursor-pointer">
                   <FileText className="w-12 h-12 mx-auto mb-3 text-gray-600" />
                   {batchFile ? (
-                    <p className="text-white font-medium">{batchFile.name}</p>
+                    <p className="text-(--ink) font-medium">{batchFile.name}</p>
                   ) : (
                     <>
                       <p className="text-(--ink-soft)">Click to select CSV file</p>
@@ -2820,7 +2837,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <AlertCircle className="w-8 h-8 text-red-400" />
                 )}
                 <div>
-                  <p className="text-white font-medium capitalize">{batchResults.status}</p>
+                  <p className="text-(--ink) font-medium capitalize">{batchResults.status}</p>
                   <p className="text-sm text-(--ink-soft)">
                     {batchResults.completed_checks} of {batchResults.total_checks} completed
                     {batchResults.failed_checks > 0 && ` (${batchResults.failed_checks} failed)`}
@@ -2842,7 +2859,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-white text-sm">
+                        <span className="text-(--ink) text-sm">
                           {result.patient_first_name} {result.patient_last_name}
                         </span>
                         {result.is_active ? (
@@ -2863,7 +2880,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
               <button
                 onClick={() => { setBatchFile(null); setBatchResults(null); }}
-                className="w-full py-2 text-(--ink-soft) hover:text-white text-sm transition-colors"
+                className="w-full py-2 text-(--ink-soft) hover:text-(--ink) text-sm transition-colors"
               >
                 Upload Another File
               </button>
@@ -2907,7 +2924,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex items-center gap-3">
               <div className="p-2 bg-[var(--accent-soft)] rounded-lg"><Edit3 className="w-5 h-5 text-[var(--accent)]" /></div>
               <div>
-                <h2 className="text-lg font-semibold text-white">Edit Check</h2>
+                <h2 className="text-lg font-semibold text-(--ink)">Edit Check</h2>
                 {(() => {
                   const patientName = `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
                   const subscriberName = (currentCheck.subscriber_name || '').trim()
@@ -2923,7 +2940,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 })()}
               </div>
             </div>
-            <button onClick={() => setShowEditModal(false)} className="text-(--ink-soft) hover:text-white p-1 rounded">✕</button>
+            <button onClick={() => setShowEditModal(false)} className="text-(--ink-soft) hover:text-(--ink) p-1 rounded">✕</button>
           </div>
 
           {/* Tabs */}
@@ -2932,7 +2949,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <button
                 key={tab}
                 onClick={() => { setEditTab(tab); setEditError(null) }}
-                className={`flex-1 py-3 text-sm font-medium transition-colors ${editTab === tab ? 'text-[var(--accent)] border-b-2 border-[var(--accent)]' : 'text-(--ink-soft) hover:text-white'}`}
+                className={`flex-1 py-3 text-sm font-medium transition-colors ${editTab === tab ? 'text-[var(--accent)] border-b-2 border-[var(--accent)]' : 'text-(--ink-soft) hover:text-(--ink)'}`}
               >
                 {tab === 'workflow' ? 'Workflow' : tab === 'patient' ? 'Patient' : 'Policy'}
               </button>
@@ -2952,7 +2969,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Workflow Status</label>
                     <select value={editWorkflowForm.workflow_status} onChange={e => setEditWorkflowForm(p => ({ ...p, workflow_status: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]">
                       <option value="new">New</option>
                       <option value="in_review">In Review</option>
                       <option value="pending_auth">Pending Auth</option>
@@ -2964,7 +2981,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Priority</label>
                     <select value={editWorkflowForm.priority} onChange={e => setEditWorkflowForm(p => ({ ...p, priority: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]">
                       <option value="urgent">Urgent</option>
                       <option value="high">High</option>
                       <option value="normal">Normal</option>
@@ -2975,12 +2992,12 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div>
                   <label className="block text-xs text-(--ink-soft) mb-1">Due Date <span className="text-gray-600">(optional)</span></label>
                   <input type="date" value={editWorkflowForm.due_date} onChange={e => setEditWorkflowForm(p => ({ ...p, due_date: e.target.value }))}
-                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]" />
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]" />
                 </div>
                 <div>
                   <label className="block text-xs text-(--ink-soft) mb-1">Internal Notes <span className="text-gray-600">(not shared with payer)</span></label>
                   <textarea value={editWorkflowForm.internal_notes} onChange={e => setEditWorkflowForm(p => ({ ...p, internal_notes: e.target.value }))} rows={3}
-                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)] resize-none"
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)] resize-none"
                     placeholder="Add internal notes..." />
                 </div>
                 <div>
@@ -2988,7 +3005,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <input
                     value={editWorkflowForm.tags.join(', ')}
                     onChange={e => setEditWorkflowForm(p => ({ ...p, tags: e.target.value.split(',').map(t => t.trim()).filter(Boolean) }))}
-                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]"
                     placeholder="e.g. rush, medicaid, prior-auth" />
                 </div>
               </>
@@ -3000,12 +3017,12 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">First Name</label>
                     <input value={editPatientForm.first_name} onChange={e => setEditPatientForm(p => ({ ...p, first_name: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]" />
                   </div>
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Last Name</label>
                     <input value={editPatientForm.last_name} onChange={e => setEditPatientForm(p => ({ ...p, last_name: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]" />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -3014,13 +3031,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <DobInput
                       value={editPatientForm.date_of_birth}
                       onChange={(iso) => setEditPatientForm(p => ({ ...p, date_of_birth: iso }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 pr-9 text-white text-sm focus:outline-none focus:border-[var(--accent)]"
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 pr-9 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Gender</label>
                     <select value={editPatientForm.gender} onChange={e => setEditPatientForm(p => ({ ...p, gender: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]">
                       <option value="">Unknown</option>
                       <option value="M">Male</option>
                       <option value="F">Female</option>
@@ -3030,7 +3047,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div>
                   <label className="block text-xs text-(--ink-soft) mb-1">Phone</label>
                   <input value={editPatientForm.phone} onChange={e => setEditPatientForm(p => ({ ...p, phone: e.target.value }))}
-                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]"
                     placeholder="555-555-5555" />
                 </div>
               </>
@@ -3041,25 +3058,25 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div>
                   <label className="block text-xs text-(--ink-soft) mb-1">Insurance Company</label>
                   <input value={editPolicyForm.payer_name} onChange={e => setEditPolicyForm(p => ({ ...p, payer_name: e.target.value }))}
-                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]" />
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]" />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Member ID</label>
                     <input value={editPolicyForm.member_id} onChange={e => setEditPolicyForm(p => ({ ...p, member_id: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)] font-mono" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)] font-mono" />
                   </div>
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Group Number</label>
                     <input value={editPolicyForm.group_number} onChange={e => setEditPolicyForm(p => ({ ...p, group_number: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)] font-mono" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)] font-mono" />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Plan Type</label>
                     <select value={editPolicyForm.plan_type} onChange={e => setEditPolicyForm(p => ({ ...p, plan_type: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]">
                       <option value="">Unknown</option>
                       <option value="PPO">PPO</option>
                       <option value="HMO">HMO</option>
@@ -3073,7 +3090,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Relationship</label>
                     <select value={editPolicyForm.subscriber_relationship} onChange={e => setEditPolicyForm(p => ({ ...p, subscriber_relationship: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent)]">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent)]">
                       <option value="self">Self</option>
                       <option value="spouse">Spouse</option>
                       <option value="child">Child</option>
@@ -3147,14 +3164,14 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     type="date"
                     value={dashboardStartDate}
                     onChange={(e) => setDashboardStartDate(e.target.value)}
-                    className="px-3 py-1.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm"
+                    className="px-3 py-1.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm"
                   />
                   <span className="text-(--ink-mute)">to</span>
                   <input
                     type="date"
                     value={dashboardEndDate}
                     onChange={(e) => setDashboardEndDate(e.target.value)}
-                    className="px-3 py-1.5 bg-(--surface) border border-(--hairline) rounded-lg text-white text-sm"
+                    className="px-3 py-1.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm"
                   />
                 </div>
               )}
@@ -3280,7 +3297,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     </div>
                     <span className="text-(--ink-soft) text-sm">Facilities</span>
                   </div>
-                  <p className="text-3xl font-bold text-white">{dashboardData.summary.total_facilities}</p>
+                  <p className="text-3xl font-bold text-(--ink)">{dashboardData.summary.total_facilities}</p>
                   <p className="text-xs text-(--ink-mute) mt-2 flex items-center gap-1">
                     <span className="text-[var(--accent-2)]">→</span>
                     {dashboardData.summary.total_facilities === 1 ? 'Single-site volume' : 'Multi-site operations'}
@@ -3295,7 +3312,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     </div>
                     <span className="text-(--ink-soft) text-sm">Avg Processing Time</span>
                   </div>
-                  <p className="text-3xl font-bold text-white">
+                  <p className="text-3xl font-bold text-(--ink)">
                     {dashboardData.summary.avg_processing_time_seconds !== null
                       ? dashboardData.summary.avg_processing_time_seconds < 60
                         ? `${dashboardData.summary.avg_processing_time_seconds.toFixed(1)}s`
@@ -3322,7 +3339,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     </div>
                     <span className="text-(--ink-soft) text-sm">Daily Average</span>
                   </div>
-                  <p className="text-3xl font-bold text-white">
+                  <p className="text-3xl font-bold text-(--ink)">
                     {dashboardData.vobs_by_day.length > 0
                       ? (dashboardData.summary.total_vobs_period / dashboardData.vobs_by_day.length).toFixed(1)
                       : '0'}
@@ -3989,7 +4006,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 </div>
                 {currentCheck.payer_error_resolution && (
                   <details className="text-xs text-gray-400">
-                    <summary className="cursor-pointer text-gray-300 hover:text-white">
+                    <summary className="cursor-pointer text-(--ink-soft) hover:text-(--ink)">
                       Resolution hint from Stedi
                     </summary>
                     <p className="mt-2 whitespace-pre-line pl-2 border-l border-navy-600">
@@ -4072,7 +4089,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div>
               <p className="font-medium text-amber-400">Network Status May Not Be Accurate</p>
               <p className="text-sm text-(--ink-soft) mt-1">
-                This eligibility check was run <strong className="text-white">without your facility's NPI</strong>.
+                This eligibility check was run <strong className="text-(--ink)">without your facility's NPI</strong>.
                 The in-network/out-of-network determination is based on general benefits, not your specific facility.
               </p>
               <p className="text-sm text-amber-400 mt-2">
@@ -4106,7 +4123,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               </p>
               <ul className="mt-2 space-y-1">
                 {currentCheck.other_active_plans.map((plan, idx) => (
-                  <li key={idx} className="text-sm text-white">
+                  <li key={idx} className="text-sm text-(--ink)">
                     <span className="font-medium">{plan.plan_details || 'Unnamed plan'}</span>
                     {plan.status && (
                       <span className="text-(--ink-soft)"> — {plan.status}</span>
@@ -4122,7 +4139,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         {serviceCodesUsed.length > 0 && (
           <div className="p-3 bg-(--surface-2) border border-(--hairline) rounded-xl">
             <p className="text-sm text-(--ink-soft) mb-2">
-              <strong className="text-white">Services checked in this eligibility request:</strong>
+              <strong className="text-(--ink)">Services checked in this eligibility request:</strong>
             </p>
             <div className="flex flex-wrap gap-2">
               {serviceCodesUsed.map(code => (
@@ -4141,7 +4158,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
             <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Patient</h3>
-            <p className="text-xl font-bold text-white">
+            <p className="text-xl font-bold text-(--ink)">
               {currentCheck.dependent_name
                 || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
                 || currentCheck.subscriber_name
@@ -4159,9 +4176,27 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           </div>
           <div className="bg-(--surface-2) rounded-xl p-4 border border-(--hairline)">
             <h3 className="text-sm font-medium text-(--ink-soft) mb-3">Insurance</h3>
-            <p className="text-xl font-bold text-white">
-              {currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name}
-            </p>
+            {(() => {
+              // Prefer the policy's payer_name: the route layer already overwrites
+              // it with the home-plan name when the BCBS alpha-prefix resolver fires
+              // or when the stored value is non-canonical, so it's the trusted
+              // home-plan identity post-verification. payer_name_from_response is
+              // the 271's payer.name — for BlueCard it's the routing partner, and
+              // for delegated plans like GEHA it's the administrator (UMR), neither
+              // of which is the patient-facing plan. Use it only as a last-resort
+              // fallback when the policy somehow has no name.
+              const payer = currentCheck.payer_name || currentCheck.payer_name_from_response
+              const plan = currentCheck.plan_name
+              const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
+              return (
+                <p className="text-xl font-bold text-(--ink)">
+                  {payer || '-'}
+                  {isPlanInformative && (
+                    <span className="text-(--ink-soft) font-normal"> — {plan}</span>
+                  )}
+                </p>
+              )
+            })()}
             <p className="text-sm text-(--ink-soft)">
               Plan: {currentCheck.plan_name || '-'} |
               Group: {currentCheck.group_number_from_response || currentCheck.subscriber_group_number || '-'}
@@ -4224,7 +4259,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <DollarSign className="w-6 h-6 text-primary-400" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold text-white">Patient's Financial Responsibility</h3>
+                  <h3 className="text-lg font-semibold text-(--ink)">Patient's Financial Responsibility</h3>
                   <p className="text-sm text-(--ink-soft)">
                     Based on {hasInNetworkCoverage ? 'IN-NETWORK' : 'OUT-OF-NETWORK'} benefits for rehab services
                   </p>
@@ -4234,12 +4269,12 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                 <div className="bg-(--canvas)/50 rounded-xl p-4 text-center">
                   <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-2">Deductible Remaining</p>
-                  <p className="text-2xl font-bold text-white">{formatCurrency(relevantDeductible)}</p>
+                  <p className="text-2xl font-bold text-(--ink)">{formatCurrency(relevantDeductible)}</p>
                   <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(relevantDeductibleTotal)}</p>
                 </div>
                 <div className="bg-(--canvas)/50 rounded-xl p-4 text-center">
                   <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-2">Out-of-Pocket Max</p>
-                  <p className="text-2xl font-bold text-white">{formatCurrency(relevantOOP)}</p>
+                  <p className="text-2xl font-bold text-(--ink)">{formatCurrency(relevantOOP)}</p>
                   <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(relevantOOPTotal)}</p>
                 </div>
                 <div className="bg-(--canvas)/50 rounded-xl p-4 text-center">
@@ -4251,7 +4286,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 </div>
                 <div className="bg-(--canvas)/50 rounded-xl p-4 text-center">
                   <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-2">Copay</p>
-                  <p className="text-2xl font-bold text-white">
+                  <p className="text-2xl font-bold text-(--ink)">
                     {formatCurrency(saCopay ?? relevantCopay)}
                   </p>
                   <p className="text-xs text-(--ink-mute) mt-1">per visit/day</p>
@@ -4266,7 +4301,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       <Home className="w-5 h-5 text-[var(--accent)]" />
                       <div>
                         <p className="text-sm text-(--ink-soft)">Inpatient/Residential Days</p>
-                        <p className="text-lg font-bold text-white">
+                        <p className="text-lg font-bold text-(--ink)">
                           {saInpatientDays} <span className="text-sm font-normal text-(--ink-soft)">remaining</span>
                           {saInpatientDaysTotal != null && (
                             <span className="text-sm font-normal text-(--ink-mute)"> / {saInpatientDaysTotal} total</span>
@@ -4280,7 +4315,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       <Pill className="w-5 h-5 text-amber-400" />
                       <div>
                         <p className="text-sm text-(--ink-soft)">Detox Days</p>
-                        <p className="text-lg font-bold text-white">
+                        <p className="text-lg font-bold text-(--ink)">
                           {saDetoxDays} <span className="text-sm font-normal text-(--ink-soft)">remaining</span>
                         </p>
                       </div>
@@ -4291,7 +4326,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       <Building2 className="w-5 h-5 text-[var(--accent)]" />
                       <div>
                         <p className="text-sm text-(--ink-soft)">Residential Days</p>
-                        <p className="text-lg font-bold text-white">
+                        <p className="text-lg font-bold text-(--ink)">
                           {currentCheck.residential_days_remaining} <span className="text-sm font-normal text-(--ink-soft)">remaining</span>
                         </p>
                       </div>
@@ -4314,7 +4349,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.prior_auth_phone && (
                   <div className="text-right">
                     <p className="text-xs text-(--ink-soft)">Auth Phone</p>
-                    <p className="font-medium text-white">{currentCheck.prior_auth_phone}</p>
+                    <p className="font-medium text-(--ink)">{currentCheck.prior_auth_phone}</p>
                   </div>
                 )}
               </div>
@@ -4334,7 +4369,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   {currentCheck.sa_carveout_name && (
                     <div className="bg-(--canvas)/50 p-3 rounded-lg">
                       <p className="text-xs text-(--ink-mute)">Substance Abuse Administrator</p>
-                      <p className="font-medium text-white">{currentCheck.sa_carveout_name}</p>
+                      <p className="font-medium text-(--ink)">{currentCheck.sa_carveout_name}</p>
                       {currentCheck.sa_carveout_phone && (
                         <p className="text-sm text-primary-400">{currentCheck.sa_carveout_phone}</p>
                       )}
@@ -4343,7 +4378,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   {currentCheck.mh_carveout_name && (
                     <div className="bg-(--canvas)/50 p-3 rounded-lg">
                       <p className="text-xs text-(--ink-mute)">Mental Health Administrator</p>
-                      <p className="font-medium text-white">{currentCheck.mh_carveout_name}</p>
+                      <p className="font-medium text-(--ink)">{currentCheck.mh_carveout_name}</p>
                       {currentCheck.mh_carveout_phone && (
                         <p className="text-sm text-primary-400">{currentCheck.mh_carveout_phone}</p>
                       )}
@@ -4361,7 +4396,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <DollarSign className="w-7 h-7 text-[var(--accent)]" />
                   </div>
                   <div>
-                    <h3 className="text-xl font-bold text-white">Estimated Patient Cost</h3>
+                    <h3 className="text-xl font-bold text-(--ink)">Estimated Patient Cost</h3>
                     <p className="text-sm text-(--ink-soft)">
                       Based on your facility rates and patient's {hasInNetworkCoverage ? 'in-network' : 'out-of-network'} benefits
                     </p>
@@ -4396,14 +4431,14 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       <div key={service.id} className="bg-(--canvas)/50 rounded-xl p-4 border border-(--hairline)">
                         <div className="flex items-center justify-between mb-4">
                           <div>
-                            <h4 className="font-semibold text-white">{service.service_name}</h4>
+                            <h4 className="font-semibold text-(--ink)">{service.service_name}</h4>
                             <p className="text-sm text-(--ink-soft)">
                               {stayDays} days @ ${service.daily_rate.toLocaleString()}/day
                             </p>
                           </div>
                           <div className="text-right">
                             <p className="text-sm text-(--ink-soft)">Total Treatment Cost</p>
-                            <p className="text-2xl font-bold text-white">${totalCost.toLocaleString()}</p>
+                            <p className="text-2xl font-bold text-(--ink)">${totalCost.toLocaleString()}</p>
                           </div>
                         </div>
 
@@ -4467,7 +4502,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             {facilityServices.length === 0 && (
               <div className="bg-(--surface)/30 rounded-xl border border-(--hairline) p-6 text-center">
                 <DollarSign className="w-12 h-12 text-(--ink-mute) mx-auto mb-3" />
-                <h4 className="font-medium text-white mb-2">Cost Estimation Available</h4>
+                <h4 className="font-medium text-(--ink) mb-2">Cost Estimation Available</h4>
                 <p className="text-sm text-(--ink-soft) mb-4">
                   Configure your facility's daily service rates in Settings to see estimated patient costs based on their insurance benefits.
                 </p>
@@ -4504,7 +4539,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
                         <span className={`w-2 h-2 rounded-full ${benefit.is_in_network ? 'bg-[var(--accent)]' : 'bg-amber-400'}`} />
-                        <span className="font-medium text-white">{benefit.name || 'Benefit'}</span>
+                        <span className="font-medium text-(--ink)">{benefit.name || 'Benefit'}</span>
                         <span className={`text-xs px-2 py-0.5 rounded ${
                           benefit.is_in_network ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-amber-500/20 text-amber-400'
                         }`}>
@@ -4519,7 +4554,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     </div>
                     <div className="text-right">
                       {benefit.benefit_amount != null && (
-                        <p className="font-bold text-white">{formatCurrency(benefit.benefit_amount)}</p>
+                        <p className="font-bold text-(--ink)">{formatCurrency(benefit.benefit_amount)}</p>
                       )}
                       {benefit.benefit_percent != null && (
                         <p className="font-bold text-primary-400">{benefit.benefit_percent}%</p>
@@ -4676,7 +4711,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Name</span>
               <div className="flex items-center gap-2">
-                <span className="text-white font-medium uppercase">
+                <span className="text-(--ink) font-medium uppercase">
                   {currentCheck.dependent_name
                     || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
                     || currentCheck.subscriber_name
@@ -4693,7 +4728,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Date of Birth</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">
+                <span className="text-(--ink)">
                   {(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)
                     ? formatDate(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response || '')
                     : '-'}
@@ -4706,7 +4741,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Age</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">{calculateAge(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)}</span>
+                <span className="text-(--ink)">{calculateAge(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)}</span>
                 <button onClick={() => copyField('age', String(calculateAge(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'age' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
@@ -4715,7 +4750,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Gender</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">
+                <span className="text-(--ink)">
                   {(currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' :
                    (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-'}
                 </span>
@@ -4724,39 +4759,62 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 </button>
               </div>
             </div>
-            {currentCheck.subscriber_address && (
-              <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
-                <span className="text-(--ink-soft)">Address</span>
-                <div className="flex items-center gap-2">
-                  <span className="text-white text-right text-sm">
-                    {currentCheck.subscriber_address.line1 && <div>{currentCheck.subscriber_address.line1}</div>}
-                    {currentCheck.subscriber_address.city && (
-                      <div>{currentCheck.subscriber_address.city}, {currentCheck.subscriber_address.state} {currentCheck.subscriber_address.zip}</div>
-                    )}
-                  </span>
-                  <button onClick={() => copyField('address', [currentCheck.subscriber_address?.line1, currentCheck.subscriber_address?.city ? `${currentCheck.subscriber_address.city}, ${currentCheck.subscriber_address.state} ${currentCheck.subscriber_address.zip}` : ''].filter(Boolean).join('\n'))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
-                    {copiedField === 'address' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
-                  </button>
+            {(() => {
+              // Prefer the dependent's own address when the patient is a dependent
+              // (Stedi puts it under response.dependent.address, not subscriber).
+              // Falls back to subscriber address when there's no dependent block.
+              const patientAddress = currentCheck.dependent_address || currentCheck.subscriber_address
+              if (!patientAddress) return null
+              return (
+                <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Address</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-(--ink) text-right text-sm">
+                      {patientAddress.line1 && <div>{patientAddress.line1}</div>}
+                      {patientAddress.city && (
+                        <div>{patientAddress.city}, {patientAddress.state} {patientAddress.zip}</div>
+                      )}
+                    </span>
+                    <button onClick={() => copyField('address', [patientAddress.line1, patientAddress.city ? `${patientAddress.city}, ${patientAddress.state} ${patientAddress.zip}` : ''].filter(Boolean).join('\n'))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
+                      {copiedField === 'address' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )
+            })()}
           </div>
 
           {/* Right Column - Insurance Info */}
           <div className="space-y-4">
-            <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
-              <span className="text-(--ink-soft)">Insurance Company</span>
-              <div className="flex items-center gap-2">
-                <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
-                <button onClick={() => copyField('insurance', currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
-                  {copiedField === 'insurance' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-            </div>
+            {(() => {
+              // Same precedence rule as the Summary card — prefer the policy's
+              // payer_name (canonicalized by the route on every check), fall back
+              // to the 271 payer.name only when the policy has no name on file.
+              const payer = currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
+              const plan = currentCheck.plan_name
+              const isPlanInformative = plan && plan.trim().toLowerCase() !== (payer || '').trim().toLowerCase()
+              const combined = isPlanInformative ? `${payer} — ${plan}` : payer
+              return (
+                <div className="flex justify-between items-start py-3 border-b border-(--hairline)">
+                  <span className="text-(--ink-soft)">Insurance Company</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-(--ink) text-right">
+                      {payer}
+                      {isPlanInformative && (
+                        <span className="text-(--ink-soft)"> — {plan}</span>
+                      )}
+                    </span>
+                    <button onClick={() => copyField('insurance', combined)} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
+                      {copiedField === 'insurance' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              )
+            })()}
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Member ID</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</span>
+                <span className="text-(--ink)">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</span>
                 <button onClick={() => copyField('memberId', currentCheck.subscriber_member_id || currentCheck.member_id || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'memberId' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
@@ -4765,7 +4823,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Group Number</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">{currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-'}</span>
+                <span className="text-(--ink)">{currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-'}</span>
                 <button onClick={() => copyField('groupNumber', currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'groupNumber' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
@@ -4775,7 +4833,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                 <span className="text-(--ink-soft)">Group Name</span>
                 <div className="flex items-center gap-2">
-                  <span className="text-white">{currentCheck.group_name}</span>
+                  <span className="text-(--ink)">{currentCheck.group_name}</span>
                   <button onClick={() => copyField('groupName', currentCheck.group_name || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                     {copiedField === 'groupName' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
@@ -4785,7 +4843,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">Subscriber Relation</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">{currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self'}</span>
+                <span className="text-(--ink)">{currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self'}</span>
                 <button onClick={() => copyField('subRelation', currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'subRelation' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
@@ -4795,7 +4853,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                 <span className="text-(--ink-soft)">Payer Phone</span>
                 <div className="flex items-center gap-2">
-                  <span className="text-white">{currentCheck.payer_contact_info.phone}</span>
+                  <span className="text-(--ink)">{currentCheck.payer_contact_info.phone}</span>
                   <button onClick={() => copyField('payerPhone', currentCheck.payer_contact_info?.phone || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                     {copiedField === 'payerPhone' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
@@ -4805,7 +4863,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
               <span className="text-(--ink-soft)">As of Date</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">{formatDate(currentCheck.created_at)}</span>
+                <span className="text-(--ink)">{formatDate(currentCheck.created_at)}</span>
                 <button onClick={() => copyField('asOfDate', formatDate(currentCheck.created_at))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                   {copiedField === 'asOfDate' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
@@ -4816,7 +4874,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
         {/* Coverage Information Section */}
         <div className="mt-8">
-          <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-[var(--accent)] flex items-center gap-2">
+          <h3 className="text-lg font-semibold text-(--ink) bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-[var(--accent)] flex items-center gap-2">
             <Shield className="w-5 h-5 text-[var(--accent)]" />
             Coverage Information
           </h3>
@@ -4842,7 +4900,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                   <span className="text-(--ink-soft)">Plan Name</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-white">{currentCheck.plan_name || '-'}</span>
+                    <span className="text-(--ink)">{currentCheck.plan_name || '-'}</span>
                     <button onClick={() => copyField('planName', currentCheck.plan_name || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'planName' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
@@ -4851,7 +4909,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                   <span className="text-(--ink-soft)">Plan Type</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-white">{currentCheck.plan_type || '-'}</span>
+                    <span className="text-(--ink)">{currentCheck.plan_type || '-'}</span>
                     <button onClick={() => copyField('planType', currentCheck.plan_type || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'planType' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
@@ -4861,7 +4919,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                     <span className="text-(--ink-soft)">Network</span>
                     <div className="flex items-center gap-2">
-                      <span className="text-white">{currentCheck.plan_network_description}</span>
+                      <span className="text-(--ink)">{currentCheck.plan_network_description}</span>
                       <button onClick={() => copyField('network', currentCheck.plan_network_description || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'network' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
@@ -4871,7 +4929,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                   <span className="text-(--ink-soft)">Plan Start</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-white">
+                    <span className="text-(--ink)">
                       {currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-'}
                     </span>
                     <button onClick={() => copyField('planStart', currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
@@ -4883,7 +4941,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                     <span className="text-(--ink-soft)">Plan End</span>
                     <div className="flex items-center gap-2">
-                      <span className="text-white">{formatDate(currentCheck.plan_end_date)}</span>
+                      <span className="text-(--ink)">{formatDate(currentCheck.plan_end_date)}</span>
                       <button onClick={() => copyField('planEnd', formatDate(currentCheck.plan_end_date || ''))} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'planEnd' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
@@ -4908,7 +4966,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                     <span className="text-(--ink-soft)">Prior Auth Phone</span>
                     <div className="flex items-center gap-2">
-                      <span className="text-white">{currentCheck.prior_auth_phone}</span>
+                      <span className="text-(--ink)">{currentCheck.prior_auth_phone}</span>
                       <button onClick={() => copyField('priorAuthPhone', currentCheck.prior_auth_phone || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'priorAuthPhone' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
@@ -4929,7 +4987,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                   <span className="text-(--ink-soft)">Reference Number</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-white text-sm">{currentCheck.stedi_eligibility_search_id || '-'}</span>
+                    <span className="text-(--ink) text-sm">{currentCheck.stedi_eligibility_search_id || '-'}</span>
                     <button onClick={() => copyField('refNumber', currentCheck.stedi_eligibility_search_id || '-')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                       {copiedField === 'refNumber' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
@@ -4952,7 +5010,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                     <span className="text-(--ink-soft)">Medicare MBI</span>
                     <div className="flex items-center gap-2">
-                      <span className="text-white">{currentCheck.medicare_mbi}</span>
+                      <span className="text-(--ink)">{currentCheck.medicare_mbi}</span>
                       <button onClick={() => copyField('medicareMbi', currentCheck.medicare_mbi || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'medicareMbi' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
@@ -4963,7 +5021,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="flex justify-between items-center py-3 border-b border-(--hairline)">
                     <span className="text-(--ink-soft)">Medicaid Recipient ID</span>
                     <div className="flex items-center gap-2">
-                      <span className="text-white">{currentCheck.medicaid_recipient_id}</span>
+                      <span className="text-(--ink)">{currentCheck.medicaid_recipient_id}</span>
                       <button onClick={() => copyField('medicaidId', currentCheck.medicaid_recipient_id || '')} className="text-(--ink-mute) hover:text-(--ink-soft) transition-colors shrink-0">
                         {copiedField === 'medicaidId' ? <Check className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
@@ -4989,7 +5047,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         {/* Carve-outs / Behavioral Health Manager Section */}
         {(currentCheck.mh_carveout_name || currentCheck.sa_carveout_name || currentCheck.pbm_name) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-[var(--accent-2)] flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-(--ink) bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-[var(--accent-2)] flex items-center gap-2">
               <Users className="w-5 h-5 text-[var(--accent-2)]" />
               Carve-Out Information
             </h3>
@@ -4998,7 +5056,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.mh_carveout_name && (
                   <div className="bg-[var(--accent-2-soft)] rounded-lg p-4 border border-[var(--accent-2-line)]">
                     <h4 className="text-[var(--accent-2)] font-medium mb-2">Mental Health Carve-Out</h4>
-                    <p className="text-white font-medium">{currentCheck.mh_carveout_name}</p>
+                    <p className="text-(--ink) font-medium">{currentCheck.mh_carveout_name}</p>
                     {currentCheck.mh_carveout_phone && <p className="text-(--ink-soft) text-sm">{currentCheck.mh_carveout_phone}</p>}
                     {currentCheck.mh_carveout_member_id && <p className="text-(--ink-soft) text-sm">ID: {currentCheck.mh_carveout_member_id}</p>}
                   </div>
@@ -5006,7 +5064,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.sa_carveout_name && (
                   <div className="bg-[var(--accent-soft)] rounded-lg p-4 border border-[var(--accent-line)]">
                     <h4 className="text-[var(--accent)] font-medium mb-2">Substance Abuse Carve-Out</h4>
-                    <p className="text-white font-medium">{currentCheck.sa_carveout_name}</p>
+                    <p className="text-(--ink) font-medium">{currentCheck.sa_carveout_name}</p>
                     {currentCheck.sa_carveout_phone && <p className="text-(--ink-soft) text-sm">{currentCheck.sa_carveout_phone}</p>}
                     {currentCheck.sa_carveout_member_id && <p className="text-(--ink-soft) text-sm">ID: {currentCheck.sa_carveout_member_id}</p>}
                   </div>
@@ -5014,7 +5072,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.pbm_name && (
                   <div className="bg-[var(--accent-soft)] rounded-lg p-4 border border-[var(--accent-line)]">
                     <h4 className="text-[var(--accent)] font-medium mb-2">Pharmacy Benefit Manager</h4>
-                    <p className="text-white font-medium">{currentCheck.pbm_name}</p>
+                    <p className="text-(--ink) font-medium">{currentCheck.pbm_name}</p>
                     {currentCheck.pbm_phone && <p className="text-(--ink-soft) text-sm">{currentCheck.pbm_phone}</p>}
                     {currentCheck.pbm_member_id && <p className="text-(--ink-soft) text-sm">Rx ID: {currentCheck.pbm_member_id}</p>}
                   </div>
@@ -5027,7 +5085,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         {/* Hospital & Facility Copays */}
         {(currentCheck.hospital_inpatient_copay || currentCheck.hospital_outpatient_copay || currentCheck.urgent_care_copay || currentCheck.er_copay) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-amber-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-(--ink) bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-amber-500 flex items-center gap-2">
               <Building2 className="w-5 h-5 text-amber-400" />
               Hospital & Facility Copays
             </h3>
@@ -5036,27 +5094,27 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.hospital_inpatient_copay != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Hospital Inpatient</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.hospital_inpatient_copay)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.hospital_inpatient_copay)}</p>
                     {currentCheck.hospital_inpatient_coinsurance && <p className="text-xs text-(--ink-mute)">+ {currentCheck.hospital_inpatient_coinsurance}%</p>}
                   </div>
                 )}
                 {currentCheck.hospital_outpatient_copay != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Hospital Outpatient</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.hospital_outpatient_copay)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.hospital_outpatient_copay)}</p>
                     {currentCheck.hospital_outpatient_coinsurance && <p className="text-xs text-(--ink-mute)">+ {currentCheck.hospital_outpatient_coinsurance}%</p>}
                   </div>
                 )}
                 {currentCheck.urgent_care_copay != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Urgent Care</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.urgent_care_copay)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.urgent_care_copay)}</p>
                   </div>
                 )}
                 {currentCheck.er_copay != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Emergency Room</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.er_copay)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.er_copay)}</p>
                   </div>
                 )}
               </div>
@@ -5067,7 +5125,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         {/* Pharmacy Benefits */}
         {(currentCheck.rx_generic_copay || currentCheck.rx_brand_copay || currentCheck.pharmacy_deductible) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-[var(--accent)] flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-(--ink) bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-[var(--accent)] flex items-center gap-2">
               <Pill className="w-5 h-5 text-[var(--accent)]" />
               Pharmacy Benefits
             </h3>
@@ -5076,7 +5134,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.pharmacy_deductible != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Rx Deductible</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.pharmacy_deductible)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.pharmacy_deductible)}</p>
                     {currentCheck.pharmacy_deductible_remaining != null && (
                       <p className="text-xs text-(--ink-mute)">{formatCurrency(currentCheck.pharmacy_deductible_remaining)} remaining</p>
                     )}
@@ -5085,31 +5143,31 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.rx_generic_copay != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Generic Copay</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_generic_copay)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.rx_generic_copay)}</p>
                   </div>
                 )}
                 {currentCheck.rx_brand_copay != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Brand Copay</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_brand_copay)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.rx_brand_copay)}</p>
                   </div>
                 )}
                 {currentCheck.rx_specialty_copay != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Specialty Copay</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_specialty_copay)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.rx_specialty_copay)}</p>
                   </div>
                 )}
                 {currentCheck.rx_mail_order_copay != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Mail Order Copay</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_mail_order_copay)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.rx_mail_order_copay)}</p>
                   </div>
                 )}
               </div>
               {currentCheck.drug_formulary_number && (
                 <div className="mt-4 pt-4 border-t border-(--hairline)">
-                  <p className="text-sm text-(--ink-soft)">Drug Formulary Number: <span className="text-white font-medium">{currentCheck.drug_formulary_number}</span></p>
+                  <p className="text-sm text-(--ink-soft)">Drug Formulary Number: <span className="text-(--ink) font-medium">{currentCheck.drug_formulary_number}</span></p>
                 </div>
               )}
             </div>
@@ -5119,7 +5177,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         {/* Residential/PHP/IOP Treatment Benefits */}
         {(currentCheck.residential_days_allowed != null || currentCheck.php_days_allowed != null || currentCheck.iop_days_allowed != null) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-teal-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-(--ink) bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-teal-500 flex items-center gap-2">
               <Home className="w-5 h-5 text-teal-400" />
               Treatment Level Benefits
             </h3>
@@ -5132,12 +5190,12 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <div className="space-y-2">
                       <div className="flex justify-between">
                         <span className="text-(--ink-soft) text-sm">Days Remaining</span>
-                        <span className="text-white font-medium">{currentCheck.residential_days_remaining ?? '-'}</span>
+                        <span className="text-(--ink) font-medium">{currentCheck.residential_days_remaining ?? '-'}</span>
                       </div>
                       {currentCheck.residential_days_allowed != null && (
                         <div className="flex justify-between">
                           <span className="text-(--ink-soft) text-sm">Days Allowed</span>
-                          <span className="text-white">{currentCheck.residential_days_allowed}</span>
+                          <span className="text-(--ink)">{currentCheck.residential_days_allowed}</span>
                         </div>
                       )}
                       {currentCheck.residential_days_used != null && (
@@ -5149,13 +5207,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       {currentCheck.residential_copay != null && (
                         <div className="flex justify-between">
                           <span className="text-(--ink-soft) text-sm">Copay</span>
-                          <span className="text-white">{formatCurrency(currentCheck.residential_copay)}</span>
+                          <span className="text-(--ink)">{formatCurrency(currentCheck.residential_copay)}</span>
                         </div>
                       )}
                       {currentCheck.residential_coinsurance != null && (
                         <div className="flex justify-between">
                           <span className="text-(--ink-soft) text-sm">Coinsurance</span>
-                          <span className="text-white">{currentCheck.residential_coinsurance}%</span>
+                          <span className="text-(--ink)">{currentCheck.residential_coinsurance}%</span>
                         </div>
                       )}
                     </div>
@@ -5168,18 +5226,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <div className="space-y-2">
                       <div className="flex justify-between">
                         <span className="text-(--ink-soft) text-sm">Days Remaining</span>
-                        <span className="text-white font-medium">{currentCheck.php_days_remaining ?? '-'}</span>
+                        <span className="text-(--ink) font-medium">{currentCheck.php_days_remaining ?? '-'}</span>
                       </div>
                       {currentCheck.php_days_allowed != null && (
                         <div className="flex justify-between">
                           <span className="text-(--ink-soft) text-sm">Days Allowed</span>
-                          <span className="text-white">{currentCheck.php_days_allowed}</span>
+                          <span className="text-(--ink)">{currentCheck.php_days_allowed}</span>
                         </div>
                       )}
                       {currentCheck.php_copay != null && (
                         <div className="flex justify-between">
                           <span className="text-(--ink-soft) text-sm">Copay</span>
-                          <span className="text-white">{formatCurrency(currentCheck.php_copay)}</span>
+                          <span className="text-(--ink)">{formatCurrency(currentCheck.php_copay)}</span>
                         </div>
                       )}
                     </div>
@@ -5192,18 +5250,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <div className="space-y-2">
                       <div className="flex justify-between">
                         <span className="text-(--ink-soft) text-sm">Days Remaining</span>
-                        <span className="text-white font-medium">{currentCheck.iop_days_remaining ?? '-'}</span>
+                        <span className="text-(--ink) font-medium">{currentCheck.iop_days_remaining ?? '-'}</span>
                       </div>
                       {currentCheck.iop_days_allowed != null && (
                         <div className="flex justify-between">
                           <span className="text-(--ink-soft) text-sm">Days Allowed</span>
-                          <span className="text-white">{currentCheck.iop_days_allowed}</span>
+                          <span className="text-(--ink)">{currentCheck.iop_days_allowed}</span>
                         </div>
                       )}
                       {currentCheck.iop_copay != null && (
                         <div className="flex justify-between">
                           <span className="text-(--ink-soft) text-sm">Copay</span>
-                          <span className="text-white">{formatCurrency(currentCheck.iop_copay)}</span>
+                          <span className="text-(--ink)">{formatCurrency(currentCheck.iop_copay)}</span>
                         </div>
                       )}
                     </div>
@@ -5217,7 +5275,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         {/* Lifetime & Annual Limits */}
         {(currentCheck.lifetime_max != null || currentCheck.annual_benefit_max != null) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-rose-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-(--ink) bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-rose-500 flex items-center gap-2">
               <DollarSign className="w-5 h-5 text-rose-400" />
               Benefit Limits
             </h3>
@@ -5226,7 +5284,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.lifetime_max != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Lifetime Maximum</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.lifetime_max)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.lifetime_max)}</p>
                     {currentCheck.lifetime_remaining != null && (
                       <p className="text-xs text-rose-400 mt-1">{formatCurrency(currentCheck.lifetime_remaining)} remaining</p>
                     )}
@@ -5235,7 +5293,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {currentCheck.annual_benefit_max != null && (
                   <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline)">
                     <p className="text-sm text-(--ink-soft) mb-1">Annual Maximum</p>
-                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.annual_benefit_max)}</p>
+                    <p className="text-xl font-bold text-(--ink)">{formatCurrency(currentCheck.annual_benefit_max)}</p>
                     {currentCheck.annual_benefit_remaining != null && (
                       <p className="text-xs text-rose-400 mt-1">{formatCurrency(currentCheck.annual_benefit_remaining)} remaining</p>
                     )}
@@ -5249,7 +5307,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         {/* Coordination of Benefits / Other Insurance */}
         {(currentCheck.cob_indicator || currentCheck.other_insurance_info) && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-orange-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-(--ink) bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-orange-500 flex items-center gap-2">
               <Layers className="w-5 h-5 text-orange-400" />
               Coordination of Benefits
             </h3>
@@ -5259,7 +5317,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div className="flex items-center gap-3 p-3 bg-orange-500/10 rounded-lg border border-orange-500/30">
                     <Info className="w-5 h-5 text-orange-400 flex-shrink-0" />
                     <div>
-                      <p className="text-sm text-(--ink-soft)">COB Indicator: <span className="text-white font-medium">{currentCheck.cob_indicator}</span></p>
+                      <p className="text-sm text-(--ink-soft)">COB Indicator: <span className="text-(--ink) font-medium">{currentCheck.cob_indicator}</span></p>
                     </div>
                   </div>
                 )}
@@ -5281,7 +5339,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
         {/* Dependent Information */}
         {currentCheck.dependent_name && (
           <div className="mt-6">
-            <h3 className="text-lg font-semibold text-white bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-pink-500 flex items-center gap-2">
+            <h3 className="text-lg font-semibold text-(--ink) bg-(--surface) px-4 py-3 rounded-t-lg border-b-2 border-pink-500 flex items-center gap-2">
               <UserCheck className="w-5 h-5 text-pink-400" />
               Dependent Information
             </h3>
@@ -5289,18 +5347,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="flex justify-between py-2 border-b border-(--hairline)">
                   <span className="text-(--ink-soft)">Dependent Name</span>
-                  <span className="text-white">{currentCheck.dependent_name}</span>
+                  <span className="text-(--ink)">{currentCheck.dependent_name}</span>
                 </div>
                 {currentCheck.dependent_relationship && (
                   <div className="flex justify-between py-2 border-b border-(--hairline)">
                     <span className="text-(--ink-soft)">Relationship</span>
-                    <span className="text-white">{currentCheck.dependent_relationship}</span>
+                    <span className="text-(--ink)">{currentCheck.dependent_relationship}</span>
                   </div>
                 )}
                 {currentCheck.dependent_dob_from_response && (
                   <div className="flex justify-between py-2 border-b border-(--hairline)">
                     <span className="text-(--ink-soft)">Date of Birth</span>
-                    <span className="text-white">{formatDate(currentCheck.dependent_dob_from_response)}</span>
+                    <span className="text-(--ink)">{formatDate(currentCheck.dependent_dob_from_response)}</span>
                   </div>
                 )}
               </div>
@@ -5319,7 +5377,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <FileText className="w-5 h-5 text-amber-400" />
                   </div>
                   <div>
-                    <h3 className="text-lg font-semibold text-white">Payer Notes</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Payer Notes</h3>
                     <p className="text-sm text-(--ink-soft)">Important information from the insurance payer</p>
                   </div>
                 </div>
@@ -5425,7 +5483,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 </td>
                 <td className="px-3 py-3">
                   <div className="flex items-center gap-2">
-                    <div className="text-sm text-white font-medium">{benefit.name || '-'}</div>
+                    <div className="text-sm text-(--ink) font-medium">{benefit.name || '-'}</div>
                     {isRehab && (
                       <span className="px-1.5 py-0.5 bg-amber-500/10 text-amber-400 text-[10px] font-medium rounded border border-amber-500/30">
                         REHAB
@@ -5458,7 +5516,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 </td>
                 <td className="px-3 py-3 text-right">
                   {benefit.benefit_amount != null ? (
-                    <span className="text-sm font-semibold text-white">
+                    <span className="text-sm font-semibold text-(--ink)">
                       {formatCurrency(benefit.benefit_amount)}
                     </span>
                   ) : (
@@ -5477,7 +5535,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <td className="px-3 py-3 text-right">
                   {benefit.benefit_quantity != null ? (
                     <div className="text-right">
-                      <span className="text-sm font-semibold text-white">
+                      <span className="text-sm font-semibold text-(--ink)">
                         {benefit.benefit_quantity}
                       </span>
                       {benefit.benefit_quantity_qualifier_name && (
@@ -5602,7 +5660,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
               serviceFilter === 'all'
                 ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-lg shadow-[var(--accent-soft)]'
-                : 'bg-(--canvas) text-(--ink-soft) hover:text-white border border-(--hairline)'
+                : 'bg-(--canvas) text-(--ink-soft) hover:text-(--ink) border border-(--hairline)'
             }`}
           >
             All Services ({totalBenefits})
@@ -5612,7 +5670,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
               serviceFilter === 'rehab'
                 ? 'bg-amber-500 text-white shadow-lg shadow-amber-500/20'
-                : 'bg-(--canvas) text-(--ink-soft) hover:text-white border border-(--hairline)'
+                : 'bg-(--canvas) text-(--ink-soft) hover:text-(--ink) border border-(--hairline)'
             }`}
           >
             <Pill className="w-4 h-4" />
@@ -5623,7 +5681,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
               serviceFilter === 'mental_health'
                 ? 'bg-[var(--accent-2)] text-white shadow-lg shadow-[var(--accent-2-soft)]'
-                : 'bg-(--canvas) text-(--ink-soft) hover:text-white border border-(--hairline)'
+                : 'bg-(--canvas) text-(--ink-soft) hover:text-(--ink) border border-(--hairline)'
             }`}
           >
             <Users className="w-4 h-4" />
@@ -5634,7 +5692,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
               serviceFilter === 'medical'
                 ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-lg shadow-[var(--accent-soft)]'
-                : 'bg-(--canvas) text-(--ink-soft) hover:text-white border border-(--hairline)'
+                : 'bg-(--canvas) text-(--ink-soft) hover:text-(--ink) border border-(--hairline)'
             }`}
           >
             <Building2 className="w-4 h-4" />
@@ -5659,7 +5717,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <CheckCircle className="w-5 h-5 text-[var(--accent)]" />
             </div>
             <div>
-              <h3 className="text-lg font-semibold text-white">In-Network Benefits</h3>
+              <h3 className="text-lg font-semibold text-(--ink)">In-Network Benefits</h3>
               <p className="text-sm text-(--ink-mute)">Coverage when using network providers</p>
             </div>
           </div>
@@ -5687,7 +5745,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-(--surface) rounded-xl p-4 border border-(--hairline) relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-[var(--accent-soft)] rounded-full -mr-8 -mt-8" />
             <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Ind. Deductible</p>
-            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_deductible_remaining)}</p>
+            <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.ind_deductible_remaining)}</p>
             <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.ind_deductible_total)} total</p>
             {currentCheck?.ind_deductible_met != null && (
               <p className="text-xs text-[var(--accent)] mt-0.5">{formatCurrency(currentCheck.ind_deductible_met)} met</p>
@@ -5696,7 +5754,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-(--surface) rounded-xl p-4 border border-(--hairline) relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-[var(--accent-soft)] rounded-full -mr-8 -mt-8" />
             <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Ind. OOP Max</p>
-            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_oop_remaining)}</p>
+            <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.ind_oop_remaining)}</p>
             <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.ind_oop_max)} total</p>
             {currentCheck?.ind_oop_met != null && (
               <p className="text-xs text-[var(--accent)] mt-0.5">{formatCurrency(currentCheck.ind_oop_met)} met</p>
@@ -5712,7 +5770,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-(--surface) rounded-xl p-4 border border-(--hairline) relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-[var(--accent)]/5 rounded-full -mr-8 -mt-8" />
             <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Copay</p>
-            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.copay_amount)}</p>
+            <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.copay_amount)}</p>
           </div>
         </div>
 
@@ -5722,7 +5780,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="bg-gradient-to-br from-[var(--accent-soft)] to-transparent rounded-xl p-4 border border-[var(--accent)]/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-[var(--accent)]/5 rounded-full -mr-8 -mt-8" />
               <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Fam. Deductible</p>
-              <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_deductible_remaining)}</p>
+              <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.fam_deductible_remaining)}</p>
               <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.fam_deductible_total)} total</p>
               {currentCheck?.fam_deductible_met != null && (
                 <p className="text-xs text-[var(--accent)] mt-0.5">{formatCurrency(currentCheck.fam_deductible_met)} met</p>
@@ -5731,7 +5789,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="bg-gradient-to-br from-[var(--accent-soft)] to-transparent rounded-xl p-4 border border-[var(--accent)]/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-[var(--accent)]/5 rounded-full -mr-8 -mt-8" />
               <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Fam. OOP Max</p>
-              <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_oop_remaining)}</p>
+              <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.fam_oop_remaining)}</p>
               <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.fam_oop_max)} total</p>
               {currentCheck?.fam_oop_met != null && (
                 <p className="text-xs text-[var(--accent)] mt-0.5">{formatCurrency(currentCheck.fam_oop_met)} met</p>
@@ -5752,18 +5810,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div className="bg-(--canvas)/50 rounded-lg p-3">
                 <span className="text-xs text-(--ink-mute) block mb-1">Copay</span>
-                <span className="text-white font-medium">{formatCurrency(currentCheck?.mh_copay)}</span>
+                <span className="text-(--ink) font-medium">{formatCurrency(currentCheck?.mh_copay)}</span>
               </div>
               <div className="bg-(--canvas)/50 rounded-lg p-3">
                 <span className="text-xs text-(--ink-mute) block mb-1">Coinsurance</span>
-                <span className="text-white font-medium">
+                <span className="text-(--ink) font-medium">
                   {currentCheck?.mh_coinsurance_percent != null ? `${currentCheck.mh_coinsurance_percent}%` : '-'}
                 </span>
               </div>
               {(currentCheck?.mh_inpatient_days_allowed != null || currentCheck?.mh_inpatient_days_remaining != null) && (
                 <div className="bg-(--canvas)/50 rounded-lg p-3">
                   <span className="text-xs text-(--ink-mute) block mb-1">Inpatient Days</span>
-                  <span className="text-white font-medium">
+                  <span className="text-(--ink) font-medium">
                     {currentCheck?.mh_inpatient_days_remaining ?? '-'} left
                     {currentCheck?.mh_inpatient_days_allowed != null && (
                       <span className="text-(--ink-mute)"> / {currentCheck.mh_inpatient_days_allowed}</span>
@@ -5777,7 +5835,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               {(currentCheck?.mh_outpatient_visits_allowed != null || currentCheck?.mh_outpatient_visits_remaining != null) && (
                 <div className="bg-(--canvas)/50 rounded-lg p-3">
                   <span className="text-xs text-(--ink-mute) block mb-1">Outpatient Visits</span>
-                  <span className="text-white font-medium">
+                  <span className="text-(--ink) font-medium">
                     {currentCheck?.mh_outpatient_visits_remaining ?? '-'} left
                     {currentCheck?.mh_outpatient_visits_allowed != null && (
                       <span className="text-(--ink-mute)"> / {currentCheck.mh_outpatient_visits_allowed}</span>
@@ -5800,18 +5858,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div className="bg-(--canvas)/50 rounded-lg p-3">
                 <span className="text-xs text-(--ink-mute) block mb-1">Copay</span>
-                <span className="text-white font-medium">{formatCurrency(currentCheck?.sa_copay)}</span>
+                <span className="text-(--ink) font-medium">{formatCurrency(currentCheck?.sa_copay)}</span>
               </div>
               <div className="bg-(--canvas)/50 rounded-lg p-3">
                 <span className="text-xs text-(--ink-mute) block mb-1">Coinsurance</span>
-                <span className="text-white font-medium">
+                <span className="text-(--ink) font-medium">
                   {currentCheck?.sa_coinsurance_percent != null ? `${currentCheck.sa_coinsurance_percent}%` : '-'}
                 </span>
               </div>
               {(currentCheck?.sa_inpatient_days_allowed != null || currentCheck?.sa_inpatient_days_remaining != null) && (
                 <div className="bg-(--canvas)/50 rounded-lg p-3">
                   <span className="text-xs text-(--ink-mute) block mb-1">Inpatient Days</span>
-                  <span className="text-white font-medium">
+                  <span className="text-(--ink) font-medium">
                     {currentCheck?.sa_inpatient_days_remaining ?? '-'} left
                     {currentCheck?.sa_inpatient_days_allowed != null && (
                       <span className="text-(--ink-mute)"> / {currentCheck.sa_inpatient_days_allowed}</span>
@@ -5825,7 +5883,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               {(currentCheck?.sa_detox_days_allowed != null || currentCheck?.sa_detox_days_remaining != null) && (
                 <div className="bg-(--canvas)/50 rounded-lg p-3">
                   <span className="text-xs text-(--ink-mute) block mb-1">Detox Days</span>
-                  <span className="text-white font-medium">
+                  <span className="text-(--ink) font-medium">
                     {currentCheck?.sa_detox_days_remaining ?? '-'} left
                     {currentCheck?.sa_detox_days_allowed != null && (
                       <span className="text-(--ink-mute)"> / {currentCheck.sa_detox_days_allowed}</span>
@@ -5865,7 +5923,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <AlertCircle className="w-5 h-5 text-red-400" />
             </div>
             <div>
-              <h3 className="text-lg font-semibold text-white">Out-of-Network Benefits</h3>
+              <h3 className="text-lg font-semibold text-(--ink)">Out-of-Network Benefits</h3>
               <p className="text-sm text-(--ink-mute)">Coverage when using non-network providers</p>
             </div>
           </div>
@@ -5893,7 +5951,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-gradient-to-br from-red-500/10 to-transparent rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
             <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Ind. Deductible</p>
-            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_deductible_oon_remaining)}</p>
+            <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.ind_deductible_oon_remaining)}</p>
             <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.ind_deductible_oon_total)} total</p>
             {currentCheck?.ind_deductible_oon_met != null && (
               <p className="text-xs text-[var(--accent)] mt-0.5">{formatCurrency(currentCheck.ind_deductible_oon_met)} met</p>
@@ -5902,7 +5960,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-gradient-to-br from-red-500/10 to-transparent rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
             <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Ind. OOP Max</p>
-            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_oop_oon_remaining)}</p>
+            <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.ind_oop_oon_remaining)}</p>
             <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.ind_oop_oon_max)} total</p>
             {currentCheck?.ind_oop_oon_met != null && (
               <p className="text-xs text-[var(--accent)] mt-0.5">{formatCurrency(currentCheck.ind_oop_oon_met)} met</p>
@@ -5918,7 +5976,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           <div className="bg-gradient-to-br from-red-500/10 to-transparent rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
             <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Copay</p>
-            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.copay_oon_amount)}</p>
+            <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.copay_oon_amount)}</p>
           </div>
         </div>
 
@@ -5928,7 +5986,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="bg-gradient-to-br from-orange-500/10 to-transparent rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-full -mr-8 -mt-8" />
               <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Family Deductible</p>
-              <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_deductible_oon_remaining)}</p>
+              <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.fam_deductible_oon_remaining)}</p>
               <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.fam_deductible_oon_total)} total</p>
               {currentCheck?.fam_deductible_oon_met != null && (
                 <p className="text-xs text-[var(--accent)] mt-0.5">{formatCurrency(currentCheck.fam_deductible_oon_met)} met</p>
@@ -5937,7 +5995,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="bg-gradient-to-br from-orange-500/10 to-transparent rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-full -mr-8 -mt-8" />
               <p className="text-xs text-(--ink-mute) uppercase tracking-wide mb-1">Family OOP Max</p>
-              <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_oop_oon_remaining)}</p>
+              <p className="text-2xl font-bold text-(--ink)">{formatCurrency(currentCheck?.fam_oop_oon_remaining)}</p>
               <p className="text-xs text-(--ink-mute) mt-1">of {formatCurrency(currentCheck?.fam_oop_oon_max)} total</p>
               {currentCheck?.fam_oop_oon_met != null && (
                 <p className="text-xs text-[var(--accent)] mt-0.5">{formatCurrency(currentCheck.fam_oop_oon_met)} met</p>
@@ -5958,24 +6016,24 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div className="bg-(--canvas)/50 rounded-lg p-3">
                 <span className="text-xs text-(--ink-mute) block mb-1">Copay</span>
-                <span className="text-white font-medium">{formatCurrency(currentCheck?.mh_copay_oon)}</span>
+                <span className="text-(--ink) font-medium">{formatCurrency(currentCheck?.mh_copay_oon)}</span>
               </div>
               <div className="bg-(--canvas)/50 rounded-lg p-3">
                 <span className="text-xs text-(--ink-mute) block mb-1">Coinsurance</span>
-                <span className="text-white font-medium">
+                <span className="text-(--ink) font-medium">
                   {currentCheck?.mh_coinsurance_oon_percent != null ? `${currentCheck.mh_coinsurance_oon_percent}%` : '-'}
                 </span>
               </div>
               {(currentCheck?.mh_inpatient_days_oon_allowed || currentCheck?.mh_inpatient_days_oon_remaining) && (
                 <div className="bg-(--canvas)/50 rounded-lg p-3">
                   <span className="text-xs text-(--ink-mute) block mb-1">Inpatient Days</span>
-                  <span className="text-white font-medium">{currentCheck?.mh_inpatient_days_oon_remaining ?? '-'} left</span>
+                  <span className="text-(--ink) font-medium">{currentCheck?.mh_inpatient_days_oon_remaining ?? '-'} left</span>
                 </div>
               )}
               {currentCheck?.mh_outpatient_visits_oon_remaining && (
                 <div className="bg-(--canvas)/50 rounded-lg p-3">
                   <span className="text-xs text-(--ink-mute) block mb-1">Outpatient Visits</span>
-                  <span className="text-white font-medium">{currentCheck?.mh_outpatient_visits_oon_remaining} left</span>
+                  <span className="text-(--ink) font-medium">{currentCheck?.mh_outpatient_visits_oon_remaining} left</span>
                 </div>
               )}
             </div>
@@ -5990,18 +6048,18 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div className="bg-(--canvas)/50 rounded-lg p-3">
                 <span className="text-xs text-(--ink-mute) block mb-1">Copay</span>
-                <span className="text-white font-medium">{formatCurrency(currentCheck?.sa_copay_oon)}</span>
+                <span className="text-(--ink) font-medium">{formatCurrency(currentCheck?.sa_copay_oon)}</span>
               </div>
               <div className="bg-(--canvas)/50 rounded-lg p-3">
                 <span className="text-xs text-(--ink-mute) block mb-1">Coinsurance</span>
-                <span className="text-white font-medium">
+                <span className="text-(--ink) font-medium">
                   {currentCheck?.sa_coinsurance_oon_percent != null ? `${currentCheck.sa_coinsurance_oon_percent}%` : '-'}
                 </span>
               </div>
               {(currentCheck?.sa_inpatient_days_oon_allowed || currentCheck?.sa_inpatient_days_oon_remaining) && (
                 <div className="bg-(--canvas)/50 rounded-lg p-3">
                   <span className="text-xs text-(--ink-mute) block mb-1">Inpatient Days</span>
-                  <span className="text-white font-medium">
+                  <span className="text-(--ink) font-medium">
                     {currentCheck?.sa_inpatient_days_oon_remaining ?? '-'} left
                     {currentCheck?.sa_inpatient_days_oon_allowed != null && (
                       <span className="text-(--ink-mute)"> / {currentCheck.sa_inpatient_days_oon_allowed}</span>
@@ -6012,7 +6070,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               {(currentCheck?.sa_detox_days_oon_allowed || currentCheck?.sa_detox_days_oon_remaining) && (
                 <div className="bg-(--canvas)/50 rounded-lg p-3">
                   <span className="text-xs text-(--ink-mute) block mb-1">Detox Days</span>
-                  <span className="text-white font-medium">
+                  <span className="text-(--ink) font-medium">
                     {currentCheck?.sa_detox_days_oon_remaining ?? '-'} left
                     {currentCheck?.sa_detox_days_oon_allowed != null && (
                       <span className="text-(--ink-mute)"> / {currentCheck.sa_detox_days_oon_allowed}</span>
@@ -6043,7 +6101,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
     return (
       <div className="p-6">
-        <h3 className="text-lg font-semibold text-white mb-4">Verification History</h3>
+        <h3 className="text-lg font-semibold text-(--ink) mb-4">Verification History</h3>
 
         {patientChecks.length === 0 ? (
           <div className="text-center text-(--ink-mute) py-8">
@@ -6073,7 +6131,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       )
                     })()}
                     <div>
-                      <p className="text-white font-medium">{check.payer_name}</p>
+                      <p className="text-(--ink) font-medium">{check.payer_name}</p>
                       <p className="text-sm text-(--ink-soft)">{check.member_id}</p>
                     </div>
                   </div>
@@ -6133,7 +6191,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div className="relative">
                   <button
                     onClick={() => setShowMoreOptions(p => !p)}
-                    className="p-2 text-(--ink-soft) hover:text-white hover:bg-(--surface-2) rounded-lg transition-colors"
+                    className="p-2 text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-2) rounded-lg transition-colors"
                     title="More options"
                   >
                     <MoreHorizontal className="w-5 h-5" />
@@ -6152,25 +6210,25 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 </div>
                 <button
                   onClick={openEditModal}
-                  className="p-2 text-(--ink-soft) hover:text-white hover:bg-(--surface-2) rounded-lg transition-colors"
+                  className="p-2 text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-2) rounded-lg transition-colors"
                   title="Edit"
                 >
                   <Edit3 className="w-5 h-5" />
                 </button>
                 <div className="relative group">
-                  <button className="p-2 text-(--ink-soft) hover:text-white hover:bg-(--surface-2) rounded-lg transition-colors" title="Export VOB">
+                  <button className="p-2 text-(--ink-soft) hover:text-(--ink) hover:bg-(--surface-2) rounded-lg transition-colors" title="Export VOB">
                     <Download className="w-5 h-5" />
                   </button>
                   <div className="absolute right-0 top-full mt-1 w-32 bg-(--surface) border border-(--hairline) rounded-lg shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-10">
                     <button
                       onClick={() => exportCheck(currentCheck.id, 'json')}
-                      className="w-full px-4 py-2 text-left text-sm text-(--ink-soft) hover:bg-(--surface-2) hover:text-white rounded-t-lg transition-colors"
+                      className="w-full px-4 py-2 text-left text-sm text-(--ink-soft) hover:bg-(--surface-2) hover:text-(--ink) rounded-t-lg transition-colors"
                     >
                       Export JSON
                     </button>
                     <button
                       onClick={() => exportCheck(currentCheck.id, 'csv')}
-                      className="w-full px-4 py-2 text-left text-sm text-(--ink-soft) hover:bg-(--surface-2) hover:text-white rounded-b-lg transition-colors"
+                      className="w-full px-4 py-2 text-left text-sm text-(--ink-soft) hover:bg-(--surface-2) hover:text-(--ink) rounded-b-lg transition-colors"
                     >
                       Export CSV
                     </button>
@@ -6193,7 +6251,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 {/* Patient Name & Status */}
                 <div className="flex items-center gap-4">
                   <div>
-                    <h1 className="text-2xl font-bold text-white">
+                    <h1 className="text-2xl font-bold text-(--ink)">
                       {currentCheck.dependent_name
                         || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
                         || currentCheck.subscriber_name
@@ -6231,17 +6289,28 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                 <div className="flex items-center gap-6">
                   <div className="text-right">
                     <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Payer</p>
-                    <p className="text-sm text-white font-medium">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
+                    {(() => {
+                      // Match the queue list — show the policy's payer_name
+                      // (canonicalized by the route on every check). The 271's
+                      // payer.name lives in payer_name_from_response and is the
+                      // administrator / BlueCard partner, not the patient-facing
+                      // plan, so we only fall back to it when the policy has no
+                      // name on file.
+                      const payer = currentCheck.payer_name || currentCheck.payer_name_from_response || '-'
+                      return (
+                        <p className="text-sm text-(--ink) font-medium">{payer}</p>
+                      )
+                    })()}
                   </div>
                   <div className="h-8 w-px bg-(--surface-2)" />
                   <div className="text-right">
                     <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Member ID</p>
-                    <p className="text-sm text-white font-medium">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</p>
+                    <p className="text-sm text-(--ink) font-medium">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</p>
                   </div>
                   <div className="h-8 w-px bg-(--surface-2)" />
                   <div className="text-right">
                     <p className="text-xs text-(--ink-mute) uppercase tracking-wide">Verified</p>
-                    <p className="text-sm text-white font-medium">{formatDate(currentCheck.created_at)}</p>
+                    <p className="text-sm text-(--ink) font-medium">{formatDate(currentCheck.created_at)}</p>
                   </div>
                   <div className="h-8 w-px bg-(--surface-2)" />
                   <div className="text-right">
@@ -6251,7 +6320,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                         value={currentCheck.policy_ranking || ''}
                         onChange={(e) => handleSetRanking(e.target.value || null)}
                         disabled={rankingSaving}
-                        className="mt-0.5 bg-(--surface-2) text-white text-sm font-medium rounded-lg px-2.5 py-1 border border-(--hairline) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-60"
+                        className="mt-0.5 bg-(--surface-2) text-(--ink) text-sm font-medium rounded-lg px-2.5 py-1 border border-(--hairline) focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-60"
                         title={getRankingMeta(currentCheck.policy_ranking)?.description || 'Set placement tier'}
                       >
                         <option value="">Unranked</option>
@@ -6339,6 +6408,26 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
         {/* Tab Content */}
         <div className="max-w-7xl mx-auto">
+          {currentCheck.provider_affiliation_status === 'non_affiliated' && (
+            <div className="mx-4 mt-4 rounded-lg border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              <div className="flex gap-3">
+                <span aria-hidden className="text-amber-300 text-base leading-5">⚠</span>
+                <div>
+                  <p className="font-semibold text-amber-100">
+                    Non-affiliated provider — facility not contracted with this plan
+                  </p>
+                  <p className="mt-1 text-amber-200/90">
+                    The payer reports this facility's NPI is not in-network for the patient's
+                    {currentCheck.plan_name ? <> <span className="font-medium">{currentCheck.plan_name}</span></> : ''}
+                    {currentCheck.plan_is_hmo_like ? ' HMO/EPO' : ''} plan. The values below
+                    are the plan's only benefit tier. Because HMO/EPO plans don't cover non-emergency
+                    out-of-network care, patient may be responsible for the full amount unless prior
+                    authorization or a referral is obtained.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="bg-(--surface)/30 min-h-[600px]">
             {activeTab === 'coverage' && renderYourCoverageTab()}
             {activeTab === 'details' && renderVOBDetailsTab()}
@@ -6413,11 +6502,11 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-[var(--accent-2-soft)] rounded-lg"><Zap className="w-5 h-5 text-[var(--accent-2)]" /></div>
                 <div>
-                  <h2 className="text-lg font-semibold text-white">Quick Verify</h2>
+                  <h2 className="text-lg font-semibold text-(--ink)">Quick Verify</h2>
                   <p className="text-xs text-(--ink-soft)">We'll find & verify insurance automatically</p>
                 </div>
               </div>
-              <button onClick={() => setShowSmartVerifyModal(false)} className="text-(--ink-soft) hover:text-white p-1 rounded">✕</button>
+              <button onClick={() => setShowSmartVerifyModal(false)} className="text-(--ink-soft) hover:text-(--ink) p-1 rounded">✕</button>
             </div>
 
             {/* Form */}
@@ -6427,12 +6516,12 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">First Name *</label>
                     <input value={smartVerifyForm.first_name} onChange={e => setSmartVerifyForm(p => ({ ...p, first_name: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent-2)]" placeholder="First" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent-2)]" placeholder="First" />
                   </div>
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Last Name *</label>
                     <input value={smartVerifyForm.last_name} onChange={e => setSmartVerifyForm(p => ({ ...p, last_name: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent-2)]" placeholder="Last" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent-2)]" placeholder="Last" />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -6441,13 +6530,13 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     <DobInput
                       value={smartVerifyForm.date_of_birth}
                       onChange={(iso) => setSmartVerifyForm(p => ({ ...p, date_of_birth: iso }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 pr-9 text-white text-sm focus:outline-none focus:border-[var(--accent-2)]"
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 pr-9 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent-2)]"
                     />
                   </div>
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Gender</label>
                     <select value={smartVerifyForm.gender} onChange={e => setSmartVerifyForm(p => ({ ...p, gender: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent-2)]">
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent-2)]">
                       <option value="">Unknown</option>
                       <option value="M">Male</option>
                       <option value="F">Female</option>
@@ -6458,12 +6547,12 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">Member ID *</label>
                     <input value={smartVerifyForm.member_id} onChange={e => setSmartVerifyForm(p => ({ ...p, member_id: e.target.value }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent-2)] font-mono" placeholder="e.g. VMYH75857160" />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent-2)] font-mono" placeholder="e.g. VMYH75857160" />
                   </div>
                   <div>
                     <label className="block text-xs text-(--ink-soft) mb-1">State <span className="text-gray-600">(optional)</span></label>
                     <input value={smartVerifyForm.state} onChange={e => setSmartVerifyForm(p => ({ ...p, state: e.target.value.toUpperCase().slice(0, 2) }))}
-                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent-2)] uppercase" placeholder="FL" maxLength={2} />
+                      className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent-2)] uppercase" placeholder="FL" maxLength={2} />
                   </div>
                 </div>
                 <div>
@@ -6471,7 +6560,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     Payer <span className="text-gray-600">(optional — leave blank to auto-identify)</span>
                   </label>
                   <input value={smartVerifyForm.payer_name} onChange={e => setSmartVerifyForm(p => ({ ...p, payer_name: e.target.value, payer_stedi_id: '' }))}
-                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-[var(--accent-2)]" placeholder="e.g. Florida Blue — only if known" />
+                    className="w-full bg-(--surface) border border-(--hairline) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:border-[var(--accent-2)]" placeholder="e.g. Florida Blue — only if known" />
                   <p className="text-xs text-(--ink-mute) mt-1">Payer is identified automatically from member ID. State helps when prefix is unknown.</p>
                 </div>
                 {smartVerifyError && (
@@ -6507,21 +6596,21 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-                      <div><p className="text-(--ink-soft) text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.administered_by_name || smartVerifyResult.payer_name}</p></div>
-                      <div><p className="text-(--ink-soft) text-xs">Plan</p><p className="text-white">{smartVerifyResult.plan_name || '—'}</p></div>
-                      <div><p className="text-(--ink-soft) text-xs">Plan Type</p><p className="text-white">{smartVerifyResult.plan_type || '—'}</p></div>
-                      <div><p className="text-(--ink-soft) text-xs">Group #</p><p className="text-white font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Payer</p><p className="text-(--ink) font-medium">{smartVerifyResult.payer_name || '—'}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Plan</p><p className="text-(--ink)">{smartVerifyResult.plan_name || '—'}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Plan Type</p><p className="text-(--ink)">{smartVerifyResult.plan_type || '—'}</p></div>
+                      <div><p className="text-(--ink-soft) text-xs">Group #</p><p className="text-(--ink) font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
                       {smartVerifyResult.ind_deductible_remaining != null && (
-                        <div><p className="text-(--ink-soft) text-xs">Deductible Remaining</p><p className="text-white">${smartVerifyResult.ind_deductible_remaining?.toLocaleString()}</p></div>
+                        <div><p className="text-(--ink-soft) text-xs">Deductible Remaining</p><p className="text-(--ink)">${smartVerifyResult.ind_deductible_remaining?.toLocaleString()}</p></div>
                       )}
                       {smartVerifyResult.ind_oop_remaining != null && (
-                        <div><p className="text-(--ink-soft) text-xs">OOP Remaining</p><p className="text-white">${smartVerifyResult.ind_oop_remaining?.toLocaleString()}</p></div>
+                        <div><p className="text-(--ink-soft) text-xs">OOP Remaining</p><p className="text-(--ink)">${smartVerifyResult.ind_oop_remaining?.toLocaleString()}</p></div>
                       )}
                       {smartVerifyResult.mh_inpatient_days_remaining != null && (
-                        <div><p className="text-(--ink-soft) text-xs">MH Inpatient Days Left</p><p className="text-white">{smartVerifyResult.mh_inpatient_days_remaining}</p></div>
+                        <div><p className="text-(--ink-soft) text-xs">MH Inpatient Days Left</p><p className="text-(--ink)">{smartVerifyResult.mh_inpatient_days_remaining}</p></div>
                       )}
                       {smartVerifyResult.sa_detox_days_remaining != null && (
-                        <div><p className="text-(--ink-soft) text-xs">Detox Days Left</p><p className="text-white">{smartVerifyResult.sa_detox_days_remaining}</p></div>
+                        <div><p className="text-(--ink-soft) text-xs">Detox Days Left</p><p className="text-(--ink)">{smartVerifyResult.sa_detox_days_remaining}</p></div>
                       )}
                     </div>
                     {smartVerifyResult.prior_auth_required && (
@@ -6545,7 +6634,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                     Verify Another
                   </button>
                   <button onClick={() => setShowSmartVerifyModal(false)}
-                    className="flex-1 py-2 bg-(--surface-2) text-(--ink-soft) hover:text-white text-sm rounded-lg transition-all">
+                    className="flex-1 py-2 bg-(--surface-2) text-(--ink-soft) hover:text-(--ink) text-sm rounded-lg transition-all">
                     Close
                   </button>
                 </div>
@@ -6563,7 +6652,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
               <div className="p-2 bg-red-500/20 rounded-lg">
                 <AlertCircle className="w-5 h-5 text-red-400" />
               </div>
-              <h3 className="text-lg font-semibold text-white">
+              <h3 className="text-lg font-semibold text-(--ink)">
                 {deleteMode === 'bulk' ? `Delete ${selectedChecks.size} Check${selectedChecks.size !== 1 ? 's' : ''}?` : 'Delete Check?'}
               </h3>
             </div>
@@ -6573,7 +6662,7 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
             <div className="flex gap-3">
               <button
                 onClick={() => { setShowDeleteConfirm(false); setDeleteTargetId(null) }}
-                className="flex-1 py-2.5 bg-(--surface) border border-(--hairline) text-(--ink-soft) hover:text-white text-sm rounded-lg transition-all"
+                className="flex-1 py-2.5 bg-(--surface) border border-(--hairline) text-(--ink-soft) hover:text-(--ink) text-sm rounded-lg transition-all"
               >
                 Cancel
               </button>

@@ -22,15 +22,22 @@ router = APIRouter(tags=["Auto-Dialer - Twilio Token"])
 
 @router.post("/my/twilio-token")
 async def get_twilio_token(
+    as_role: str = "rep",
     current_user: User = Depends(get_current_active_user),
 ):
     """
     Generate a Twilio Access Token with Voice Grant for browser-based calling.
 
-    The token allows the rep's browser to register a Twilio Device that can
-    receive incoming calls bridged via <Dial><Client>rep_{id}</Client></Dial>.
+    Two identity flavors:
+      - `?as_role=rep`   (default) → identity `rep_{user_id}` for receiving
+        normal dialer calls bridged into a Conference.
+      - `?as_role=coach` → identity `coach_{user_id}` for whisper-coaching
+        on the LiveCalls page (Feature 1). The /my/listen-in endpoint dials
+        this identity into the call's Conference as a muted+coaching participant.
 
-    Only available when DIALER_MODE=standalone.
+    Both flavors get `incoming_allow=True` so the browser can accept inbound
+    legs from a Conference participant.create call. Only the rep flavor also
+    needs `outgoing_application_sid` (coaches don't originate outbound dials).
     """
     if settings.DIALER_MODE != "standalone":
         raise HTTPException(
@@ -50,7 +57,14 @@ async def get_twilio_token(
             detail="Twilio Account SID is not configured.",
         )
 
-    identity = f"rep_{current_user.id}"
+    role = (as_role or "rep").lower().strip()
+    if role not in ("rep", "coach"):
+        raise HTTPException(
+            status_code=400,
+            detail="as_role must be 'rep' or 'coach'",
+        )
+
+    identity = f"{role}_{current_user.id}"
 
     token = AccessToken(
         settings.TWILIO_ACCOUNT_SID,
@@ -60,15 +74,25 @@ async def get_twilio_token(
         ttl=3600,  # 1 hour
     )
 
-    voice_grant = VoiceGrant(
-        incoming_allow=True,
-        outgoing_application_sid=settings.TWILIO_TWIML_APP_SID,
-    )
+    # Coaches don't originate outbound calls — they're only ever the receiving
+    # end of a Conference participant.create. Reps do, so they need the
+    # outgoing application grant.
+    if role == "coach":
+        voice_grant = VoiceGrant(incoming_allow=True)
+    else:
+        voice_grant = VoiceGrant(
+            incoming_allow=True,
+            outgoing_application_sid=settings.TWILIO_TWIML_APP_SID,
+        )
     token.add_grant(voice_grant)
 
-    logger.info(f"[TWILIO-TOKEN] Generated token for {identity} (user {current_user.id})")
+    logger.info(
+        f"[TWILIO-TOKEN] Generated {role} token for {identity} "
+        f"(user {current_user.id})"
+    )
 
     return {
         "token": token.to_jwt(),
         "identity": identity,
+        "role": role,
     }

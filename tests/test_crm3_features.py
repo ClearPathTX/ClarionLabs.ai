@@ -510,13 +510,17 @@ class TestDisableDelete:
     """Validate per-org disable_lead_delete setting."""
 
     def _set_org_setting(self, db_session, org_id, disable_delete):
-        """Helper to set the org's CRM settings via raw SQL to avoid JSONB mutation issues."""
-        import json as _json
-        new_settings = _json.dumps({"crm": {"disable_lead_delete": disable_delete}})
-        db_session.execute(
-            text("UPDATE organizations SET settings = :s WHERE id = :org_id"),
-            {"s": new_settings, "org_id": org_id},
-        )
+        """Set the org's CRM settings via the ORM.
+
+        Earlier revisions used raw SQL to dodge a Postgres JSONB-mutation
+        gotcha. Tests run on SQLite (where the column is plain TEXT) so
+        direct ORM assignment is fine — and avoids a SQLAlchemy 2.0 +
+        SQLite parameter-binding issue with `text(...)` + a dict that
+        was silently dropping the params (sqlite3.ProgrammingError:
+        "current statement uses 2, 0 supplied").
+        """
+        org = db_session.query(Organization).filter(Organization.id == org_id).first()
+        org.settings = {"crm": {"disable_lead_delete": disable_delete}}
         db_session.commit()
         db_session.expire_all()
 
@@ -677,25 +681,26 @@ class TestPitchNotes:
 class TestProspectIntakeOrgSettings:
     """Validate that prospect intake respects org's skip_prospect_stage setting."""
 
-    def test_default_status_is_new_when_skip_true(self, db_session, seed_orgs):
-        """When skip_prospect_stage=True (default), new leads should get status='new'."""
+    def test_default_status_is_prospect(self, db_session, seed_orgs):
+        """Product default (skip_prospect_stage=False) routes new leads to 'prospect'."""
         from app.services.crm_prospect_intake import _get_initial_status
-        status = _get_initial_status(db_session, ORG_A_ID)
-        assert status == "new"
-
-    def test_status_is_prospect_when_skip_false(self, db_session, seed_orgs):
-        """When skip_prospect_stage=False, new leads should get status='prospect'."""
-        from app.services.crm_prospect_intake import _get_initial_status
-        org = db_session.query(Organization).filter(Organization.id == ORG_A_ID).first()
-        org.settings = {"crm": {"skip_prospect_stage": False}}
-        db_session.commit()
         status = _get_initial_status(db_session, ORG_A_ID)
         assert status == "prospect"
 
+    def test_status_is_new_when_skip_true(self, db_session, seed_orgs):
+        """When the org opts in (skip_prospect_stage=True), bypass the Prospects inbox."""
+        from app.services.crm_prospect_intake import _get_initial_status
+        org = db_session.query(Organization).filter(Organization.id == ORG_A_ID).first()
+        org.settings = {"crm": {"skip_prospect_stage": True}}
+        db_session.commit()
+        status = _get_initial_status(db_session, ORG_A_ID)
+        assert status == "new"
+
     def test_create_prospect_uses_org_setting(self, db_session, seed_orgs):
-        """Full integration: create_prospect_from_source respects org setting."""
+        """Full integration: create_prospect_from_source respects skip_prospect_stage."""
         from app.services.crm_prospect_intake import create_prospect_from_source
-        # Default: skip_prospect_stage=True → status='new'
+
+        # Default behavior — lead lands in the Prospects inbox.
         lead, action = create_prospect_from_source(
             db=db_session,
             org_id=ORG_A_ID,
@@ -704,8 +709,23 @@ class TestProspectIntakeOrgSettings:
             lead_source="CTM Inbound Call",
             attribution_channel="ctm",
         )
-        assert lead.status == "new"
+        assert lead.status == "prospect"
         assert action == "created"
+
+        # Opt-in path — same source, different org setting → 'new'.
+        org = db_session.query(Organization).filter(Organization.id == ORG_A_ID).first()
+        org.settings = {"crm": {"skip_prospect_stage": True}}
+        db_session.commit()
+        lead2, action2 = create_prospect_from_source(
+            db=db_session,
+            org_id=ORG_A_ID,
+            contact_name="Other Patient",
+            contact_phone="5559876543",
+            lead_source="CTM Inbound Call",
+            attribution_channel="ctm",
+        )
+        assert lead2.status == "new"
+        assert action2 == "created"
 
 
 # ===========================================================================

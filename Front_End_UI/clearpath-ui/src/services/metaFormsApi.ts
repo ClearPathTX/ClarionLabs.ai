@@ -51,10 +51,50 @@ export interface CtmReactor {
   last_synced_at: string | null
   first_seen_at: string | null
   created_at: string | null
+  ctm_tracking_source_id: string | null
+  ctm_tracking_source_sid: string | null
+  tracking_source_linked_at: string | null
 }
 
 export interface CtmReactorUpdate {
   receiver_url?: string | null
+}
+
+export interface CtmTrackingSource {
+  sid: string
+  filter_id: string
+  name: string
+}
+
+export interface TrackingSourceLinkUpdate {
+  ctm_tracking_source_id?: string | null
+  ctm_tracking_source_sid?: string | null
+}
+
+export interface AutoDiscoverRow {
+  reactor_id: string
+  reactor_name: string | null
+  method:
+    | 'discovered'
+    | 'already_linked'
+    | 'no_successful_lead'
+    | 'no_activity_in_ctm'
+    | 'conflict'
+    | 'error'
+  suggested_source_id: string | null
+  suggested_source_sid: string | null
+  suggested_source_name: string | null
+  leads_sampled: number
+  note: string | null
+  applied: boolean
+}
+
+export interface AutoDiscoverResponse {
+  discovered: number
+  applied: number
+  already_linked: number
+  unresolved: number
+  rows: AutoDiscoverRow[]
 }
 
 export interface MetaFormTestResult {
@@ -142,7 +182,7 @@ export interface ManualSyncResponse {
   message: string | null
 }
 
-export type FormHealth = 'healthy' | 'degraded' | 'failing' | 'inactive'
+export type FormHealth = 'healthy' | 'degraded' | 'failing' | 'idle' | 'inactive'
 
 export interface FormHealthCard {
   form_id: string
@@ -151,21 +191,52 @@ export interface FormHealthCard {
   page_name: string | null
   forwarding_enabled: boolean
   ctm_receiver_url_set: boolean
+  ctm_form_reactor_id: string | null
   success_24h: number
   failed_24h: number
+  skipped_24h: number
   queued: number
   last_forwarded_at: string | null
   latest_error: string | null
   health: FormHealth
 }
 
+export interface ReactorHealthCard {
+  id: string | null
+  ctm_reactor_id: string | null
+  name: string
+  tracking_source: string | null
+  receiver_url: string | null
+  forms: FormHealthCard[]
+  success_24h: number
+  failed_24h: number
+  skipped_24h: number
+  queued: number
+  health: FormHealth
+  is_unlinked: boolean
+}
+
 export interface MonitoringOverview {
+  reactors: ReactorHealthCard[]
   forms: FormHealthCard[]
   totals: {
     success_24h: number
     failed_24h: number
+    skipped_24h: number
     forms_failing: number
+    reactors_failing: number
   }
+}
+
+export interface LeadCtmPresence {
+  lead_id: number
+  in_ctm: boolean
+  activity_count: number
+  last_activity_at: string | null
+}
+
+export interface CheckCtmPresenceResponse {
+  results: LeadCtmPresence[]
 }
 
 export interface ListFormLeadsParams {
@@ -294,6 +365,33 @@ class MetaFormsApiService {
     return this.request('/ctm-reactors/refresh', { method: 'POST' })
   }
 
+  async listCtmTrackingSources(): Promise<CtmTrackingSource[]> {
+    return this.request<CtmTrackingSource[]>('/ctm-reactors/tracking-sources')
+  }
+
+  async linkReactorTrackingSource(
+    reactorId: string,
+    update: TrackingSourceLinkUpdate,
+  ): Promise<CtmReactor> {
+    return this.request<CtmReactor>(
+      `/ctm-reactors/${encodeURIComponent(reactorId)}/tracking-source`,
+      { method: 'PATCH', body: JSON.stringify(update) },
+    )
+  }
+
+  async autoDiscoverTrackingSources(
+    opts: { apply?: boolean; overwrite?: boolean } = {},
+  ): Promise<AutoDiscoverResponse> {
+    const params = new URLSearchParams()
+    if (opts.apply !== undefined) params.set('apply', String(opts.apply))
+    if (opts.overwrite !== undefined) params.set('overwrite', String(opts.overwrite))
+    const qs = params.toString() ? `?${params.toString()}` : ''
+    return this.request<AutoDiscoverResponse>(
+      `/ctm-reactors/auto-discover-tracking-sources${qs}`,
+      { method: 'POST' },
+    )
+  }
+
   // -------------------------------------------------------------------------
   // Monitoring + manual sync
   // -------------------------------------------------------------------------
@@ -339,6 +437,13 @@ class MetaFormsApiService {
 
   async getMonitoringOverview(): Promise<MonitoringOverview> {
     return this.request<MonitoringOverview>('/monitoring/overview')
+  }
+
+  async checkCtmPresence(leadIds: number[]): Promise<CheckCtmPresenceResponse> {
+    return this.request<CheckCtmPresenceResponse>('/leads/check-ctm-presence', {
+      method: 'POST',
+      body: JSON.stringify({ lead_ids: leadIds }),
+    })
   }
 
   async resyncSingleLead(

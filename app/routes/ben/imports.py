@@ -243,7 +243,8 @@ async def _run_eligibility_check(
 
         # Thread policy_context so the matcher can resolve the entered policy's
         # honest status when Stedi returns multiple planStatus[] entries.
-        # ClickUp 86e12jq67.
+        # ClickUp 86e12jq67. member_id lets the parser resolve BCBS home plans
+        # from the alpha prefix instead of trusting the BlueCard routing partner.
         parsed = stedi_service.parse_response(
             response_payload,
             policy_context={
@@ -251,6 +252,7 @@ async def _run_eligibility_check(
                 "plan_name": policy.plan_name,
                 "payer_name": policy.payer_name,
             },
+            member_id=policy.member_id,
         )
 
         db_check.request_payload = request_payload

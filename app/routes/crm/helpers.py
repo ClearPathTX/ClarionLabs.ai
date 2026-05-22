@@ -174,21 +174,30 @@ def get_contact_or_403(
 # RBAC Permission Checking
 # =========================================================================
 
-# Role hierarchy: owner > admin > member > biller > viewer
-# Biller is an external role (billing company) with access ONLY to VOB endpoints.
-ROLE_HIERARCHY = {'owner': 4, 'admin': 3, 'member': 2, 'biller': 1, 'viewer': 0}
+# Role hierarchy (fallback only). Capability checks are the canonical gate;
+# this hierarchy exists so `require_role` calls without a `capability=` arg
+# (e.g. /pitch-notes/recent which has no semantic capability) still work.
+# `editor` / `viewer` are retained at 0 so any stragglers from before the
+# 194 backfill still fail closed instead of crashing on KeyError.
+ROLE_HIERARCHY = {
+    'owner': 4, 'admin': 3, 'manager': 3,
+    'rep': 2, 'member': 2,
+    'biller': 1,
+    'editor': 0, 'viewer': 0,
+}
 
 
 def get_member_role(user: Optional[User], org_id: Optional[str], app_db: Session) -> str:
-    """Get the user's role in the organization. Returns 'viewer' as default."""
+    """Get the user's role in the organization. Returns 'rep' as default
+    (matches `useCapability.ts` frontend default after the PR 4 backfill)."""
     if not user or not org_id:
-        return 'viewer'
+        return 'rep'
     member = app_db.query(OrganizationMember).filter(
         OrganizationMember.user_id == user.id,
         OrganizationMember.organization_id == org_id,
         OrganizationMember.status == 'active',
     ).first()
-    return member.role if member else 'viewer'
+    return member.role if member else 'rep'
 
 
 def is_biller_role(user: Optional[User], org_id: Optional[str], app_db: Session) -> bool:
@@ -202,8 +211,62 @@ def reject_biller(user: Optional[User], org_id: Optional[str], app_db: Session):
         raise HTTPException(status_code=403, detail="Biller role can only access VOB endpoints")
 
 
-def require_role(user: Optional[User], org_id: Optional[str], app_db: Session, min_role: str = 'member'):
-    """Raise 403 if the user's role is below the minimum required."""
+def require_role(
+    user: Optional[User],
+    org_id: Optional[str],
+    app_db: Session,
+    min_role: str = 'rep',
+    capability: Optional[str] = None,
+):
+    """Raise 403 unless the user can perform the action.
+
+    Capability-first: when `capability` is provided, the call passes if the
+    per-org / per-group RBAC matrix grants it. Hierarchy fallback: if the
+    capability is unset or doesn't grant, the user's org-membership role
+    must meet `min_role` on `ROLE_HIERARCHY`. The hierarchy fallback exists
+    only so endpoints without a semantically-fitting capability (e.g. a
+    role-tiered display gate) still work — new routes should pass
+    `capability=` explicitly.
+    """
     role = get_member_role(user, org_id, app_db)
-    if ROLE_HIERARCHY.get(role, 0) < ROLE_HIERARCHY.get(min_role, 0):
-        raise HTTPException(status_code=403, detail=f"Requires {min_role} role or higher")
+
+    if capability and user and org_id:
+        from app.core.capability_gate import effective_capability
+        try:
+            if effective_capability(
+                user_id=user.id,
+                org_id=org_id,
+                role=role,
+                capability_key=capability,
+                db=app_db,
+            ):
+                return
+        except Exception:
+            # Capability lookup failure must not grant access.
+            pass
+
+    if ROLE_HIERARCHY.get(role, 0) >= ROLE_HIERARCHY.get(min_role, 0):
+        return
+
+    raise HTTPException(status_code=403, detail=f"Requires {min_role} role or higher")
+
+
+def require_org_for_writer(user: Optional[User], org_id: Optional[str]):
+    """Refuse mutating requests that aren't bound to a specific org.
+
+    Why: API-key auth resolves to ``user=None`` / ``org_id=None`` and would
+    sail past per-org RLS filters on writer endpoints (parse-pdf, apply-parsed,
+    file upload, etc.). Reader endpoints can be more permissive; writers must
+    not. Also catches a logged-in JWT user whose ``organization_members`` row
+    is missing or inactive.
+    """
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="API-key auth is not allowed on this endpoint — use a user JWT",
+        )
+    if not org_id:
+        raise HTTPException(
+            status_code=403,
+            detail="No active organization membership for this user",
+        )

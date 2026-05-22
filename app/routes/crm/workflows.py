@@ -76,7 +76,7 @@ async def create_rule(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
-    require_role(user, org_id, app_db, 'admin')
+    require_role(user, org_id, app_db, 'admin', capability='crm.workflow.manage')
 
     if data.action_type not in ('create_task', 'send_notification', 'change_field', 'send_email_blast'):
         raise HTTPException(status_code=400, detail="Invalid action_type")
@@ -111,7 +111,7 @@ async def update_rule(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
-    require_role(user, org_id, app_db, 'admin')
+    require_role(user, org_id, app_db, 'admin', capability='crm.workflow.manage')
 
     rule = db.query(CRMWorkflowRule).filter(
         CRMWorkflowRule.id == rule_id,
@@ -136,7 +136,7 @@ async def delete_rule(
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
-    require_role(user, org_id, app_db, 'admin')
+    require_role(user, org_id, app_db, 'admin', capability='crm.workflow.manage')
 
     rule = db.query(CRMWorkflowRule).filter(
         CRMWorkflowRule.id == rule_id,

@@ -24,9 +24,10 @@ from app.routes.prospector import router as prospector_router
 from app.routes.device_api import router as device_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
+from app.routes.schedule import router as schedule_router
 from app.routes.analyst_api import router as analyst_router
 # Phase 7 Track A1 — workflow-multiplier routers (templates + schedules + notes).
-from app.routes import templates_api, notes_api
+from app.routes import templates_api, notes_api, b_notes_api
 # Phase 8 Track A1 — chart annotations + analysis share-link routers.
 from app.routes import chart_annotations_api, analysis_share_api
 from app.routes.command_center_api import router as command_center_router
@@ -160,6 +161,13 @@ app.include_router(notification_api.router)  # Notification endpoints
 # Phase 7 Track A1 — workflow multipliers.
 app.include_router(templates_api.router)  # Saved analyses (templates) + schedules + runs
 app.include_router(notes_api.router)      # Inline per-message notes + FTS search
+app.include_router(b_notes_api.router)    # B Notes — floating user notepad
+# Also mount under /api so the frontend's /api/b-notes path resolves when
+# requests go directly to the backend (e.g. local dev with VITE_API_URL set
+# to http://localhost:8000, bypassing the Vite proxy that strips /api). Prod
+# nginx strips /api before forwarding, so the bare-path mount covers prod;
+# the /api mount covers direct-backend dev.
+app.include_router(b_notes_api.router, prefix="/api")
 # Phase 8 / Phase 10 — annotations + share-this-analysis.
 app.include_router(chart_annotations_api.router)  # Per-org chart annotations (operational events)
 app.include_router(analysis_share_api.router)     # PDF + public-link share for assistant messages
@@ -189,6 +197,7 @@ app.include_router(ben_router)  # B.E.N. - Benefits Eligibility Navigator (modul
 app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(auto_dialer_router)  # Auto-Dialer - Transfer dialer for live reps (modular)
+app.include_router(schedule_router)  # Schedule - Org admin shift management + rep slot self-claim
 app.include_router(device_router)  # Device API - Mac Mini agent communication (heartbeat, message queue)
 app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Lead management, stats, status updates
 app.include_router(message_templates_api.router)  # Message Templates - Mac Mini iMessage auto-messaging for leads
@@ -233,8 +242,10 @@ app.include_router(admin_meta_pages_api.router)  # Admin Meta Pages - leadgen we
 
 # Request body size limit — 10 MB for API endpoints (defense-in-depth alongside nginx)
 MAX_BODY_SIZE = 10 * 1024 * 1024  # 10 MB
-# Paths exempt from the body size limit (file upload endpoints)
-_LARGE_UPLOAD_PATHS = {"/crm/import-wizard/analyze"}
+# Paths exempt from the body size limit (file upload endpoints).
+# Currently empty — re-add a path here if a future endpoint needs to accept
+# bodies larger than MAX_BODY_SIZE.
+_LARGE_UPLOAD_PATHS: set[str] = set()
 
 
 @app.middleware("http")

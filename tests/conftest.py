@@ -100,6 +100,23 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
     return "INTEGER"
 
 
+# Several models use Postgres-only `sa.text("'{}'::jsonb")` style server_defaults.
+# Under SQLite, the `::jsonb` cast is a parse error. Strip Postgres cast suffixes
+# at compile time so the column inherits the literal default.
+import re as _re
+from sqlalchemy.sql.elements import TextClause as _TextClause
+
+_PG_CAST = _re.compile(r"::\s*\w+")
+
+
+@compiles(_TextClause, "sqlite")
+def _compile_textclause_sqlite(element, compiler, **kw):
+    text = element.text
+    # Drop Postgres cast suffixes (e.g. ::jsonb, ::uuid). Defaults like 'now()'
+    # stay as bare text; SQLite parses them as functions / literals just fine.
+    return _PG_CAST.sub("", text)
+
+
 # Now it's safe to import app modules
 # NOTE: We import individual route modules instead of app.main to avoid
 # importing heavy ML libraries (xgboost, lightgbm, etc.) that require
@@ -129,6 +146,10 @@ from app.models.sqlalchemy_models import (
     ChatRoom, ChatRoomMember, ChatRoomMessage,
     # CRM note/follower/pre-screen models
     CRMAccount, CRMContact, CRMLeadNote, CRMLeadFollower, CRMPreScreenRecord,
+    # Workflow rules — prospect intake evaluates them on create; without this
+    # the create path logs a "no such table: crm_workflow_rules" warning and
+    # tests get noisy stderr (and the workflow side-effects silently no-op).
+    CRMWorkflowRule,
     # Invitation model
     OrganizationInvitation,
     # B.E.N. eligibility models
@@ -138,8 +159,37 @@ from app.models.sqlalchemy_models import (
     UserPreferences, MetaAdsInsightsDaily,
     # Phase 7 — workflow multipliers (templates / schedules / runs / notes).
     Template, TemplateSchedule, TemplateRun, MessageNote,
+    # B Notes — floating user notepad.
+    BNote,
     # Phase 8 / Phase 10 — chart annotations + analysis share-link.
     ChartAnnotation, AnalysisShareLink,
+    # Schedule module — org-scoped shifts + slots + audit log.
+    ScheduleTemplate, ScheduleTemplateSlot, ScheduleShift, ScheduleSlot,
+    ScheduleEventLog,
+    # BAA — click-through acceptance + posture + sub-processors.
+    # require_capability touches RoleCapability + UserGroupCapabilityOverride
+    # unconditionally; we register them so the gate doesn't 500 in tests.
+    BAAAcceptance, BAADocument, BAASignatory, BAAPostureItem, SubProcessor,
+    Capability, RoleCapability,
+    OrganizationUserGroup, OrganizationUserGroupMember,
+    UserGroupCapabilityOverride,
+    # SF mapping schema — needed for sf_transfer_bootstrap tests; INSERTs
+    # under SQLite fail without these tables even when FKs are nullable.
+    OrganizationSalesforceObject, OrganizationSalesforceField,
+    # Meta Pages — needed for meta_leads_health_tasks tests.
+    # OrganizationOAuthConnection is the target of OrganizationMetaPage's
+    # nullable oauth_connection_id FK; SQLite needs the table present.
+    OrganizationMetaPage, OrganizationOAuthConnection,
+    # OutboundEmailLog — EmailService.send_email() writes a row per attempt
+    # (sent | failed | suppressed). Tests that exercise the send path under
+    # SQLite need the table; the model itself has no FKs so order is free.
+    OutboundEmailLog,
+    # CRMNotificationPrefDefault — R7 default-lookup fallback. No FK; tests
+    # that hit get_user_crm_pref expect the table to exist (even empty).
+    CRMNotificationPrefDefault,
+    # OrganizationEmailSettings — R4 per-org sender override. No FK; the
+    # send-email path calls get_org_sender() which queries this table.
+    OrganizationEmailSettings,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.models.saas_models import SaaSRefreshToken
@@ -195,6 +245,7 @@ _TEST_TABLES = [
     CRMLeadNote.__table__,
     CRMLeadFollower.__table__,
     CRMPreScreenRecord.__table__,
+    CRMWorkflowRule.__table__,
     # --- Invitations (FK → organizations, users) ---
     OrganizationInvitation.__table__,
     # --- B.E.N. eligibility chain (FK order: payer → patient → policy → check) ---
@@ -203,6 +254,12 @@ _TEST_TABLES = [
     BenEligibilityCheck.__table__,
     # --- SaaS refresh tokens (FK → users) ---
     SaaSRefreshToken.__table__,
+    # --- SF mapping schema (object before field; field.object_id → object.id) ---
+    OrganizationSalesforceObject.__table__,
+    OrganizationSalesforceField.__table__,
+    # --- Meta Pages (FK → organizations + organization_oauth_connections) ---
+    OrganizationOAuthConnection.__table__,
+    OrganizationMetaPage.__table__,
     # --- Phase 6 — anomaly detector deps ---
     UserPreferences.__table__,
     MetaAdsInsightsDaily.__table__,
@@ -214,15 +271,52 @@ _TEST_TABLES = [
     TemplateSchedule.__table__,
     TemplateRun.__table__,
     MessageNote.__table__,
+    BNote.__table__,
     # Phase 8 / Phase 10 — chart annotations FK to User; analysis-share-links
     # FK to Message + Conversation + User. Both register cleanly after the
     # Phase 7 set above.
     ChartAnnotation.__table__,
     AnalysisShareLink.__table__,
+    # Schedule module — FK chain: templates → template_slots, shifts →
+    # template (nullable) + slots, event_logs → templates+shifts+slots
+    # (all nullable). Register parents first under SQLite FK enforcement.
+    ScheduleTemplate.__table__,
+    ScheduleTemplateSlot.__table__,
+    ScheduleShift.__table__,
+    ScheduleSlot.__table__,
+    ScheduleEventLog.__table__,
+    # --- RBAC capability tables (require_capability touches these on every
+    # gated route, so they must exist under SQLite even if a test doesn't
+    # seed any rows). FK chain: Capability (key) <- RoleCapability,
+    # OrganizationUserGroup -> OrganizationUserGroupMember; overrides FK to
+    # all three. ---
+    Capability.__table__,
+    RoleCapability.__table__,
+    OrganizationUserGroup.__table__,
+    OrganizationUserGroupMember.__table__,
+    UserGroupCapabilityOverride.__table__,
+    # --- BAA — click-through + posture + sub-processors. ---
+    # SubProcessor and BAAPostureItem have no FKs to other tables here.
+    # BAADocument FKs organizations + users; BAASignatory FKs BAADocument;
+    # BAAAcceptance FKs organizations + users.
+    SubProcessor.__table__,
+    BAAPostureItem.__table__,
+    BAADocument.__table__,
+    BAASignatory.__table__,
+    BAAAcceptance.__table__,
+    # --- Email infrastructure (no FKs; soft pointers to org/user). ---
+    # OutboundEmailLog is written by EmailService.send_email() on every attempt.
+    OutboundEmailLog.__table__,
+    # OrganizationEmailSettings is queried by get_org_sender() on every send.
+    OrganizationEmailSettings.__table__,
+    # CRMNotificationPrefDefault is queried by get_user_crm_pref() as a
+    # fallback before the in-code DEFAULT_PREFS dict.
+    CRMNotificationPrefDefault.__table__,
 ]
 
 # Import only the route modules needed for tenant isolation tests
 from app.routes import (
+    auth_api,
     conversation_api,
     notification_api,
     message_templates_api,
@@ -231,12 +325,15 @@ from app.routes import (
     messenger_api,
     saas_invitation_api,
     saas_api,
+    saas_baa_api,
+    b_notes_api,
 )
 from app.routes.crm import router as crm_router
 from app.routes.ben import router as ben_router
 
 # Build a minimal FastAPI app with just the routers under test
 app = FastAPI(title="Tenant Isolation Test App")
+app.include_router(auth_api.router)
 app.include_router(conversation_api.router)
 app.include_router(notification_api.router)
 app.include_router(message_templates_api.router)
@@ -246,7 +343,9 @@ app.include_router(crm_router)
 app.include_router(messenger_api.router)
 app.include_router(saas_invitation_api.router)
 app.include_router(saas_api.router)
+app.include_router(saas_baa_api.router)
 app.include_router(ben_router)
+app.include_router(b_notes_api.router)
 
 
 # ---------------------------------------------------------------------------

@@ -1,11 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   X, Shield, CheckCircle2, XCircle, AlertTriangle,
-  Upload, Trash2, FileText, Loader2, User, Download, ScanSearch, Check,
+  Upload, Trash2, FileText, Loader2, User, Download, ScanSearch,
 } from 'lucide-react'
 import { crmApi } from '../../services/crmApi'
 import type { VOBDetailResponse, VOBUpdateRequest, BenEligibilitySummary, VOBParsePDFResponse } from '../../services/crmApi'
 import { CollapsibleSection } from './CollapsibleSection'
+import { ParsedFieldsReviewPanel } from './ParsedFieldsReviewPanel'
+import { PolicyDetailsBlocks, hasPolicyData } from './PolicyDetailsSection'
+import { VOBFilesList } from './VOBFilesList'
 import { useCRM } from '../../contexts/CRMContext'
 
 /* ------------------------------------------------------------------ */
@@ -269,6 +272,10 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
   const [showParseReview, setShowParseReview] = useState(false)
   const [applyingParsed, setApplyingParsed] = useState(false)
   const parseFileInputRef = useRef<HTMLInputElement>(null)
+  // Bumped after every successful parse so VOBFilesList refetches the
+  // attached-files list and shows the newly auto-saved PDF without
+  // requiring a full drawer remount.
+  const [filesRefreshKey, setFilesRefreshKey] = useState(0)
 
   /* ── Fetch ──────────────────────────────────────────────────────── */
 
@@ -420,6 +427,9 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
     try {
       const result = await crmApi.parseVobPdf(detail.lead_id, detail.id, file)
       setParsedResult(result)
+      // Parse-pdf endpoint auto-saves the source PDF to S3 + CRMLeadFile,
+      // so refresh the attached-files list to surface the new row.
+      setFilesRefreshKey((k) => k + 1)
       if (result.error) {
         console.error('Parse error:', result.error)
       } else {
@@ -437,10 +447,18 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
     if (!detail || !parsedResult) return
     setApplyingParsed(true)
     try {
+      // Forward the FULL parser output (not just filtered updates) so the
+      // server can stash field_map + sections in parsed_pdf_data JSONB.
+      // Without this, any parsed field outside the column allowlist is lost.
       await crmApi.applyParsedVobPdf(detail.lead_id, detail.id, {
         vob_updates: parsedResult.vob_updates,
         lead_updates: parsedResult.lead_updates,
         save_full_parsed: true,
+        field_map: parsedResult.field_map,
+        sections: parsedResult.sections,
+        coverage_services: parsedResult.coverage_services,
+        accreditations: parsedResult.accreditations,
+        parse_quality: parsedResult.parse_quality,
       })
       setShowParseReview(false)
       setParsedResult(null)
@@ -575,6 +593,95 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 </CollapsibleSection>
               )}
 
+              {/* ── Section 1b: VOB Source Documents (auto-saved on parse) ── */}
+              {/* Every PDF the biller uploads + parses is persisted to S3 + */}
+              {/* CRMLeadFile so admins can re-pull the original document */}
+              {/* weeks later (payer disputes, audit reviews, etc.). */}
+              <CollapsibleSection title="VOB Source Documents" icon={<FileText className="w-4 h-4" />} accentColor="blue" defaultOpen>
+                <VOBFilesList leadId={detail.lead_id} vobId={detail.id} refreshKey={filesRefreshKey} />
+              </CollapsibleSection>
+
+              {/* ── Section 1c: Policy & Coverage Details (auto-filled from PDF) ─ */}
+              {/* Renders inside CollapsibleSection so the chrome matches the */}
+              {/* surrounding sections. hasPolicyData() short-circuits the */}
+              {/* whole section for legacy rows so the drawer doesn't grow an */}
+              {/* empty "PDF data" stub when none has been parsed yet. */}
+              {hasPolicyData(detail) && (
+                <CollapsibleSection title="Policy & Coverage Details" icon={<FileText className="w-4 h-4" />} accentColor="teal" defaultOpen>
+                  <PolicyDetailsBlocks detail={detail} />
+                </CollapsibleSection>
+              )}
+
+              {/* ── Section 1d: Additional VOB Fields (editable, migration 195) ─ */}
+              {/* Promoted to inline-editable columns so billers can correct a */}
+              {/* miss-parse without re-uploading. Grouped to mirror the source */}
+              {/* PDF's section structure (Subscriber → Pharmacy → Flags → ...). */}
+              <CollapsibleSection title="Additional VOB Fields" icon={<FileText className="w-4 h-4" />} accentColor="cyan" defaultOpen={false}>
+                <div className="space-y-3">
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Subscriber Details</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="SSN (masked)" value={detail.subscriber_ssn} onSave={v => saveField('subscriber_ssn', v)} disabled={isFinalized} />
+                      <InlineField label="Relationship" value={detail.subscriber_relationship} onSave={v => saveField('subscriber_relationship', v)} disabled={isFinalized} />
+                      <InlineField label="Address" value={detail.subscriber_address} type="textarea" onSave={v => saveField('subscriber_address', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Pharmacy</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Pharmacy Vendor" value={detail.pharmacy_vendor} onSave={v => saveField('pharmacy_vendor', v)} disabled={isFinalized} />
+                      <InlineField label="Pharmacy Phone" value={detail.pharmacy_vendor_phone} onSave={v => saveField('pharmacy_vendor_phone', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Plan Flags</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="VOB Complete" value={detail.vob_complete} onSave={v => saveField('vob_complete', v)} disabled={isFinalized} />
+                      <InlineField label="AOB / PTP" value={detail.aob_ptp} onSave={v => saveField('aob_ptp', v)} disabled={isFinalized} />
+                      <InlineField label="Primary Policy" value={detail.is_primary_policy} onSave={v => saveField('is_primary_policy', v)} disabled={isFinalized} />
+                      <InlineField label="COBRA" value={detail.cobra} onSave={v => saveField('cobra', v)} disabled={isFinalized} />
+                      <InlineField label="Through Employer" value={detail.plan_through_employer} onSave={v => saveField('plan_through_employer', v)} disabled={isFinalized} />
+                      <InlineField label="Month-to-Month" value={detail.month_to_month_plan} onSave={v => saveField('month_to_month_plan', v)} disabled={isFinalized} />
+                      <InlineField label="ACA Plan" value={detail.aca_plan} onSave={v => saveField('aca_plan', v)} disabled={isFinalized} />
+                      <InlineField label="Ded → OOP" value={detail.ded_applies_to_oop} onSave={v => saveField('ded_applies_to_oop', v)} disabled={isFinalized} />
+                      <InlineField label="Coins → OOP" value={detail.coins_apply_to_oop} onSave={v => saveField('coins_apply_to_oop', v)} disabled={isFinalized} />
+                      <InlineField label="UA Covered" value={detail.ua_covered} onSave={v => saveField('ua_covered', v)} disabled={isFinalized} />
+                      <InlineField label="Freestanding OK" value={detail.freestanding_facility_covered} onSave={v => saveField('freestanding_facility_covered', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Plan Attributes</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Plan Year Type" value={detail.plan_year_calendar_year} onSave={v => saveField('plan_year_calendar_year', v)} disabled={isFinalized} />
+                      <InlineField label="Ind/Family" value={detail.individual_family_plan} onSave={v => saveField('individual_family_plan', v)} disabled={isFinalized} />
+                      <InlineField label="Last COB Date" value={detail.date_of_last_cob} onSave={v => saveField('date_of_last_cob', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Cost-Share Rules</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="OON Fee Schedule" value={detail.oon_fee_schedule} onSave={v => saveField('oon_fee_schedule', v)} disabled={isFinalized} />
+                      <InlineField label="Preexisting Excl." value={detail.preexisting_exclusions} type="textarea" onSave={v => saveField('preexisting_exclusions', v)} disabled={isFinalized} />
+                      <InlineField label="3rd-Party Pricing" value={detail.third_party_pricing} onSave={v => saveField('third_party_pricing', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Drug Screen / UA</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="Dollar Limits" value={detail.dollar_limits} onSave={v => saveField('dollar_limits', v)} disabled={isFinalized} />
+                      <InlineField label="UA Restrictions" value={detail.ua_limits_restrictions} type="textarea" onSave={v => saveField('ua_limits_restrictions', v)} disabled={isFinalized} />
+                      <InlineField label="Code 80305" value={detail.ua_code_80305} onSave={v => saveField('ua_code_80305', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-1 text-[10px] uppercase tracking-wider text-(--ink-mute)">Other</h4>
+                    <div className="divide-y divide-(--hairline-2)/20">
+                      <InlineField label="State Restrictions" value={detail.state_restrictions} type="textarea" onSave={v => saveField('state_restrictions', v)} disabled={isFinalized} />
+                    </div>
+                  </div>
+                </div>
+              </CollapsibleSection>
+
               {/* ── Section 2: Biller Review (editable) ────────── */}
               <CollapsibleSection title="Biller Review" icon={<FileText className="w-4 h-4" />} accentColor="cyan" defaultOpen>
                 <div className="divide-y divide-(--hairline-2)/20">
@@ -657,113 +764,14 @@ export function VOBDetailDrawer({ open, onClose, vobId, leadId, onUpdate }: VOBD
                 </div>
               </CollapsibleSection>
 
-              {/* ── Parse Review Modal ────────────────────────── */}
+              {/* ── Parse Review Panel ────────────────────────── */}
               {showParseReview && parsedResult && (
-                <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <ScanSearch className="w-4 h-4 text-violet-400" />
-                      <span className="text-sm font-semibold text-(--ink)">Parsed VOB Fields</span>
-                    </div>
-                    <button onClick={() => { setShowParseReview(false); setParsedResult(null) }} className="p-1 text-(--ink-mute) hover:text-(--ink)">
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Quality badge */}
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                      parsedResult.parse_quality === 'full' ? 'bg-emerald-500/10 text-emerald-400' :
-                      parsedResult.parse_quality === 'partial' ? 'bg-amber-500/10 text-amber-400' :
-                      'bg-red-500/10 text-red-400'
-                    }`}>
-                      {parsedResult.parse_quality.toUpperCase()}
-                    </span>
-                    <span className="text-[10px] text-(--ink-mute)">
-                      {parsedResult.fields_extracted} fields with values
-                    </span>
-                  </div>
-
-                  {parsedResult.error && (
-                    <p className="text-xs text-(--crit)">{parsedResult.error}</p>
-                  )}
-
-                  {/* Fields to apply to VOB record */}
-                  {Object.keys(parsedResult.vob_updates).length > 0 && (
-                    <div>
-                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute) mb-1.5">VOB Record Updates</p>
-                      <div className="space-y-1">
-                        {Object.entries(parsedResult.vob_updates).map(([col, val]) => (
-                          <div key={col} className="flex items-center justify-between py-1 px-2 bg-(--surface-2) rounded-lg text-xs">
-                            <span className="text-(--ink-mute) w-32 shrink-0">{col.replace(/_/g, ' ')}</span>
-                            <span className="text-(--ink) text-right truncate">{String(val)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Fields to apply to lead */}
-                  {Object.keys(parsedResult.lead_updates).length > 0 && (
-                    <div>
-                      <p className="text-[10px] uppercase tracking-wider text-(--ink-mute) mb-1.5">Lead Updates</p>
-                      <div className="space-y-1">
-                        {Object.entries(parsedResult.lead_updates).map(([col, val]) => (
-                          <div key={col} className="flex items-center justify-between py-1 px-2 bg-(--surface-2) rounded-lg text-xs">
-                            <span className="text-(--ink-mute) w-32 shrink-0">{col.replace(/_/g, ' ')}</span>
-                            <span className="text-(--ink) text-right truncate">{String(val)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Extracted sections (read-only summary) */}
-                  {Object.entries(parsedResult.sections).filter(([, fields]) => Object.values(fields).some(v => v)).length > 0 && (
-                    <details className="text-xs">
-                      <summary className="text-(--ink-mute) cursor-pointer hover:text-(--ink) py-1">
-                        View all extracted fields ({parsedResult.fields_extracted} with values)
-                      </summary>
-                      <div className="mt-2 space-y-2 max-h-60 overflow-y-auto">
-                        {Object.entries(parsedResult.sections).map(([section, fields]) => {
-                          const filledFields = Object.entries(fields).filter(([, v]) => v)
-                          if (filledFields.length === 0) return null
-                          return (
-                            <div key={section}>
-                              <p className="text-[10px] uppercase tracking-wider text-violet-400 mb-1">
-                                {section.replace(/_/g, ' ')}
-                              </p>
-                              {filledFields.map(([key, val]) => (
-                                <div key={key} className="flex items-center justify-between py-0.5 px-2">
-                                  <span className="text-(--ink-mute)">{key.replace(/_/g, ' ')}</span>
-                                  <span className="text-(--ink) text-right truncate max-w-[180px]">{val}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </details>
-                  )}
-
-                  {/* Action buttons */}
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      onClick={handleApplyParsed}
-                      disabled={applyingParsed || (Object.keys(parsedResult.vob_updates).length === 0 && Object.keys(parsedResult.lead_updates).length === 0)}
-                      className="flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-xl bg-violet-500 text-white hover:bg-violet-600 transition-colors disabled:opacity-50"
-                    >
-                      {applyingParsed ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                      {applyingParsed ? 'Applying...' : 'Apply Fields'}
-                    </button>
-                    <button
-                      onClick={() => { setShowParseReview(false); setParsedResult(null) }}
-                      className="px-4 py-2 text-sm font-medium rounded-xl border border-(--hairline-2) text-(--ink-soft) hover:bg-(--surface-3)/30 transition-colors"
-                    >
-                      Discard
-                    </button>
-                  </div>
-                </div>
+                <ParsedFieldsReviewPanel
+                  result={parsedResult}
+                  applying={applyingParsed}
+                  onApply={handleApplyParsed}
+                  onDiscard={() => { setShowParseReview(false); setParsedResult(null) }}
+                />
               )}
 
               {/* ── Finalized info ─────────────────────────────── */}

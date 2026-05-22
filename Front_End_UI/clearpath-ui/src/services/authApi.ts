@@ -27,11 +27,26 @@ export interface LoginResponse {
   user_type: 'internal' | 'saas'
 }
 
+/** Org-membership snapshot returned by `/auth/me` and `/saas/profile`.
+ *
+ *  Drives the capability gate. `role` here is the org-membership role
+ *  (`owner|admin|manager|rep|biller`) — distinct from `User.role`, which is
+ *  the legacy Clarion-internal axis (`clearpath_employee|rep|rep_admin|...`).
+ *  All capability checks should read `user.membership?.role`. */
+export interface UserMembership {
+  organization_id: string
+  role: string
+  status: string
+}
+
 export interface User {
   id: number | string
   email: string
   full_name: string
   is_active: boolean
+  /** Legacy Clarion-internal role axis. For RBAC capability gating use
+   *  `membership.role` instead. Kept here for the staff/dialer surfaces
+   *  that still distinguish `rep` vs `rep_admin` vs `clearpath_employee`. */
   role?: string
   company_name?: string
   subscription_tier?: string
@@ -48,6 +63,10 @@ export interface User {
    *  Postgres `users.last_login` column). Returned by `/auth/me`. The
    *  Phase 7 "What changed" CTA reads this to compute its window. */
   last_login?: string | null
+  /** Active org-membership for this user. Populated by the backend join in
+   *  `/auth/me`. May be null for users with no active membership (rare;
+   *  Clarion-internal accounts not backfilled into an org). */
+  membership?: UserMembership | null
 }
 
 class AuthApiService {
@@ -101,6 +120,8 @@ class AuthApiService {
       }))
       // Set marker for SaaS user
       localStorage.setItem('is_saas_user', 'true')
+      // Wipe legacy/internal keys so multipart endpoints don't pick a stale token.
+      localStorage.removeItem('token')
     } else {
       // Store internal user data
       this.setToken(data.access_token)
@@ -156,6 +177,8 @@ class AuthApiService {
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_user')
     localStorage.removeItem('is_saas_user')
+    // Sweep the legacy 'token' key in case anything wrote it.
+    localStorage.removeItem('token')
     // Clear per-session feature probes (e.g. BEN access) so the next
     // user on this browser doesn't inherit them.
     try {
@@ -251,11 +274,26 @@ class AuthApiService {
   }
 
   /**
-   * Check if current user is client
+   * Check if current user is a true "client" account with no app access.
+   *
+   * The legacy `User.role === 'client'` value was set on a) genuine
+   * limited-access client accounts AND b) every SaaS tenant by default
+   * (it's the User model column default). After PR 1's
+   * `repairLegacySession()` started hydrating `auth_user` from `/auth/me`
+   * for SaaS users too, this method began incorrectly returning `true`
+   * for all SaaS tenants — hiding the BEN widget and other surfaces.
+   *
+   * The right test: a "client" account is one with `User.role === 'client'`
+   * AND `user_type === 'internal'`. SaaS tenants are `user_type === 'saas'`
+   * and have access to everything their org membership permits.
    */
   isClient(): boolean {
-    const user = this.getUser()
-    return user?.role === 'client'
+    const user = this.getUser() as { role?: string; user_type?: string } | null
+    if (!user) return false
+    if (user.role !== 'client') return false
+    // SaaS tenants default to `role: 'client'` on the users table but are
+    // full app users — they're not the "client" axis this method gates on.
+    return user.user_type !== 'saas'
   }
 
   /**
@@ -311,6 +349,18 @@ class AuthApiService {
       // and returns a user record carrying user_type.
       const fresh = await this.getCurrentUser()
       this.setUser(fresh)
+      // Bust per-session feature probes so they re-evaluate against the
+      // refreshed user shape. The BEN widget caches a `denied` result when
+      // its probe 403s; if the session refresh just changed who we are
+      // (e.g. user_type became known, membership populated), the old probe
+      // result is stale.
+      try {
+        sessionStorage.removeItem('ben_access_v1')
+        sessionStorage.removeItem('ben_access_v2')
+        sessionStorage.removeItem('ben_access_v3')
+      } catch {
+        // ignore
+      }
     } catch {
       // Token may be stale; let the next authenticated request handle it.
     }

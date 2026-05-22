@@ -188,7 +188,7 @@ async def get_leads(
             query = query.filter(CRMLead.assigned_to_user_id == assigned_to)
 
         if search:
-            from app.core.pii_encryption import compute_pii_hash
+            from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
             search_term = search.strip()
 
             # Non-PII fields: lead_id and gclid (not encrypted, use prefix match)
@@ -197,10 +197,13 @@ async def get_leads(
                 CRMLead.gclid.ilike(f"{search_term}%"),
             ]
 
-            # PII fields: try exact match via hash
+            # PII fields: try exact match via hash. compute_crm_phone_hash
+            # returns None unless the search term has exactly 10 digits, which
+            # matches the write-side strictness — partial-digit searches won't
+            # add a phone filter (would never match a strict hash anyway).
             digits_only = ''.join(filter(str.isdigit, search_term))
-            if len(digits_only) >= 7:
-                phone_hash = compute_pii_hash(digits_only, "phone")
+            if digits_only:
+                phone_hash = compute_crm_phone_hash(digits_only)
                 if phone_hash:
                     search_conditions.append(CRMLead.contact_phone_hash == phone_hash)
             if "@" in search_term:
@@ -318,7 +321,7 @@ async def get_deleted_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
-        require_role(user, org_id, app_db, 'admin')  # RBAC: viewing deleted leads requires admin
+        require_role(user, org_id, app_db, 'admin', capability='crm.lead.delete')  # RBAC: viewing deleted leads requires admin
 
         query = db.query(CRMLead).filter(CRMLead.is_deleted == True)
 
@@ -793,7 +796,7 @@ async def import_leads_csv(
         "how_heard": "how_did_you_hear",
     }
 
-    from app.core.pii_encryption import compute_pii_hash
+    from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 
     created = 0
     errors = []
@@ -817,7 +820,7 @@ async def import_leads_csv(
                 contact_city=row.get("contact_city"),
                 contact_state=row.get("contact_state"),
                 contact_zip=row.get("contact_zip"),
-                contact_phone_hash=compute_pii_hash(row.get("contact_phone"), "phone") if row.get("contact_phone") else None,
+                contact_phone_hash=compute_crm_phone_hash(row.get("contact_phone")),
                 contact_email_hash=compute_pii_hash(row.get("contact_email"), "email") if row.get("contact_email") else None,
                 contact_name_hash=compute_pii_hash(row.get("contact_name"), "name") if row.get("contact_name") else None,
                 notes=row.get("notes"),
@@ -989,7 +992,7 @@ async def create_lead(
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
 
         # Create the new lead
-        from app.core.pii_encryption import compute_pii_hash
+        from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
         new_lead = CRMLead(
             organization_id=org_id,
             lead_id=lead_id,
@@ -1005,7 +1008,7 @@ async def create_lead(
             contact_state=lead_data.contact_state,
             contact_zip=lead_data.contact_zip,
             # PII hash columns for search
-            contact_phone_hash=compute_pii_hash(lead_data.contact_phone, "phone") if lead_data.contact_phone else None,
+            contact_phone_hash=compute_crm_phone_hash(lead_data.contact_phone),
             contact_email_hash=compute_pii_hash(lead_data.contact_email, "email") if lead_data.contact_email else None,
             contact_name_hash=compute_pii_hash(lead_data.contact_name, "name") if lead_data.contact_name else None,
             notes=lead_data.notes,
@@ -1171,7 +1174,7 @@ async def bulk_delete_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
-        require_role(user, org_id, app_db, 'admin')  # RBAC: bulk delete requires admin
+        require_role(user, org_id, app_db, 'admin', capability='crm.lead.delete')  # RBAC: bulk delete requires admin
 
         if _is_delete_disabled(org_id, db):
             raise HTTPException(status_code=403, detail="Deletion disabled for this organization. Use disposition instead.")
@@ -1244,7 +1247,7 @@ async def delete_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
-        require_role(user, org_id, app_db, 'member')  # RBAC: viewers cannot delete
+        require_role(user, org_id, app_db, 'member', capability='crm.lead.delete')  # RBAC: viewers cannot delete
 
         if _is_delete_disabled(org_id, db):
             raise HTTPException(status_code=403, detail="Deletion disabled for this organization. Use disposition instead.")
@@ -1464,13 +1467,13 @@ async def update_lead_status(
             lead.notes = update_data.notes
 
         # Update contact information (Feature 1.7) — recompute hashes on PII change
-        from app.core.pii_encryption import compute_pii_hash
+        from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
         if update_data.contact_name is not None:
             lead.contact_name = update_data.contact_name
             lead.contact_name_hash = compute_pii_hash(update_data.contact_name, "name")
         if update_data.contact_phone is not None:
             lead.contact_phone = update_data.contact_phone
-            lead.contact_phone_hash = compute_pii_hash(update_data.contact_phone, "phone")
+            lead.contact_phone_hash = compute_crm_phone_hash(update_data.contact_phone)
         if update_data.contact_email is not None:
             lead.contact_email = update_data.contact_email
             lead.contact_email_hash = compute_pii_hash(update_data.contact_email, "email")

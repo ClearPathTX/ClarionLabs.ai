@@ -194,9 +194,21 @@ def verify_admin_token(token: str) -> Optional[User]:
 
         with SessionLocal() as db:
             user = db.query(User).filter(User.id == int(user_id)).first()
-            if not user or user.role not in ('admin', 'rep_admin'):
+            if not user:
                 return None
-            return user
+            # Capability-first: SaaS-tenant admins/managers resolve via their
+            # org-membership role. Clarion-internal staff fall through to the
+            # legacy `User.role` axis below for accounts that pre-date org
+            # backfill.
+            from app.core.security import user_has_capability
+            if user_has_capability(user, "dialer.admin", db):
+                return user
+            if (
+                getattr(user, "user_type", "internal") == "internal"
+                and user.role in ('admin', 'rep_admin')
+            ):
+                return user
+            return None
 
     except JWTError as e:
         logger.warning(f"JWT verification failed: {e}")
@@ -208,9 +220,10 @@ def verify_admin_token(token: str) -> Optional[User]:
 
 def verify_rep_token(token: str) -> Optional[User]:
     """
-    Verify JWT token and return user if they have rep or rep_admin role.
+    Verify JWT token and return user if they hold the `dialer.session.start`
+    capability (SaaS reps) OR are a Clarion-internal staff/rep account.
 
-    Returns None if token is invalid or user is not a rep.
+    Returns None if token is invalid or the user can't place dialer calls.
     """
     try:
         # Disable subject validation since our tokens use integer sub claims
@@ -226,9 +239,17 @@ def verify_rep_token(token: str) -> Optional[User]:
 
         with SessionLocal() as db:
             user = db.query(User).filter(User.id == int(user_id)).first()
-            if not user or user.role not in ('admin', 'rep', 'rep_admin'):
+            if not user:
                 return None
-            return user
+            from app.core.security import user_has_capability
+            if user_has_capability(user, "dialer.session.start", db):
+                return user
+            if (
+                getattr(user, "user_type", "internal") == "internal"
+                and user.role in ('admin', 'rep', 'rep_admin')
+            ):
+                return user
+            return None
 
     except JWTError as e:
         logger.warning(f"JWT verification failed: {e}")
@@ -607,6 +628,59 @@ async def broadcast_call_ended_to_rep(rep_id: int, call_sid: str, reason: Option
         store.publish_event('call_ended', message_payload, source_instance=INSTANCE_ID)
     except Exception as e:
         logger.warning(f"[PUBSUB] Failed to publish call_ended: {e}")
+
+
+async def broadcast_coach_joined_to_rep(
+    rep_id: int,
+    call_sid: str,
+    coach_id: str,
+    coach_name: Optional[str] = None,
+):
+    """
+    Notify a rep that a coach has joined their call. Drives the persistent
+    "Coaching: <name>" indicator and the join chime in the rep's UI.
+    """
+    payload = {
+        'type': 'coach_joined',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+        'coach_id': coach_id,
+        'coach_name': coach_name,
+    }
+    manager = RepWebSocketManager.get_instance()
+    await manager.send_to_rep(rep_id, payload)
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        from app.services.auto_dialer_service import INSTANCE_ID
+        get_dialer_store().publish_event('coach_joined', payload, source_instance=INSTANCE_ID)
+    except Exception as e:
+        logger.debug(f"[PUBSUB] coach_joined publish skipped: {e}")
+
+
+async def broadcast_coach_left_to_rep(
+    rep_id: int,
+    call_sid: str,
+    coach_id: str,
+    coach_name: Optional[str] = None,
+):
+    """Notify a rep that a coach has left their call."""
+    payload = {
+        'type': 'coach_left',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+        'coach_id': coach_id,
+        'coach_name': coach_name,
+    }
+    manager = RepWebSocketManager.get_instance()
+    await manager.send_to_rep(rep_id, payload)
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        from app.services.auto_dialer_service import INSTANCE_ID
+        get_dialer_store().publish_event('coach_left', payload, source_instance=INSTANCE_ID)
+    except Exception as e:
+        logger.debug(f"[PUBSUB] coach_left publish skipped: {e}")
 
 
 # Helper function for broadcasting from auto_dialer_service

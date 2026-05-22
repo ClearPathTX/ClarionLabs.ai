@@ -564,10 +564,17 @@ class EligibilityCheckResponse(BaseModel):
     subscriber_dob_from_response: Optional[date] = None
     subscriber_gender_from_response: Optional[str] = None
 
+    # Patient identity from BenPatient (authoritative — survives 271 omissions)
+    patient_first_name: Optional[str] = None
+    patient_last_name: Optional[str] = None
+    patient_dob: Optional[date] = None
+    patient_gender: Optional[str] = None
+
     # Dependent info
     dependent_name: Optional[str] = None
     dependent_relationship: Optional[str] = None
     dependent_dob_from_response: Optional[date] = None
+    dependent_address: Optional[Dict[str, Any]] = None
 
     # Payer info from response
     payer_name_from_response: Optional[str] = None
@@ -731,6 +738,11 @@ class EligibilityCheckResponse(BaseModel):
     # Payer notes
     payer_notes: Optional[str] = None
 
+    # Provider-affiliation status (HMO/EPO non-affiliated-provider banner)
+    provider_affiliation_status: Optional[str] = None  # "affiliated" | "non_affiliated"
+    plan_is_hmo_like: Optional[bool] = None
+    non_affiliated_remap_applied: Optional[bool] = None
+
     # Detailed benefits (from ben_benefits table)
     benefits: List[BenefitDetail] = []
 
@@ -832,7 +844,7 @@ class StediEligibilityRequest(BaseModel):
     tradingPartnerServiceId: str  # Payer ID
     provider: StediProviderInfo
     subscriber: StediSubscriberInfo
-    dependent: Optional[StediDependentInfo] = None
+    dependents: Optional[List[StediDependentInfo]] = None
     encounter: Optional[StediEncounterInfo] = None
 
 

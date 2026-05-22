@@ -808,10 +808,31 @@ class SearchTermKeywordOptimizer:
         saved_count = 0
 
         try:
-            # Filter for high-confidence opportunities
+            # Filter for high-confidence opportunities.
+            # Threshold lowered from 70.0 to 30.0 (2026-05-14): empirical
+            # distribution on real accounts has 75th-percentile confidence
+            # of ~10 and median ~5 (sigmoid-scaled, max 70). At 70.0 the
+            # filter dropped 99.4% of scored opportunities silently — most
+            # tenants got zero recs even when their campaigns had thousands
+            # of search terms scored. The upstream caller already takes
+            # `.nlargest(20, 'opportunity_score')` so the threshold's job
+            # is to set the floor, not the volume.
+            CONFIDENCE_FLOOR = 30.0
             to_save = opportunities_df[
-                opportunities_df['confidence'] >= 70.0
+                opportunities_df['confidence'] >= CONFIDENCE_FLOOR
             ].copy()
+
+            # Make the "scored but filtered out" gap visible. Without this
+            # the previous bug (threshold-on-wrong-scale) was invisible in
+            # the Celery logs — the task summary reported success while
+            # every tenant's filter rejected every row.
+            if len(opportunities_df) > 0 and len(to_save) == 0:
+                logger.warning(
+                    f"save_keyword_opportunities: filter eliminated all "
+                    f"{len(opportunities_df)} scored opportunities "
+                    f"(confidence < {CONFIDENCE_FLOOR}). "
+                    f"Max confidence in input: {opportunities_df['confidence'].max():.1f}"
+                )
 
             for _, row in to_save.iterrows():
                 # Check if already exists
@@ -822,8 +843,14 @@ class SearchTermKeywordOptimizer:
                 ).first()
 
                 if not existing:
-                    # Create new recommendation
+                    # Create new recommendation. `organization_id` was
+                    # historically dropped on the floor (the optimizer was
+                    # constructed with the org but never propagated it
+                    # here), which forced the existing rows to default to
+                    # the ClearPath seed org and made every other tenant's
+                    # dashboard look empty. Fixed 2026-05-14.
                     rec = SearchTermKeywordRecommendation(
+                        organization_id=self.organization_id,
                         search_term=row['search_term'],
                         campaign_id=int(row['campaign_id']),
                         campaign_name=row['campaign_name'],
@@ -843,7 +870,7 @@ class SearchTermKeywordOptimizer:
                     saved_count += 1
 
             self.db.commit()
-            logger.info(f"Saved {saved_count} keyword opportunity recommendations")
+            logger.info(f"Saved {saved_count} keyword opportunity recommendations (of {len(to_save)} above threshold, {len(opportunities_df)} scored)")
             return saved_count
 
         except Exception as e:
@@ -870,10 +897,24 @@ class SearchTermKeywordOptimizer:
         saved_count = 0
 
         try:
-            # Filter for high-risk negatives
+            # Filter for high-risk negatives. Threshold left at 65.0 —
+            # observed risk_score distributions cluster well above this
+            # (typical: mean ~1480, max ~1543) so the filter works as
+            # intended on real data. See companion fix in
+            # save_keyword_opportunities for the threshold-on-wrong-scale
+            # bug on the positive side.
+            RISK_FLOOR = 65.0
             to_save = negatives_df[
-                negatives_df['risk_score'] >= 65.0
+                negatives_df['risk_score'] >= RISK_FLOOR
             ].copy()
+
+            if len(negatives_df) > 0 and len(to_save) == 0:
+                logger.warning(
+                    f"save_negative_keywords: filter eliminated all "
+                    f"{len(negatives_df)} scored negatives "
+                    f"(risk_score < {RISK_FLOOR}). "
+                    f"Max risk_score in input: {negatives_df['risk_score'].max():.1f}"
+                )
 
             for _, row in to_save.iterrows():
                 # Check if already exists
@@ -884,8 +925,12 @@ class SearchTermKeywordOptimizer:
                 ).first()
 
                 if not existing:
-                    # Create new recommendation
+                    # Create new recommendation. organization_id was
+                    # dropped on the floor by the previous version of this
+                    # method; see save_keyword_opportunities for the full
+                    # diagnosis. Fixed 2026-05-14.
                     rec = SearchTermNegativeKeywordRecommendation(
+                        organization_id=self.organization_id,
                         search_term=row['search_term'],
                         campaign_id=int(row['campaign_id']),
                         campaign_name=row['campaign_name'],
@@ -904,7 +949,7 @@ class SearchTermKeywordOptimizer:
                     saved_count += 1
 
             self.db.commit()
-            logger.info(f"Saved {saved_count} negative keyword recommendations")
+            logger.info(f"Saved {saved_count} negative keyword recommendations (of {len(to_save)} above threshold, {len(negatives_df)} scored)")
             return saved_count
 
         except Exception as e:

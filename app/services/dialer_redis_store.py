@@ -563,6 +563,38 @@ class DialerRedisStore:
                     continue
         return calls
 
+    def get_all_active_calls_for_org(
+        self, org_id: str
+    ) -> List[Tuple[int, DialerCall]]:
+        """
+        Get every active rep<->lead call across the entire org.
+
+        Used by the /my/live-calls endpoint (Feature 1) to populate the
+        org-wide LiveCalls page. Scans the dialer:call:* key space and
+        filters by organization_id. At typical dialer volumes (<1000
+        concurrent calls per org) this is O(n) on the active-call count
+        and runs in a few ms; if call volumes grow much higher we should
+        maintain a `dialer:org:{org_id}:active_calls` index set instead.
+        """
+        if not self.client:
+            return self._safe("get_all_active_calls_for_org", [])
+        results: List[Tuple[int, DialerCall]] = []
+        # SCAN to avoid blocking Redis on large key spaces; KEYS would also
+        # work but SCAN is the idiomatic non-blocking choice.
+        pattern = f"{_CALL}:*"
+        for key in self.client.scan_iter(match=pattern, count=500):
+            try:
+                data = self.client.hgetall(key)
+                if not data or not data.get("call_json"):
+                    continue
+                rep_id = int(data["rep_id"])
+                call = DialerCall.model_validate_json(data["call_json"])
+                if getattr(call, "organization_id", None) == org_id:
+                    results.append((rep_id, call))
+            except Exception:
+                continue
+        return results
+
     def get_lead_for_call(self, rep_id: int, lead_id: str) -> Optional[DialerLead]:
         """Get the DialerLead associated with an active call."""
         if not self.client:

@@ -51,22 +51,31 @@ router = APIRouter(tags=["Auto-Dialer - Facilities"])
 # Authorization Dependencies
 # =============================================================================
 
-async def require_rep_admin(current_user: User = Depends(get_current_user)) -> User:
+async def require_rep_admin(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
     """
-    Dependency to require rep_admin role.
+    Dependency to require `dialer.admin` authority over dialer facilities.
 
-    Rep admins can:
-    - View all reps' session status
-    - Assign leads to reps
-    - Control other reps' dialers
-    - Manage facilities
+    Capability-first: SaaS-tenant managers/admins resolve via their
+    org-membership role. The Clarion-internal `User.role` legacy axis
+    remains for staff accounts without an org membership.
     """
-    if current_user.role not in ('admin', 'rep_admin'):
-        raise HTTPException(
-            status_code=403,
-            detail="Rep admin access required"
-        )
-    return current_user
+    from app.core.security import user_has_capability
+    if user_has_capability(current_user, "dialer.admin", db):
+        return current_user
+
+    if (
+        getattr(current_user, "user_type", "internal") == "internal"
+        and current_user.role in ("admin", "rep_admin")
+    ):
+        return current_user
+
+    raise HTTPException(
+        status_code=403,
+        detail="Rep admin access required"
+    )
 
 
 async def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
@@ -291,6 +300,46 @@ async def list_all_facilities(
     facilities = query.order_by(FacilityDB.name).offset(offset).limit(limit).all()
 
     return [_build_facility_response(f, db, include_stats=True, organization_id=ctx.org_id) for f in facilities]
+
+
+@router.get("/facilities/my-assigned", response_model=List[FacilityResponse])
+async def list_my_assigned_facilities(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Return the facilities the current user is assigned to.
+
+    Rep-readable counterpart to `/facilities/all` (which is admin-only). The
+    Live Call Coach / standalone-mode warm-transfer panel needs each
+    facility's `transfer_number` + `external_transfer_number` to populate
+    its transfer dropdown — these values are not on the legacy
+    `FacilityRepAssignmentDB` table, so the panel previously hit the
+    admin endpoint and 403'd for every non-admin user.
+
+    Same `FacilityResponse` shape as `/facilities/all` but omits stats
+    (lead counts, cross-rep assignment lists). Includes only facilities
+    the rep is *actively* assigned to (FacilityRep.is_active == True).
+    """
+    rows = (
+        db.query(FacilityDB)
+        .join(FacilityRepDB, FacilityRepDB.facility_id == FacilityDB.id)
+        .filter(
+            FacilityDB.organization_id == ctx.org_id,
+            FacilityDB.is_active == True,
+            FacilityRepDB.rep_id == current_user.id,
+            FacilityRepDB.is_active == True,
+            FacilityRepDB.organization_id == ctx.org_id,
+        )
+        .order_by(FacilityDB.name)
+        .all()
+    )
+
+    return [
+        _build_facility_response(f, db, include_stats=False, organization_id=ctx.org_id)
+        for f in rows
+    ]
 
 
 @router.post("/facilities/create", response_model=FacilityResponse)

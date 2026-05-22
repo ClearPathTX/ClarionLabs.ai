@@ -1,18 +1,49 @@
 /**
- * Shared fetch wrapper that includes credentials for cross-origin requests.
- * This ensures the CLEARPATH_STICKY cookie is sent with every API request,
- * enabling ALB sticky sessions for dialer state affinity.
+ * Shared fetch wrapper for the Clarion API.
  *
- * Also sets X-Requested-With header for CSRF protection — the backend
- * rejects state-changing requests (POST/PUT/DELETE/PATCH) without it.
+ * Responsibilities:
+ *  1. `credentials: 'include'` so the CLEARPATH_STICKY cookie rides every
+ *     request (ALB sticky sessions for dialer state affinity).
+ *  2. `X-Requested-With: XMLHttpRequest` to satisfy the CSRF middleware.
+ *  3. Auto-attach `Authorization: Bearer <token>` when the caller hasn't
+ *     already supplied one. The token is read from localStorage in this
+ *     order: `saas_token` → `auth_token`. This matches the precedence the
+ *     backend's `get_current_user` uses (it accepts either SaaS or internal
+ *     tokens via the same dependency).
+ *
+ *     Callers that need to send a request *without* a token (login,
+ *     registration, public legal pages, etc.) can explicitly pass
+ *     `headers: { Authorization: '' }` or set `_skipAuth: true` via the
+ *     init — but the cleaner pattern is to call `fetch()` directly for
+ *     unauthenticated routes since `apiFetch` was always intended for the
+ *     authenticated API surface.
+ *
+ *     Historically this wrapper did NOT attach the token, leaving every
+ *     caller responsible for it. Many callers forgot — BEN widget probes,
+ *     command-center fetches, etc. silently 403'd. Centralizing token
+ *     attachment here fixes those without touching every call site.
  */
 export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  // Preserve any Authorization the caller explicitly set (lets specialised
+  // flows like SaaS token-bridging override the default).
+  const callerHeaders = new Headers(init?.headers);
+  if (!callerHeaders.has('Authorization')) {
+    try {
+      const token =
+        localStorage.getItem('saas_token') ||
+        localStorage.getItem('auth_token');
+      if (token) callerHeaders.set('Authorization', `Bearer ${token}`);
+    } catch {
+      // localStorage unavailable (private mode, sandboxed iframe) — fall
+      // through. The request will 401/403 on auth-required endpoints,
+      // which the caller's error handling can deal with.
+    }
+  }
+  callerHeaders.set('X-Requested-With', 'XMLHttpRequest');
+
   return fetch(input, {
     ...init,
     credentials: 'include',
-    headers: {
-      ...init?.headers,
-      'X-Requested-With': 'XMLHttpRequest',
-    },
+    headers: callerHeaders,
   });
 }

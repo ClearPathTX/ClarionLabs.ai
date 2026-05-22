@@ -201,6 +201,7 @@ def auto_reverify_census(
                     response_payload,
                     policy_context=policy_context,
                     requested_service_type_codes=service_codes,
+                    member_id=policy.member_id,
                 )
 
                 new_check = BenEligibilityCheck(

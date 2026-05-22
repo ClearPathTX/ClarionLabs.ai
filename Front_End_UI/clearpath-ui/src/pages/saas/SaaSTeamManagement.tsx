@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Users, Mail, Shield, Crown, Eye, Trash2, UserPlus, ArrowLeft, Clock, XCircle, Headset } from 'lucide-react'
+import {
+  Users, Mail, Shield, Crown, Trash2, UserPlus, ArrowLeft, Clock, XCircle,
+  Headset, UserCog, DollarSign,
+} from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 
@@ -24,12 +27,16 @@ interface Invitation {
   invited_by_name: string | null
 }
 
+// Canonical roles after the PR 4 RBAC backfill: owner|admin|manager|rep|biller.
+// Legacy `member` retained as a fallback label for any stale invitation rows
+// (migration 194 renamed `organization_members.role` but not pending invites).
 const ROLE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: string }>; color: string; label: string }> = {
-  owner: { icon: Crown, color: 'text-(--warn)', label: 'Owner' },
-  admin: { icon: Shield, color: 'text-(--accent)', label: 'Admin' },
-  member: { icon: Users, color: 'text-(--accent)', label: 'Member' },
-  rep: { icon: Headset, color: 'text-blue-400', label: 'Rep' },
-  viewer: { icon: Eye, color: 'text-(--ink-mute)', label: 'Viewer' },
+  owner:   { icon: Crown,      color: 'text-(--warn)',     label: 'Owner' },
+  admin:   { icon: Shield,     color: 'text-(--accent)',   label: 'Admin' },
+  manager: { icon: UserCog,    color: 'text-(--accent-2)', label: 'Manager' },
+  rep:     { icon: Headset,    color: 'text-blue-400',     label: 'Rep' },
+  biller:  { icon: DollarSign, color: 'text-(--ok)',       label: 'Biller' },
+  member:  { icon: Users,      color: 'text-(--accent)',   label: 'Member (legacy)' },
 }
 
 /**
@@ -41,7 +48,7 @@ export const TeamPanel = () => {
   const [invitations, setInvitations] = useState<Invitation[]>([])
   const [loading, setLoading] = useState(true)
   const [inviteEmail, setInviteEmail] = useState('')
-  const [inviteRole, setInviteRole] = useState('member')
+  const [inviteRole, setInviteRole] = useState('rep')
   const [inviting, setInviting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
@@ -149,10 +156,10 @@ export const TeamPanel = () => {
             onChange={(e) => setInviteRole(e.target.value)}
             className="px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none"
           >
-            <option value="member">Member</option>
-            <option value="admin">Admin</option>
             <option value="rep">Rep</option>
-            <option value="viewer">Viewer</option>
+            <option value="manager">Manager</option>
+            <option value="admin">Admin</option>
+            <option value="biller">Biller (VOB only)</option>
           </select>
           <button
             type="submit"
@@ -199,10 +206,16 @@ export const TeamPanel = () => {
                         onChange={(e) => handleUpdateRole(member.id, e.target.value)}
                         className="px-2 py-1 bg-(--surface) border border-(--hairline) rounded text-xs text-(--ink-soft) focus:outline-none"
                       >
+                        {/* Preserve the current value as an option even if it's
+                            a legacy role (member/viewer) — prevents the select
+                            from blanking on a stale row before re-save. */}
+                        {!['admin', 'manager', 'rep', 'biller'].includes(member.role) && (
+                          <option value={member.role}>{member.role}</option>
+                        )}
                         <option value="admin">Admin</option>
-                        <option value="member">Member</option>
+                        <option value="manager">Manager</option>
                         <option value="rep">Rep</option>
-                        <option value="viewer">Viewer</option>
+                        <option value="biller">Biller (VOB only)</option>
                       </select>
                       <button
                         onClick={() => handleRemoveMember(member.id)}

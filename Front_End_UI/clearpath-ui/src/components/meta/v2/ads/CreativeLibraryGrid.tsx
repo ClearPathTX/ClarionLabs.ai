@@ -2,9 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, ArrowUpDown, Play } from 'lucide-react'
 import {
   metaAdsApi,
+  type AdGradeLetter,
+  type AdGradeRow,
   type MetaAd,
 } from '../../../../services/metaAdsApi'
 import { MADrawer, useDrillState } from '../primitives'
+import { GradePill } from './GradePill'
+import { GradeDetailsDrawer } from './GradeDetailsDrawer'
 
 interface Props {
   accountId?: string
@@ -16,7 +20,16 @@ interface Props {
 }
 
 type FormatFilter = 'all' | 'video' | 'image' | 'carousel'
-type SortKey = 'cpl' | 'leads' | 'spend'
+type SortKey = 'cpl' | 'leads' | 'spend' | 'grade'
+
+const ALL_GRADES: AdGradeLetter[] = ['A', 'B', 'C', 'D', 'F']
+const GRADE_RANK: Record<AdGradeLetter, number> = { A: 5, B: 4, C: 3, D: 2, F: 1 }
+/** Sentinel value the grade-filter set uses to represent ads without a grade row.
+ *  Producer skips ads that never ran (zero impressions) — they simply have no
+ *  ad_grades row, so they appear in the grid without a GradePill.
+ *  Toggling this chip filters the grid to ONLY those ungraded ads. */
+const UNRATED_CHIP = '—' as const
+type GradeChip = AdGradeLetter | typeof UNRATED_CHIP
 
 const PALETTES: Array<[string, string, string]> = [
   ['#1e3a5f', '#0080ff', '#00e6e6'],
@@ -93,6 +106,14 @@ export const CreativeLibraryGrid = ({
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<FormatFilter>('all')
   const [sortKey, setSortKey] = useState<SortKey>('cpl')
+  // Grade filter is a multi-select set. Empty = show all.
+  // Includes UNRATED_CHIP for ads that have no ad_grades row at all.
+  const [gradeFilter, setGradeFilter] = useState<Set<GradeChip>>(new Set())
+
+  // Grade lookup keyed by ad_id. Populated by /visual-patterns/account-grades
+  // in parallel with /meta/ads/top/leads; grades may load slightly after the
+  // grid renders. Ads with no grade row simply render without a pill.
+  const [gradesByAdId, setGradesByAdId] = useState<Record<string, AdGradeRow>>({})
 
   // Reverse-link drawer state — clicking a creative card's footer link opens
   // a drawer listing all other ads that reuse this creative.
@@ -100,6 +121,11 @@ export const CreativeLibraryGrid = ({
   const [drawerCreative, setDrawerCreative] = useState<MetaAd | null>(null)
   const [drawerAds, setDrawerAds] = useState<MetaAd[] | null>(null)
   const [drawerLoading, setDrawerLoading] = useState(false)
+
+  // Grade drawer state — clicking the card body opens this drawer with
+  // a composite per-ad grade payload (features + account-wide patterns).
+  const [gradeDrawerOpen, setGradeDrawerOpen] = useState(false)
+  const [gradeDrawerAd, setGradeDrawerAd] = useState<MetaAd | null>(null)
 
   // When the user navigates here from another tab with `?focus_ad=X`,
   // scroll the matching card into view + outline it once data has loaded.
@@ -115,6 +141,7 @@ export const CreativeLibraryGrid = ({
     let cancelled = false
     setLoading(true)
     setError(null)
+    setGradesByAdId({})
     metaAdsApi
       .getAdsWithVisuals(
         {
@@ -136,6 +163,25 @@ export const CreativeLibraryGrid = ({
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
+
+    // Fetch grades in parallel — non-blocking. If this fails (new tenant,
+    // backend hiccup, etc.) the grid renders without pills. No error UI.
+    if (accountId) {
+      metaAdsApi
+        .getAccountGrades(accountId, { days })
+        .then(rows => {
+          if (cancelled) return
+          const map: Record<string, AdGradeRow> = {}
+          for (const r of rows) {
+            map[r.ad_id] = r
+          }
+          setGradesByAdId(map)
+        })
+        .catch(err => {
+          if (!cancelled) console.warn('Ad grades load failed (non-fatal)', err)
+        })
+    }
+
     return () => {
       cancelled = true
     }
@@ -170,8 +216,31 @@ export const CreativeLibraryGrid = ({
       .finally(() => setDrawerLoading(false))
   }
 
+  // Merge grade onto each ad. Ads without a grade row get `grade` undefined.
+  const adsWithGrades: MetaAd[] = useMemo(
+    () =>
+      ads.map(a => {
+        const g = gradesByAdId[a.ad_id]
+        if (!g) return a
+        return {
+          ...a,
+          grade: g.overall_grade as AdGradeLetter,
+          overall_score: g.overall_score ?? undefined,
+        }
+      }),
+    [ads, gradesByAdId],
+  )
+
   const sorted = useMemo(() => {
-    const filtered = ads.filter(a => matchesFormat(a, filter))
+    const formatFiltered = adsWithGrades.filter(a => matchesFormat(a, filter))
+    const gradeFiltered =
+      gradeFilter.size === 0
+        ? formatFiltered
+        : formatFiltered.filter(a =>
+            a.grade
+              ? gradeFilter.has(a.grade)
+              : gradeFilter.has(UNRATED_CHIP),
+          )
     const cmp =
       sortKey === 'cpl'
         ? (a: MetaAd, b: MetaAd) =>
@@ -179,9 +248,23 @@ export const CreativeLibraryGrid = ({
             (b.cpl > 0 ? b.cpl : Number.POSITIVE_INFINITY)
         : sortKey === 'leads'
           ? (a: MetaAd, b: MetaAd) => b.leads - a.leads
-          : (a: MetaAd, b: MetaAd) => b.spend - a.spend
-    return filtered.slice().sort(cmp)
-  }, [ads, filter, sortKey])
+          : sortKey === 'spend'
+            ? (a: MetaAd, b: MetaAd) => b.spend - a.spend
+            : // sort by grade desc: A first, ungraded last
+              (a: MetaAd, b: MetaAd) => {
+                const ra = a.grade ? GRADE_RANK[a.grade] : 0
+                const rb = b.grade ? GRADE_RANK[b.grade] : 0
+                if (ra !== rb) return rb - ra
+                // tie-break by overall_score then CPL (lower is better)
+                const sa = a.overall_score ?? 0
+                const sb = b.overall_score ?? 0
+                if (sa !== sb) return sb - sa
+                const ca = a.cpl > 0 ? a.cpl : Number.POSITIVE_INFINITY
+                const cb = b.cpl > 0 ? b.cpl : Number.POSITIVE_INFINITY
+                return ca - cb
+              }
+    return gradeFiltered.slice().sort(cmp)
+  }, [adsWithGrades, filter, gradeFilter, sortKey])
 
   const total = sorted.length
 
@@ -234,13 +317,88 @@ export const CreativeLibraryGrid = ({
           type="button"
           className="ma-chipbtn"
           onClick={() =>
-            setSortKey(s => (s === 'cpl' ? 'leads' : s === 'leads' ? 'spend' : 'cpl'))
+            setSortKey(s =>
+              s === 'cpl'
+                ? 'leads'
+                : s === 'leads'
+                  ? 'spend'
+                  : s === 'spend'
+                    ? 'grade'
+                    : 'cpl',
+            )
           }
           title="Cycle sort"
         >
           <ArrowUpDown size={11} />
-          Rank: {sortKey === 'cpl' ? 'CPL' : sortKey === 'leads' ? 'Leads' : 'Spend'}
+          Rank:{' '}
+          {sortKey === 'cpl'
+            ? 'CPL'
+            : sortKey === 'leads'
+              ? 'Leads'
+              : sortKey === 'spend'
+                ? 'Spend'
+                : 'Grade'}
         </button>
+      </div>
+
+      {/* Grade filter chips — multi-select; empty = show all */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          marginBottom: 12,
+          flexWrap: 'wrap',
+        }}
+      >
+        <span style={{ fontSize: 11, color: 'var(--ink-mute)', letterSpacing: '0.04em' }}>
+          GRADE
+        </span>
+        {ALL_GRADES.map(letter => {
+          const on = gradeFilter.has(letter)
+          return (
+            <button
+              key={letter}
+              type="button"
+              className={`ma-chipbtn ${on ? 'on' : ''}`}
+              onClick={() =>
+                setGradeFilter(prev => {
+                  const next = new Set(prev)
+                  if (next.has(letter)) next.delete(letter)
+                  else next.add(letter)
+                  return next
+                })
+              }
+            >
+              {letter}
+            </button>
+          )
+        })}
+        <button
+          type="button"
+          className={`ma-chipbtn ${gradeFilter.has(UNRATED_CHIP) ? 'on' : ''}`}
+          title="Ads with no grade row — typically ads that never ran (zero impressions)"
+          onClick={() =>
+            setGradeFilter(prev => {
+              const next = new Set(prev)
+              if (next.has(UNRATED_CHIP)) next.delete(UNRATED_CHIP)
+              else next.add(UNRATED_CHIP)
+              return next
+            })
+          }
+        >
+          Unrated
+        </button>
+        {gradeFilter.size > 0 && (
+          <button
+            type="button"
+            className="ma-chipbtn"
+            onClick={() => setGradeFilter(new Set())}
+            title="Clear grade filter"
+          >
+            Clear
+          </button>
+        )}
       </div>
 
       {loading && (
@@ -280,17 +438,43 @@ export const CreativeLibraryGrid = ({
                 key={a.ad_id}
                 data-ad-id={a.ad_id}
                 className="ma-adcreative"
-                style={
-                  focusedAdId === a.ad_id
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  setGradeDrawerAd(a)
+                  setGradeDrawerOpen(true)
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setGradeDrawerAd(a)
+                    setGradeDrawerOpen(true)
+                  }
+                }}
+                style={{
+                  cursor: 'pointer',
+                  ...(focusedAdId === a.ad_id
                     ? { outline: '2px solid var(--accent)', outlineOffset: 2 }
-                    : undefined
-                }
+                    : {}),
+                }}
               >
-                <div className="ma-adcreative-media">
+                <div className="ma-adcreative-media" style={{ position: 'relative' }}>
                   {a.thumbnail_url ? (
                     <img src={a.thumbnail_url} alt="" />
                   ) : (
                     <PlaceholderCreative seed={parseInt(a.ad_id.slice(-4), 36) || rank} />
+                  )}
+                  {a.grade && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: 8,
+                        right: 8,
+                        zIndex: 2,
+                      }}
+                    >
+                      <GradePill grade={a.grade} score={a.overall_score} />
+                    </div>
                   )}
                   <div className="ma-adcreative-badge">
                     <span style={{ color: rankColor }}>#{rank}</span>
@@ -335,7 +519,12 @@ export const CreativeLibraryGrid = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => openCreativeDrawer(a)}
+                    onClick={e => {
+                      // Footer "View ads using this" must NOT also open the
+                      // grade drawer (the card root listens for clicks too).
+                      e.stopPropagation()
+                      openCreativeDrawer(a)
+                    }}
                     style={{
                       marginTop: 8,
                       width: '100%',
@@ -478,6 +667,13 @@ export const CreativeLibraryGrid = ({
           </div>
         )}
       </MADrawer>
+
+      <GradeDetailsDrawer
+        open={gradeDrawerOpen}
+        onClose={() => setGradeDrawerOpen(false)}
+        ad={gradeDrawerAd}
+        accountId={accountId}
+      />
     </div>
   )
 }

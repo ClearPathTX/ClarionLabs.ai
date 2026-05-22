@@ -64,10 +64,10 @@ INCLUDE_MODULES = [
     'app.workers.synth_takeaway_tasks',
     # Dialer watchdog — hard-kills stuck calls when a rep's tab dies.
     'app.workers.dialer_watchdog_tasks',
-    # CRM import — long-running Salesforce/CSV import jobs (batch queue).
-    'app.workers.crm_import_tasks',
     # CRM prospect sync — daily Google Ads call → prospect intake.
     'app.workers.crm_prospect_sync_tasks',
+    # Schedule module — publish fanout, daily reminders, template auto-expand.
+    'app.workers.schedule_tasks',
 ]
 
 # Initialize Celery app
@@ -141,6 +141,7 @@ celery_config['task_routes'] = {
     'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
+    'app.workers.schedule_tasks.*':                 {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
@@ -511,10 +512,13 @@ celery_app.conf.beat_schedule = {
     },
     # =========================================================================
     # DEMO DATA RESET
+    # Every 6h: demo user is shared across visitors, so a periodic
+    # wipe-and-reseed keeps one visitor from clobbering another's session.
+    # Manual /saas/demo-reset stays as the escape hatch.
     # =========================================================================
-    'reset-demo-data-daily': {
+    'reset-demo-data-periodic': {
         'task': 'app.workers.demo_tasks.reset_demo_data_task',
-        'schedule': crontab(hour=3, minute=30),
+        'schedule': crontab(hour='*/6', minute=30),
         'options': {'expires': 3600}
     },
     # =========================================================================
@@ -609,5 +613,26 @@ celery_app.conf.beat_schedule = {
         'task': 'crm_prospect_sync_all_orgs',
         'schedule': crontab(hour=4, minute=15),
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # SCHEDULE MODULE — daily reminders + template auto-expand
+    # Mirror of the entries in app/workers/celery_app.py — keep the two in sync.
+    # =========================================================================
+    'send-shift-reminders': {
+        'task': 'app.workers.schedule_tasks.send_shift_reminders',
+        'schedule': crontab(hour=13, minute=0),
+        'options': {'expires': 3600}
+    },
+    'expand-active-templates': {
+        'task': 'app.workers.schedule_tasks.expand_active_templates',
+        'schedule': crontab(hour=2, minute=0),
+        'options': {'expires': 7200}
+    },
+    # Sunday afternoon — one consolidated email per rep with shifts assigned
+    # for the coming Mon-Sun window. Mirrors the entry in celery_app.py.
+    'send-weekly-schedule-digest': {
+        'task': 'app.workers.schedule_tasks.send_weekly_schedule_digest',
+        'schedule': crontab(day_of_week=0, hour=18, minute=0),
+        'options': {'expires': 7200}
     },
 }

@@ -387,13 +387,41 @@ async def webhook_async_amd_result(
     # Mark as handled so transfer-complete doesn't double-write analytics
     store.mark_timeout_handled(CallSid)
 
-    # End the outbound call via Twilio API — this also terminates the <Dial><Client> child leg
+    # End the outbound call via Twilio API. Under the legacy <Dial><Client>
+    # bridge, killing the parent CallSid cascaded to kill the child rep leg
+    # automatically. Under eager Conference (Feature 1), the rep leg is a
+    # SEPARATE Twilio Call resource and must be ended explicitly — otherwise
+    # the rep's softphone keeps ringing into an empty conference until they
+    # manually hang up.
     try:
         from twilio.rest import Client
         twilio_client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
         twilio_client.calls(CallSid).update(status="completed")
         sys.stderr.write(f"[ASYNC-AMD] Ended call {CallSid} (voicemail auto-hangup)\n")
         sys.stderr.flush()
+
+        # If this is a live_call conference, also end the rep's separate
+        # participant call. Lookup is cheap and the early-return path above
+        # already gave us the call_record but not the conference state.
+        wt = store.get_warm_transfer(CallSid)
+        if wt and wt.get("kind") == "live_call":
+            rep_call_sid = wt.get("rep_call_sid")
+            if rep_call_sid:
+                try:
+                    twilio_client.calls(rep_call_sid).update(status="completed")
+                    sys.stderr.write(
+                        f"[ASYNC-AMD] Ended rep leg {rep_call_sid} for live_call {CallSid}\n"
+                    )
+                    sys.stderr.flush()
+                except Exception as rep_end_err:
+                    # Common: rep call already ended (e.g., user-initiated hangup).
+                    logger.warning(
+                        f"[ASYNC-AMD] Rep leg end failed for {CallSid} "
+                        f"(likely already ended): {rep_end_err}"
+                    )
+            # Conference state cleanup so /webhook/conference-status doesn't
+            # try to process this call as a still-active conference.
+            store.delete_warm_transfer(CallSid)
     except Exception as e:
         logger.error(f"[ASYNC-AMD] Failed to end call {CallSid}: {e}")
 
@@ -627,10 +655,18 @@ async def webhook_conference_status(
     """
     Twilio webhook: Conference participant events (join, leave, end).
 
-    Used to broadcast state updates to the frontend during warm transfers.
+    Handles three kinds of conferences (all keyed by the lead's call_sid):
+    - `warm_transfer` / `three_way`: cleanup-only on conference-end.
+    - `live_call` (eager Conference connect path): also runs the rep-state
+      cleanup that the legacy <Dial><Client> path used to get from
+      /webhook/transfer-complete, plus a watchdog that ends the rep's leg
+      if the lead drops before the rep ever joined.
     """
     import sys
-    sys.stderr.write(f"[CONFERENCE] call_sid={call_sid}, event={StatusCallbackEvent}, participant={CallSid}\n")
+    sys.stderr.write(
+        f"[CONFERENCE] call_sid={call_sid}, event={StatusCallbackEvent}, "
+        f"participant={CallSid}\n"
+    )
     sys.stderr.flush()
 
     from app.services.dialer_redis_store import get_dialer_store
@@ -640,11 +676,61 @@ async def webhook_conference_status(
     if not wt:
         return {"status": "ok"}
 
-    # On conference end, clean up state
+    kind = wt.get("kind", "warm_transfer")
+    rep_id = wt.get("rep_id")
+    rep_call_sid = wt.get("rep_call_sid")
+
+    # Watchdog: if the LEAD leaves a live_call conference and the rep never
+    # joined (or hasn't yet), end the rep's outbound dial so their browser
+    # doesn't sit ringing into an empty room. We can detect "rep hasn't
+    # joined" by checking whether the leaving participant is the rep
+    # themselves; if the leaving call_sid is NOT the rep_call_sid, the lead
+    # is the one dropping. (Twilio fires participant-leave with the
+    # participant's own CallSid.)
+    if (
+        kind == "live_call"
+        and StatusCallbackEvent == "participant-leave"
+        and CallSid
+        and rep_call_sid
+        and CallSid != rep_call_sid
+    ):
+        # Lead just left; if the rep is still ringing/in-progress, end it.
+        try:
+            from app.core.config import settings
+            from twilio.rest import Client as _Client
+            _Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN).calls(
+                rep_call_sid
+            ).update(status="completed")
+            sys.stderr.write(
+                f"[CONFERENCE] Watchdog: lead left {call_sid} before rep joined — "
+                f"ended rep leg {rep_call_sid}\n"
+            )
+            sys.stderr.flush()
+        except Exception as e:
+            # Common: rep call already ended naturally (e.g., rep had hung up first).
+            logger.warning(
+                f"[CONFERENCE] Watchdog rep-leg end failed for {call_sid} "
+                f"(likely already ended): {e}"
+            )
+
+    # On conference end, clean up state. For live_call, also restore the rep
+    # to available state — under the legacy <Dial><Client> bridge this was
+    # done by /webhook/transfer-complete; under Conference, the conference
+    # ending is the canonical "call is done" signal.
     if StatusCallbackEvent == "conference-end":
         store.delete_warm_transfer(call_sid)
-        store.remove_active_call(wt.get("rep_id"), call_sid)
-        logger.info(f"[CONFERENCE] Cleaned up warm transfer state for {call_sid}")
+        store.remove_active_call(rep_id, call_sid)
+        if kind == "live_call" and rep_id:
+            try:
+                store.update_state_fields(rep_id, rep_available=True)
+                store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+            except Exception as e:
+                logger.warning(
+                    f"[CONFERENCE] Failed to reset rep state for {rep_id}: {e}"
+                )
+        logger.info(
+            f"[CONFERENCE] Cleaned up {kind} state for {call_sid}"
+        )
 
     return {"status": "ok"}
 
@@ -685,9 +771,102 @@ async def webhook_destination_status(
                 "type": "warm_transfer_status",
                 "call_sid": call_sid,
                 "destination_status": CallStatus,
+                "kind": wt.get("kind", "warm_transfer"),
             })
     except Exception as e:
         logger.debug(f"[DEST-STATUS] Broadcast failed: {e}")
+
+    return {"status": "ok"}
+
+
+@router.post("/webhook/coach-participant-status")
+async def webhook_coach_participant_status(
+    request: Request,
+    call_sid: str = "",
+    coach_id: str = "",
+    CallSid: str = Form(None),
+    CallStatus: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
+):
+    """
+    Twilio webhook: Status updates for a coach's participant call.
+
+    Fires `coach_joined` to the rep's WebSocket when the coach's leg becomes
+    in-progress (they actually answered), and `coach_left` on completed.
+    The /my/listen-in endpoint already broadcast a 'joining' indication
+    optimistically; this confirms the actual join.
+    """
+    import sys
+    sys.stderr.write(
+        f"[COACH-STATUS] call_sid={call_sid}, coach_id={coach_id}, "
+        f"coach_call_sid={CallSid}, status={CallStatus}\n"
+    )
+    sys.stderr.flush()
+
+    from app.services.dialer_redis_store import get_dialer_store
+    store = get_dialer_store()
+    wt = store.get_warm_transfer(call_sid) if call_sid else None
+
+    if not wt:
+        return {"status": "ok"}
+
+    rep_id = wt.get("rep_id")
+    coach_participants = wt.get("coach_participants", [])
+    coach_name = None
+    for p in coach_participants:
+        if str(p.get("coach_id")) == str(coach_id):
+            coach_name = p.get("coach_name")
+            break
+
+    if not rep_id:
+        return {"status": "ok"}
+
+    # The /my/listen-in endpoint already fires `coach_joined` as soon as
+    # the listen-in is accepted (immediate, doesn't wait for Twilio). This
+    # webhook's job is the LEFT side — to clean up state when the coach's
+    # leg ends (browser hangup, network drop, etc.) regardless of how it
+    # ended. We use the cross-worker broadcast helper so the rep gets the
+    # event even if their WebSocket isn't on this worker.
+    try:
+        # Twilio status_callback_event=["initiated","ringing","answered","completed"]
+        # — "completed" is the canonical "this leg ended" signal. Other
+        # values that mean ended (no-answer, busy, failed, canceled) can
+        # also arrive depending on how the participant disconnected.
+        if CallStatus in ("completed", "failed", "no-answer", "busy", "canceled"):
+            try:
+                from app.routes.admin_ws_api import broadcast_coach_left_to_rep
+                try:
+                    rep_id_int = int(rep_id)
+                except (TypeError, ValueError):
+                    rep_id_int = rep_id
+                await broadcast_coach_left_to_rep(
+                    rep_id=rep_id_int,
+                    call_sid=call_sid,
+                    coach_id=coach_id,
+                    coach_name=coach_name,
+                )
+            except Exception as broadcast_err:
+                logger.warning(
+                    f"[COACH-STATUS] coach_left broadcast failed: {broadcast_err}"
+                )
+
+            # If the coach's leg ended for any reason, remove them from the
+            # participants list so the live-calls UI reflects reality.
+            try:
+                new_participants = [
+                    p for p in coach_participants
+                    if str(p.get("coach_id")) != str(coach_id)
+                ]
+                if len(new_participants) != len(coach_participants):
+                    wt["coach_participants"] = new_participants
+                    store.set_warm_transfer(call_sid, wt)
+            except Exception as redis_err:
+                logger.warning(
+                    f"[COACH-STATUS] Failed to update coach_participants for "
+                    f"{call_sid}: {redis_err}"
+                )
+    except Exception as e:
+        logger.debug(f"[COACH-STATUS] Broadcast failed: {e}")
 
     return {"status": "ok"}
 
@@ -892,7 +1071,137 @@ async def webhook_rep_dial_status(
         # TODO: Could optionally end the queued lead's call here
         # For now, let the queue wait timeout handle it
 
+    # === LIVE_CALL ANALYTICS PATH ===
+    # When the dialer is in standalone mode with eager Conference (Feature 1),
+    # the lead's TwiML no longer has a <Dial action=> URL, so the legacy
+    # /webhook/transfer-complete handler does NOT fire for normal calls.
+    # The rep leg's `completed` status callback is now the signal that the
+    # call has ended — write the analytics row here for live_call kinds.
+    # CTM mode is unchanged; it still goes through /webhook/transfer-complete.
+    if CallStatus == "completed" and original_sid:
+        try:
+            from app.services.dialer_redis_store import get_dialer_store
+            store = get_dialer_store()
+            wt = store.get_warm_transfer(original_sid)
+            if wt and wt.get("kind") == "live_call":
+                # Guard: async-AMD voicemail auto-hangup may have already
+                # written analytics for this call. Don't double-write.
+                if store.is_timeout_handled(original_sid):
+                    sys.stderr.write(
+                        f"[REP-DIAL-STATUS] {original_sid} already handled by async AMD — "
+                        f"skipping analytics\n"
+                    )
+                    sys.stderr.flush()
+                else:
+                    await _write_live_call_analytics(
+                        original_sid=original_sid,
+                        rep_call_sid=CallSid,
+                        duration_seconds=int(CallDuration) if CallDuration and CallDuration.isdigit() else 0,
+                    )
+        except Exception as e:
+            logger.error(
+                f"[REP-DIAL-STATUS] live_call analytics write failed for {original_sid}: {e}",
+                exc_info=True,
+            )
+
     return Response(content="", media_type="application/xml")
+
+
+async def _write_live_call_analytics(
+    original_sid: str,
+    rep_call_sid: str,
+    duration_seconds: int,
+) -> None:
+    """
+    Write the call-completion analytics row for an eager-Conference (live_call)
+    rep<->lead call. Mirrors the bridged_outcome logic in
+    /webhook/transfer-complete: 'voicemail' if talk time was below the
+    minimum, otherwise 'completed'.
+
+    This is the replacement analytics path for the Conference connect mode —
+    the legacy <Dial action=> URL no longer fires under Conference, so the
+    rep-leg completion event is the new analytics trigger.
+    """
+    import sys
+    from datetime import datetime, timedelta
+
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.services.rep_analytics_service import RepAnalyticsService
+    from app.db.session import SessionLocal
+    from app.constants.dialer_outcomes import MIN_TALK_SECONDS
+
+    store = get_dialer_store()
+    redis_result = store.get_active_call(original_sid)
+    if not redis_result:
+        sys.stderr.write(
+            f"[LIVE-CALL-ANALYTICS] No active call for {original_sid} — skipping\n"
+        )
+        sys.stderr.flush()
+        return
+
+    rep_id, call_record = redis_result
+    org_id = getattr(call_record, "organization_id", None)
+
+    # Mirror the logic in /webhook/transfer-complete (lines 996-1036):
+    # under MIN_TALK_SECONDS = the rep heard a voicemail and bailed.
+    if duration_seconds > 0:
+        bridged_outcome = "voicemail" if duration_seconds < MIN_TALK_SECONDS else "completed"
+        now = datetime.utcnow()
+
+        try:
+            call_record.rep_connected = True
+            call_record.rep_connected_at = now
+            store.update_active_call(original_sid, call_record)
+        except Exception as e:
+            sys.stderr.write(
+                f"[LIVE-CALL-ANALYTICS] Failed to stamp rep_connected_at for "
+                f"{original_sid}: {e}\n"
+            )
+            sys.stderr.flush()
+
+        with SessionLocal() as analytics_db:
+            RepAnalyticsService.update_call_status(
+                call_sid=original_sid,
+                status="transferred",
+                timestamp=now - timedelta(seconds=duration_seconds),
+                organization_id=org_id,
+                db=analytics_db,
+            )
+            RepAnalyticsService.complete_call_attempt(
+                call_sid=original_sid,
+                outcome=bridged_outcome,
+                ended_at=now,
+                total_duration=duration_seconds,
+                transfer_success=True,
+                organization_id=org_id,
+                db=analytics_db,
+            )
+
+        sys.stderr.write(
+            f"[LIVE-CALL-ANALYTICS] Wrote {bridged_outcome} for {original_sid} "
+            f"(rep leg {rep_call_sid}, duration={duration_seconds}s)\n"
+        )
+        sys.stderr.flush()
+    else:
+        # Duration 0 = rep leg ended without ever connecting (no-answer / busy /
+        # failed already covered above; this is the "completed with 0s" edge
+        # case where Twilio reports completed but no media flowed). Treat as
+        # screening_detected like /webhook/transfer-complete does.
+        with SessionLocal() as analytics_db:
+            RepAnalyticsService.complete_call_attempt(
+                call_sid=original_sid,
+                outcome="screening_detected",
+                ended_at=datetime.utcnow(),
+                total_duration=0,
+                transfer_success=False,
+                organization_id=org_id,
+                db=analytics_db,
+            )
+        sys.stderr.write(
+            f"[LIVE-CALL-ANALYTICS] Wrote screening_detected for {original_sid} "
+            f"(rep leg ended with 0 duration)\n"
+        )
+        sys.stderr.flush()
 
 
 @router.post("/webhook/enqueue-status")

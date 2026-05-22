@@ -5,7 +5,7 @@ Contains utility functions used across B.E.N. modules.
 """
 from sqlalchemy.orm import Session
 
-from app.models.sqlalchemy_models import BenEligibilityCheck
+from app.models.sqlalchemy_models import BenEligibilityCheck, BenPatient
 from app.models.ben_schemas import (
     EligibilityCheckResponse,
     EligibilitySummary,
@@ -16,6 +16,19 @@ from app.services.stedi_service import aaa_user_message
 
 def build_check_response(check: BenEligibilityCheck, db: Session) -> EligibilityCheckResponse:
     """Build EligibilityCheckResponse from database model"""
+
+    # Patient identity. The frontend's name/DOB cascade falls back to subscriber_name
+    # when patient fields are missing — which historically caused dependent VOBs to
+    # display the policyholder's name (e.g. Esteban Cantu) instead of the actual
+    # patient (Christian Garcia) after Re-Verify, because the 271 sometimes omits
+    # the dependent block while always including subscriber. The authoritative
+    # patient name lives on BenPatient; surface it on every response so the cascade
+    # doesn't have to rely on parser-derived fields.
+    patient = check.patient
+    patient_first_name = patient.first_name if patient else None
+    patient_last_name = patient.last_name if patient else None
+    patient_dob = patient.date_of_birth if patient else None
+    patient_gender = patient.gender if patient else None
 
     # Build summary
     summary = EligibilitySummary(
@@ -83,10 +96,17 @@ def build_check_response(check: BenEligibilityCheck, db: Session) -> Eligibility
         subscriber_dob_from_response=check.subscriber_dob_from_response,
         subscriber_gender_from_response=check.subscriber_gender_from_response,
 
+        # Patient identity from BenPatient (authoritative — survives 271 omissions)
+        patient_first_name=patient_first_name,
+        patient_last_name=patient_last_name,
+        patient_dob=patient_dob,
+        patient_gender=patient_gender,
+
         # Dependent info
         dependent_name=check.dependent_name,
         dependent_relationship=check.dependent_relationship,
         dependent_dob_from_response=check.dependent_dob_from_response,
+        dependent_address=check.dependent_address,
 
         # Payer info from response
         payer_name_from_response=check.payer_name_from_response,

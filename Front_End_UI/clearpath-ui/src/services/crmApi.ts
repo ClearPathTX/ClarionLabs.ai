@@ -722,8 +722,40 @@ export interface BenEligibilityData {
   // Additional info
   payer_contact_info: string | null
   payer_notes: string | null
+  // Latest-check status + AAA rejection details. has_eligibility=false plus
+  // a non-null payer_error_code (or latest_check_status !== 'success') means
+  // the latest check failed — render an error banner instead of the empty state.
+  latest_check_status?: string | null
+  payer_error_code?: string | null
+  payer_error_description?: string | null
+  payer_error_resolution?: string | null
+  payer_error_user_message?: string | null
   // Checks history count
   total_checks: number
+}
+
+export interface VobRecord {
+  id: string
+  lead_id: number
+  ben_eligibility_check_id: string | null
+  pulled_by_user_id: number | null
+  pulled_at: string | null
+  insurance_provider: string | null
+  member_id: string | null
+  plan_type: string | null
+  status: string
+  priority: string | null
+  deductible: number | null
+  out_of_pocket_max: number | null
+  copay: number | null
+  coinsurance_percent: number | null
+  facility_name: string | null
+  approved_at: string | null
+  pa_approval_status: string | null
+  program: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string
 }
 
 // Run VOB Check from CRM Lead
@@ -737,7 +769,7 @@ export interface RunVobCheckRequest {
   payer_id: string
   payer_name: string
   member_id: string
-  group_number?: string
+  group_number: string
   // Subscriber info (if different from patient)
   subscriber_first_name?: string
   subscriber_last_name?: string
@@ -1086,6 +1118,18 @@ class CRMApiService {
     }
   }
 
+  // Multipart uploads: omit Content-Type so the browser can set the
+  // boundary. Throw early when no token — sending a multipart body with no
+  // Authorization just wastes a network round-trip on a 401 the server will
+  // surface as a cryptic "API-key auth is not allowed" message.
+  private getFormDataHeaders(): HeadersInit {
+    const token = authApi.getToken()
+    if (!token) {
+      throw new Error('Authentication required — please sign in again')
+    }
+    return { 'Authorization': `Bearer ${token}` }
+  }
+
   /**
    * Get paginated list of leads with filters
    */
@@ -1260,30 +1304,6 @@ class CRMApiService {
       const err = await response.json().catch(() => ({ detail: 'Failed to delete view' }))
       throw new Error(err.detail || 'Failed to delete view')
     }
-  }
-
-  // ===========================================================================
-  // LEAD CSV IMPORT
-  // ===========================================================================
-
-  async importLeadsCSV(file: File): Promise<{ created: number; errors: string[] }> {
-    const formData = new FormData()
-    formData.append('file', file)
-
-    const headers: Record<string, string> = {}
-    const token = localStorage.getItem('saas_token') || localStorage.getItem('token')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-
-    const response = await apiFetch(`${this.baseUrl}/leads/import`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    })
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ detail: 'Import failed' }))
-      throw new Error(err.detail || 'Import failed')
-    }
-    return response.json()
   }
 
   /**
@@ -1994,6 +2014,39 @@ class CRMApiService {
   }
 
   /**
+   * Promote a saved eligibility check into a CRMVOBRecord in the biller queue.
+   * Called from the Run VOB modal's "Add to VOB Queue" button.
+   */
+  async addCheckToVobQueue(leadId: number, checkId: string): Promise<VobRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/from-check/${checkId}`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to add VOB to queue' }))
+      throw new Error(error.detail || 'Failed to add VOB to queue')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * List CRMVOBRecord rows for a lead (queue items associated with this prospect).
+   */
+  async listLeadVobs(leadId: number): Promise<{ vobs: VobRecord[]; total: number }> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs?page=1&page_size=50`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to load VOB records')
+    }
+
+    return response.json()
+  }
+
+  /**
    * Get CTM first-call response metrics (accurate first-call times)
    */
   async getCtmFirstCallMetrics(days: number = 7): Promise<any> {
@@ -2387,30 +2440,43 @@ class CRMApiService {
   }
 
   async parseVobPdf(leadId: number, vobId: string, file: File): Promise<VOBParsePDFResponse> {
+    if (!vobId?.trim() || vobId === 'undefined') {
+      throw new Error('VOB record not loaded yet — try again in a moment')
+    }
     const formData = new FormData()
     formData.append('file', file)
-    const token = localStorage.getItem('token') || localStorage.getItem('saas_token')
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}/parse-pdf`, {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}` },
+      headers: this.getFormDataHeaders(),
       body: formData,
+      signal: AbortSignal.timeout(45_000),
     })
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}))
-      throw new Error(error.detail || 'Failed to parse VOB PDF')
+      const ct = response.headers.get('content-type') || ''
+      const body = ct.includes('application/json')
+        ? await response.json().catch(() => ({}))
+        : { detail: (await response.text().catch(() => '')).slice(0, 200) }
+      throw new Error(body.detail || `Failed to parse VOB PDF (HTTP ${response.status})`)
     }
     return response.json()
   }
 
   async applyParsedVobPdf(leadId: number, vobId: string, data: ApplyParsedPDFRequest): Promise<VOBRecord> {
+    if (!vobId?.trim() || vobId === 'undefined') {
+      throw new Error('VOB record not loaded yet — try again in a moment')
+    }
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}/apply-parsed`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(data),
+      signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}))
-      throw new Error(error.detail || 'Failed to apply parsed VOB data')
+      const ct = response.headers.get('content-type') || ''
+      const body = ct.includes('application/json')
+        ? await response.json().catch(() => ({}))
+        : { detail: (await response.text().catch(() => '')).slice(0, 200) }
+      throw new Error(body.detail || `Failed to apply parsed VOB data (HTTP ${response.status})`)
     }
     return response.json()
   }
@@ -2450,6 +2516,56 @@ class CRMApiService {
     return response.json()
   }
 
+  async claimVob(vobId: string): Promise<VOBClaimResponse> {
+    const response = await apiFetch(`${this.baseUrl}/vob-records/${vobId}/claim`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || 'Failed to claim VOB')
+    }
+    return response.json()
+  }
+
+  async unclaimVob(vobId: string): Promise<VOBClaimResponse> {
+    const response = await apiFetch(`${this.baseUrl}/vob-records/${vobId}/unclaim`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || 'Failed to unclaim VOB')
+    }
+    return response.json()
+  }
+
+  async bulkClaimVobs(vobIds: string[]): Promise<VOBBulkClaimResponse> {
+    const response = await apiFetch(`${this.baseUrl}/vob-records/bulk-claim`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ vob_ids: vobIds }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || 'Failed to bulk-claim VOBs')
+    }
+    return response.json()
+  }
+
+  async updateVobStatus(leadId: number, vobId: string, status: string): Promise<VOBRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ status }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || 'Failed to update VOB status')
+    }
+    return response.json()
+  }
+
   // =========================================================================
   // VOB FILE ATTACHMENTS
   // =========================================================================
@@ -2463,17 +2579,26 @@ class CRMApiService {
   }
 
   async uploadVOBFile(leadId: number, vobId: string, file: File, description?: string): Promise<FileRecord> {
+    if (!vobId?.trim() || vobId === 'undefined') {
+      throw new Error('VOB record not loaded yet — try again in a moment')
+    }
     const formData = new FormData()
     formData.append('file', file)
     if (description) formData.append('description', description)
 
-    const token = localStorage.getItem('token') || localStorage.getItem('saas_token')
     const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vob-records/${vobId}/files`, {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}` },
+      headers: this.getFormDataHeaders(),
       body: formData,
+      signal: AbortSignal.timeout(60_000),
     })
-    if (!response.ok) throw new Error('Failed to upload VOB file')
+    if (!response.ok) {
+      const ct = response.headers.get('content-type') || ''
+      const body = ct.includes('application/json')
+        ? await response.json().catch(() => ({}))
+        : { detail: (await response.text().catch(() => '')).slice(0, 200) }
+      throw new Error(body.detail || `Failed to upload VOB file (HTTP ${response.status})`)
+    }
     return response.json()
   }
 
@@ -3088,6 +3213,71 @@ export interface VOBRecord {
   file_priority: string | null
   loss_qa: boolean | null
   loss_review_by_user_id: number | null
+  // ── Expanded policy + coverage fields (migration 193) ─────────────
+  // Populated by the VOB PDF parser when a billing-company Salesforce
+  // PDF is uploaded. Editable from the drawer; nullable on legacy rows.
+  group_number: string | null
+  payer_id: string | null
+  funding_type: string | null
+  insurance_phone: string | null
+  claims_address: string | null
+  effective_date: string | null
+  term_date: string | null
+  policy_comments: string | null
+  remaining_deductible: number | null
+  remaining_oop: number | null
+  total_remaining_pr: number | null
+  pr_comments: string | null
+  auth_required: string | null
+  auth_phone_number: string | null
+  authorization_dept: string | null
+  day_limits: string | null
+  pre_cert_penalty: string | null
+  coverage_detox: string | null
+  coverage_detox_details: string | null
+  coverage_residential: string | null
+  coverage_residential_details: string | null
+  coverage_php: string | null
+  coverage_php_details: string | null
+  coverage_iop: string | null
+  coverage_iop_details: string | null
+  coverage_op: string | null
+  coverage_op_details: string | null
+  coverage_comments: string | null
+  insurance_rep: string | null
+  reference_number: string | null
+  verified_by: string | null
+  verified_date_time: string | null
+  // ── Remaining parser fields (migration 195) ───────────────────────
+  // Populated by the VOB PDF parser; promoted to columns so the drawer
+  // can render and edit them like any other VOB field instead of
+  // requiring a parsed_pdf_data JSONB lookup.
+  subscriber_ssn: string | null
+  subscriber_relationship: string | null
+  subscriber_address: string | null
+  pharmacy_vendor: string | null
+  pharmacy_vendor_phone: string | null
+  date_of_last_cob: string | null
+  aob_ptp: string | null
+  is_primary_policy: string | null
+  cobra: string | null
+  plan_through_employer: string | null
+  month_to_month_plan: string | null
+  aca_plan: string | null
+  vob_complete: string | null
+  ded_applies_to_oop: string | null
+  coins_apply_to_oop: string | null
+  ua_covered: string | null
+  freestanding_facility_covered: string | null
+  plan_year_calendar_year: string | null
+  individual_family_plan: string | null
+  oon_fee_schedule: string | null
+  preexisting_exclusions: string | null
+  third_party_pricing: string | null
+  dollar_limits: string | null
+  ua_limits_restrictions: string | null
+  ua_code_80305: string | null
+  state_restrictions: string | null
   created_at: string
   updated_at: string | null
 }
@@ -3101,7 +3291,7 @@ export interface VOBCreateRequest {
   insurance_provider?: string
   member_id?: string
   plan_type?: string
-  status?: 'sent' | 'in_progress' | 'pending_approval' | 'approved' | 'approved_with_funds' | 'denied' | 'expired'
+  status?: 'draft' | 'sent' | 'in_progress' | 'pending_approval' | 'approved' | 'approved_with_funds' | 'denied' | 'expired'
   priority?: string
   deductible?: number
   deductible_met?: number
@@ -3128,6 +3318,69 @@ export interface VOBUpdateRequest extends Partial<VOBCreateRequest> {
   pa_reviewed_by_user_id?: number
   loss_qa?: boolean
   loss_review_by_user_id?: number
+  // ── Expanded policy + coverage fields (migration 193) ─────────────
+  // Backend VOBUpdate schema accepts these; the drawer can PATCH any of
+  // them inline. Keep optional/nullable since billers edit one field
+  // at a time and the row may have legacy data.
+  group_number?: string | null
+  payer_id?: string | null
+  funding_type?: string | null
+  insurance_phone?: string | null
+  claims_address?: string | null
+  effective_date?: string | null
+  term_date?: string | null
+  policy_comments?: string | null
+  remaining_deductible?: number | null
+  remaining_oop?: number | null
+  total_remaining_pr?: number | null
+  pr_comments?: string | null
+  auth_required?: string | null
+  auth_phone_number?: string | null
+  authorization_dept?: string | null
+  day_limits?: string | null
+  pre_cert_penalty?: string | null
+  coverage_detox?: string | null
+  coverage_detox_details?: string | null
+  coverage_residential?: string | null
+  coverage_residential_details?: string | null
+  coverage_php?: string | null
+  coverage_php_details?: string | null
+  coverage_iop?: string | null
+  coverage_iop_details?: string | null
+  coverage_op?: string | null
+  coverage_op_details?: string | null
+  coverage_comments?: string | null
+  insurance_rep?: string | null
+  reference_number?: string | null
+  verified_by?: string | null
+  verified_date_time?: string | null
+  // ── Remaining parser fields (migration 195) ───────────────────────
+  subscriber_ssn?: string | null
+  subscriber_relationship?: string | null
+  subscriber_address?: string | null
+  pharmacy_vendor?: string | null
+  pharmacy_vendor_phone?: string | null
+  date_of_last_cob?: string | null
+  aob_ptp?: string | null
+  is_primary_policy?: string | null
+  cobra?: string | null
+  plan_through_employer?: string | null
+  month_to_month_plan?: string | null
+  aca_plan?: string | null
+  vob_complete?: string | null
+  ded_applies_to_oop?: string | null
+  coins_apply_to_oop?: string | null
+  ua_covered?: string | null
+  freestanding_facility_covered?: string | null
+  plan_year_calendar_year?: string | null
+  individual_family_plan?: string | null
+  oon_fee_schedule?: string | null
+  preexisting_exclusions?: string | null
+  third_party_pricing?: string | null
+  dollar_limits?: string | null
+  ua_limits_restrictions?: string | null
+  ua_code_80305?: string | null
+  state_restrictions?: string | null
 }
 
 // VOB Queue Dashboard types
@@ -3135,10 +3388,10 @@ export interface VOBQueueItem {
   id: string
   lead_id: number
   ben_eligibility_check_id: string | null
-  lead_name: string | null
+  lead_name: string | null  // legacy: contact_name; prefer display_name
   lead_phone: string | null
   lead_status: string | null
-  insurance_provider: string | null
+  insurance_provider: string | null  // legacy raw value; prefer insurance_display_name
   member_id: string | null
   status: string
   priority: string | null
@@ -3150,17 +3403,31 @@ export interface VOBQueueItem {
   pa_approval_status: string | null
   program: string | null
   notes: string | null
-  deductible: number | null
-  out_of_pocket_max: number | null
-  is_active: boolean | null
+  deductible: number | null  // plan total
+  out_of_pocket_max: number | null  // plan total
+  is_active: boolean | null  // now bound to THIS VOB's linked eligibility check
   created_at: string
   updated_at: string | null
+  // Server-resolved display fields
+  display_name: string | null
+  patient_name: string | null
+  subscriber_name: string | null
+  insurance_display_name: string | null
+  deductible_met: number | null
+  deductible_remaining: number | null
+  oop_met: number | null
+  oop_remaining: number | null
+  ben_check_at: string | null
+  data_source: 'ben' | 'pdf' | 'manual' | null
+  matched_plan_status: string | null
 }
 
 export interface VOBQueueMetrics {
   total: number
   by_status: Record<string, number>
   by_facility: Record<string, number>
+  by_priority: Record<string, number>
+  stale_count: number
   avg_completion_hours: number | null
 }
 
@@ -3170,6 +3437,17 @@ export interface VOBQueueResponse {
   page: number
   page_size: number
   metrics: VOBQueueMetrics
+}
+
+export interface VOBClaimResponse {
+  id: string
+  pulled_by_user_id: number | null
+  pulled_at: string | null
+}
+
+export interface VOBBulkClaimResponse {
+  claimed: string[]
+  skipped: Record<string, string>
 }
 
 // VOB Detail Drawer types
@@ -3254,6 +3532,13 @@ export interface ApplyParsedPDFRequest {
   vob_updates: Record<string, any>
   lead_updates: Record<string, any>
   save_full_parsed?: boolean
+  // Full parser output forwarded so the server can persist everything to
+  // parsed_pdf_data JSONB — including fields that have no DB column today.
+  field_map?: Record<string, string>
+  sections?: Record<string, Record<string, string>>
+  coverage_services?: Record<string, { covered: string; hcpcs_code: string }>
+  accreditations?: Record<string, string>
+  parse_quality?: string
 }
 
 // Pre-Screen types
@@ -4058,308 +4343,6 @@ export const contactApi = {
       throw new Error(err.detail || 'Failed to create account')
     }
     return r.json()
-  },
-}
-
-// =============================================================================
-// IMPORT WIZARD API
-// =============================================================================
-
-export interface ImportFieldMapping {
-  source_column: string
-  sample_values: string[]
-  suggested_target: string | null
-  confidence: number
-  action: 'map' | 'custom' | 'skip'
-  inferred_type: string
-  inferred_options: string[] | null
-}
-
-export interface ImportTargetField {
-  field_name: string
-  field_label: string
-  field_type: string
-  is_custom: boolean
-}
-
-export interface ImportDetectedObject {
-  filename: string
-  object_type: 'lead' | 'contact' | 'account' | 'opportunity'
-  row_count: number
-  columns: string[]
-  mappings: ImportFieldMapping[]
-  available_targets: ImportTargetField[]
-}
-
-export interface ImportAnalysisResponse {
-  session_id: string
-  source_crm: string
-  detected_objects: ImportDetectedObject[]
-  warnings: string[]
-}
-
-export interface ConfirmedFieldMapping {
-  source_column: string
-  action: 'map' | 'custom' | 'skip'
-  target_field?: string
-  custom_field_label?: string
-  custom_field_type?: string
-}
-
-export interface ObjectImportConfig {
-  object_type: 'lead' | 'contact' | 'account' | 'opportunity' | 'opportunity'
-  filename: string
-  mode: 'insert' | 'upsert'
-  mappings: ConfirmedFieldMapping[]
-}
-
-export interface ImportExecuteRequest {
-  session_id: string
-  objects: ObjectImportConfig[]
-}
-
-export interface ObjectImportResult {
-  object_type: string
-  created: number
-  updated: number
-  skipped: number
-  errors: string[]
-  custom_fields_created: string[]
-}
-
-export interface ImportExecuteResponse {
-  results: ObjectImportResult[]
-  total_created: number
-  total_errors: number
-}
-
-export interface ImportJobStartResponse {
-  job_id: string
-  status: string
-}
-
-export interface ImportJobStatus {
-  status: 'queued' | 'running' | 'completed' | 'failed'
-  current_object: string | null
-  rows_processed: number
-  rows_total: number
-  objects_completed: ObjectImportResult[]
-  started_at: string | null
-  error_message: string | null
-  results: ImportExecuteResponse | null
-}
-
-export interface ImportJobSummary {
-  id: string
-  status: 'queued' | 'running' | 'completed' | 'failed'
-  source_crm: string | null
-  original_filename: string | null
-  rows_processed: number
-  rows_total: number
-  error_message: string | null
-  results: ImportExecuteResponse | null
-  created_at: string | null
-  started_at: string | null
-  completed_at: string | null
-}
-
-export interface ImportJobsResponse {
-  jobs: ImportJobSummary[]
-  total: number
-  page: number
-  page_size: number
-  total_pages: number
-}
-
-export interface MappingTemplate {
-  id: string
-  name: string
-  source_crm: string | null
-  // keyed by object_type → ConfirmedFieldMapping[]
-  mappings: Record<string, ConfirmedFieldMapping[]>
-  created_at: string | null
-  updated_at: string | null
-}
-
-export const importWizardApi = {
-  /**
-   * Upload a ZIP/CSV file and poll for analysis results.
-   *
-   * Phase 1 (0-50%): XHR upload to POST /import-wizard/analyze — returns session_id immediately.
-   * Phase 2 (50-100%): Poll GET /import-wizard/analyze-status/{session_id} until done.
-   *
-   * This two-phase approach avoids ALB/proxy idle-timeout on large files where
-   * the server-side analysis (row counting, S3 upload) can take 60+ seconds.
-   */
-  analyze(
-    file: File,
-    onProgress?: (phase: 'uploading' | 'analyzing', pct: number) => void,
-  ): Promise<ImportAnalysisResponse> {
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest()
-      const token = authApi.getToken()
-      const formData = new FormData()
-      formData.append('file', file)
-
-      // Upload progress (0-50%)
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable && onProgress) {
-          const pct = Math.round((e.loaded / e.total) * 50)
-          onProgress('uploading', pct)
-        }
-      }
-
-      xhr.upload.onload = () => {
-        if (onProgress) onProgress('uploading', 50)
-      }
-
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          let body: { session_id: string; status: string }
-          try {
-            body = JSON.parse(xhr.responseText)
-          } catch {
-            reject(new Error('Invalid response from server'))
-            return
-          }
-
-          // Poll for analysis result
-          if (onProgress) onProgress('analyzing', 55)
-          let attempts = 0
-          const maxAttempts = 150 // 5 min at 2s intervals
-          const poll = async () => {
-            attempts++
-            try {
-              const r = await apiFetch(
-                `${API_BASE_URL}/crm/import-wizard/analyze-status/${body.session_id}`,
-                { headers: _authHeaders() },
-              )
-              const data = await r.json()
-
-              if (data.status === 'done') {
-                if (onProgress) onProgress('analyzing', 100)
-                resolve(data.result as ImportAnalysisResponse)
-              } else if (data.status === 'failed') {
-                reject(new Error(data.error || 'Analysis failed'))
-              } else if (attempts >= maxAttempts) {
-                reject(new Error('Analysis timed out'))
-              } else {
-                // Still analyzing — update progress bar and poll again
-                if (onProgress) {
-                  const pct = Math.min(55 + Math.round((attempts / maxAttempts) * 40), 95)
-                  onProgress('analyzing', pct)
-                }
-                setTimeout(poll, 2000)
-              }
-            } catch (e: any) {
-              reject(new Error(e.message || 'Analysis failed'))
-            }
-          }
-          setTimeout(poll, 2000)
-        } else {
-          try {
-            const err = JSON.parse(xhr.responseText)
-            reject(new Error(err.detail || `Upload failed (${xhr.status})`))
-          } catch {
-            reject(new Error(`Upload failed (${xhr.status})`))
-          }
-        }
-      }
-
-      xhr.onerror = () => reject(new Error('Network error during upload'))
-      xhr.ontimeout = () => reject(new Error('Upload timed out'))
-
-      xhr.open('POST', `${API_BASE_URL}/crm/import-wizard/analyze`)
-      xhr.timeout = 0 // no timeout — upload speed is the only constraint; nginx/ALB handle server-side limits
-      xhr.setRequestHeader('Authorization', token ? `Bearer ${token}` : '')
-      xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
-      xhr.send(formData)
-    })
-  },
-
-  async execute(data: ImportExecuteRequest): Promise<{ job_id: string; status: string }> {
-    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/execute`, {
-      method: 'POST',
-      headers: _authHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!r.ok) {
-      const err = await r.json().catch(() => ({}))
-      const detail = err.detail
-      if (Array.isArray(detail)) {
-        throw new Error(detail.map((d: any) => d.msg || JSON.stringify(d)).join('; '))
-      }
-      throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail) || 'Import failed')
-    }
-    return r.json()
-  },
-
-  async status(jobId: string): Promise<ImportJobStatus> {
-    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/status/${jobId}`, {
-      headers: _authHeaders(),
-    })
-    if (!r.ok) {
-      const err = await r.json().catch(() => ({}))
-      throw new Error(err.detail || 'Failed to fetch import status')
-    }
-    return r.json()
-  },
-
-  async getTargetFields(objectType: string): Promise<ImportTargetField[]> {
-    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/target-fields/${objectType}`, {
-      headers: _authHeaders(),
-    })
-    if (!r.ok) return []
-    return r.json()
-  },
-
-  // ---------------------------------------------------------------------------
-  // Job history
-  // ---------------------------------------------------------------------------
-
-  async listJobs(page = 1, pageSize = 20): Promise<ImportJobsResponse> {
-    const r = await apiFetch(
-      `${API_BASE_URL}/crm/import-wizard/jobs?page=${page}&page_size=${pageSize}`,
-      { headers: _authHeaders() },
-    )
-    if (!r.ok) return { jobs: [], total: 0, page, page_size: pageSize, total_pages: 0 }
-    return r.json()
-  },
-
-  // ---------------------------------------------------------------------------
-  // Mapping templates
-  // ---------------------------------------------------------------------------
-
-  async listTemplates(): Promise<MappingTemplate[]> {
-    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates`, {
-      headers: _authHeaders(),
-    })
-    if (!r.ok) return []
-    return r.json()
-  },
-
-  async saveTemplate(
-    name: string,
-    sourceCrm: string | null,
-    mappings: Record<string, ConfirmedFieldMapping[]>,
-  ): Promise<MappingTemplate> {
-    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates`, {
-      method: 'POST',
-      headers: _authHeaders(),
-      body: JSON.stringify({ name, source_crm: sourceCrm, mappings }),
-    })
-    if (!r.ok) {
-      const err = await r.json().catch(() => ({}))
-      throw new Error(err.detail || 'Failed to save template')
-    }
-    return r.json()
-  },
-
-  async deleteTemplate(templateId: string): Promise<void> {
-    await apiFetch(`${API_BASE_URL}/crm/import-wizard/templates/${templateId}`, {
-      method: 'DELETE',
-      headers: _authHeaders(),
-    })
   },
 }
 

@@ -44,20 +44,20 @@ class TestSelfRelationshipDoesNotRaise:
         # Patient is in the subscriber slot, no dependent block
         assert req["subscriber"]["firstName"] == "PAT"
         assert req["subscriber"]["lastName"] == "TEST"
-        assert "dependent" not in req
+        assert "dependents" not in req
 
     def test_default_relationship_is_self(self):
         # build_eligibility_request defaults subscriber_relationship to 'self'
         svc = StediService()
         req = svc.build_eligibility_request(**_common_kwargs())
-        assert "dependent" not in req
+        assert "dependents" not in req
 
     def test_none_relationship_is_treated_as_self(self):
         svc = StediService()
         req = svc.build_eligibility_request(
             **_common_kwargs(subscriber_relationship=None),
         )
-        assert "dependent" not in req
+        assert "dependents" not in req
 
 
 # ---------- Dependent-relationship cases — must still raise without names ----------
@@ -88,9 +88,11 @@ class TestDependentRelationshipStillValidates:
         # Subscriber slot now holds the actual subscriber
         assert req["subscriber"]["firstName"] == "SAM"
         assert req["subscriber"]["lastName"] == "SUBSCRIBER"
-        # Patient is in the dependent slot
-        assert req["dependent"]["firstName"] == "PAT"
-        assert req["dependent"]["lastName"] == "TEST"
+        # Patient is in the dependents slot (Stedi expects a list, not a singular dict)
+        assert isinstance(req["dependents"], list)
+        assert len(req["dependents"]) == 1
+        assert req["dependents"][0]["firstName"] == "PAT"
+        assert req["dependents"][0]["lastName"] == "TEST"
 
     def test_lowercase_dependent_with_subscriber_names_also_promotes(self):
         # Belt-and-suspenders: confirm the normalization doesn't break the
@@ -103,5 +105,5 @@ class TestDependentRelationshipStillValidates:
                 subscriber_last_name="Subscriber",
             ),
         )
-        assert req["dependent"]["firstName"] == "PAT"
+        assert req["dependents"][0]["firstName"] == "PAT"
         assert req["subscriber"]["firstName"] == "SAM"

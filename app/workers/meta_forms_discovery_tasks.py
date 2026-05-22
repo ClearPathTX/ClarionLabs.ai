@@ -200,6 +200,13 @@ def _upsert_forms_for_page(db: Session, page: OrganizationMetaPage, forms: List[
 
 
 def _discover_for_org(db: Session, organization_id: Optional[str] = None) -> dict:
+    from app.services.demo_service import is_demo_org
+
+    # If invoked explicitly for the demo org, skip the entire discovery run.
+    if organization_id and is_demo_org(organization_id):
+        logger.info(f"[meta-forms-discovery] Skipping demo organization {organization_id}")
+        return {"pages_processed": 0, "forms_upserted": 0}
+
     total_pages = 0
     total_forms = 0
     seen_page_keys: set[tuple[str, str]] = set()
@@ -210,6 +217,9 @@ def _discover_for_org(db: Session, organization_id: Optional[str] = None) -> dic
         query = query.filter(OrganizationMetaPage.organization_id == organization_id)
 
     for page in query.all():
+        # When run-for-all-orgs (no organization_id arg), skip demo rows in the loop.
+        if is_demo_org(page.organization_id):
+            continue
         token = page.get_page_access_token()
         if not token:
             continue

@@ -20,6 +20,7 @@ from sqlalchemy.orm import attributes
 
 from app.workers.celery_app import celery_app
 from app.db.session import SessionLocal
+from app.services.cache_service import get_redis_client
 from app.models.sqlalchemy_models import (
     Organization,
     OrganizationMember,
@@ -116,7 +117,7 @@ def process_onboarding_drip_emails(self):
                 if day not in DRIP_SCHEDULE:
                     continue
 
-                # Check if already sent
+                # Check if already sent (durable record, lives in org.settings)
                 org_settings = org.settings or {}
                 onboarding = org_settings.get("onboarding", {})
                 emails_sent = onboarding.get("emails_sent", {})
@@ -128,6 +129,30 @@ def process_onboarding_drip_emails(self):
                 # Check skip conditions
                 if _should_skip(day, org, db):
                     continue
+
+                # Concurrency guard (R5): the JSONB check above is the durable
+                # "did we send" record, but it's updated AFTER the send. Two
+                # workers (or a Celery retry inside max_retries window) can both
+                # see day_key absent and both fire the email. Claim a Redis
+                # lock BEFORE the send so retries within the 25h window short-
+                # circuit. Lock auto-expires so a real crash mid-send doesn't
+                # permanently wedge tomorrow's cycle.
+                drip_lock_key = f"onboarding_drip:{org.id}:{day_key}"
+                redis_client = get_redis_client()
+                if redis_client is not None:
+                    try:
+                        # SET NX EX is the atomic claim — only one caller wins.
+                        # 25h covers the daily beat cadence with slop.
+                        acquired = redis_client.set(drip_lock_key, "1", nx=True, ex=90_000)
+                        if not acquired:
+                            logger.info(
+                                f"Org {org.id}: {day_key} drip already in flight "
+                                "(another worker holds the lock); skipping"
+                            )
+                            continue
+                    except Exception as e:
+                        # Fail open — Redis hiccup must not block onboarding mail.
+                        logger.warning(f"drip lock claim failed for {drip_lock_key}: {e}")
 
                 # Find org owner
                 owner, _ = _get_org_owner(db, org.id)

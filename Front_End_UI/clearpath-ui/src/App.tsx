@@ -42,9 +42,7 @@ const RouteLoadingFallback = () => (
 )
 
 const Database = lazyNamed(() => import('./pages/Database'), 'Database')
-const Dashboard = lazyNamed(() => import('./pages/Dashboard'), 'Dashboard')
 const ClientDashboard = lazyNamed(() => import('./pages/ClientDashboard'), 'ClientDashboard')
-const CampaignDetail = lazyNamed(() => import('./pages/CampaignDetail'), 'CampaignDetail')
 const Analyst = lazyNamed(() => import('./pages/Analyst'), 'Analyst')
 const AnalystV3 = lazy(() => import('./pages/analyst/AnalystV3'))
 const TemplatesPage = lazy(() => import('./pages/analyst/TemplatesPage'))
@@ -79,7 +77,6 @@ const CRMSettings = lazyNamed(() => import('./pages/CRMSettings'), 'CRMSettings'
 const RecycleBin = lazyNamed(() => import('./pages/RecycleBin'), 'RecycleBin')
 const CRMReportBuilder = lazyNamed(() => import('./pages/CRMReportBuilder'), 'CRMReportBuilder')
 const VOBDashboard = lazyNamed(() => import('./pages/VOBDashboard'), 'VOBDashboard')
-const DataImportWizard = lazy(() => import('./pages/DataImportWizard'))
 const Recommendations = lazy(() => import('./pages/Recommendations'))
 const OutcomesDashboard = lazy(() => import('./pages/OutcomesDashboard'))
 const Messages = lazy(() => import('./pages/Messages'))
@@ -103,6 +100,7 @@ const BEN = lazyNamed(() => import('./pages/BEN'), 'BEN')
 // host shows/hides the persistent mount based on pathname.
 const ActivityDashboard = lazyNamed(() => import('./pages/ActivityDashboard'), 'ActivityDashboard')
 const RepMonitor = lazyNamed(() => import('./pages/RepMonitor'), 'RepMonitor')
+const LiveCalls = lazyNamed(() => import('./pages/LiveCalls'), 'LiveCalls')
 const SMSInbox = lazyNamed(() => import('./pages/SMSInbox'), 'SMSInbox')
 const AdminSyncDashboard = lazyNamed(() => import('./pages/AdminSyncDashboard'), 'AdminSyncDashboard')
 const MessengerInbox = lazyNamed(() => import('./pages/MessengerInbox'), 'MessengerInbox')
@@ -122,10 +120,34 @@ import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { BENWidgetGlobal } from './components/BENWidgetGlobal'
 import { MessengerWidgetGlobal } from './components/MessengerWidgetGlobal'
 import { ActiveCallProvider } from './contexts/ActiveCallContext'
+import { CoachingProvider } from './contexts/CoachingContext'
+import { CoachingBar } from './components/calls/CoachingBar'
+import { CoachingModal } from './components/calls/CoachingModal'
 import { PersistentDialerHost } from './components/calls/PersistentDialerHost'
+import { BNotesBubble } from './components/BNotesBubble'
 import { MiniCallBar } from './components/calls/MiniCallBar'
+import { WidgetLauncherProvider } from './contexts/WidgetLauncherContext'
+import { WidgetLauncher } from './components/WidgetLauncher'
+import { NewMessageToastWatcher } from './components/NewMessageToastWatcher'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
 const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
+const Landing = lazyNamed(() => import('./pages/Landing'), 'Landing')
+const Pricing = lazyNamed(() => import('./pages/Pricing'), 'Pricing')
+const ProductIndex = lazyNamed(() => import('./pages/product/ProductIndex'), 'ProductIndex')
+const ProductAnalyst = lazyNamed(() => import('./pages/product/ProductAnalyst'), 'ProductAnalyst')
+const ProductPulse = lazyNamed(() => import('./pages/product/ProductPulse'), 'ProductPulse')
+const ProductSynthReport = lazyNamed(() => import('./pages/product/ProductSynthReport'), 'ProductSynthReport')
+const ProductConnectedSystems = lazyNamed(() => import('./pages/product/ProductConnectedSystems'), 'ProductConnectedSystems')
+const SolutionsIndex = lazyNamed(() => import('./pages/solutions/SolutionsIndex'), 'SolutionsIndex')
+const SolutionMarketingTeams = lazyNamed(() => import('./pages/solutions/SolutionMarketingTeams'), 'SolutionMarketingTeams')
+const SolutionAdmissionsTeams = lazyNamed(() => import('./pages/solutions/SolutionAdmissionsTeams'), 'SolutionAdmissionsTeams')
+const Security = lazyNamed(() => import('./pages/Security'), 'Security')
+const Customers = lazyNamed(() => import('./pages/Customers'), 'Customers')
+const CompanyContact = lazyNamed(() => import('./pages/company/CompanyContact'), 'CompanyContact')
+const LegalBAA = lazyNamed(() => import('./pages/legal/LegalBAA'), 'LegalBAA')
+const ResourcesChangelog = lazyNamed(() => import('./pages/resources/ResourcesChangelog'), 'ResourcesChangelog')
+const ResourcesBlog = lazyNamed(() => import('./pages/resources/ResourcesBlog'), 'ResourcesBlog')
+const ResourcesDocs = lazyNamed(() => import('./pages/resources/ResourcesDocs'), 'ResourcesDocs')
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
@@ -158,6 +180,8 @@ const SaaSUsageDashboard = lazyNamed(() => import('./pages/saas/SaaSUsageDashboa
 const SaaSHelpCenter = lazyNamed(() => import('./pages/saas/SaaSHelpCenter'), 'SaaSHelpCenter')
 const CTMIntegrationPage = lazyNamed(() => import('./pages/saas/CTMIntegration'), 'CTMIntegrationPage')
 const SaaSBEN = lazyNamed(() => import('./pages/saas/SaaSBEN'), 'SaaSBEN')
+const Schedule = lazyNamed(() => import('./pages/Schedule'), 'Schedule')
+const ScheduleTemplates = lazyNamed(() => import('./pages/ScheduleTemplates'), 'ScheduleTemplates')
 const SaaSMessages = lazyNamed(() => import('./pages/saas/SaaSMessages'), 'SaaSMessages')
 const SaaSBillerQueue = lazyNamed(() => import('./pages/saas/biller/SaaSBillerQueue'), 'SaaSBillerQueue')
 const AuditLog = lazyNamed(() => import('./pages/AuditLog'), 'AuditLog')
@@ -205,19 +229,11 @@ const SaaSGlobalBannersMount = () => {
   return <SaaSGlobalBanners />
 }
 
-/** HelpWidget renders ONLY on the Mission Control dashboards. Inner
- *  pages (CRM, dialer, modules, etc.) have their own context and the
- *  floating button was getting in the way of in-page UI. If we ever
- *  want help across more pages, add them to this allowlist — explicit
- *  beats spreading the widget everywhere again. */
-const HELP_WIDGET_PATHS = [
-  '/home', '/saas/dashboard',
-  '/pulse', '/saas/pulse',
-  '/synth-report', '/saas/synth-report',
-]
+/** HelpWidget renders anywhere the user is authenticated — the route gate
+ *  was removed when the standalone FAB was retired (the WidgetLauncher now
+ *  owns the bottom-right corner, so HelpWidget can't crowd page content the
+ *  way the previous floating button did). */
 const HelpWidgetGlobal = () => {
-  const location = useLocation()
-  if (!HELP_WIDGET_PATHS.includes(location.pathname)) return null
   if (!authApi.isAuthenticated()) return null
   return <HelpWidget />
 }
@@ -267,6 +283,39 @@ const SalesforceMappingLanding = () => {
   return <Navigate to="/saas/settings?tab=mappings&salesforce=connected" replace />
 }
 
+// Public landing redirect: if the visitor already has a live session, send them
+// to their dashboard instead of the marketing page. JWT-decode mirrors the
+// pattern used by <ProtectedRoute> (ProtectedRoute.tsx). Anonymous or expired-
+// token visitors fall through to <Landing />.
+const RootRoute = () => {
+  try {
+    const saasToken = localStorage.getItem('saas_token')
+    if (saasToken) {
+      const parts = saasToken.split('.')
+      if (parts.length === 3) {
+        const payload = JSON.parse(atob(parts[1]))
+        if (payload.exp && payload.exp * 1000 > Date.now()) {
+          return <Navigate to="/saas/dashboard" replace />
+        }
+      }
+    }
+    const authToken = localStorage.getItem('auth_token')
+    if (authToken) {
+      const parts = authToken.split('.')
+      if (parts.length === 3) {
+        const payload = JSON.parse(atob(parts[1]))
+        if (payload.exp && payload.exp * 1000 > Date.now()) {
+          if (payload.type === 'saas_access') {
+            return <Navigate to="/saas/dashboard" replace />
+          }
+          return <Navigate to="/home" replace />
+        }
+      }
+    }
+  } catch { /* fall through to landing */ }
+  return <Landing />
+}
+
 function App() {
   // One-shot legacy-session repair on app boot. If the user is signed in
   // with a pre-`user_type` cached profile (so the rest of the app falls
@@ -280,22 +329,46 @@ function App() {
   // Billers get a stripped-down portal — no global widgets (B.E.N., Clarion,
   // Phone, Help, Messenger FAB, MiniCallBar). Re-read on every render so a
   // post-login navigation picks the new role up without a hard refresh.
-  const isBiller = saasApi.getUser()?.role === 'biller'
+  // Source of truth is `membership.role`; legacy `role` is a fallback for
+  // pre-PR-1 sessions that haven't been refreshed via /saas/profile yet.
+  const _saasUser = saasApi.getUser()
+  const isBiller =
+    (_saasUser?.membership?.role ?? _saasUser?.role) === 'biller'
 
   return (
     <ErrorBoundary>
       <ToastProvider>
         <BrowserRouter>
           <ActiveCallProvider>
+          <CoachingProvider>
           <AnalystWidgetProvider>
           <BENWidgetProvider>
           <MessengerWidgetProvider>
+          <WidgetLauncherProvider>
           <TourProvider>
           <PersistentDialerHost />
+          <BNotesBubble />
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
         {/* Public routes - no authentication required */}
-        <Route path="/" element={<Login />} />
+        <Route path="/" element={<RootRoute />} />
+        <Route path="/pricing" element={<Pricing />} />
+        {/* Public marketing deep pages (Phase 1 + 2) */}
+        <Route path="/product" element={<ProductIndex />} />
+        <Route path="/product/analyst" element={<ProductAnalyst />} />
+        <Route path="/product/pulse" element={<ProductPulse />} />
+        <Route path="/product/synth-report" element={<ProductSynthReport />} />
+        <Route path="/product/connected-systems" element={<ProductConnectedSystems />} />
+        <Route path="/solutions" element={<SolutionsIndex />} />
+        <Route path="/solutions/marketing-teams" element={<SolutionMarketingTeams />} />
+        <Route path="/solutions/admissions-teams" element={<SolutionAdmissionsTeams />} />
+        <Route path="/security" element={<Security />} />
+        <Route path="/customers" element={<Customers />} />
+        <Route path="/company/contact" element={<CompanyContact />} />
+        <Route path="/legal/baa" element={<LegalBAA />} />
+        <Route path="/resources/changelog" element={<ResourcesChangelog />} />
+        <Route path="/resources/blog" element={<ResourcesBlog />} />
+        <Route path="/resources/docs" element={<ResourcesDocs />} />
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/reset-password" element={<ResetPassword />} />
@@ -310,9 +383,9 @@ function App() {
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
         <Route path="/database" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Database /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Dashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/dashboard" element={<Navigate to="/google-ads-dashboard" replace />} />
+        <Route path="/dashboard/campaign/:campaignId" element={<Navigate to="/google-ads-dashboard" replace />} />
         <Route path="/client-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><ClientDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* AI Analyst - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
         <Route path="/analyst/templates" element={<ProtectedRoute><RepGuard><TemplatesPage /></RepGuard></ProtectedRoute>} />
@@ -338,7 +411,6 @@ function App() {
         <Route path="/crm/settings" element={<ProtectedRoute><MediaGeneratorGuard><CRMSettings /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/recycle-bin" element={<ProtectedRoute><MediaGeneratorGuard><RecycleBin /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/reports" element={<ProtectedRoute><MediaGeneratorGuard><CRMReportBuilder /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/import" element={<ProtectedRoute><MediaGeneratorGuard><DataImportWizard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/activity-insights" element={<ProtectedRoute><MediaGeneratorGuard><ActivityInsights /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/call-notes-analytics" element={<Navigate to="/crm/activity-insights" replace />} />
@@ -379,6 +451,14 @@ function App() {
 
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Schedule - org-scoped shift management + slot self-claim.
+            No AdminOnlyGuard on /templates: backend gates by `schedule.admin`
+            capability (which rep_admin + manager hold). Role-based guard
+            previously bounced rep_admin users — who see the Templates button
+            on /schedule — to /home. */}
+        <Route path="/schedule" element={<ProtectedRoute><Schedule /></ProtectedRoute>} />
+        <Route path="/schedule/templates" element={<ProtectedRoute><ScheduleTemplates /></ProtectedRoute>} />
 
         {/* Auto-Dialer — actual page is mounted by <PersistentDialerHost/>
             (App root, lazy: only mounts after first visit) so the rep can
@@ -423,6 +503,9 @@ function App() {
 
         {/* Rep Monitor - admin only */}
         <Route path="/rep-monitor" element={<ProtectedRoute><MediaGeneratorGuard><AdminOnlyGuard><RepMonitor /></AdminOnlyGuard></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Live Calls (Feature 1: listen-in / whisper coaching) - all org members */}
+        <Route path="/live-calls" element={<ProtectedRoute><MediaGeneratorGuard><LiveCalls /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Sync Monitor - admin only (unified sync dashboard) */}
         <Route path="/sync-monitor" element={<ProtectedRoute><AdminOnlyGuard><AdminSyncDashboard /></AdminOnlyGuard></ProtectedRoute>} />
@@ -473,7 +556,6 @@ function App() {
         <Route path="/saas/analytics/landing-page" element={<SaaSProtectedRoute><GoogleAdsLandingPageDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
@@ -499,7 +581,6 @@ function App() {
         <Route path="/saas/crm/settings" element={<SaaSProtectedRoute><CRMSettings /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/recycle-bin" element={<SaaSProtectedRoute><RecycleBin /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/reports" element={<SaaSProtectedRoute><CRMReportBuilder /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/import" element={<SaaSProtectedRoute><DataImportWizard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/dashboard" element={<SaaSProtectedRoute><CRMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/activity-insights" element={<SaaSProtectedRoute><ActivityInsights /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/call-notes-analytics" element={<Navigate to="/saas/crm/activity-insights" replace />} />
@@ -515,6 +596,8 @@ function App() {
         <Route path="/saas/audit" element={<SaaSProtectedRoute><SaaSAdminRoute><AuditLog /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/ben" element={<SaaSProtectedRoute><SaaSBEN /></SaaSProtectedRoute>} />
         <Route path="/saas/messages" element={<SaaSProtectedRoute><SaaSMessages /></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule" element={<SaaSProtectedRoute><Schedule /></SaaSProtectedRoute>} />
+        <Route path="/saas/schedule/templates" element={<SaaSProtectedRoute><SaaSAdminRoute><ScheduleTemplates /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
         <Route path="/verify-email" element={<SaaSVerifyEmail />} />
@@ -532,14 +615,20 @@ function App() {
               <AnalystWidgetGlobal />
               <BENWidgetGlobal />
               <MessengerWidgetGlobal />
+              <WidgetLauncher />
+              <NewMessageToastWatcher />
               <MiniCallBar />
+              <CoachingBar />
+              <CoachingModal />
             </>
           )}
           <CookieConsentBanner />
           </TourProvider>
+          </WidgetLauncherProvider>
           </MessengerWidgetProvider>
           </BENWidgetProvider>
           </AnalystWidgetProvider>
+          </CoachingProvider>
           </ActiveCallProvider>
         </BrowserRouter>
       </ToastProvider>

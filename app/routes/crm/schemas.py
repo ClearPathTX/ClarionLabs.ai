@@ -173,10 +173,12 @@ class LeadDetail(BaseModel):
     ec1_phone: Optional[str] = None
     ec1_email: Optional[str] = None
     ec1_relationship: Optional[str] = None
+    ec1_email_opt_in: Optional[bool] = None
     ec2_name: Optional[str] = None
     ec2_phone: Optional[str] = None
     ec2_email: Optional[str] = None
     ec2_relationship: Optional[str] = None
+    ec2_email_opt_in: Optional[bool] = None
 
     # Insurance Information
     verify_tx_link: Optional[str] = None
@@ -419,10 +421,12 @@ class LeadUpdateRequest(BaseModel):
     ec1_phone: Optional[str] = None
     ec1_email: Optional[str] = None
     ec1_relationship: Optional[str] = None
+    ec1_email_opt_in: Optional[bool] = None
     ec2_name: Optional[str] = None
     ec2_phone: Optional[str] = None
     ec2_email: Optional[str] = None
     ec2_relationship: Optional[str] = None
+    ec2_email_opt_in: Optional[bool] = None
 
     # Insurance Information
     verify_tx_link: Optional[str] = None
@@ -595,6 +599,18 @@ class LeadUpdateRequest(BaseModel):
     how_did_you_hear: Optional[str] = None
     labels: Optional[List[str]] = None
 
+    @field_validator("facility_name", mode="before")
+    @classmethod
+    def _normalize_facility_name(cls, v):
+        # Mirror of LeadCreateRequest validator — collapses placeholder/empty
+        # values to None so updates can clear a stale "--None--" sentinel.
+        if v is None:
+            return None
+        s = str(v).strip()
+        if not s or s == "--None--":
+            return None
+        return s
+
 
 class LeadCreateRequest(BaseModel):
     """Request to create a new lead manually (Feature 1.1)"""
@@ -632,6 +648,19 @@ class LeadCreateRequest(BaseModel):
     qualifying_factors: Optional[List[str]] = None  # ["calling_for_self","wants_inpatient",...]
     how_did_you_hear: Optional[str] = None
     labels: Optional[List[str]] = None
+
+    @field_validator("facility_name", mode="before")
+    @classmethod
+    def _normalize_facility_name(cls, v):
+        # Treat empty, whitespace-only, and the "--None--" placeholder label
+        # as no facility. Without this, leads land with facility_name="--None--"
+        # and become unreachable to the creator (facility access check 403s).
+        if v is None:
+            return None
+        s = str(v).strip()
+        if not s or s == "--None--":
+            return None
+        return s
 
 
 # =============================================================================
@@ -879,6 +908,15 @@ class BenEligibilityData(BaseModel):
     # Additional info
     payer_contact_info: Optional[str] = None
     payer_notes: Optional[str] = None
+    # Latest-check status + payer rejection details. Surfaced so the lead detail
+    # B.E.N. panel can render an error banner when the latest check came back
+    # AAA-rejected or errored, instead of silently falling through to the
+    # "No eligibility data available" empty state.
+    latest_check_status: Optional[str] = None
+    payer_error_code: Optional[str] = None
+    payer_error_description: Optional[str] = None
+    payer_error_resolution: Optional[str] = None
+    payer_error_user_message: Optional[str] = None
     # Checks history count
     total_checks: int = 0
 
@@ -894,7 +932,7 @@ class RunVobCheckRequest(BaseModel):
     payer_id: str = Field(..., description="Stedi payer ID")
     payer_name: str = Field(..., min_length=1)
     member_id: str = Field(..., min_length=1)
-    group_number: Optional[str] = None
+    group_number: str = Field(..., min_length=1)
     # Subscriber info (if different from patient)
     subscriber_first_name: Optional[str] = None
     subscriber_last_name: Optional[str] = None

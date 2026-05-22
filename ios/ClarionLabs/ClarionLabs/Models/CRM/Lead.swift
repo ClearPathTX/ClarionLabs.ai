@@ -581,7 +581,7 @@ struct RunVobCheckRequest: Codable, Sendable {
     let payerId: String           // Stedi payer ID
     let payerName: String
     let memberId: String
-    let groupNumber: String?
+    let groupNumber: String       // required by backend Pydantic schema
     let subscriberFirstName: String?
     let subscriberLastName: String?
     let subscriberDob: String?

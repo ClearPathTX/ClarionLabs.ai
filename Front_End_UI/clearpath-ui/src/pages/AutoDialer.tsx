@@ -56,11 +56,14 @@ import {
   MicOff,
   Wifi,
   WifiOff,
+  Headphones,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
+import { LiveCalls } from './LiveCalls'
 import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
 import { useActiveCall } from '../contexts/ActiveCallContext'
 import { useTheme } from '../context/ThemeContext'
+import { useCapability } from '../hooks/useCapability'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 import { FACILITY_NAMES } from '../data/facilityData'
@@ -442,7 +445,7 @@ interface FacilityLeadSummary {
 type LeadSourceTab = 'manual' | 'sheets' | 'crm'
 
 // Admin Tab Types
-type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history' | 'reports'
+type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history' | 'reports' | 'live-calls'
 
 type ReportsSubTab = 'overview' | 'reps' | 'facilities' | 'leads'
 
@@ -528,6 +531,11 @@ export const AutoDialer = () => {
   const [warmTransferActive, setWarmTransferActive] = useState(false)
   const [warmTransferDestStatus, setWarmTransferDestStatus] = useState<string>('')
   const [warmTransferInfo, setWarmTransferInfo] = useState<{ call_sid: string; transfer_to: string; facility_name?: string } | null>(null)
+  const [conferenceActive, setConferenceActive] = useState(false)
+  const [conferenceDestStatus, setConferenceDestStatus] = useState<string>('')
+  const [conferenceInfo, setConferenceInfo] = useState<{ call_sid: string; transfer_to: string; facility_name?: string } | null>(null)
+  // Coaches currently listening in on this rep's active call (Feature 1).
+  const [activeCoaches, setActiveCoaches] = useState<Array<{ coach_id: string; coach_name: string | null }>>([])
   const [micLevel, setMicLevel] = useState(0)
   const [micTestActive, setMicTestActive] = useState(false)
   const [testTonePlaying, setTestTonePlaying] = useState(false)
@@ -2598,13 +2606,51 @@ export const AutoDialer = () => {
           fetchStatus()
         }
 
+        if (data.type === 'coach_joined') {
+          setActiveCoaches((prev) => {
+            // Idempotent — drop any existing entry for this coach first.
+            const filtered = prev.filter((c) => c.coach_id !== data.coach_id)
+            return [...filtered, { coach_id: data.coach_id, coach_name: data.coach_name ?? null }]
+          })
+          toast.info(`${data.coach_name ?? 'A coach'} is coaching your call`)
+          // Soft chime — non-blocking, swallow any audio errors.
+          try {
+            const ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
+            const o = ctx.createOscillator()
+            const g = ctx.createGain()
+            o.frequency.value = 880
+            g.gain.value = 0.05
+            o.connect(g).connect(ctx.destination)
+            o.start()
+            o.stop(ctx.currentTime + 0.15)
+            setTimeout(() => ctx.close().catch(() => {}), 300)
+          } catch {/* ignore */}
+        }
+
+        if (data.type === 'coach_left') {
+          setActiveCoaches((prev) => prev.filter((c) => c.coach_id !== data.coach_id))
+          if (data.coach_name) {
+            toast.info(`${data.coach_name} stopped coaching`)
+          }
+        }
+
         if (data.type === 'warm_transfer_status') {
-          console.log('Warm transfer status:', data.destination_status)
-          setWarmTransferDestStatus(data.destination_status || '')
-          if (data.destination_status === 'no-answer' || data.destination_status === 'busy' || data.destination_status === 'failed') {
-            toast.error(`Destination ${data.destination_status}`)
-          } else if (data.destination_status === 'answered' || data.destination_status === 'in-progress') {
-            toast.success('Destination answered — introduce the caller')
+          const kind = data.kind || 'warm_transfer'
+          console.log(`${kind} status:`, data.destination_status)
+          if (kind === 'three_way') {
+            setConferenceDestStatus(data.destination_status || '')
+            if (data.destination_status === 'no-answer' || data.destination_status === 'busy' || data.destination_status === 'failed') {
+              toast.error(`Third party ${data.destination_status}`)
+            } else if (data.destination_status === 'answered' || data.destination_status === 'in-progress') {
+              toast.success('Third party joined the call')
+            }
+          } else {
+            setWarmTransferDestStatus(data.destination_status || '')
+            if (data.destination_status === 'no-answer' || data.destination_status === 'busy' || data.destination_status === 'failed') {
+              toast.error(`Destination ${data.destination_status}`)
+            } else if (data.destination_status === 'answered' || data.destination_status === 'in-progress') {
+              toast.success('Destination answered — introduce the caller')
+            }
           }
         }
 
@@ -2793,12 +2839,21 @@ export const AutoDialer = () => {
   // Facilities Tab Functions
   // =========================================================================
 
-  // Fetch extended facility data for Facilities tab
-  const fetchFacilitiesData = async () => {
+  // Fetch facility data with transfer-number metadata.
+  //
+  // `scope='admin'` (default) hits `/facilities/all`, which is gated on
+  // `dialer.admin` and returns full stats — used by the Facilities admin tab.
+  //
+  // `scope='my'` hits `/facilities/my-assigned`, the rep-readable endpoint
+  // that returns just the facilities the current user is assigned to with
+  // their transfer numbers. Used by the standalone-mode warm-transfer panel
+  // so a non-admin rep doesn't 403 on the admin endpoint just to populate
+  // their transfer dropdown.
+  const fetchFacilitiesData = async (scope: 'admin' | 'my' = 'admin') => {
     setFacilitiesLoading(true)
     try {
-      // Use the admin facilities endpoint which returns facilities with real UUIDs
-      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/facilities/all`, { headers: getAuthHeaders() })
+      const path = scope === 'my' ? '/auto-dialer/facilities/my-assigned' : '/auto-dialer/facilities/all'
+      const res = await apiFetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders() })
       if (res.ok) {
         const data = await res.json()
         // Map FacilityResponse to FacilityDetail format
@@ -2825,7 +2880,11 @@ export const AutoDialer = () => {
       }
     } catch (err: any) {
       console.error('Error fetching facilities data:', err)
-      toast.error(err.message || 'Failed to load facilities')
+      // Standalone scope is a passive hydrate — never toast it. A rep with
+      // no assigned facilities will get an empty list, which is fine.
+      if (scope === 'admin') {
+        toast.error(err.message || 'Failed to load facilities')
+      }
     } finally {
       setFacilitiesLoading(false)
     }
@@ -2874,11 +2933,13 @@ export const AutoDialer = () => {
     }
   }, [activeTab])
 
-  // Also load facilities data on mount (standalone mode) so transfer panel
-  // has facility transfer numbers available without requiring a facilities tab visit
+  // Also load facilities data on mount (standalone mode) so the warm-transfer
+  // panel has transfer numbers available without requiring a Facilities tab
+  // visit. Use the rep-scoped endpoint so non-admin reps don't 403 on the
+  // admin endpoint just to hydrate their transfer dropdown.
   useEffect(() => {
     if (isStandaloneMode && facilitiesData.length === 0) {
-      fetchFacilitiesData()
+      fetchFacilitiesData('my')
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStandaloneMode])
@@ -3505,6 +3566,21 @@ export const AutoDialer = () => {
     ? (scheduledCalls[0].next_retry_at || null)
     : null
 
+  // PR 3 RBAC refactor: dual-gated. Legacy `User.role` covers Clarion-internal
+  // rep_admin / admin accounts; the `dialer.admin` capability covers SaaS
+  // managers/admins via the new org-membership axis. Either path grants the
+  // admin / facilities / reports tabs.
+  //
+  // IMPORTANT: this hook MUST be called before any early return below
+  // (the `if (loading)` branch) so React sees a stable hook count across
+  // renders. Violating the rule throws Minified React error #310 the
+  // moment `loading` flips false.
+  const { allowed: canAdministerDialer } = useCapability('dialer.admin')
+  const isAdmin =
+    currentUserRole === 'rep_admin' ||
+    currentUserRole === 'admin' ||
+    canAdministerDialer
+
   // =========================================================================
   // Render
   // =========================================================================
@@ -3523,8 +3599,6 @@ export const AutoDialer = () => {
   // Compute selected call and lead for detail view
   const detailCall = selectedCallId ? activeCalls.find(c => c.id === selectedCallId) : null
   const detailLead = detailCall ? queue.find(l => l.id === detailCall.lead_id) : null
-
-  const isAdmin = currentUserRole === 'rep_admin' || currentUserRole === 'admin'
   const dialerStatus = dialerState?.status || 'stopped'
   // DialerState.status is 'running' | 'paused' | 'stopped'. There's no
   // 'error' state from the backend; the frontend surfaces failures via
@@ -3680,6 +3754,16 @@ export const AutoDialer = () => {
             >
               <Search />
               Lead Search
+            </button>
+            <button
+              type="button"
+              role="tab"
+              onClick={() => handleTabChange('live-calls')}
+              aria-current={activeTab === 'live-calls' ? 'page' : undefined}
+              className="dialer-tab"
+            >
+              <Headphones />
+              Live Calls
             </button>
             {isAdmin && (
               <>
@@ -5367,7 +5451,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             ADMIN TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'admin' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'admin' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
             {/* System Statistics */}
             <div className="dialer-kpi-grid">
@@ -5667,7 +5751,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             FACILITIES TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'facilities' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'facilities' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
             {/* Header Section */}
             <div className="dialer-toolbar" style={{ gridTemplateColumns: '1fr auto', alignItems: 'center', padding: 0 }}>
@@ -5721,10 +5805,10 @@ export const AutoDialer = () => {
                   </button>
                 </div>
 
-                {/* Refresh Button */}
+                {/* Refresh Button — admin tab, always uses the admin endpoint. */}
                 <button
                   type="button"
-                  onClick={fetchFacilitiesData}
+                  onClick={() => fetchFacilitiesData('admin')}
                   className="dialer-btn dialer-btn-secondary"
                 >
                   <RefreshCw className="w-4 h-4" />
@@ -6690,9 +6774,15 @@ export const AutoDialer = () => {
         )}
 
         {/* =========================================================================
+            LIVE CALLS TAB CONTENT (Feature 1: listen-in / whisper coaching)
+            Available to all org members.
+        ========================================================================= */}
+        {activeTab === 'live-calls' && <LiveCalls />}
+
+        {/* =========================================================================
             REPORTS TAB CONTENT (rep_admin only)
         ========================================================================= */}
-        {activeTab === 'reports' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+        {activeTab === 'reports' && isAdmin && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 8 }}>
             {/* Header + Date Range */}
             <div className="dialer-section-head" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
@@ -7879,6 +7969,95 @@ export const AutoDialer = () => {
                 setWarmTransferDestStatus('')
               } catch {
                 toast.error('Failed to cancel transfer')
+              }
+            }}
+            activeCoaches={activeCoaches}
+            conferenceActive={conferenceActive}
+            conferenceInfo={conferenceInfo}
+            conferenceDestStatus={conferenceDestStatus}
+            onConferenceInToNumber={async () => {
+              if (!transferNumber.trim()) return
+              setTransferring(true)
+              try {
+                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/conference-add`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ transfer_to: transferNumber }),
+                })
+                if (res.ok) {
+                  const data = await res.json()
+                  toast.info('Third party ringing — they will join the call when they answer')
+                  setConferenceActive(true)
+                  setConferenceInfo({ call_sid: data.call_sid, transfer_to: transferNumber })
+                  setConferenceDestStatus('ringing')
+                  setTransferNumber('')
+                  setTransferPanelOpen(false)
+                } else {
+                  const err = await res.text()
+                  toast.error(`Conference failed: ${err}`)
+                }
+              } catch {
+                toast.error('Conference failed')
+              }
+              setTransferring(false)
+            }}
+            onConferenceInToFacility={async (f) => {
+              setTransferring(true)
+              try {
+                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/conference-add`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ transfer_to: f.external_transfer_number }),
+                })
+                if (res.ok) {
+                  const data = await res.json()
+                  toast.info(`Conferencing in ${f.name} — ringing`)
+                  setConferenceActive(true)
+                  setConferenceInfo({ call_sid: data.call_sid, transfer_to: f.external_transfer_number!, facility_name: f.name })
+                  setConferenceDestStatus('ringing')
+                  setTransferPanelOpen(false)
+                } else {
+                  const err = await res.text()
+                  toast.error(`Conference failed: ${err}`)
+                }
+              } catch {
+                toast.error('Conference failed')
+              }
+              setTransferring(false)
+            }}
+            onHangupThirdParty={async () => {
+              if (!conferenceInfo) return
+              try {
+                await apiFetch(`${API_BASE_URL}/auto-dialer/my/conference-hangup-third-party`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ call_sid: conferenceInfo.call_sid }),
+                })
+                toast.info('Third party disconnected — still on call with lead')
+                setConferenceActive(false)
+                setConferenceInfo(null)
+                setConferenceDestStatus('')
+              } catch {
+                toast.error('Failed to disconnect third party')
+              }
+            }}
+            onEndConference={async () => {
+              if (!conferenceInfo) return
+              try {
+                await apiFetch(`${API_BASE_URL}/auto-dialer/my/conference-end`, {
+                  method: 'POST',
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ call_sid: conferenceInfo.call_sid }),
+                })
+                toast.success('Conference ended')
+                setConferenceActive(false)
+                setConferenceInfo(null)
+                setConferenceDestStatus('')
+                setIsCallActive(false)
+                setTransferPanelOpen(false)
+                setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 1500)
+              } catch {
+                toast.error('Failed to end conference')
               }
             }}
             onClose={() => {

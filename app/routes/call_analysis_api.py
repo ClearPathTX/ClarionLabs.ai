@@ -185,12 +185,16 @@ class RecommendationResponse(BaseModel):
     summary: Optional[str] = None
 
 
-# Load ML model on startup
-_model = None
+# Legacy module-level singleton, kept ONLY for /model-info introspection
+# and as the disk-fallback path when the registry is empty/unreachable.
+# Request-time endpoints route through _load_call_model() below so a
+# newly-registered version is picked up without a service restart.
+_model: Optional[CallPredictionModel] = None
 
 
-def get_ml_model() -> CallPredictionModel:
-    """Get or load the trained ML model"""
+def _legacy_load_from_disk() -> CallPredictionModel:
+    """Load the call-prediction model from the hardcoded ./models path.
+    Cached as a module-level singleton — only used as the fallback path."""
     global _model
     if _model is None:
         model_dir = "./models/call_prediction"
@@ -201,8 +205,70 @@ def get_ml_model() -> CallPredictionModel:
             )
         _model = CallPredictionModel(model_dir=model_dir)
         _model.load()
-        logger.info("ML model loaded successfully")
+        logger.info("Call-prediction model loaded from legacy disk path")
     return _model
+
+
+def _load_call_model(
+    db: Session, routing_key: str
+) -> tuple[CallPredictionModel, Optional[int], Optional[int]]:
+    """
+    Resolve which call_prediction version to serve, then load it.
+
+    Returns (model, version_id_used, ab_test_id_used). version_id_used is
+    None when we fall back to the legacy disk path; callers gate
+    log_prediction on that being non-None (Fix #3).
+
+    Flow:
+      1. Ask PredictionRouter which version_id this request should hit
+         (A/B routing if a test is running, otherwise the active version).
+      2. Hydrate a fresh CallPredictionModel from that version's pkls via
+         UnifiedModelVersionManager.load_version().
+      3. If the registry has no row for call_prediction (cold start), or
+         routing raises for any reason, fall back to the disk singleton.
+         The fallback emits logger.warning so it surfaces in Cloudwatch.
+
+    Mirrors the meta_ml_api lead-prediction pattern.
+    """
+    try:
+        from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+        from app.models.sqlalchemy_models import MLModelVersion
+
+        version_id_used, ab_test_id_used = PredictionRouter(db).get_version_for_request(
+            "call_prediction", routing_key
+        )
+        if version_id_used:
+            vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+            if vrow:
+                mgr = UnifiedModelVersionManager("call_prediction", db)
+                pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                model = CallPredictionModel(model_dir="./models/call_prediction")
+                model.classifier = pkls.get("classifier")
+                model.regressor = pkls.get("regressor")
+                model.feature_columns = pkls.get("feature_columns") or model.feature_columns
+                if model.classifier is not None:
+                    return model, version_id_used, ab_test_id_used
+                logger.warning(
+                    f"call_prediction v{vrow.version_string} (id={vrow.id}) "
+                    f"loaded without a classifier — falling back to disk"
+                )
+    except Exception as route_err:
+        # Logged at WARNING per Fix #4 — silent fallbacks are how the
+        # 8-week creative outage went undetected.
+        logger.warning(
+            f"PredictionRouter unavailable for call_prediction, "
+            f"falling back to disk: {route_err}"
+        )
+
+    # Fallback path: no version_id to log against.
+    return _legacy_load_from_disk(), None, None
+
+
+def get_ml_model() -> CallPredictionModel:
+    """Deprecated — kept for /model-info only. Request endpoints use
+    _load_call_model(db, routing_key) so retrains are picked up without
+    a service restart."""
+    return _legacy_load_from_disk()
 
 
 @router.post("/analyze", response_model=CallAnalysisResponse)
@@ -218,7 +284,7 @@ async def analyze_campaign_performance(
     Returns detailed analysis of what's working and what's not
     """
     try:
-        model = get_ml_model()
+        model, _, _ = _load_call_model(db, routing_key=str(request.campaign_id))
         engine = CallOptimizationEngine(db, model)
 
         analysis = engine.analyze_campaign_performance(
@@ -253,7 +319,7 @@ async def compare_periods(
     Returns metrics comparison showing what improved and what declined
     """
     try:
-        model = get_ml_model()
+        model, _, _ = _load_call_model(db, routing_key=str(request.campaign_id))
         engine = CallOptimizationEngine(db, model)
 
         comparison = engine.compare_periods(
@@ -286,7 +352,9 @@ async def get_recommendations(
     Returns actionable recommendations ranked by priority
     """
     try:
-        model = get_ml_model()
+        model, version_id_used, ab_test_id_used = _load_call_model(
+            db, routing_key=str(request.campaign_id)
+        )
         engine = CallOptimizationEngine(db, model)
 
         result = engine.generate_recommendations(
@@ -296,6 +364,30 @@ async def get_recommendations(
 
         if result['status'] != 'success':
             raise HTTPException(status_code=404, detail="No data available for recommendations")
+
+        # Log the prediction for A/B + version-perf tracking (Fix #3).
+        # prediction_value = mean call_probability across the returned
+        # recommendations, since that's the ML signal driving this
+        # endpoint's output. Back-fill comes from the call-outcome loop.
+        if version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                probs = [
+                    float(r.get("call_probability", 0))
+                    for r in result.get("recommendations", [])
+                    if r.get("call_probability") is not None
+                ]
+                mean_prob = sum(probs) / len(probs) if probs else 0.0
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="call_prediction",
+                    prediction_value=mean_prob,
+                    user_id=current_user.id,
+                    campaign_id=str(request.campaign_id),
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         return RecommendationResponse(
             status="success",
@@ -337,7 +429,8 @@ async def chat_analysis(
         engine = None
         ml_available = False
         try:
-            model = get_ml_model()
+            chat_routing_key = str(request.campaign_id or current_user.id)
+            model, _, _ = _load_call_model(db, routing_key=chat_routing_key)
             engine = CallOptimizationEngine(db, model)
             ml_available = True
         except HTTPException as e:
@@ -866,7 +959,8 @@ Please analyze the data and provide a clear, actionable answer."""
                                 campaign_id=target_campaign_id,
                                 recommendation_type=rec_type,
                                 recommendation_text=rec_text,
-                                recommendation_data=None
+                                recommendation_data=None,
+                                organization_id=ctx.org_id,
                             )
 
                             # Filter out recommendations with high-severity Google Ads conflicts

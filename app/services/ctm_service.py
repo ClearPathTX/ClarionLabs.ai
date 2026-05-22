@@ -374,3 +374,131 @@ async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
         return []
 
     return results
+
+
+async def list_ctm_tracking_sources() -> List[Dict[str, Any]]:
+    """
+    Fetch the list of Tracking Sources from CTM. Used to map our FormReactors
+    to the tracking-source IDs that CTM tags on activities.
+
+    CTM endpoint: GET /api/v1/accounts/{account_id}/sources.json
+    Each returned source carries:
+      - id              CTM SID like "TSOF...."   (== activity.source_sid)
+      - filter_id       numeric    e.g. 2275191   (== activity.source_id)
+      - name            human label              (== activity.source)
+    """
+    auth_token = _ctm_basic_auth_header()
+    if not auth_token or not settings.CTM_ACCOUNT_ID:
+        return []
+
+    base = (
+        f"{settings.CTM_API_BASE_URL}/api/v1/accounts/"
+        f"{settings.CTM_ACCOUNT_ID}/sources.json"
+    )
+    headers = {"Authorization": f"Basic {auth_token}"}
+    results: List[Dict[str, Any]] = []
+    url: Optional[str] = base
+    params: Optional[Dict[str, Any]] = {"per_page": 100}
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            for _ in range(50):
+                if not url:
+                    break
+                response = await client.get(url, headers=headers, params=params)
+                if response.status_code != 200:
+                    logger.error(
+                        f"[CTM] list_ctm_tracking_sources non-200: "
+                        f"status={response.status_code} body={response.text[:300]}"
+                    )
+                    break
+                data = response.json() if response.text else {}
+                batch: List[Dict[str, Any]] = []
+                if isinstance(data, list):
+                    batch = data
+                elif isinstance(data, dict):
+                    for key in ("sources", "tracking_sources", "data", "results"):
+                        value = data.get(key)
+                        if isinstance(value, list):
+                            batch = value
+                            break
+                results.extend(batch)
+
+                next_raw: Optional[str] = None
+                if isinstance(data, dict):
+                    paging = data.get("paging") or {}
+                    next_raw = (
+                        paging.get("next_page")
+                        or data.get("next_page_url")
+                        or data.get("next_page")
+                    )
+                if isinstance(next_raw, str) and next_raw:
+                    if next_raw.startswith("http"):
+                        url = next_raw
+                    elif next_raw.startswith("/"):
+                        url = f"{settings.CTM_API_BASE_URL}{next_raw}"
+                    else:
+                        url = None
+                    params = None
+                else:
+                    url = None
+    except Exception as e:
+        logger.error(f"[CTM] list_ctm_tracking_sources request failed: {e}")
+        return []
+
+    return results
+
+
+async def search_calls_by_phone(phone: str) -> List[Dict[str, Any]]:
+    """
+    Look up CTM activities (calls, form submissions, texts) by caller phone.
+
+    Answers "is this lead in CTM" independent of whether we forwarded it —
+    a lead might exist in CTM via direct submission, manual entry, or a
+    different integration. Used by the Leads tab presence column.
+
+    CTM endpoint: GET /api/v1/accounts/{account_id}/calls/search.json
+    Returns the list of matching activities, or [] on any failure. Caller
+    typically only cares whether the list is non-empty plus the most-recent
+    activity's timestamp.
+    """
+    if not phone:
+        return []
+    normalized = _normalize_phone(phone)
+    if not normalized:
+        return []
+
+    auth_token = _ctm_basic_auth_header()
+    if not auth_token or not settings.CTM_ACCOUNT_ID:
+        return []
+
+    url = (
+        f"{settings.CTM_API_BASE_URL}/api/v1/accounts/"
+        f"{settings.CTM_ACCOUNT_ID}/calls/search.json"
+    )
+    headers = {"Authorization": f"Basic {auth_token}"}
+    params = {"caller_number": normalized, "per_page": 50}
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(url, headers=headers, params=params)
+            if response.status_code != 200:
+                logger.warning(
+                    f"[CTM] search_calls_by_phone {normalized[-4:]} non-200: "
+                    f"status={response.status_code} body={response.text[:300]}"
+                )
+                return []
+            data = response.json() if response.text else {}
+    except Exception as e:
+        logger.warning(f"[CTM] search_calls_by_phone request failed: {e}")
+        return []
+
+    # CTM responses vary by tier — accept the common shapes.
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("calls", "activities", "data", "results"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return value
+    return []

@@ -16,7 +16,8 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { metaFormsApi, type MetaForm, type CtmReactor } from '../services/metaFormsApi'
+import { metaFormsApi, type MetaForm, type CtmReactor, type CtmTrackingSource } from '../services/metaFormsApi'
+import { MetaLeadsAccessBanner } from '../components/saas/MetaLeadsAccessBanner'
 
 interface TestState {
   formId: string
@@ -336,8 +337,15 @@ export const MetaFormsSettings = ({
   const [editingReactorId, setEditingReactorId] = useState<string | null>(null)
   const [reactorUrlDraft, setReactorUrlDraft] = useState('')
   const [savingReactorId, setSavingReactorId] = useState<string | null>(null)
+  // Tracking-source picker state. Sources are loaded once on first picker open
+  // (a single CTM API call per session) and reused across reactor cards.
+  const [trackingSources, setTrackingSources] = useState<CtmTrackingSource[] | null>(null)
+  const [trackingSourcesLoading, setTrackingSourcesLoading] = useState(false)
+  const [pickerReactorId, setPickerReactorId] = useState<string | null>(null)
+  const [pickerSearch, setPickerSearch] = useState('')
+  const [savingTrackingForReactor, setSavingTrackingForReactor] = useState<string | null>(null)
+  const [autoDiscovering, setAutoDiscovering] = useState(false)
 
-  const [unassignedOpen, setUnassignedOpen] = useState(true)
   const [customOpen, setCustomOpen] = useState(false)
   const [addFormsReactor, setAddFormsReactor] = useState<CtmReactor | null>(null)
   const [editingCustomUrlFor, setEditingCustomUrlFor] = useState<string | null>(null)
@@ -469,6 +477,69 @@ export const MetaFormsSettings = ({
       flash('error', e instanceof Error ? e.message : 'Clear failed')
     } finally {
       setSavingReactorId(null)
+    }
+  }
+
+  // Open the tracking-source picker for a specific reactor. Lazy-loads the
+  // source list on first open (one CTM API hit per session — cached afterwards).
+  const openTrackingPicker = async (reactorId: string) => {
+    setPickerReactorId(reactorId)
+    setPickerSearch('')
+    if (trackingSources !== null) return
+    setTrackingSourcesLoading(true)
+    try {
+      const list = await metaFormsApi.listCtmTrackingSources()
+      setTrackingSources(list)
+    } catch (e) {
+      flash('error', e instanceof Error ? e.message : 'Failed to load tracking sources')
+    } finally {
+      setTrackingSourcesLoading(false)
+    }
+  }
+
+  const runAutoDiscover = async () => {
+    setAutoDiscovering(true)
+    try {
+      const resp = await metaFormsApi.autoDiscoverTrackingSources({ apply: true })
+      // Refresh reactors so the picker chips flip from "Not linked" to "linked".
+      await loadReactors()
+      const unresolvedNote =
+        resp.unresolved > 0
+          ? ` ${resp.unresolved} couldn't be inferred — link those manually below.`
+          : ''
+      flash(
+        'success',
+        `Linked ${resp.applied} reactor${resp.applied === 1 ? '' : 's'} from forwarded-lead activity.${unresolvedNote}`,
+      )
+    } catch (e) {
+      flash('error', e instanceof Error ? e.message : 'Auto-discover failed')
+    } finally {
+      setAutoDiscovering(false)
+    }
+  }
+
+  const saveTrackingSource = async (
+    reactor: CtmReactor,
+    source: CtmTrackingSource | null,
+  ) => {
+    setSavingTrackingForReactor(reactor.id)
+    try {
+      const updated = await metaFormsApi.linkReactorTrackingSource(reactor.id, {
+        ctm_tracking_source_id: source ? source.filter_id : null,
+        ctm_tracking_source_sid: source ? source.sid : null,
+      })
+      setReactors((prev) => prev.map((x) => (x.id === reactor.id ? updated : x)))
+      setPickerReactorId(null)
+      flash(
+        'success',
+        source
+          ? `Linked tracking source "${source.name}"`
+          : 'Cleared tracking-source link',
+      )
+    } catch (e) {
+      flash('error', e instanceof Error ? e.message : 'Save failed')
+    } finally {
+      setSavingTrackingForReactor(null)
     }
   }
 
@@ -626,11 +697,6 @@ export const MetaFormsSettings = ({
     return m
   }, [forms])
 
-  const unassignedForms = useMemo(
-    () => forms.filter((f) => !f.ctm_form_reactor_id && !f.ctm_receiver_url),
-    [forms],
-  )
-
   const customUrlForms = useMemo(
     () => forms.filter((f) => !f.ctm_form_reactor_id && !!f.ctm_receiver_url),
     [forms],
@@ -654,11 +720,6 @@ export const MetaFormsSettings = ({
       r.ctm_reactor_id.toLowerCase().includes(q)
     )
   }
-
-  const filteredUnassigned = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return unassignedForms.filter(matchesSearch(q))
-  }, [unassignedForms, search])
 
   const filteredCustomUrlForms = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -746,10 +807,9 @@ export const MetaFormsSettings = ({
       reactorsTotal: reactors.length,
       reactorsWithUrl,
       formsLinked,
-      formsUnassigned: unassignedForms.length,
       forwardingOn,
     }
-  }, [reactors, forms, unassignedForms])
+  }, [reactors, forms])
 
   // ==========================================================================
   // Shared row rendering
@@ -969,6 +1029,7 @@ export const MetaFormsSettings = ({
   // ==========================================================================
   return (
     <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
+      <MetaLeadsAccessBanner />
       <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
@@ -1026,8 +1087,43 @@ export const MetaFormsSettings = ({
         )}
       </div>
 
+      {/* Warning banner: reactors that are wired up to forms but haven't been
+          linked to a CTM tracking source. The In-CTM column on the Leads tab
+          can't accurately attribute activities to such reactors. */}
+      {(() => {
+        const needs = reactors.filter(
+          (r) => r.is_active && r.linked_forms_count > 0 && !r.ctm_tracking_source_id,
+        )
+        if (needs.length === 0) return null
+        return (
+          <div className="mb-4 rounded-2xl border border-(--warn-line) bg-(--warn-soft) p-3 flex items-start gap-3 text-[12px]">
+            <AlertCircle className="w-4 h-4 text-(--warn) mt-0.5 shrink-0" />
+            <div className="flex-1">
+              <div className="font-medium text-(--warn)">
+                {needs.length} reactor{needs.length === 1 ? '' : 's'} {needs.length === 1 ? "isn't" : "aren't"} linked to a CTM tracking source.
+              </div>
+              <div className="text-(--warn)/80 mb-2">
+                The Leads tab can't tell whether incoming leads on{' '}
+                {needs.length === 1 ? 'this reactor' : 'these reactors'} have
+                landed in CTM until each is linked. Use{' '}
+                <strong>Auto-discover</strong> to infer links from real
+                forwarded leads, or click <strong>Link source</strong> on a
+                reactor card to do it manually.
+              </div>
+              <Button
+                onClick={runAutoDiscover}
+                disabled={autoDiscovering}
+                size="sm"
+              >
+                {autoDiscovering ? 'Discovering…' : 'Auto-discover from forwarded leads'}
+              </Button>
+            </div>
+          </div>
+        )
+      })()}
+
       {/* Stat strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-6">
         <div className="rounded-2xl bg-(--surface-3) p-4">
           <p className="text-[11px] uppercase tracking-wider text-(--ink-mute)">Reactors</p>
           <p className="mt-1 text-2xl font-semibold text-(--ink)">
@@ -1048,14 +1144,6 @@ export const MetaFormsSettings = ({
         </div>
         <div className="rounded-2xl bg-(--surface-3) p-4">
           <p className="text-[11px] uppercase tracking-wider text-(--ink-mute)">
-            Unassigned
-          </p>
-          <p className="mt-1 text-2xl font-semibold text-(--warn)">
-            {stats.formsUnassigned}
-          </p>
-        </div>
-        <div className="rounded-2xl bg-(--surface-3) p-4">
-          <p className="text-[11px] uppercase tracking-wider text-(--ink-mute)">
             Forwarding on
           </p>
           <p className="mt-1 text-2xl font-semibold text-(--ok)">
@@ -1063,53 +1151,6 @@ export const MetaFormsSettings = ({
           </p>
         </div>
       </div>
-
-      {/* Unassigned forms */}
-      {unassignedForms.length > 0 && filteredUnassigned.length > 0 && (
-        <div className="mb-6 rounded-2xl border border-(--warn-line) bg-(--warn-soft)">
-          <button
-            onClick={() => setUnassignedOpen((v) => !v)}
-            className="w-full flex items-center justify-between px-4 py-3 text-left"
-          >
-            <div className="flex items-center gap-2">
-              {(unassignedOpen || searchActive) ? (
-                <ChevronDown className="w-4 h-4 text-(--warn)" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-(--warn)" />
-              )}
-              <AlertCircle className="w-4 h-4 text-(--warn)" />
-              <span className="font-medium text-(--warn)">
-                Unassigned Meta forms (
-                {searchActive
-                  ? `${filteredUnassigned.length} of ${unassignedForms.length}`
-                  : unassignedForms.length}
-                )
-              </span>
-            </div>
-            <span className="text-[11px] text-(--warn)/60">
-              Pick a reactor to link each form below
-            </span>
-          </button>
-
-          {(unassignedOpen || searchActive) && (
-            <div className="border-t border-(--warn-line) p-3 space-y-3">
-              {sortAndGroupFormsByCreated(filteredUnassigned).map((group) => (
-                <div key={group.label} className="space-y-2">
-                  <div className="px-1 flex items-baseline gap-2">
-                    <span className="text-[11px] uppercase tracking-wide text-(--warn)/80">
-                      Created {group.label}
-                    </span>
-                    <span className="text-[10px] text-(--warn)/60">
-                      · {group.items.length} form{group.items.length === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  {group.items.map((f) => renderFormRow(f, { showReactorPicker: true }))}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Reactor list filter chips + sort */}
       {!reactorsLoading && !loading && reactors.length > 0 && (
@@ -1283,6 +1324,110 @@ export const MetaFormsSettings = ({
                             <X className="w-4 h-4" />
                           </button>
                         )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Tracking source row — required for the Leads-tab "In CTM"
+                      column to accurately attribute activities back to this
+                      reactor. CTM tags activities with the *source* ID, not the
+                      FormReactor ID, so we need an explicit link. */}
+                  <div className="mt-2 ml-10">
+                    {pickerReactorId === r.id ? (
+                      <div className="rounded-lg border border-(--accent-line) bg-(--accent-soft)/30 p-3">
+                        <div className="flex items-center justify-between mb-2 gap-2">
+                          <span className="text-[11px] uppercase tracking-wide text-(--ink-mute)">
+                            Pick a CTM tracking source
+                          </span>
+                          <button
+                            onClick={() => setPickerReactorId(null)}
+                            className="text-[11px] text-(--ink-mute) hover:text-(--ink)"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                        {trackingSourcesLoading && (
+                          <div className="text-[11px] text-(--ink-mute) py-2">
+                            Loading sources from CTM…
+                          </div>
+                        )}
+                        {!trackingSourcesLoading && trackingSources && (
+                          <>
+                            <Input
+                              value={pickerSearch}
+                              onChange={(e) => setPickerSearch(e.target.value)}
+                              placeholder="Search by source name…"
+                              className="text-xs mb-2"
+                              autoFocus
+                            />
+                            <div className="max-h-56 overflow-y-auto space-y-1 bg-(--surface) rounded-md p-1">
+                              {trackingSources
+                                .filter((s) =>
+                                  pickerSearch.trim()
+                                    ? s.name.toLowerCase().includes(pickerSearch.trim().toLowerCase())
+                                    : true,
+                                )
+                                .slice(0, 100)
+                                .map((s) => {
+                                  const isCurrent = r.ctm_tracking_source_id === s.filter_id
+                                  return (
+                                    <button
+                                      key={s.sid}
+                                      onClick={() => saveTrackingSource(r, s)}
+                                      disabled={savingTrackingForReactor === r.id}
+                                      className={`w-full text-left px-2 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 hover:bg-(--accent-soft) disabled:opacity-50 ${
+                                        isCurrent
+                                          ? 'bg-(--accent-soft) text-(--accent) border border-(--accent-line)'
+                                          : 'text-(--ink)'
+                                      }`}
+                                    >
+                                      <span className="truncate">{s.name}</span>
+                                      <span className="text-[10px] text-(--ink-mute) font-mono shrink-0">
+                                        id: {s.filter_id}
+                                      </span>
+                                    </button>
+                                  )
+                                })}
+                              {trackingSources.filter((s) =>
+                                pickerSearch.trim()
+                                  ? s.name.toLowerCase().includes(pickerSearch.trim().toLowerCase())
+                                  : true,
+                              ).length === 0 && (
+                                <div className="text-[11px] text-(--ink-mute) py-2 text-center">
+                                  No sources match.
+                                </div>
+                              )}
+                            </div>
+                            {r.ctm_tracking_source_id && (
+                              <button
+                                onClick={() => saveTrackingSource(r, null)}
+                                disabled={savingTrackingForReactor === r.id}
+                                className="mt-2 text-[11px] text-(--crit) hover:underline disabled:opacity-50"
+                              >
+                                Clear tracking-source link
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <span className="text-(--ink-mute)">Tracking source:</span>
+                        {r.ctm_tracking_source_id ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-(--ok-soft) text-(--ok) border border-(--ok-line) font-mono">
+                            id {r.ctm_tracking_source_id}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-(--warn-soft) text-(--warn) border border-(--warn-line)">
+                            Not linked
+                          </span>
+                        )}
+                        <button
+                          onClick={() => openTrackingPicker(r.id)}
+                          className="text-(--accent) hover:underline"
+                        >
+                          {r.ctm_tracking_source_id ? 'Change' : 'Link source'}
+                        </button>
                       </div>
                     )}
                   </div>

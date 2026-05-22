@@ -53,6 +53,11 @@ async def resubscribe_org_pages(
 
     Returns one result dict per page.
     """
+    from app.services.demo_service import is_demo_org
+    if is_demo_org(org_id):
+        logger.info(f"Skipping resubscribe_org_pages for demo organization {org_id}")
+        return []
+
     page_records = (
         db.query(OrganizationMetaPage)
         .filter(

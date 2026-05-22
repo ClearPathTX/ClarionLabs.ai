@@ -22,7 +22,14 @@ from app.services.cache_service import get_redis_client
 from app.services.rate_limit_service import rate_limit
 from app.services.webhook_security import webhook_payload_limit, webhook_ip_allowlist
 from app.models.sqlalchemy_models import (
-    User, Organization, OrganizationMember, OrganizationBillingEvent
+    User, Organization, OrganizationMember, OrganizationBillingEvent,
+    LLMTokenUsage, BenEligibilityCheck,
+)
+from app.core.tiers import (
+    CATALOG as TIER_CATALOG,
+    get_tier_or_default,
+    included_vob_for,
+    included_tokens_for,
 )
 
 from app.core.saas_security import get_current_saas_user
@@ -91,14 +98,46 @@ class PortalSessionResponse(BaseModel):
     portal_url: str
 
 
+class UsageSnapshot(BaseModel):
+    """Current-period usage counters surfaced on the Billing page.
+
+    `used` is the count since the org's current billing period started
+    (typically the 1st of the calendar month). `included` mirrors the
+    tier's bundled cap. `overage` is whatever's billable beyond
+    `included` — zero when the org is still within their bundle. Both
+    `used` and `overage` are computed at request time from `data_sync_jobs`
+    and `LLMTokenUsage` aggregates so they reflect real activity, not a
+    stale rollup table.
+    """
+    used: int
+    included: int
+    overage: int
+
+
 class SubscriptionStatusResponse(BaseModel):
-    """Current subscription status"""
+    """Current subscription status, tier caps, and period usage.
+
+    Drives the Settings → Billing page. Combines:
+      - Subscription state (tier, status, dunning timestamps)
+      - Tier metadata (price, included caps) — denormalized from the
+        in-code `tiers.py` catalog so the frontend doesn't need a second
+        round-trip to /plans for the basics
+      - Current-period usage (VOB checks, Analyst tokens)
+      - Grandfather flag — orgs backfilled by migration 196 render a
+        "Founding customer" badge instead of an upgrade prompt
+    """
     subscription_tier: str
     subscription_status: str
     current_period_end: Optional[datetime] = None
     cancel_at_period_end: bool = False
     stripe_customer_id: Optional[str] = None
     stripe_subscription_id: Optional[str] = None
+    is_legacy: bool = False
+    tier_name: str
+    tier_monthly_price_cents: int
+    tier_annual_price_cents: int
+    vob_usage: UsageSnapshot
+    token_usage: UsageSnapshot
 
 
 class CreateCustomerResponse(BaseModel):
@@ -393,15 +432,76 @@ async def stripe_webhook(
         )
 
 
+def _period_start_for_org(org: Organization) -> datetime:
+    """Beginning of the current billing period.
+
+    For orgs with an active Stripe subscription, this is anchored to the
+    Stripe period (every cycle starts on a fixed day of month). For orgs
+    without one (trial, legacy, etc.), fall back to the calendar month —
+    same number every customer would see on their invoice if they were
+    paying. Returns a naive UTC datetime to match the model columns.
+    """
+    period_end = org.subscription_current_period_end
+    if period_end:
+        # Stripe sets the cycle's *end*; the start is exactly one month
+        # earlier for monthly subs. Approximating with `replace(month=-1)`
+        # is fine because the metering only needs a coarse "since when".
+        try:
+            month = period_end.month - 1 or 12
+            year = period_end.year if period_end.month > 1 else period_end.year - 1
+            return period_end.replace(year=year, month=month, day=1, hour=0, minute=0, second=0, microsecond=0)
+        except ValueError:
+            pass
+    now = datetime.utcnow()
+    return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def _vob_usage_for(org_id: str, since: datetime, included: int, db: Session) -> UsageSnapshot:
+    """Count VOB checks (BenEligibilityCheck rows) created this period."""
+    from sqlalchemy import func as sa_func
+    used = (
+        db.query(sa_func.count(BenEligibilityCheck.id))
+        .filter(
+            BenEligibilityCheck.organization_id == org_id,
+            BenEligibilityCheck.created_at >= since,
+        )
+        .scalar()
+        or 0
+    )
+    return UsageSnapshot(used=used, included=included, overage=max(0, used - included))
+
+
+def _token_usage_for(org_id: str, since: datetime, included: int, db: Session) -> UsageSnapshot:
+    """Sum Analyst tokens spent this period from LLMTokenUsage."""
+    from sqlalchemy import func as sa_func
+    used = (
+        db.query(sa_func.coalesce(sa_func.sum(LLMTokenUsage.total_tokens), 0))
+        .filter(
+            LLMTokenUsage.organization_id == org_id,
+            LLMTokenUsage.created_at >= since,
+        )
+        .scalar()
+        or 0
+    )
+    return UsageSnapshot(used=int(used), included=included, overage=max(0, int(used) - included))
+
+
 @router.get("/subscription", response_model=SubscriptionStatusResponse)
 async def get_subscription_status(
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
     """
-    Get current user's subscription status from their Organization.
+    Get current user's subscription status + tier caps + current-period usage.
+
+    Drives the Settings → Billing page. Bundles tier metadata so the
+    frontend doesn't need a second round-trip to /plans for the basics,
+    and reports period usage (VOB checks, Analyst tokens) so the page
+    can render usage bars without computing the cap dimension twice.
     """
     org = _get_user_org(current_user.id, db)
+    tier = get_tier_or_default(org.subscription_tier)
+    period_start = _period_start_for_org(org)
 
     return SubscriptionStatusResponse(
         subscription_tier=org.subscription_tier,
@@ -409,7 +509,17 @@ async def get_subscription_status(
         current_period_end=org.subscription_current_period_end,
         cancel_at_period_end=org.subscription_cancel_at_period_end or False,
         stripe_customer_id=org.stripe_customer_id,
-        stripe_subscription_id=org.stripe_subscription_id
+        stripe_subscription_id=org.stripe_subscription_id,
+        is_legacy=bool(getattr(org, "is_legacy", False)),
+        tier_name=tier.name,
+        tier_monthly_price_cents=tier.monthly_price_cents,
+        tier_annual_price_cents=tier.annual_price_cents,
+        vob_usage=_vob_usage_for(
+            org.id, period_start, included_vob_for(org.subscription_tier), db
+        ),
+        token_usage=_token_usage_for(
+            org.id, period_start, included_tokens_for(org.subscription_tier), db
+        ),
     )
 
 
@@ -498,14 +608,30 @@ async def get_billing_plans(
             "active": org_add_ons.get(key, False),
         })
 
+    # Return the Pro / Business / Operator / Enterprise catalog from the
+    # in-code source of truth (`app.core.tiers`). Avoid leaking the
+    # internal `Tier` dataclass through the JSON shape — the frontend just
+    # needs the customer-facing fields.
+    plans = [
+        {
+            "key": t.key,
+            "name": t.name,
+            "tagline": t.tagline,
+            "monthly_price_cents": t.monthly_price_cents,
+            "annual_price_cents": t.annual_price_cents,
+            "vob_checks_included": t.vob_checks_included,
+            "analyst_tokens_included": t.analyst_tokens_included,
+            "is_self_serve": t.is_self_serve,
+            "features": list(t.features),
+        }
+        for t in TIER_CATALOG
+    ]
+
     return {
         "current_tier": org.subscription_tier,
         "current_status": org.subscription_status,
-        "plan": {
-            "name": "Standard",
-            "price_monthly_cents": 50000,
-            "features": settings.SUBSCRIPTION_TIERS["standard"]["features"],
-        },
+        "is_legacy": bool(getattr(org, "is_legacy", False)),
+        "plans": plans,
         "trial": {
             "duration_days": 14,
             "ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None,

@@ -32,7 +32,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.security import verify_ctm_webhook_hmac
-from app.core.pii_encryption import compute_pii_hash
+from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
 from app.models.sqlalchemy_models import Organization, CTMTrackingNumberMapping
@@ -215,7 +215,7 @@ async def ctm_lead_sync_webhook(
         if len(normalized_phone) < 10:
             return {"status": "ok", "action": "skipped", "reason": "invalid_phone"}
 
-        phone_hash = compute_pii_hash(normalized_phone, "phone")
+        phone_hash = compute_crm_phone_hash(normalized_phone)
 
         # ── Map CTM disposition ─────────────────────────────────────────
         crm_disposition = CTM_DISPOSITION_MAP.get(call_status)
@@ -299,7 +299,9 @@ async def ctm_lead_sync_webhook(
 
         else:
             # ── No matching lead — auto-create via prospect intake ──────
-            # Initial status determined by org's skip_prospect_stage setting.
+            # CTM inbound calls always land in the Prospects intake queue so
+            # the team can review and qualify before they enter the pipeline.
+            # This overrides the org's skip_prospect_stage setting on purpose.
             from app.services.crm_prospect_intake import create_prospect_from_source
 
             lead, action = create_prospect_from_source(
@@ -318,6 +320,7 @@ async def ctm_lead_sync_webhook(
                     f"Status: {call_status or 'unknown'}, "
                     f"Source: {tracking_source or 'unknown'}"
                 ),
+                initial_status_override="prospect",
             )
 
             # ── Apply routing rules ─────────────────────────────────────

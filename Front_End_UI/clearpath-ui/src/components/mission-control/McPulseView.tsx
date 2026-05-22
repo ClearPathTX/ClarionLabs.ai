@@ -4,11 +4,14 @@ import { useNavigate } from 'react-router-dom'
 import { ClarionMark } from '../brand/ClarionMark'
 import { McIcon } from './McIcon'
 import { McBriefModal } from './McBriefModal'
+import { LiveAnomaliesBand } from './LiveAnomaliesBand'
+import { AnomalyDetailModal } from './AnomalyDetailModal'
 import { AskClarionButton } from '../clarion/AskClarionButton'
 import {
   commandCenterApi,
   type ModuleBriefsResponse,
   type ModuleBrief,
+  type LiveAnomaly,
 } from '../../services/commandCenterApi'
 import {
   synthReportApi,
@@ -69,7 +72,12 @@ export interface McPulseViewProps {
 export function McPulseView({ analystPath }: McPulseViewProps) {
   const navigate = useNavigate()
 
-  const [windowSel, setWindowSel] = useState<TakeawayWindow>('30d')
+  // 7d default matches the cadence of the upstream weekly takeaway job;
+  // 30d refreshes monthly so it can read empty for ~28 days of any given
+  // month. Defaulting to 7d means users land on the surface that's most
+  // likely to have content (also the surface tied to weekly tactical
+  // planning, not strategic monthly review).
+  const [windowSel, setWindowSel] = useState<TakeawayWindow>('7d')
   const [activeSource, setActiveSource] = useState<PulseSource>('google_ads')
 
   const [takeaways30d, setTakeaways30d] = useState<TakeawayMap>(
@@ -81,6 +89,9 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const [briefs, setBriefs] = useState<ModuleBriefsResponse | null>(
     () => readCached<ModuleBriefsResponse>('briefs')
   )
+  const [anomalies, setAnomalies] = useState<LiveAnomaly[]>(
+    () => readCached<LiveAnomaly[]>('anomalies') ?? []
+  )
 
   // Brief modal — opened when the user clicks a daily-briefing card body.
   // Holds the (brief, source) pair so the modal can render the source pill
@@ -88,6 +99,7 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const [briefModal, setBriefModal] = useState<
     { brief: ModuleBrief; source: 'META' | 'GOOGLE' | 'CALLS' } | null
   >(null)
+  const [anomalyModal, setAnomalyModal] = useState<LiveAnomaly | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -100,6 +112,15 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
         writeCached('briefs', r)
       })
       .catch((e) => console.warn('module-briefs fetch failed', e))
+
+    commandCenterApi
+      .liveAnomalies()
+      .then((r) => {
+        if (cancelled) return
+        setAnomalies(r.anomalies)
+        writeCached('anomalies', r.anomalies)
+      })
+      .catch((e) => console.warn('anomalies fetch failed', e))
 
     for (const w of ['30d', '7d'] as const) {
       Promise.all(
@@ -141,6 +162,23 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
     }
     return out
   }, [currentMap])
+
+  // Per-window totals — sum insights + actions across all sources for
+  // each horizon. Surfaced on the horizon toggle so users can see at a
+  // glance whether the other horizon has content before clicking.
+  // Without this, a user landing on a horizon that genuinely has zero
+  // takeaways assumes Pulse is broken.
+  const horizonCounts = useMemo(() => {
+    const tally = (map: TakeawayMap) => {
+      let n = 0
+      for (const src of SOURCES) {
+        const t = map[src]
+        n += (t?.insights.length ?? 0) + (t?.recommended_actions.length ?? 0)
+      }
+      return n
+    }
+    return { '7d': tally(takeaways7d), '30d': tally(takeaways30d) }
+  }, [takeaways7d, takeaways30d])
 
   const generatedAgo = formatGenerated(activeData?.generated_at ?? null)
   const synthPath = analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
@@ -237,19 +275,25 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
           <div className="pulse-horizon" role="group" aria-label="Time horizon">
             <button
               type="button"
-              className={`pulse-horizon-btn${windowSel === '30d' ? ' on' : ''}`}
-              aria-pressed={windowSel === '30d'}
-              onClick={() => setWindowSel('30d')}
-            >
-              30 days
-            </button>
-            <button
-              type="button"
               className={`pulse-horizon-btn${windowSel === '7d' ? ' on' : ''}`}
               aria-pressed={windowSel === '7d'}
               onClick={() => setWindowSel('7d')}
             >
               7 days
+              <span className="pulse-horizon-count" aria-label={`${horizonCounts['7d']} items in 7-day window`}>
+                {horizonCounts['7d']}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`pulse-horizon-btn${windowSel === '30d' ? ' on' : ''}`}
+              aria-pressed={windowSel === '30d'}
+              onClick={() => setWindowSel('30d')}
+            >
+              30 days
+              <span className="pulse-horizon-count" aria-label={`${horizonCounts['30d']} items in 30-day window`}>
+                {horizonCounts['30d']}
+              </span>
             </button>
           </div>
         </div>
@@ -263,8 +307,19 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
         />
       </section>
 
-      {/* ── 3. Daily briefings band ──────────────────────────── */}
-      <section className="pulse-briefs" aria-labelledby="pulse-briefs-title">
+      {/* ── 2b/3. Right rail (anomalies on top + daily briefings) ──
+       * Wraps both into a single grid-column 2 child so the anomalies
+       * card stays above the briefings stack regardless of how tall the
+       * synth hero grows. The wrapper takes the sticky position so both
+       * the band and the briefs ride together on scroll.
+       * ─────────────────────────────────────────────────────── */}
+      <div className="pulse-rail">
+        <LiveAnomaliesBand
+          anomalies={anomalies}
+          onSelect={setAnomalyModal}
+        />
+
+        <section className="pulse-briefs" aria-labelledby="pulse-briefs-title">
         <div className="pulse-briefs-head">
           <div className="pulse-briefs-head-l">
             <span className="pulse-section-eyebrow" style={{ marginBottom: 0 }}>
@@ -291,7 +346,8 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
             )
           })}
         </div>
-      </section>
+        </section>
+      </div>
 
       </div>
 
@@ -306,6 +362,14 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
           source={briefModal.source}
           analystPath={analystPath}
           onClose={() => setBriefModal(null)}
+        />
+      )}
+
+      {anomalyModal && (
+        <AnomalyDetailModal
+          anomaly={anomalyModal}
+          analystPath={analystPath}
+          onClose={() => setAnomalyModal(null)}
         />
       )}
     </section>

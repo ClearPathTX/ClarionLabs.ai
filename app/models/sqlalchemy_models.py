@@ -90,6 +90,7 @@ class User(Base):
     # Phase 7 — owned templates and per-message notes (cascade-on-user-delete).
     templates = relationship("Template", back_populates="owner", cascade="all, delete-orphan", foreign_keys="Template.owner_user_id")
     message_notes = relationship("MessageNote", back_populates="author", cascade="all, delete-orphan", foreign_keys="MessageNote.author_user_id")
+    b_notes = relationship("BNote", back_populates="author", cascade="all, delete-orphan", foreign_keys="BNote.author_user_id")
     # Phase 8 — chart annotations the user authored. CASCADE on user delete
     # so an offboarded user's annotations are removed (operational events
     # tied to a deleted user have no audit value).
@@ -186,6 +187,7 @@ class CRMEnhancement(Base):
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     lead_id = Column(String, index=True)
+    salesforce_id = Column(String(18), nullable=True, index=True)  # SF 18-char Id; UPSERT key for historical imports (migration 200)
     gclid = Column(String, index=True)  # Google Click ID - key for call matching
 
     # Campaign/Ad Group attribution
@@ -316,10 +318,12 @@ class CRMEnhancement(Base):
     ec1_phone = Column(String(50))
     ec1_email = Column(String(255))
     ec1_relationship = Column(String(100))
+    ec1_email_opt_in = Column(Boolean, default=True, server_default=sa.text('true'))
     ec2_name = Column(String(255))
     ec2_phone = Column(String(50))
     ec2_email = Column(String(255))
     ec2_relationship = Column(String(100))
+    ec2_email_opt_in = Column(Boolean, default=True, server_default=sa.text('true'))
 
     # Insurance Information
     verify_tx_link = Column(String(500))
@@ -1349,6 +1353,43 @@ class MessageNote(Base):
         Index('ix_message_notes_message_author', 'message_id', 'author_user_id',
               postgresql_where=sa.text('deleted_at IS NULL')),
         Index('ix_message_notes_author_created', 'author_user_id', 'created_at',
+              postgresql_where=sa.text('deleted_at IS NULL')),
+    )
+
+
+class BNote(Base):
+    """B Notes — per-user, free-floating notepad bubble.
+
+    A standalone notepad surface mounted in App.tsx that follows the user
+    across every page. Distinct from MessageNote (which is anchored to a
+    specific assistant message). Each user has many notes; the bubble UI
+    shows a list + an editor.
+
+    Per-user-per-org scoped. RLS is enforced via `organization_id` like
+    every other tenant-owned table.
+    """
+    __tablename__ = "b_notes"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    author_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    title = Column(String(200), nullable=False, default='Untitled', server_default='Untitled')
+    body = Column(Text, nullable=False, default='', server_default='')
+
+    created_at = Column(DateTime(timezone=True), nullable=False,
+                        default=lambda: datetime.now(timezone.utc),
+                        server_default=sa.text('now()'))
+    updated_at = Column(DateTime(timezone=True), nullable=False,
+                        default=lambda: datetime.now(timezone.utc),
+                        onupdate=lambda: datetime.now(timezone.utc),
+                        server_default=sa.text('now()'))
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    author = relationship('User', back_populates='b_notes')
+
+    __table_args__ = (
+        Index('ix_b_notes_author_updated', 'author_user_id', 'updated_at',
               postgresql_where=sa.text('deleted_at IS NULL')),
     )
 
@@ -3662,6 +3703,7 @@ class BenEligibilityCheck(Base):
     dependent_name = Column(EncryptedString, nullable=True)
     dependent_relationship = Column(String(50), nullable=True)
     dependent_dob_from_response = Column(EncryptedDate, nullable=True)
+    dependent_address = Column(JSONB, nullable=True)
 
     # Payer info from response
     payer_name_from_response = Column(String(255), nullable=True)
@@ -3830,6 +3872,13 @@ class BenEligibilityCheck(Base):
     # Payer notes/messages
     payer_notes = Column(Text, nullable=True)
 
+    # HMO/EPO non-affiliated remap signal — set when the plan has no real OON
+    # tier (HM/HN/EP) AND the payer flagged the transaction non-affiliated.
+    # UI uses these to render the "not contracted" banner above the In/Out tabs.
+    provider_affiliation_status = Column(String(20), nullable=True)  # "affiliated" | "non_affiliated"
+    plan_is_hmo_like = Column(Boolean, nullable=True)
+    non_affiliated_remap_applied = Column(Boolean, nullable=True)
+
     # Team features
     assigned_to = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     priority = Column(String(20), default='normal')  # urgent, high, normal, low
@@ -3950,6 +3999,29 @@ class BenBenefit(Base):
     __table_args__ = (
         Index('ix_ben_benefit_code', 'code'),
     )
+
+
+class BcbsPrefixMapping(Base):
+    """Learned BlueCard alpha-prefix → home plan mappings.
+
+    The static BCBS_ALPHA_PREFIX_MAP in smart_payer_service.py covers prefixes
+    we've explicitly catalogued. When a 271 comes back via the BlueCard hub
+    (QDTRP) with `administered_by_name` pointing at a known home plan, we
+    cache the prefix → home plan here so subsequent checks route direct
+    instead of hitting the thin BlueCard hub path. Global table (no
+    organization scope): prefix → home plan is a universal property of the
+    BlueCard system, not org-specific.
+    """
+    __tablename__ = "bcbs_prefix_mappings"
+
+    prefix = Column(String(5), primary_key=True)
+    home_plan_name = Column(String(255), nullable=False)
+    home_plan_state = Column(String(2), nullable=True)
+    stedi_payer_id = Column(String(50), nullable=True)
+    source = Column(String(20), nullable=False, default="learned")  # 'learned' | 'manual'
+    first_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    seen_count = Column(Integer, nullable=False, default=1)
 
 
 class BenCheckHistory(Base):
@@ -4300,6 +4372,12 @@ class Organization(Base):
     grace_final_warning_email_at = Column(DateTime, nullable=True)
     subscription_current_period_end = Column(DateTime, nullable=True)
     subscription_cancel_at_period_end = Column(Boolean, default=False)
+    # Grandfathered customers — pre-launch orgs backfilled by migration 196 to
+    # Operator-tier feature access at no charge. Frontend renders a "Founding
+    # customer" badge instead of the upgrade prompt; the billing webhook
+    # treats these orgs as locked (`is_legacy=True` means no Stripe upgrades).
+    # New orgs created after the migration get `is_legacy=False`.
+    is_legacy = Column(Boolean, default=False, nullable=False, server_default='false')
 
     # CTM integration — keyword to match source column in call_level_data
     # e.g. "flagler" matches "Flagler Health & Wellness - Meta Ads"
@@ -5979,6 +6057,13 @@ class OrganizationMetaPage(Base):
     last_lead_received_at = Column(DateTime, nullable=True)
     leads_count = Column(Integer, default=0)
 
+    # Leads Access health probe (Meta requires manual CRM assignment in
+    # Business Manager → Leads Access; webhook subscription alone doesn't
+    # deliver leads). Populated by app/workers/meta_leads_health_tasks.py.
+    lead_access_status = Column(String(32), nullable=True)  # healthy | revoked | stale | unchecked
+    lead_access_last_checked_at = Column(DateTime(timezone=True), nullable=True)
+    lead_access_last_error = Column(Text, nullable=True)
+
     # Relationships
     organization = relationship("Organization", back_populates="meta_pages")
     oauth_connection = relationship("OrganizationOAuthConnection", back_populates="meta_pages", foreign_keys=[oauth_connection_id])
@@ -6202,6 +6287,14 @@ class CtmFormReactor(Base):
     # don't lose their FK.
     is_active = Column(Boolean, default=True, nullable=False)
 
+    # Companion Tracking Source — CTM activities are tagged with the source's
+    # numeric filter_id (`source_id` on the activity) and SID (`source_sid`).
+    # Populated by /sources backfill so we can match activities back to a
+    # reactor accurately. Nullable: not every reactor has a 1:1 source.
+    ctm_tracking_source_id = Column(String(64), nullable=True)
+    ctm_tracking_source_sid = Column(String(255), nullable=True)
+    tracking_source_linked_at = Column(DateTime(timezone=True), nullable=True)
+
     first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_synced_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -6210,6 +6303,7 @@ class CtmFormReactor(Base):
     __table_args__ = (
         UniqueConstraint('organization_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_org_id'),
         Index('ix_ctm_form_reactors_org_active', 'organization_id', 'is_active'),
+        Index('ix_ctm_form_reactors_tracking_source_id', 'ctm_tracking_source_id'),
     )
 
     def __repr__(self):
@@ -6329,6 +6423,108 @@ class CRMVOBRecord(Base):
     loss_qa = Column(Boolean, nullable=True)
     loss_review_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
 
+    # ── Expanded policy + coverage fields (migration 193) ─────────────
+    # The VOB PDF parser extracts these from billing-company Salesforce PDFs.
+    # Before 193 they were dropped after parsing because the schema only had
+    # the 11 benefit-summary columns above. Keeping them as concrete columns
+    # (not just JSONB) so they're queryable for reporting and surfaceable in
+    # the drawer UI without a JSON lookup.
+
+    # Policy info
+    group_number = Column(String(100), nullable=True)
+    payer_id = Column(String(50), nullable=True)
+    funding_type = Column(String(50), nullable=True)
+    insurance_phone = Column(String(50), nullable=True)
+    claims_address = Column(Text, nullable=True)
+    effective_date = Column(Date, nullable=True)
+    term_date = Column(Date, nullable=True)
+    policy_comments = Column(Text, nullable=True)
+
+    # Patient responsibility (remaining amounts — different from accumulators)
+    remaining_deductible = Column(Numeric(12, 2), nullable=True)
+    remaining_oop = Column(Numeric(12, 2), nullable=True)
+    total_remaining_pr = Column(Numeric(12, 2), nullable=True)
+    pr_comments = Column(Text, nullable=True)
+
+    # Authorization
+    auth_required = Column(String(255), nullable=True)  # e.g. "Yes for Detox/Res/PHP"
+    auth_phone_number = Column(String(50), nullable=True)
+    authorization_dept = Column(String(255), nullable=True)
+    day_limits = Column(Text, nullable=True)
+    pre_cert_penalty = Column(Text, nullable=True)
+
+    # Level-of-care coverage — five rows in the Salesforce coverage/codes
+    # table. Each has a yes/no/conditional answer plus a free-form details
+    # column. Kept as separate fields so reporting can filter on "covered
+    # for PHP" without parsing free text.
+    coverage_detox = Column(String(50), nullable=True)
+    coverage_detox_details = Column(Text, nullable=True)
+    coverage_residential = Column(String(50), nullable=True)
+    coverage_residential_details = Column(Text, nullable=True)
+    coverage_php = Column(String(50), nullable=True)
+    coverage_php_details = Column(Text, nullable=True)
+    coverage_iop = Column(String(50), nullable=True)
+    coverage_iop_details = Column(Text, nullable=True)
+    coverage_op = Column(String(50), nullable=True)
+    coverage_op_details = Column(Text, nullable=True)
+    coverage_comments = Column(Text, nullable=True)
+
+    # Reference / audit-of-payer-call
+    insurance_rep = Column(String(255), nullable=True)
+    reference_number = Column(String(100), nullable=True)
+    verified_by = Column(String(255), nullable=True)
+    verified_date_time = Column(String(100), nullable=True)  # PDF format varies — kept as text
+
+    # ── Remaining parser fields (migration 195) ───────────────────────
+    # Migration 193 covered the high-priority biller-review fields. 195
+    # promotes the remaining parser output out of parsed_pdf_data JSONB
+    # so the drawer and reporting can read them as ordinary columns.
+    # Y/N flag columns stay VARCHAR (not BOOLEAN) because payers respond
+    # with qualifier strings like "Yes for Detox/Res/PHP" that we want
+    # to keep intact.
+
+    # Subscriber identity
+    subscriber_ssn = Column(String(50), nullable=True)
+    subscriber_relationship = Column(String(50), nullable=True)
+    subscriber_address = Column(Text, nullable=True)
+
+    # Pharmacy
+    pharmacy_vendor = Column(String(255), nullable=True)
+    pharmacy_vendor_phone = Column(String(50), nullable=True)
+
+    # Coordination of benefits
+    date_of_last_cob = Column(Date, nullable=True)
+
+    # Policy flags
+    aob_ptp = Column(String(20), nullable=True)
+    is_primary_policy = Column(String(20), nullable=True)
+    cobra = Column(String(20), nullable=True)
+    plan_through_employer = Column(String(20), nullable=True)
+    month_to_month_plan = Column(String(20), nullable=True)
+    aca_plan = Column(String(20), nullable=True)
+    vob_complete = Column(String(20), nullable=True)
+    ded_applies_to_oop = Column(String(20), nullable=True)
+    coins_apply_to_oop = Column(String(20), nullable=True)
+    ua_covered = Column(String(20), nullable=True)
+    freestanding_facility_covered = Column(String(20), nullable=True)
+
+    # Plan attributes
+    plan_year_calendar_year = Column(String(50), nullable=True)
+    individual_family_plan = Column(String(50), nullable=True)
+
+    # Cost-share rules
+    oon_fee_schedule = Column(String(255), nullable=True)
+    preexisting_exclusions = Column(Text, nullable=True)
+    third_party_pricing = Column(String(255), nullable=True)
+
+    # UA / drug screen
+    dollar_limits = Column(String(255), nullable=True)
+    ua_limits_restrictions = Column(Text, nullable=True)
+    ua_code_80305 = Column(String(255), nullable=True)
+
+    # Misc
+    state_restrictions = Column(Text, nullable=True)
+
     # Full parsed output from uploaded billing company VOB PDFs (Salesforce print-to-PDF)
     parsed_pdf_data = Column(JSON, nullable=True)
 
@@ -6345,6 +6541,8 @@ class CRMVOBRecord(Base):
         Index("ix_crm_vob_records_org_lead", "organization_id", "lead_id"),
         Index("ix_crm_vob_records_status", "status"),
         Index("ix_crm_vob_records_lead_created", "lead_id", "created_at"),
+        # Reporting: "VOBs expiring in next N days" runs term_date scans
+        Index("ix_crm_vob_records_term_date", "term_date"),
     )
 
 
@@ -6600,6 +6798,24 @@ class CRMNotificationPref(Base):
         Index('ix_crm_notif_prefs_user', 'user_id'),
         Index('ix_crm_notif_prefs_org', 'organization_id'),
     )
+
+
+class CRMNotificationPrefDefault(Base):
+    """Global default preference per CRM event_type (R7).
+
+    Replaces the soft-coded DEFAULT_PREFS dict in crm_notification_service.
+    Lookup order in get_user_crm_pref: user row → this table → Python
+    DEFAULT_PREFS (kept as last-resort fallback so a stale migration can't
+    break runtime).
+    """
+    __tablename__ = "crm_notification_pref_defaults"
+
+    event_type = Column(String(64), primary_key=True)
+    in_app_enabled = Column(Boolean, nullable=False, default=True)
+    email_enabled = Column(Boolean, nullable=False, default=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
 # =============================================================================
@@ -7141,6 +7357,68 @@ class EmailSuppression(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class OrganizationEmailSettings(Base):
+    """Per-org outbound sender settings (R4 groundwork).
+
+    When verification_status='verified', EmailService can render from this
+    org's address instead of the global FROM_EMAIL/FROM_NAME. Verification
+    itself is an admin-side SES identity setup (DKIM DNS records etc.);
+    flipping the status to 'verified' is not done by application code.
+    """
+    __tablename__ = "organization_email_settings"
+
+    organization_id = Column(String(36), primary_key=True)
+    from_email = Column(String(320), nullable=False)
+    from_name = Column(String(128), nullable=False)
+    reply_to_email = Column(String(320), nullable=True)
+    verification_status = Column(String(16), nullable=False, default="pending")  # pending | verified | failed
+    ses_identity_arn = Column(String(256), nullable=True)
+    verified_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class OutboundEmailLog(Base):
+    """Per-attempt audit log of every EmailService.send_email() call.
+
+    Sibling of EmailDeliveryEvent (which records what SES *told us happened*
+    after the fact). This table records what *we tried to send*, so the
+    question "did user X get the password-reset email at HH:MM" is answerable
+    even when AWS_SES_CONFIGURATION_SET is not wired up and no SNS events
+    flow back. Body content is intentionally not stored (no PII at rest beyond
+    the recipient + subject).
+
+    status:
+        sent       — SMTP send_message() returned without raising
+        failed     — SMTP raised after all retries; error_message has details
+        suppressed — recipient was on the suppression list; never attempted
+    """
+    __tablename__ = "outbound_email_log"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    to_email = Column(String(320), nullable=False, index=True)
+    subject = Column(String(998), nullable=False)
+    # Caller-supplied name for grouping by transactional template
+    # (e.g. "password_reset", "welcome_letter"). Optional — many callers
+    # are still using inline f-strings.
+    template_name = Column(String(64), nullable=True, index=True)
+    status = Column(String(16), nullable=False, index=True)
+    attempts = Column(Integer, nullable=False, default=1)
+    error_message = Column(Text, nullable=True)
+    has_attachment = Column(Boolean, nullable=False, default=False)
+    # SHA-256(body_html) — lets audit answer "was this exact content sent
+    # twice" / "what did we send" without retaining body bytes. Stored as
+    # hex CHAR(64); intentionally not unique (the same template renders
+    # identical bodies for many recipients).
+    body_sha256 = Column(String(64), nullable=True, index=True)
+    # Soft pointers — no FK. EmailSuppression / EmailDeliveryEvent use the
+    # same pattern so log rows can be purged on a retention schedule without
+    # cascading deletes onto org/user rows.
+    organization_id = Column(String(36), nullable=True, index=True)
+    user_id = Column(Integer, nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
 # ---------------------------------------------------------------------------
 # CTM Webhook Integration — Per-org real-time lead capture config
 # ---------------------------------------------------------------------------
@@ -7277,7 +7555,10 @@ class BAADocument(Base):
         nullable=False, index=True,
     )
     version = Column(String(40), nullable=False)
-    s3_key = Column(String(500), nullable=False)
+    # Nullable: click-through acceptance has no S3 PDF. The DB row IS the
+    # executed instrument (signer + timestamp + IP in baa_signatories).
+    # The PDF upload path remains available as a follow-up.
+    s3_key = Column(String(500), nullable=True)
     issued_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     effective_at = Column(DateTime, nullable=True)
     next_review_at = Column(DateTime, nullable=True)
@@ -7324,6 +7605,26 @@ class SubProcessor(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class BAAPostureItem(Base):
+    """
+    HIPAA posture checklist item. Promoted from a hardcoded constant in
+    saas_baa_api.py so legal/compliance can update controls without a code
+    deploy and changes are captured in the audit trail.
+    """
+    __tablename__ = "baa_posture_items"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    label = Column(String(160), nullable=False, unique=True)
+    value = Column(String(400), nullable=False)
+    icon = Column(String(40), nullable=False, default='shield')
+    display_order = Column(Integer, nullable=False, default=100)
+    version = Column(String(40), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    last_reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class UserGroupCapabilityOverride(Base):
     """
     Per-user-group override on top of the role defaults.
@@ -7359,4 +7660,224 @@ class UserGroupCapabilityOverride(Base):
             'organization_id', 'user_group_id', 'capability_key',
             name='uq_user_group_capability_override',
         ),
+    )
+
+
+# =============================================================================
+# Schedule module — org-scoped shifts, slots, recurring templates, audit log.
+# Gated by RBAC capabilities `schedule.view` and `schedule.admin`.
+# =============================================================================
+
+class ScheduleTemplate(Base):
+    """
+    Recurring shift template. Admins define a pattern (RRULE string + start/end
+    time + per-instance slot blueprint) and expand it into individual
+    `schedule_shift` rows on a rolling horizon.
+
+    Editing a template does NOT retroactively change already-materialized
+    shifts — they keep their original values. Only unmaterialized future
+    instances pick up the change on the next expansion run.
+    """
+    __tablename__ = "schedule_templates"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    pick_mode = Column(String(20), nullable=False, default='open_claim')  # open_claim | assigned
+    recurrence_rule = Column(Text, nullable=False)  # iCal RRULE e.g. "FREQ=WEEKLY;BYDAY=MO,WE,FR"
+    start_date = Column(Date, nullable=False)
+    end_date = Column(Date, nullable=True)
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    timezone = Column(String(64), nullable=False, default='America/New_York')
+    status = Column(String(20), nullable=False, default='active')  # active | archived
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    slots = relationship(
+        "ScheduleTemplateSlot",
+        back_populates="template",
+        cascade="all, delete-orphan",
+    )
+
+
+class ScheduleTemplateSlot(Base):
+    """
+    Per-template slot blueprint. Each row materializes into `count` rows
+    of `schedule_slot` for every shift instance the template generates.
+
+    When `assigned_user_id` is set, expansion creates the slots in
+    status='assigned' (instead of 'open') with the rep pre-filled — useful
+    for recurring shifts that always belong to the same person.
+    """
+    __tablename__ = "schedule_template_slots"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    template_id = Column(
+        String(36), ForeignKey("schedule_templates.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    task_name = Column(String(120), nullable=False)
+    count = Column(Integer, nullable=False, default=1)
+    notes = Column(Text, nullable=True)
+    assigned_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+
+    template = relationship("ScheduleTemplate", back_populates="slots")
+
+
+class ScheduleShift(Base):
+    """
+    A single dated shift instance. Created directly (one-off) or by expanding
+    a `ScheduleTemplate`. Holds the shift's date, time window, pick mode, and
+    publication status. Slots hang off this row.
+    """
+    __tablename__ = "schedule_shifts"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    template_id = Column(
+        String(36), ForeignKey("schedule_templates.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    shift_date = Column(Date, nullable=False, index=True)
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    timezone = Column(String(64), nullable=False, default='America/New_York')
+    pick_mode = Column(String(20), nullable=False, default='open_claim')  # open_claim | assigned
+    status = Column(String(20), nullable=False, default='draft')  # draft | published | cancelled
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    published_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    slots = relationship(
+        "ScheduleSlot",
+        back_populates="shift",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        Index('ix_schedule_shifts_org_date', 'organization_id', 'shift_date'),
+        UniqueConstraint(
+            'organization_id', 'template_id', 'shift_date',
+            name='uq_schedule_shift_template_instance',
+        ),
+    )
+
+
+class ScheduleSlot(Base):
+    """
+    Individual claimable/assigned position within a shift. A shift has one
+    or more slots; each slot is either open (claimable), claimed (rep took
+    an open slot), assigned (admin placed a rep), released, or cancelled.
+
+    Claiming is serialized via `SELECT ... FOR UPDATE` on this row in the
+    service layer to prevent two reps double-claiming the same slot.
+    """
+    __tablename__ = "schedule_slots"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    shift_id = Column(
+        String(36), ForeignKey("schedule_shifts.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    task_name = Column(String(120), nullable=False)
+    assigned_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    status = Column(String(20), nullable=False, default='open')  # open | claimed | assigned | released | cancelled
+    claimed_at = Column(DateTime, nullable=True)
+    assigned_at = Column(DateTime, nullable=True)
+    assigned_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    notes = Column(Text, nullable=True)
+    # Clock-in / clock-out timestamps for time tracking. Non-null
+    # clocked_in_at + null clocked_out_at = currently on the clock.
+    clocked_in_at = Column(DateTime, nullable=True)
+    clocked_out_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    shift = relationship("ScheduleShift", back_populates="slots")
+
+    __table_args__ = (
+        Index('ix_schedule_slots_assignee_status', 'assigned_user_id', 'status'),
+    )
+
+
+class ScheduleDropRequest(Base):
+    """
+    Rep-initiated, admin-resolved request to release a claimed slot.
+
+    Reps can't self-release once they've claimed a slot — they submit a
+    drop request which an org admin reviews. Approval calls the standard
+    unassign path; denial leaves the slot owned by the rep.
+
+    One active (`status='pending'`) row per (slot, rep). Resolved rows
+    are kept for the audit trail.
+    """
+    __tablename__ = "schedule_drop_requests"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    slot_id = Column(
+        String(36), ForeignKey("schedule_slots.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    shift_id = Column(
+        String(36), ForeignKey("schedule_shifts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rep_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    reason = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default='pending')  # pending | approved | denied | cancelled
+    resolved_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    resolved_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ScheduleEventLog(Base):
+    """
+    Audit trail of every schedule state transition: template create/archive,
+    shift publish/cancel, slot claim/release/assign/reassign. Written in the
+    same transaction as the state change.
+    """
+    __tablename__ = "schedule_event_logs"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    template_id = Column(String(36), ForeignKey("schedule_templates.id", ondelete="SET NULL"), nullable=True)
+    shift_id = Column(String(36), ForeignKey("schedule_shifts.id", ondelete="SET NULL"), nullable=True)
+    slot_id = Column(String(36), ForeignKey("schedule_slots.id", ondelete="SET NULL"), nullable=True)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    action = Column(String(40), nullable=False)
+    payload = Column(JSONB, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_schedule_event_logs_org_created', 'organization_id', 'created_at'),
     )

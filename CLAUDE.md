@@ -207,6 +207,14 @@ docker-compose down
 # Celery Workers
 celery -A app.workers.celery_app worker --loglevel=info
 celery -A app.workers.celery_app beat --loglevel=info
+
+# Rebuild local clearpath-celery image after pulling new task modules
+# (the worker bakes its task list at image build, so adding/renaming a
+# task module in app/workers/ without a rebuild produces silent
+# "task X is dead!" findings that are actually "the local image just
+# doesn't have it." Hit this 13 times during the Epic 11 audit.)
+docker-compose build celery celery-beat
+docker-compose up -d celery celery-beat
 ```
 
 ---

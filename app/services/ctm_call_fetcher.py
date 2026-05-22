@@ -82,10 +82,20 @@ class CTMCallRecord:
 class CTMCallFetcher:
     """Fetches call records from CTM API."""
 
-    def __init__(self):
+    def __init__(self, organization_id: Optional[str] = None):
+        """
+        Args:
+            organization_id: Pass to short-circuit fetch_calls() for demo orgs.
+                CTM credentials are global (env-driven), so demo sessions would
+                otherwise hit the real CTM account.
+        """
+        self.organization_id = organization_id
         self.base_url = settings.CTM_API_BASE_URL
         self.account_id = settings.CTM_ACCOUNT_ID
         self.auth_token = self._get_auth_token()
+
+        from app.services.demo_service import is_demo_org
+        self.is_demo = bool(organization_id and is_demo_org(organization_id))
 
     def _get_auth_token(self) -> Optional[str]:
         """Get Base64 encoded auth token for CTM API."""
@@ -124,6 +134,10 @@ class CTMCallFetcher:
         Returns:
             List of CTMCallRecord objects
         """
+        if self.is_demo:
+            logger.info("Skipping CTM API fetch: demo organization")
+            return []
+
         if not self.account_id or not self.auth_token:
             logger.error("CTM credentials not configured")
             return []

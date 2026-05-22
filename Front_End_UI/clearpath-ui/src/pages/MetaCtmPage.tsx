@@ -88,7 +88,7 @@ export const MetaCtmPage = () => {
     <div className="min-h-screen bg-(--canvas)">
       <GlobalNav module={{ title: 'Meta → CTM', path: '/meta-ctm' }} />
 
-      <main className="max-w-6xl mx-auto px-6 py-6">
+      <main className="max-w-[1600px] mx-auto px-8 py-8">
         {/* Flash banner */}
         {flash && flash.kind === 'success' && (
           <div className="mb-4 p-3 bg-(--ok-soft) border border-(--ok-line) rounded-xl text-(--ok) flex items-center gap-2 text-sm">

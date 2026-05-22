@@ -48,6 +48,7 @@ INCLUDE_MODULES = [
     'app.workers.meta_forms_discovery_tasks',
     'app.workers.ctm_forward_tasks',
     'app.workers.connection_health_tasks',
+    'app.workers.meta_leads_health_tasks',
     'app.workers.meta_sync_health_tasks',
     'app.workers.insight_digest_tasks',
     'app.workers.synth_takeaway_tasks',
@@ -59,6 +60,11 @@ INCLUDE_MODULES = [
     # topic labels. Nightly orchestrator queues per-project workers.
     'app.workers.project_memory_tasks',
     'app.workers.queue_depth_tasks',
+    # Epic 11 ops hardening, Item 1: probe MAX(write_timestamp) for the
+    # 6 silent-failure-prone tables every 30 min and publish staleness
+    # age (seconds) to CloudWatch. Alarms fire on threshold > 2× the
+    # source task's expected interval.
+    'app.workers.staleness_probe_tasks',
     'app.workers.trial_tasks',
     'app.workers.org_data_backfill_tasks',
     'app.workers.onboarding_email_tasks',
@@ -70,7 +76,6 @@ INCLUDE_MODULES = [
     'app.workers.meta_lead_transfer_tasks',
     'app.workers.crm_notification_tasks',
     'app.workers.rep_analytics_tasks',
-    'app.workers.crm_import_tasks',
     'app.workers.crm_prospect_sync_tasks',
     # Command Center hero — Clarion-driven dashboard surface (epic 12).
     # session_delta_tasks removed in v2.1 (the "since you were last here"
@@ -88,6 +93,8 @@ INCLUDE_MODULES = [
     # Dialer watchdog — hard-kills stuck calls when a rep's tab dies
     # while awaiting_decision=True.
     'app.workers.dialer_watchdog_tasks',
+    # Schedule module — publish fanout, daily reminders, template auto-expand.
+    'app.workers.schedule_tasks',
 ]
 
 # Create Celery app
@@ -166,6 +173,7 @@ celery_config['task_routes'] = {
     'app.workers.thread_memory_tasks.*':            {'queue': 'batch'},
     'app.workers.project_memory_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
+    'app.workers.schedule_tasks.*':                 {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
@@ -224,11 +232,12 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=4, minute=0),  # Run daily at 4:00 AM (after linkage)
     },
     # B.E.N. Eligibility Tasks
-    'ben-auto-reverify-census': {
-        'task': 'app.workers.ben_eligibility_tasks.auto_reverify_census',
-        'schedule': crontab(hour=8, minute=0),  # Run daily at 8 AM - re-verify stale eligibility checks
-        'options': {'expires': 3600}
-    },
+    # DISABLED 2026-05-20 (per user request) — re-enable by uncommenting.
+    # 'ben-auto-reverify-census': {
+    #     'task': 'app.workers.ben_eligibility_tasks.auto_reverify_census',
+    #     'schedule': crontab(hour=8, minute=0),  # Run daily at 8 AM - re-verify stale eligibility checks
+    #     'options': {'expires': 3600}
+    # },
     'ben-check-expiring-coverage': {
         'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
@@ -413,6 +422,15 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
     },
+    # Probe Meta Leads Access assignment (Business Manager step) every 6h.
+    # Detects orgs whose admin hasn't assigned ClarionLabs as a CRM in
+    # Business Settings → Integrations → Leads Access — webhook subscription
+    # alone is necessary but not sufficient for lead delivery.
+    'probe-meta-leads-access': {
+        'task': 'app.workers.meta_leads_health_tasks.probe_meta_leads_access',
+        'schedule': crontab(hour='*/6', minute=25),  # 6h, offset from :15
+        'options': {'expires': 3600}
+    },
     # =========================================================================
     # META LEADS SYNC HEALTH MONITORING
     # =========================================================================
@@ -429,6 +447,17 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
         'schedule': _jitter(60.0),
         'options': {'expires': 55}
+    },
+    # =========================================================================
+    # DATA FRESHNESS STALENESS PROBE (Epic 11 ops hardening, Item 1)
+    # =========================================================================
+    # Every 30 min, query MAX(write_timestamp) for 6 critical tables and
+    # publish age-in-seconds to CloudWatch. Alarms fire when a table goes
+    # stale past 2x its source task's interval.
+    'publish-staleness-metrics': {
+        'task': 'app.workers.staleness_probe_tasks.publish_staleness_metrics',
+        'schedule': _jitter(60.0 * 30),  # every 30 min
+        'options': {'expires': 60 * 25}
     },
     # =========================================================================
     # TRIAL ENFORCEMENT
@@ -461,10 +490,12 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
     },
-    # Demo data auto-reset (daily at 3:30 AM UTC)
-    'reset-demo-data-daily': {
+    # Demo data auto-reset every 6h. Demo user is shared across visitors; a
+    # periodic wipe-and-reseed keeps one visitor from clobbering another's
+    # session. Manual /saas/demo-reset stays as the escape hatch.
+    'reset-demo-data-periodic': {
         'task': 'app.workers.demo_tasks.reset_demo_data_task',
-        'schedule': crontab(hour=3, minute=30),
+        'schedule': crontab(hour='*/6', minute=30),
         'options': {'expires': 3600}
     },
     # Re-tag Google Ads + GA4 rows written by CPTS under the internal sentinel
@@ -617,6 +648,31 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.dialer_watchdog_tasks.kill_stuck_calls',
         'schedule': _jitter(15.0),
         'options': {'expires': 14},
+    },
+    # =========================================================================
+    # SCHEDULE MODULE — daily reminders + template auto-expand
+    # Mirror of the entries in app/core/task_manager.py — keep the two in sync.
+    # =========================================================================
+    # One-day-out reminder to reps with claimed/assigned slots tomorrow.
+    # 13:00 UTC ≈ 8-9 AM ET — early enough to plan a swap if needed.
+    'send-shift-reminders': {
+        'task': 'app.workers.schedule_tasks.send_shift_reminders',
+        'schedule': crontab(hour=13, minute=0),
+        'options': {'expires': 3600},
+    },
+    # Roll the materialization horizon forward by 4 weeks for every active
+    # template. Idempotent — already-materialized dates are skipped.
+    'expand-active-templates': {
+        'task': 'app.workers.schedule_tasks.expand_active_templates',
+        'schedule': crontab(hour=2, minute=0),
+        'options': {'expires': 7200},
+    },
+    # Weekly digest of upcoming shifts for each rep with assignments.
+    # Sunday 18:00 UTC ≈ 1-2 PM ET on Sunday — lands before the work week.
+    'send-weekly-schedule-digest': {
+        'task': 'app.workers.schedule_tasks.send_weekly_schedule_digest',
+        'schedule': crontab(day_of_week=0, hour=18, minute=0),
+        'options': {'expires': 7200},
     },
 }
 

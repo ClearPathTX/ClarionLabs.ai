@@ -4,7 +4,10 @@ import {
   Loader2, CheckCircle2, Send, Download, AlertCircle, ClipboardCheck,
 } from 'lucide-react'
 import { crmApi } from '../../../services/crmApi'
-import type { VOBDetailResponse, LeadNote } from '../../../services/crmApi'
+import type { VOBDetailResponse, LeadNote, VOBParsePDFResponse } from '../../../services/crmApi'
+import { ParsedFieldsReviewPanel } from '../../crm/ParsedFieldsReviewPanel'
+import { PolicyDetailsSection } from '../../crm/PolicyDetailsSection'
+import { VOBFilesList } from '../../crm/VOBFilesList'
 
 interface BillerVOBDrawerProps {
   vobId: string | null
@@ -85,14 +88,52 @@ function draftToPatch(draft: BenefitDraft): Record<string, unknown> {
   }
 }
 
+// Errors can be very long (HTML 502 pages, stack traces). Truncate by default
+// and let the user expand. Local component to keep BillerVOBDrawer self-contained.
+function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  const [expanded, setExpanded] = useState(false)
+  const LIMIT = 200
+  const isLong = message.length > LIMIT
+  const shown = !isLong || expanded ? message : message.slice(0, LIMIT) + '…'
+  return (
+    <div className="mx-5 mt-4 flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">
+      <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+      <div className="min-w-0 flex-1 break-words whitespace-pre-wrap">
+        {shown}
+        {isLong && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="ml-2 text-xs underline text-rose-200 hover:text-rose-100"
+          >
+            {expanded ? 'Show less' : 'Show details'}
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss error"
+        className="ml-1 rounded p-0.5 text-rose-300 hover:bg-rose-500/20 hover:text-rose-100"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  )
+}
+
 export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawerProps) => {
   const [detail, setDetail] = useState<VOBDetailResponse | null>(null)
   const [draft, setDraft] = useState<BenefitDraft>(EMPTY_DRAFT)
   const [notes, setNotes] = useState<LeadNote[]>([])
   const [newNote, setNewNote] = useState('')
   const [loading, setLoading] = useState(false)
-  const [saving, setSaving] = useState<null | 'draft' | 'claim' | 'submit' | 'note' | 'pdf'>(null)
+  const [saving, setSaving] = useState<null | 'draft' | 'claim' | 'submit' | 'note' | 'pdf' | 'apply'>(null)
   const [error, setError] = useState<string | null>(null)
+  const [parsedResult, setParsedResult] = useState<VOBParsePDFResponse | null>(null)
+  // Bumped after every successful parse so VOBFilesList refetches the
+  // attached-files list and surfaces the newly auto-saved PDF.
+  const [filesRefreshKey, setFilesRefreshKey] = useState(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // ── Fetch detail + notes when vobId changes ────────────────────────
@@ -192,24 +233,52 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
     }
   }
 
+  // Parse only — surface the extracted fields in a review panel so the biller
+  // can confirm before they're written. (The previous flow auto-applied a
+  // possibly-wrong parse and there was no way to back it out.)
   const handleUploadPdf = async (file: File) => {
-    if (!detail) return
+    if (!detail?.id) {
+      setError('VOB details are still loading — please wait a moment and try again.')
+      return
+    }
     setSaving('pdf')
     setError(null)
+    setParsedResult(null)
     try {
-      // Parse first, then auto-apply. (Manager flow uses a confirmation modal;
-      // for the biller portal we keep the loop tight: parse → apply → refresh.)
       const parsed = await crmApi.parseVobPdf(detail.lead_id, detail.id, file)
-      if (parsed.vob_updates && Object.keys(parsed.vob_updates).length > 0) {
-        await crmApi.applyParsedVobPdf(detail.lead_id, detail.id, {
-          vob_updates: parsed.vob_updates,
-          lead_updates: parsed.lead_updates || {},
-        })
-      }
+      setParsedResult(parsed)
+      // Parse-pdf endpoint auto-saves the source PDF to S3 + CRMLeadFile —
+      // refresh the attached-files list so the new row appears immediately.
+      setFilesRefreshKey((k) => k + 1)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'PDF parse failed')
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  const handleApplyParsed = async () => {
+    if (!detail?.id || !parsedResult) return
+    setSaving('apply')
+    setError(null)
+    try {
+      // Forward the FULL parser output so the server can stash it in
+      // parsed_pdf_data JSONB — preserves any field the column allowlists
+      // currently drop (subscriber_address, accreditations, etc.).
+      await crmApi.applyParsedVobPdf(detail.lead_id, detail.id, {
+        vob_updates: parsedResult.vob_updates,
+        lead_updates: parsedResult.lead_updates || {},
+        field_map: parsedResult.field_map,
+        sections: parsedResult.sections,
+        coverage_services: parsedResult.coverage_services,
+        accreditations: parsedResult.accreditations,
+        parse_quality: parsedResult.parse_quality,
+      })
+      setParsedResult(null)
       await refetch(detail.id)
       onCommitted()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'PDF parse failed')
+      setError(e instanceof Error ? e.message : 'Apply failed')
     } finally {
       setSaving(null)
     }
@@ -276,12 +345,7 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
           </button>
         </header>
 
-        {error && (
-          <div className="mx-5 mt-4 flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">
-            <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+        {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4">
@@ -337,6 +401,17 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
                 )}
               </Section>
 
+              {/* Section 2.4 — VOB Source Documents (auto-saved on parse) */}
+              {/* Every parsed PDF is persisted to S3 + CRMLeadFile so an */}
+              {/* admin can re-pull the source document weeks later when a */}
+              {/* payer disputes a benefit summary. */}
+              <Section icon={FileText} title="VOB Source Documents" subtitle="Original uploaded PDFs — saved on parse">
+                <VOBFilesList leadId={detail.lead_id} vobId={detail.id} refreshKey={filesRefreshKey} />
+              </Section>
+
+              {/* Section 2.5 — Policy & Coverage Details (auto-filled from PDF) */}
+              <PolicyDetailsSection detail={detail} />
+
               {/* Section 3 — Documents */}
               <Section icon={FileText} title="Documents" subtitle="Upload billing-company PDF to auto-fill benefits; download a branded VOB summary">
                 <div className="flex flex-wrap items-center gap-2">
@@ -355,11 +430,12 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={!!saving || isReadOnly}
+                    disabled={!!saving || isReadOnly || !detail?.id}
+                    title={!detail?.id ? 'VOB details still loading…' : !!saving ? 'Disabled while another change is saving' : ''}
                     className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:border-slate-600 hover:bg-slate-900 disabled:opacity-50"
                   >
                     {saving === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                    Upload &amp; parse PDF
+                    {saving === 'pdf' ? 'Parsing…' : 'Upload & parse PDF'}
                   </button>
                   <button
                     type="button"
@@ -370,6 +446,18 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
                     Download VOB summary
                   </button>
                 </div>
+
+                {parsedResult && (
+                  <div className="mt-3">
+                    <ParsedFieldsReviewPanel
+                      result={parsedResult}
+                      applying={saving === 'apply'}
+                      onApply={handleApplyParsed}
+                      onDiscard={() => setParsedResult(null)}
+                      leadUpdatesDeferred
+                    />
+                  </div>
+                )}
               </Section>
 
               {/* Section 4 — Notes */}
@@ -441,7 +529,7 @@ export const BillerVOBDrawer = ({ vobId, onClose, onCommitted }: BillerVOBDrawer
               className="inline-flex items-center gap-1.5 rounded-md border border-teal-500/40 bg-teal-500/10 px-4 py-2 text-sm font-medium text-teal-200 hover:bg-teal-500/15 disabled:opacity-50"
             >
               {saving === 'claim' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardCheck className="h-4 w-4" />}
-              Claim &amp; Mark In Progress
+              Claim
             </button>
           )}
 

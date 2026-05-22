@@ -21,6 +21,7 @@ import type {
 } from '../services/messagingApi'
 import { useUnreadCounts } from '../hooks/useUnreadCounts'
 import { useMessengerWidget } from '../contexts/MessengerWidgetContext'
+import { useWidgetLauncher } from '../contexts/WidgetLauncherContext'
 
 const POLL_INTERVAL_MS = 15000
 
@@ -61,7 +62,17 @@ export function MessengerWidget() {
   } = useMessengerWidget()
 
   const { counts, refetch: refetchUnread } = useUnreadCounts()
-
+  // Sync open/closed state to the launcher. The launcher's "messenger" key
+  // toggles this widget; we also notify the launcher when the user closes the
+  // panel from inside (X button) so the launcher returns to its idle state.
+  const launcher = useWidgetLauncher()
+  useEffect(() => {
+    const shouldBeOpen = launcher.open === 'messenger'
+    if (shouldBeOpen !== isOpen) setIsOpen(shouldBeOpen)
+    // We intentionally don't depend on isOpen — that would create a sync loop.
+    // The reverse direction (close-from-X-button) is handled in the close handler.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [launcher.open])
   const [dmConversations, setDMConversations] = useState<DMConversation[]>([])
   const [dmMessages, setDMMessages] = useState<DirectMessage[]>([])
   const [rooms, setRooms] = useState<ChatRoom[]>([])
@@ -202,7 +213,9 @@ export function MessengerWidget() {
           setUserQuery('')
           setUserResults([])
         } else {
+          // Esc on root level closes the panel — route through launcher.
           setIsOpen(false)
+          launcher.closeWidget()
         }
       }
     }
@@ -260,8 +273,15 @@ export function MessengerWidget() {
     }
   }
 
-  const openFull = () => {
+  // Close the panel from inside (X button / Esc / expand-to-full-page).
+  // Notifies the launcher so its "open" state matches.
+  const closePanel = useCallback(() => {
     setIsOpen(false)
+    launcher.closeWidget()
+  }, [setIsOpen, launcher])
+
+  const openFull = () => {
+    closePanel()
     navigate(fullMessagesPath)
   }
 
@@ -276,47 +296,8 @@ export function MessengerWidget() {
 
   return (
     <>
-      {/* FAB launcher — violet identity, MessagesSquare glyph, matches
-          McLauncherCard treatment (18% tint background, identity border,
-          identity-colored icon). Stacks above HelpWidget (44px @ bottom:16). */}
-      <button
-        type="button"
-        onClick={() => setIsOpen(prev => !prev)}
-        aria-label={isOpen ? 'Close Messages' : 'Open Messages'}
-        className="fixed z-[60] flex items-center justify-center rounded-2xl transition-transform hover:scale-105 focus:outline-none focus:ring-2"
-        style={{
-          bottom: 88,
-          right: 20,
-          width: 56,
-          height: 56,
-          background: `${IDENTITY}1f`,
-          border: `1px solid ${IDENTITY}40`,
-          color: IDENTITY,
-          backdropFilter: 'blur(8px)',
-          boxShadow: '0 10px 24px rgba(0,0,0,0.35)',
-        }}
-      >
-        {isOpen ? <X className="w-6 h-6" /> : <MessagesSquare className="w-6 h-6" />}
-        {!isOpen && counts.total > 0 && (
-          <span
-            className="absolute flex items-center justify-center rounded-full text-[11px] font-semibold"
-            style={{
-              top: -4,
-              right: -4,
-              minWidth: 20,
-              height: 20,
-              padding: '0 6px',
-              background: '#ff4789',
-              color: '#ffffff',
-              boxShadow: '0 0 0 2px var(--canvas, #0c1a30)',
-            }}
-          >
-            {counts.total > 99 ? '99+' : counts.total}
-          </span>
-        )}
-      </button>
-
-      {/* Popover panel — dark canvas, Mission Control DNA */}
+      {/* FAB removed — opening is owned by WidgetLauncher. The widget renders
+          its panel only when launcher.open === 'messenger'. */}
       {isOpen && (
         <div
           role="dialog"
@@ -448,7 +429,7 @@ export function MessengerWidget() {
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
               <button
-                onClick={() => setIsOpen(false)}
+                onClick={closePanel}
                 aria-label="Close"
                 className="p-1.5 rounded transition-colors"
                 style={{ color: 'var(--ink-soft, rgba(240,246,255,0.68))' }}

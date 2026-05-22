@@ -312,7 +312,7 @@ def _fetch_sf_leads_data(db: Session, org_id: str, start_date: datetime, end_dat
     funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
     for r in funnel_rows:
         fs = ctx.lead_value_to_funnel.get(r.stage_status)
-        if fs and fs != "new":
+        if fs and fs != "new" and fs in funnel:
             funnel[fs] += r.cnt
     funnel["new"] = total
 
@@ -364,7 +364,7 @@ def _fetch_sf_opps_data(db: Session, org_id: str, start_date: datetime, end_date
     funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
     for r in funnel_rows:
         fs = ctx.opp_value_to_funnel.get(r.stage_name)
-        if fs and fs != "new":
+        if fs and fs != "new" and fs in funnel:
             funnel[fs] += r.cnt
     funnel["new"] = total
 

@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  HelpCircle,
+  Loader2,
+  MinusCircle,
   RefreshCw,
   RotateCw,
   Search,
@@ -15,6 +19,7 @@ import {
   type FormLead,
   type FormLeadsPage,
   type FormSyncStats,
+  type LeadCtmPresence,
   type MetaForm,
 } from '../../services/metaFormsApi'
 import { CtmStatusBadge } from './CtmStatusBadge'
@@ -33,6 +38,20 @@ type StatusFilter = 'all' | 'success' | 'failed' | 'queued' | 'skipped' | 'unkno
 
 const PAGE_SIZE = 50
 
+const formatDateTimeCompact = (value: string | null | undefined): string => {
+  if (!value) return '—'
+  try {
+    const d = new Date(value)
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    const dd = String(d.getDate()).padStart(2, '0')
+    const hh = String(d.getHours()).padStart(2, '0')
+    const mn = String(d.getMinutes()).padStart(2, '0')
+    return `${mm}/${dd} ${hh}:${mn}`
+  } catch {
+    return value
+  }
+}
+
 const formatDateTime = (value: string | null | undefined): string => {
   if (!value) return '—'
   try {
@@ -40,6 +59,63 @@ const formatDateTime = (value: string | null | undefined): string => {
   } catch {
     return value
   }
+}
+
+const CtmPresenceCell = ({
+  presence,
+  loading,
+}: {
+  presence: LeadCtmPresence | undefined
+  loading: boolean
+}) => {
+  // Three visual states: present (✓), not present (—), and unknown/loading
+  // (spinner or "?"). The "not present" state is the load-bearing one — it
+  // tells the user "we didn't forward this and CTM doesn't have it either."
+  if (presence === undefined) {
+    if (loading) {
+      return (
+        <span className="inline-flex items-center gap-1 text-(--ink-mute) text-xs">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          Checking…
+        </span>
+      )
+    }
+    return (
+      <span
+        className="inline-flex items-center gap-1 text-(--ink-mute) text-xs"
+        title="Presence not yet checked"
+      >
+        <HelpCircle className="w-3.5 h-3.5" />
+        Unknown
+      </span>
+    )
+  }
+  if (presence.in_ctm) {
+    const tooltip = presence.last_activity_at
+      ? `${presence.activity_count} activit${presence.activity_count === 1 ? 'y' : 'ies'} in CTM; most recent ${new Date(presence.last_activity_at).toLocaleString()}`
+      : `${presence.activity_count} activit${presence.activity_count === 1 ? 'y' : 'ies'} in CTM`
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-(--ok-soft) text-(--ok) border border-(--ok-line)"
+        title={tooltip}
+      >
+        <CheckCircle2 className="w-3 h-3" />
+        In CTM
+        {presence.activity_count > 1 && (
+          <span className="text-[10px] opacity-70">×{presence.activity_count}</span>
+        )}
+      </span>
+    )
+  }
+  return (
+    <span
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-(--surface-3) text-(--ink-mute) border border-(--hairline)"
+      title="Not found in CTM by caller phone"
+    >
+      <MinusCircle className="w-3 h-3" />
+      Not in CTM
+    </span>
+  )
 }
 
 const STATUS_TABS: { id: StatusFilter; label: string }[] = [
@@ -68,6 +144,11 @@ export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSele
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [bulkRetrying, setBulkRetrying] = useState(false)
   const [openLeadId, setOpenLeadId] = useState<number | null>(null)
+  // Per-lead "is this in CTM independent of our forwarding" map. Populated
+  // asynchronously after each page load via /leads/check-ctm-presence.
+  // Backend caches by phone in Redis, so the cost is small on repeat views.
+  const [ctmPresence, setCtmPresence] = useState<Record<number, LeadCtmPresence>>({})
+  const [presenceLoading, setPresenceLoading] = useState(false)
 
   // Debounce the free-text search by 350ms so we don't fire a query on every keystroke.
   useEffect(() => {
@@ -115,6 +196,35 @@ export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSele
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal])
+
+  // Whenever a new page of leads loads, ask the backend which of these leads
+  // already exist in CTM (independent of our forwarding state). Cancels via
+  // abandoned-effect pattern if the user pages away mid-flight.
+  useEffect(() => {
+    if (!page || page.items.length === 0) return
+    let cancelled = false
+    const ids = page.items.map((l) => l.lead_id)
+    setPresenceLoading(true)
+    metaFormsApi
+      .checkCtmPresence(ids)
+      .then((resp) => {
+        if (cancelled) return
+        setCtmPresence((prev) => {
+          const next = { ...prev }
+          for (const r of resp.results) next[r.lead_id] = r
+          return next
+        })
+      })
+      .catch(() => {
+        // Soft-fail — the column just shows "unknown" if presence lookup fails.
+      })
+      .finally(() => {
+        if (!cancelled) setPresenceLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [page])
 
   const handleRetry = async (lead: FormLead, force = false) => {
     setRetryingLeadId(lead.lead_id)
@@ -520,10 +630,10 @@ export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSele
       {/* Lead table */}
       <div className="bg-(--surface) border border-(--hairline) rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-[13px]">
             <thead className="bg-(--surface-2) text-(--ink-mute) text-[11px] uppercase tracking-wide">
               <tr>
-                <th className="px-3 py-2 w-8">
+                <th className="px-4 py-3 w-10">
                   <input
                     type="checkbox"
                     aria-label="Select all on this page"
@@ -535,27 +645,33 @@ export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSele
                     className="accent-(--accent) cursor-pointer"
                   />
                 </th>
-                <th className="text-left px-3 py-2 font-medium">Created</th>
-                <th className="text-left px-3 py-2 font-medium">Name</th>
-                <th className="text-left px-3 py-2 font-medium">Phone</th>
-                <th className="text-left px-3 py-2 font-medium">CTM status</th>
-                <th className="text-left px-3 py-2 font-medium">Forwarded at</th>
-                <th className="text-left px-3 py-2 font-medium">Attempts</th>
-                <th className="text-left px-3 py-2 font-medium">Last error</th>
-                <th className="text-right px-3 py-2 font-medium">Actions</th>
+                <th className="text-left px-4 py-3 font-medium">Created</th>
+                <th className="text-left px-4 py-3 font-medium">Name</th>
+                <th className="text-left px-4 py-3 font-medium">Phone</th>
+                <th className="text-left px-4 py-3 font-medium">CTM status</th>
+                <th className="text-left px-4 py-3 font-medium" title="Whether this lead exists in CTM by phone, independent of whether we forwarded it">
+                  In CTM
+                  {presenceLoading && (
+                    <Loader2 className="inline w-3 h-3 ml-1 animate-spin text-(--ink-mute)" />
+                  )}
+                </th>
+                <th className="text-left px-4 py-3 font-medium">Forwarded at</th>
+                <th className="text-left px-4 py-3 font-medium">Attempts</th>
+                <th className="text-left px-4 py-3 font-medium">Last error</th>
+                <th className="text-right px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading && !page && (
                 <tr>
-                  <td colSpan={9} className="text-center py-8 text-(--ink-mute) text-sm">
+                  <td colSpan={10} className="text-center py-8 text-(--ink-mute) text-sm">
                     Loading…
                   </td>
                 </tr>
               )}
               {page && filteredItems.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="text-center py-8 text-(--ink-mute) text-sm">
+                  <td colSpan={10} className="text-center py-8 text-(--ink-mute) text-sm">
                     {page.items.length === 0
                       ? (statusFilter !== 'all' || start || end || debouncedSearch)
                         ? 'No leads match these filters. Try clearing the date range, status, or search.'
@@ -575,7 +691,7 @@ export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSele
                       isSelected ? 'bg-(--accent-soft)/40' : 'hover:bg-(--surface-2)/40'
                     }`}
                   >
-                    <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
                         checked={isSelected}
@@ -584,26 +700,29 @@ export const FormLeadsView = ({ form, allForms, onBack, onOpenManualSync, onSele
                         className="accent-(--accent) cursor-pointer"
                       />
                     </td>
-                    <td className="px-3 py-2 text-(--ink-soft) whitespace-nowrap">
-                      {formatDateTime(lead.created_at)}
+                    <td className="px-4 py-3 text-(--ink-soft) whitespace-nowrap" title={formatDateTime(lead.created_at)}>
+                      {formatDateTimeCompact(lead.created_at)}
                     </td>
-                    <td className="px-3 py-2 text-(--ink) max-w-[200px] truncate">
+                    <td className="px-4 py-3 text-(--ink) max-w-[220px] truncate">
                       {lead.name || '—'}
                     </td>
-                    <td className="px-3 py-2 text-(--ink-soft) font-mono text-xs whitespace-nowrap">
+                    <td className="px-4 py-3 text-(--ink-soft) font-mono text-xs whitespace-nowrap">
                       {lead.phone || '—'}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-4 py-3">
                       <CtmStatusBadge status={lead.ctm_forward_status} />
                     </td>
-                    <td className="px-3 py-2 text-(--ink-soft) text-xs whitespace-nowrap">
-                      {formatDateTime(lead.ctm_forwarded_at)}
+                    <td className="px-4 py-3">
+                      <CtmPresenceCell presence={ctmPresence[lead.lead_id]} loading={presenceLoading} />
                     </td>
-                    <td className="px-3 py-2 text-(--ink-soft) text-xs">{lead.ctm_attempt_count}</td>
-                    <td className="px-3 py-2 text-(--crit) text-xs max-w-[260px] truncate" title={lead.ctm_last_error || ''}>
+                    <td className="px-4 py-3 text-(--ink-soft) text-xs whitespace-nowrap" title={formatDateTime(lead.ctm_forwarded_at)}>
+                      {formatDateTimeCompact(lead.ctm_forwarded_at)}
+                    </td>
+                    <td className="px-4 py-3 text-(--ink-soft) text-xs">{lead.ctm_attempt_count}</td>
+                    <td className="px-4 py-3 text-(--crit) text-xs max-w-[320px] truncate" title={lead.ctm_last_error || ''}>
                       {lead.ctm_last_error || '—'}
                     </td>
-                    <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                       <button
                         onClick={() => handleRetry(lead, lead.ctm_forward_status === 'success')}
                         disabled={isRetrying || lead.ctm_forward_status === 'queued'}

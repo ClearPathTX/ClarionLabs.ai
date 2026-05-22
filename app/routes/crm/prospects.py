@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import desc, asc, or_
 from sqlalchemy.orm import Session, load_only
 
@@ -44,6 +44,10 @@ from app.services.audit_service import (
 router = APIRouter(tags=["CRM - Prospects"])
 
 PROSPECT_STATUS = "prospect"
+# Statuses surfaced in the Prospects list view. 'new' is included so legacy
+# CTM/Google/Meta auto-created leads (created with skip_prospect_stage=True)
+# still appear in the intake queue alongside explicit prospects.
+PROSPECT_LIST_STATUSES = ("prospect", "new")
 
 
 # =============================================================================
@@ -156,7 +160,7 @@ async def list_prospects(
     q = db.query(CRMEnhancement).options(load_only(*_LIST_COLUMNS)).filter(
         CRMEnhancement.organization_id == org_id,
         or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None)),
-        CRMEnhancement.status == PROSPECT_STATUS,
+        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
     )
 
     # --- facility scoping (non-admin users see only assigned facilities) ---
@@ -171,9 +175,9 @@ async def list_prospects(
             CRMEnhancement.facility_name.ilike(f"%{search_term}%"),
         ]
         digits_only = re.sub(r"\D", "", search_term)
-        if len(digits_only) >= 7:
-            from app.core.pii_encryption import compute_pii_hash
-            phone_hash = compute_pii_hash(digits_only, "phone")
+        if digits_only:
+            from app.core.pii_encryption import compute_crm_phone_hash
+            phone_hash = compute_crm_phone_hash(digits_only)
             if phone_hash:
                 search_conditions.append(CRMEnhancement.contact_phone_hash == phone_hash)
         if "@" in search_term:
@@ -237,6 +241,16 @@ class ProspectCreate(BaseModel):
     lead_owner_user_id: Optional[int] = None
     custom_fields: Optional[Dict[str, Any]] = None
 
+    @field_validator("facility_name", mode="before")
+    @classmethod
+    def _normalize_facility_name(cls, v):
+        if v is None:
+            return None
+        s = str(v).strip()
+        if not s or s == "--None--":
+            return None
+        return s
+
 
 @router.post("/prospects/")
 async def create_prospect(
@@ -251,7 +265,7 @@ async def create_prospect(
     if not (body.contact_name or body.contact_phone or body.contact_email):
         raise HTTPException(status_code=400, detail="At least one of name, phone, or email is required")
 
-    from app.core.pii_encryption import compute_pii_hash
+    from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 
     lead = CRMEnhancement(
         organization_id=org_id,
@@ -265,7 +279,7 @@ async def create_prospect(
         contact_city=body.contact_city,
         contact_state=body.contact_state,
         contact_zip=body.contact_zip,
-        contact_phone_hash=compute_pii_hash(body.contact_phone, "phone") if body.contact_phone else None,
+        contact_phone_hash=compute_crm_phone_hash(body.contact_phone),
         contact_email_hash=compute_pii_hash(body.contact_email, "email") if body.contact_email else None,
         contact_name_hash=compute_pii_hash(body.contact_name, "name") if body.contact_name else None,
         notes=body.notes,
@@ -311,7 +325,7 @@ async def get_prospect(
     lead = db.query(CRMEnhancement).filter(
         CRMEnhancement.id == int(prospect_id),
         CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status == PROSPECT_STATUS,
+        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
@@ -346,7 +360,7 @@ async def update_prospect(
     lead = db.query(CRMEnhancement).filter(
         CRMEnhancement.id == int(prospect_id),
         CRMEnhancement.organization_id == org_id,
-        CRMEnhancement.status == PROSPECT_STATUS,
+        CRMEnhancement.status.in_(PROSPECT_LIST_STATUSES),
     ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Prospect not found")
@@ -368,8 +382,8 @@ async def update_prospect(
         changed_fields.append("contact_name")
     if "contact_phone" in changes:
         lead.contact_phone = changes.pop("contact_phone")
-        from app.core.pii_encryption import compute_pii_hash
-        lead.contact_phone_hash = compute_pii_hash(lead.contact_phone, "phone")
+        from app.core.pii_encryption import compute_crm_phone_hash
+        lead.contact_phone_hash = compute_crm_phone_hash(lead.contact_phone)
         changed_fields.append("contact_phone")
     if "contact_email" in changes:
         lead.contact_email = changes.pop("contact_email")

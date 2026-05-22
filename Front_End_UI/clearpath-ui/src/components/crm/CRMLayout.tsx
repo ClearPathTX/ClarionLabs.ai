@@ -7,7 +7,6 @@ import {
   Users,
   CalendarDays,
   BarChart3,
-  Upload,
   RefreshCw,
   Settings,
   FileBarChart,
@@ -37,10 +36,9 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Contacts', path: '/contacts', icon: Users },
   { label: 'VOB Queue', path: '/vob-dashboard', icon: ClipboardCheck, billerVisible: true },
   { label: 'Calendar', path: '/calendar', icon: CalendarDays },
-  { label: 'Dashboards', path: '/dashboard', icon: BarChart3 },
+  { label: 'Dashboard', path: '/dashboard', icon: BarChart3 },
   { label: 'Reports', path: '/reports', icon: FileBarChart },
   { label: 'Activity', path: '/activity-insights', icon: BarChart3 },
-  { label: 'Import', path: '/import', icon: Upload },
   { label: 'Settings', path: '/settings', icon: Settings },
 ]
 

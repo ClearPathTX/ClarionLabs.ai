@@ -8,8 +8,9 @@ Daily tasks that:
 """
 
 import json
+import math
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Optional, Tuple, Dict, Any, List
 from loguru import logger
 from celery import shared_task
 
@@ -19,6 +20,32 @@ from sqlalchemy import text
 import boto3
 from botocore.config import Config
 import os
+
+
+# ---------------------------------------------------------------------------
+# Grading thresholds + minimums (centralized so the logic stays inspectable)
+# ---------------------------------------------------------------------------
+#
+# Visual-vs-performance blend (Fix 3):
+#   - At <500 impressions, an ad has barely run and CTR/CPL signal is noise.
+#     Weight visuals at ~60% so newcomers aren't punished by tiny denominators.
+#   - At >10k impressions, the ad has produced reliable performance signal.
+#     Weight performance at ~70% so battle-tested winners/losers reflect reality.
+#   - A sigmoid centered at 2k impressions interpolates between the two.
+PERF_WEIGHT_FLOOR = 0.40   # min weight on performance (brand-new ads)
+PERF_WEIGHT_CEIL = 0.70    # max weight on performance (well-tested ads)
+PERF_BLEND_CENTER = 2000   # impressions at which the curve crosses midpoint
+PERF_BLEND_SLOPE = 1.0 / 1500  # softens the transition over ~3k impressions
+
+# Learned-weights threshold (Fix 2): a pattern row needs at least this sample
+# size before we trust it more than the static rubric. Matches the producer
+# sigmoid: confidence >= 0.5 at sample_size = 10.
+LEARNED_MIN_SAMPLE = 10
+LEARNED_MIN_CONFIDENCE = 0.5
+
+# Zero-impression guard (Fix 1): below this we don't grade the ad at all —
+# its row is skipped, dashboard renders it as ungraded.
+MIN_IMPRESSIONS_TO_GRADE = 1
 
 
 # S3 Configuration
@@ -220,6 +247,165 @@ def calculate_performance_score(ctr: float, cpl: float, avg_ctr: float, avg_cpl:
     return score, ctr_vs_avg, cpl_vs_avg
 
 
+# ---------------------------------------------------------------------------
+# Fix 2: account-specific learned weights from ml_visual_patterns
+# ---------------------------------------------------------------------------
+
+def load_learned_weights(db, account_id: str) -> Dict[Tuple[str, str], Tuple[float, float, int]]:
+    """Fetch ml_visual_patterns rows for an account.
+
+    Returns a dict mapping (pattern_type, pattern_name) -> (lift_percentage,
+    confidence_score, sample_size). Empty dict if the account has no rows
+    yet (newer tenant, first grading run, etc.) — callers should fall back
+    to the static rubric in that case.
+    """
+    rows = db.execute(text("""
+        SELECT pattern_type, pattern_name, lift_percentage,
+               confidence_score, sample_size
+        FROM ml_visual_patterns
+        WHERE account_id = :account_id
+    """), {"account_id": account_id}).fetchall()
+    return {
+        (r.pattern_type, r.pattern_name): (
+            float(r.lift_percentage) if r.lift_percentage is not None else 0.0,
+            float(r.confidence_score) if r.confidence_score is not None else 0.0,
+            int(r.sample_size) if r.sample_size is not None else 0,
+        )
+        for r in rows
+    }
+
+
+def _has_trustworthy_weights(weights: Dict[Tuple[str, str], Tuple[float, float, int]]) -> bool:
+    """A weights dict is usable only when at least one row meets the
+    confidence + sample threshold. Below that we fall back to the static
+    rubric so we don't penalize a brand-new account with random noise."""
+    return any(
+        n >= LEARNED_MIN_SAMPLE and c >= LEARNED_MIN_CONFIDENCE
+        for (_l, c, n) in weights.values()
+    )
+
+
+def calculate_visual_score_learned(
+    features: dict,
+    weights: Dict[Tuple[str, str], Tuple[float, float, int]],
+) -> Tuple[float, List[str], List[str]]:
+    """Per-account visual score: replace fixed +/- points with learned lifts.
+
+    Each ml_visual_patterns row is `pattern_type/pattern_name` with a
+    `lift_percentage` and `confidence_score`. We use `lift * confidence`
+    (in points, capped at ±15) instead of the hard-coded constants in
+    `calculate_visual_score`. Reasoning: an account whose audience has
+    `face/has_faces lift=+64%, confidence=1.0` rewards faces +9.6 points;
+    an account where `professional` actually drags performance penalizes it
+    instead of adding the static +10.
+
+    Falls back to the static rubric if `weights` is empty or untrustworthy.
+    """
+    if not _has_trustworthy_weights(weights):
+        return calculate_visual_score(features)
+
+    score = 50.0
+    positive_patterns: List[str] = []
+    negative_patterns: List[str] = []
+
+    # Map features → (pattern_type, pattern_name) tuples to look up.
+    # Mirror the shapes the producer writes in `update_visual_pattern_weights`.
+    candidate_patterns: List[Tuple[str, str, bool]] = []  # (type, name, present?)
+
+    # Faces / people
+    if features.get('has_faces'):
+        candidate_patterns.append(('face', 'has_faces', True))
+    if features.get('has_people'):
+        candidate_patterns.append(('face', 'has_people', True))
+
+    # Mood
+    mood = (features.get('mood') or '').lower()
+    if mood:
+        candidate_patterns.append(('mood', mood, True))
+
+    # Image quality
+    quality = (features.get('image_quality') or '').lower()
+    if quality:
+        candidate_patterns.append(('quality', quality, True))
+
+    # Text
+    text_amount = (features.get('text_amount') or '').lower()
+    if text_amount:
+        candidate_patterns.append(('text', text_amount, True))
+
+    # Composition
+    layout = (features.get('layout_type') or '').lower()
+    if layout:
+        candidate_patterns.append(('composition', layout, True))
+    if features.get('has_logo'):
+        candidate_patterns.append(('composition', 'has_logo', True))
+
+    # Color
+    color_temp = (features.get('color_temperature') or '').lower()
+    if color_temp:
+        candidate_patterns.append(('color', color_temp, True))
+
+    for pattern_type, pattern_name, _present in candidate_patterns:
+        row = weights.get((pattern_type, pattern_name))
+        if not row:
+            continue
+        lift, confidence, sample_size = row
+        if sample_size < LEARNED_MIN_SAMPLE or confidence < LEARNED_MIN_CONFIDENCE:
+            continue
+        # Translate lift (% delta in top-vs-bottom) into score points.
+        # Lift % is unbounded in theory but in practice rarely exceeds ±80.
+        # Multiplying by confidence (0-1) damps low-evidence rows.
+        # Cap each pattern's contribution at ±15 so no single feature dominates.
+        contribution = max(-15.0, min(15.0, lift * confidence * 0.25))
+        score += contribution
+        label = f"'{pattern_name}' ({pattern_type})"
+        if lift > 5:
+            positive_patterns.append(
+                f"{label} — +{lift:.0f}% lift on this account (conf {confidence:.2f})"
+            )
+        elif lift < -5:
+            negative_patterns.append(
+                f"{label} — {lift:.0f}% drag on this account (conf {confidence:.2f})"
+            )
+
+    score = max(0.0, min(100.0, score))
+    return score, positive_patterns, negative_patterns
+
+
+# ---------------------------------------------------------------------------
+# Fix 3: blend visual vs performance scores based on impressions volume
+# ---------------------------------------------------------------------------
+
+def perf_weight_for_impressions(impressions: int) -> float:
+    """Sigmoid: returns the weight performance_score should carry in the blend.
+
+    - impressions = 0     → PERF_WEIGHT_FLOOR (0.40) [grading is skipped earlier]
+    - impressions = 2k    → midpoint (~0.55)
+    - impressions = 10k+  → PERF_WEIGHT_CEIL (0.70)
+
+    Smoothly interpolates so we don't have step-function cliffs that flip
+    grades unpredictably as impressions roll in.
+    """
+    if impressions <= 0:
+        return PERF_WEIGHT_FLOOR
+    raw = 1.0 / (1.0 + math.exp(-PERF_BLEND_SLOPE * (impressions - PERF_BLEND_CENTER)))
+    span = PERF_WEIGHT_CEIL - PERF_WEIGHT_FLOOR
+    return PERF_WEIGHT_FLOOR + span * raw
+
+
+def blend_overall_score(visual_score: float, performance_score: float, impressions: int) -> float:
+    """Combine the two scores using an impressions-weighted blend.
+
+    Replaces the old `(visual * 0.6) + (performance * 0.4)` constant blend.
+    Honors the producer's original TODO at the call site:
+        '60% visual, 40% performance for now. As we get more data,
+         performance should weight more.'
+    """
+    perf_w = perf_weight_for_impressions(impressions)
+    visual_w = 1.0 - perf_w
+    return (visual_score * visual_w) + (performance_score * perf_w)
+
+
 @shared_task(name='app.workers.visual_grading_tasks.analyze_new_images')
 def analyze_new_images() -> dict:
     """
@@ -391,6 +577,11 @@ def grade_all_ads() -> dict:
             avg_ctr = float(avg_result[0]) if avg_result[0] else 0.02  # Default 2% CTR
             avg_cpl = float(avg_result[3]) if avg_result[3] else None  # Use actual CPL if available
 
+            # Fix 2: Load account-specific learned weights ONCE per account.
+            # Used by calculate_visual_score_learned() in the inner loop.
+            # Empty / low-confidence → falls back to the static rubric.
+            learned_weights = load_learned_weights(db, account_id)
+
             # Get all ads with their images and performance (including leads from actions)
             ads = db.execute(text("""
                 WITH ad_leads AS (
@@ -437,6 +628,15 @@ def grade_all_ads() -> dict:
                     spend = float(ad[5]) if ad[5] else 0.0
                     leads = int(ad[6]) if ad[6] else 0
 
+                    # Fix 1: Skip ads with zero impressions entirely.
+                    # ~73% of historical F grades were ads that never ran —
+                    # the performance score was punishing them for a -100%
+                    # CTR vs avg that's actually "no data," not "underperforming."
+                    # Skipping here leaves their row absent from ad_grades; the
+                    # dashboard treats missing grades as "Unrated" rather than F.
+                    if impressions < MIN_IMPRESSIONS_TO_GRADE:
+                        continue
+
                     # Calculate CTR and CPL
                     ctr = clicks / impressions if impressions > 0 else 0
                     cpl = spend / leads if leads > 0 else None  # Actual CPL from leads data
@@ -472,7 +672,12 @@ def grade_all_ads() -> dict:
                                 'color_temperature': features_result[10],
                                 'brightness': features_result[11]
                             }
-                            visual_score, positive_patterns, negative_patterns = calculate_visual_score(features)
+                            # Fix 2: prefer per-account learned weights when we
+                            # have trustworthy ml_visual_patterns rows. Falls
+                            # back to the static rubric otherwise.
+                            visual_score, positive_patterns, negative_patterns = (
+                                calculate_visual_score_learned(features, learned_weights)
+                            )
 
                     # Calculate performance score
                     # Pass actual CPL if available, otherwise use account average for comparison
@@ -481,9 +686,11 @@ def grade_all_ads() -> dict:
                         ctr, ad_cpl_for_scoring, avg_ctr, avg_cpl
                     )
 
-                    # Combined score (60% visual, 40% performance for now)
-                    # As we get more data, performance should weight more
-                    overall_score = (visual_score * 0.6) + (performance_score * 0.4)
+                    # Fix 3: blend visual vs performance scores by impressions.
+                    # Brand-new ads stay visual-heavy (~60/40); battle-tested
+                    # ads flip to performance-heavy (~30/70). See
+                    # perf_weight_for_impressions() for the curve.
+                    overall_score = blend_overall_score(visual_score, performance_score, impressions)
                     overall_grade = score_to_grade(overall_score)
 
                     # Generate recommendations

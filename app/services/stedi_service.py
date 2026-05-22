@@ -91,7 +91,7 @@ _PHI_KEYS = frozenset({
 # Container keys whose nested `name` field IS a personal name and should be
 # redacted (e.g. `subscriber.name`, `dependent.name`, `patient.name`). When
 # walking the payload we also redact any `name` directly under one of these.
-_NAME_PHI_PARENTS = frozenset({"subscriber", "dependent", "patient", "member"})
+_NAME_PHI_PARENTS = frozenset({"subscriber", "dependent", "dependents", "patient", "member"})
 
 
 def _redact_payload_for_log(payload: Any, _parent_key: Optional[str] = None) -> Any:
@@ -840,14 +840,17 @@ class StediService:
                     "would return the primary policyholder's data, not the patient's."
                 )
         if normalized_relationship != "self" and subscriber_first_name and subscriber_last_name:
-            # Move patient to dependent
-            request["dependent"] = {
+            # Move patient to dependents. Stedi's real-time 270 schema rejects
+            # singular `dependent` — the request must use a `dependents` array
+            # ("unknown field `dependent`, expected one of … `dependents`").
+            dependent_entry: Dict[str, Any] = {
                 "firstName": first_name.upper(),
                 "lastName": last_name.upper(),
                 "dateOfBirth": self._format_date(date_of_birth),
             }
             if gender:
-                request["dependent"]["gender"] = gender.upper()
+                dependent_entry["gender"] = gender.upper()
+            request["dependents"] = [dependent_entry]
 
             # Update subscriber with actual subscriber info
             request["subscriber"]["firstName"] = subscriber_first_name.upper()
@@ -1027,6 +1030,7 @@ class StediService:
         response: Dict[str, Any],
         policy_context: Optional[Dict[str, Any]] = None,
         requested_service_type_codes: Optional[List[str]] = None,
+        member_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Parse Stedi 271 response into structured data.
@@ -1058,6 +1062,14 @@ class StediService:
         supplied alongside policy_context, the matcher uses it to filter out clearly
         unrelated planStatus entries (e.g. dental-only when the request was for
         behavioral health). Pass None to skip the STC filter.
+
+        ``member_id`` enables BCBS home-plan resolution via member-ID alpha prefix.
+        BlueCard 271s return the routing payer (e.g. "BCBSF") rather than the
+        patient's home plan. When a BCBS prefix is recognized, the resolved home
+        plan name overrides ``payer_name_from_response`` and the raw 271 payer name
+        is demoted to ``administered_by_name`` (if it differs and that field is
+        empty). Pass None for non-BCBS payers or call sites that don't have the
+        member ID handy. See ClickUp 86e1g2x35 for the data-driven replacement.
 
         Returns:
             Dict with parsed summary fields (includes ``matched_plan_status``,
@@ -1094,11 +1106,16 @@ class StediService:
             "dependent_name": None,
             "dependent_relationship": None,
             "dependent_dob_from_response": None,
+            "dependent_address": None,
 
             # Payer info from response
             "payer_name_from_response": None,
             "payer_id_from_response": None,
             "payer_contact_info": None,
+            # True when payer_name_from_response was overridden by the BCBS
+            # member-ID alpha-prefix resolver. Tells the route layer to overwrite
+            # policy.payer_name even past the "already canonical" guard.
+            "payer_name_resolved_from_prefix": False,
 
             # ASO (self-insured trust) detection. See _detect_aso_thin_pattern.
             "is_aso": None,
@@ -1261,6 +1278,12 @@ class StediService:
             "payer_notes": None,
             "bh_benefits_note": None,
 
+            # Provider-affiliation status (HMO/EPO plans use net="N" as an
+            # affiliation flag, not a tier flag; see _hmo_affiliation_remap docs)
+            "provider_affiliation_status": None,  # "affiliated" | "non_affiliated" | None
+            "plan_is_hmo_like": False,  # HM/HN/EP — no real OON tier exists
+            "non_affiliated_remap_applied": False,  # True when HMO net="N" was remapped to INN
+
             # Stedi IDs
             "stedi_eligibility_search_id": response.get("eligibilitySearchId"),
             "stedi_trace_id": response.get("meta", {}).get("outboundTraceId"),
@@ -1340,13 +1363,26 @@ class StediService:
         # =================================================================
         # DEPENDENT INFO
         # =================================================================
-        dependent = response.get("dependent", {})
+        # Stedi's real-time 271 returns dependents as an array (`response.dependents`)
+        # matching the 270 request shape. Fall back to legacy singular `dependent`
+        # for batch/historical payloads that may still use the older shape. Take the
+        # first entry — multi-dependent inquiries are out of scope for our flow.
+        dependents_list = response.get("dependents") or []
+        if dependents_list and isinstance(dependents_list, list):
+            dependent = dependents_list[0] if isinstance(dependents_list[0], dict) else {}
+        else:
+            dependent = response.get("dependent", {}) or {}
         if dependent:
             first = dependent.get("firstName", "")
             last = dependent.get("lastName", "")
             if first or last:
                 parsed["dependent_name"] = f"{first} {last}".strip()
-            parsed["dependent_relationship"] = dependent.get("relationshipToSubscriber")
+            # Stedi's 271 uses `relationToSubscriber` (no "ship"); some older payloads
+            # may use `relationshipToSubscriber`. Accept both.
+            parsed["dependent_relationship"] = (
+                dependent.get("relationToSubscriber")
+                or dependent.get("relationshipToSubscriber")
+            )
 
             dob = dependent.get("dateOfBirth")
             if dob:
@@ -1355,18 +1391,85 @@ class StediService:
                 except:
                     pass
 
+            # Address. When the patient is a dependent (e.g. minor child on a
+            # parent's policy), Stedi returns the patient's address here rather
+            # than under `subscriber.address`. Mirror the subscriber shape so
+            # the VOB UI can render it the same way.
+            dep_addr = dependent.get("address", {})
+            if dep_addr:
+                parsed["dependent_address"] = {
+                    "line1": dep_addr.get("address1"),
+                    "line2": dep_addr.get("address2"),
+                    "city": dep_addr.get("city"),
+                    "state": dep_addr.get("state"),
+                    "zip": dep_addr.get("postalCode"),
+                }
+
         # =================================================================
         # PAYER INFO
         # =================================================================
         payer = response.get("payer", {})
         if payer:
             raw_payer_name = payer.get("name")
+            normalized_271_name: Optional[str] = None
             if raw_payer_name:
                 normalized = normalize_insurance(raw_payer_name)
-                parsed["payer_name_from_response"] = normalized.canonical_name or raw_payer_name
+                normalized_271_name = normalized.canonical_name or raw_payer_name
+                parsed["payer_name_from_response"] = normalized_271_name
             else:
                 parsed["payer_name_from_response"] = raw_payer_name
             parsed["payer_id_from_response"] = payer.get("payerId")
+
+            # BCBS home-plan resolution via member-ID alpha prefix.
+            # The 271 payer.name is the BlueCard routing partner ("BCBSF" for any
+            # member whose request landed at Florida Blue's hub), not the patient's
+            # home plan. The alpha prefix on the member ID is the deterministic
+            # identifier: XJJ/VMY/etc. → Florida Blue; ZCO/QMP/etc. → BCBS-TX.
+            # When the prefix is recognized, override payer_name_from_response
+            # with the home plan and demote the 271 payer.name to administered_by_name.
+            # See ClickUp 86e1g2x35 for the data-driven replacement of the static dict.
+            if member_id:
+                try:
+                    from app.services.smart_payer_service import get_smart_payer_service
+                    smart = get_smart_payer_service()
+                    prefix_info = smart.lookup_bcbs_by_prefix(member_id)
+                    # Only override on a HARD hit (prefix in BCBS_ALPHA_PREFIX_MAP).
+                    # The lookup's last-resort fallback also returns a result
+                    # (defaulting to "Blue Cross Blue Shield of Texas") — that's the
+                    # exact landmine we're working around. Distinguish by checking
+                    # whether the lookup logged the canonical "matched" path: a hard
+                    # hit always has a 2-letter state code; the BlueCard-hub fallback
+                    # returns state="TX" too, but only as the routing partner. We
+                    # require the prefix to actually be in the local map.
+                    from app.services.smart_payer_service import BCBS_ALPHA_PREFIX_MAP
+                    prefix_3 = smart.extract_bcbs_alpha_prefix(member_id)
+                    is_hard_hit = bool(prefix_3) and prefix_3 in BCBS_ALPHA_PREFIX_MAP
+                    if is_hard_hit and prefix_info and prefix_info.get("name"):
+                        home_plan_name = prefix_info["name"]
+                        # Demote the raw 271 name into administered_by_name when it's
+                        # genuinely a different label and that slot isn't already used.
+                        if (
+                            normalized_271_name
+                            and normalized_271_name.strip().lower() != home_plan_name.strip().lower()
+                            and not parsed.get("administered_by_name")
+                        ):
+                            parsed["administered_by_name"] = normalized_271_name
+                            parsed["administered_by_id"] = payer.get("payerId")
+                        parsed["payer_name_from_response"] = home_plan_name
+                        # Sentinel — tells the route layer that the home-plan name
+                        # came from the deterministic alpha-prefix map, so it should
+                        # overwrite policy.payer_name even when the stored value
+                        # looks "canonical" (a canonically spelled wrong BCBS plan
+                        # is still wrong).
+                        parsed["payer_name_resolved_from_prefix"] = True
+                        logger.info(
+                            f"Resolved BCBS home plan via member-ID prefix '{prefix_3}' → '{home_plan_name}' "
+                            f"(271 payer.name was '{normalized_271_name}')"
+                        )
+                except Exception as e:
+                    # Resolution is best-effort — don't fail the whole parse on a
+                    # prefix-lookup hiccup. Fall through to the raw 271 name.
+                    logger.warning(f"BCBS prefix resolution skipped in parse_response: {e}")
 
             # Contact info - can be array or dict with 'contacts' key
             contact_info_raw = payer.get("contactInformation", [])
@@ -1525,17 +1628,72 @@ class StediService:
         benefits = response.get("benefitsInformation", [])
         payer_notes_list = []
 
+        # ---------------------------------------------------------------
+        # HMO/EPO non-affiliated remap (ClickUp: BCBS-TX MyBlue Health probe)
+        # ---------------------------------------------------------------
+        # When the patient's plan is an HMO (HM/HN) or EPO (EP), there is no
+        # structured out-of-network tier — non-emergency OON care is simply not
+        # covered. If the payer returns financials tagged inPlanNetworkIndicator
+        # ="N" *along with* a "BENEFITS RETURNED BASED ON NON-AFFILIATED PROVIDER
+        # STATUS." (or similar) note, the "N" is the payer's way of flagging
+        # provider-affiliation status, not a benefit tier. The dollar values are
+        # the plan's only set of values — which IS the in-network tier.
+        #
+        # Gate: BOTH signals required (HMO-like insurance code AND explicit
+        # non-affiliated text). Without both, we leave behavior unchanged.
+        HMO_LIKE_INSURANCE_CODES = {"HM", "HN", "EP"}
+        NON_AFFILIATED_PHRASES = (
+            "NON-AFFILIATED PROVIDER",
+            "NON AFFILIATED PROVIDER",
+            "OUT-OF-AREA PROVIDER",
+            "OUT OF AREA PROVIDER",
+            "NOT CONTRACTED",
+            "NON-PARTICIPATING PROVIDER",
+            "NON PARTICIPATING PROVIDER",
+        )
+
+        plan_is_hmo_like = any(
+            b.get("insuranceTypeCode") in HMO_LIKE_INSURANCE_CODES
+            for b in benefits
+        )
+        non_affiliated_text_found = False
+        for b in benefits:
+            for ai in (b.get("additionalInformation") or []):
+                desc = (ai.get("description") or "").upper()
+                if any(p in desc for p in NON_AFFILIATED_PHRASES):
+                    non_affiliated_text_found = True
+                    break
+            if non_affiliated_text_found:
+                break
+
+        parsed["plan_is_hmo_like"] = plan_is_hmo_like
+        if plan_is_hmo_like and non_affiliated_text_found:
+            parsed["provider_affiliation_status"] = "non_affiliated"
+        elif plan_is_hmo_like:
+            parsed["provider_affiliation_status"] = "affiliated"
+
+        remap_n_to_inn = plan_is_hmo_like and non_affiliated_text_found
+        parsed["non_affiliated_remap_applied"] = remap_n_to_inn
+        if remap_n_to_inn:
+            logger.info(
+                "HMO/EPO non-affiliated remap applied — routing net='N' financials "
+                "to in-network columns (plan has no real OON tier)"
+            )
+
         # Pre-scan for explicit OON entries so the net="W" mirror logic knows
         # when to defer. See _process_benefit's code-"C"/"G" branches.
-        has_explicit_oon_deductible = any(
+        # When the HMO non-affiliated remap is active, every "N" becomes INN
+        # so there are no "explicit OON" entries to defer to — skip the W mirror
+        # gating entirely (it doesn't apply).
+        has_explicit_oon_deductible = (not remap_n_to_inn) and any(
             b.get("code") == "C" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
-        has_explicit_oon_oop = any(
+        has_explicit_oon_oop = (not remap_n_to_inn) and any(
             b.get("code") == "G" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
-        has_explicit_oon_limits = any(
+        has_explicit_oon_limits = (not remap_n_to_inn) and any(
             b.get("code") == "F" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
@@ -1546,11 +1704,53 @@ class StediService:
                 has_explicit_oon_deductible=has_explicit_oon_deductible,
                 has_explicit_oon_oop=has_explicit_oon_oop,
                 has_explicit_oon_limits=has_explicit_oon_limits,
+                remap_n_to_inn=remap_n_to_inn,
             )
 
         # Combine payer notes
         if payer_notes_list:
             parsed["payer_notes"] = "\n".join(payer_notes_list)
+
+        # General-tier fallback for HMO/EPO non-affiliated plans:
+        # BCBS-TX and similar payers often return copay/coinsurance only with
+        # service-type-specific scopes (STC 51 emergency-accident, 52 emergency-
+        # medical, UC urgent-care) — no STC 30 "general" entry. For HMO/EPO
+        # plans where the remap is active, those values ARE the plan's only
+        # tier and effectively describe the patient's out-of-pocket exposure.
+        # Promote the first emergency/urgent-care percentage and copay into
+        # the general copay_amount/coinsurance_percent columns so the UI's
+        # "Your Coverage" summary doesn't show dashes.
+        if remap_n_to_inn:
+            if parsed["coinsurance_percent"] is None:
+                for b in benefits:
+                    if b.get("code") != "A":
+                        continue
+                    stcs_b = b.get("serviceTypeCodes") or []
+                    if any(s in stcs_b for s in ("51", "52", "UC")):
+                        pct_raw = b.get("benefitPercent")
+                        if pct_raw is None:
+                            continue
+                        try:
+                            pct_val = float(pct_raw)
+                            pct_int = int(pct_val * 100) if pct_val <= 1 else int(pct_val)
+                            parsed["coinsurance_percent"] = pct_int
+                            break
+                        except (TypeError, ValueError):
+                            continue
+            if parsed["copay_amount"] is None:
+                for b in benefits:
+                    if b.get("code") != "B":
+                        continue
+                    stcs_b = b.get("serviceTypeCodes") or []
+                    if any(s in stcs_b for s in ("51", "52", "UC")):
+                        amt_raw = b.get("benefitAmount")
+                        if amt_raw is None:
+                            continue
+                        try:
+                            parsed["copay_amount"] = float(amt_raw)
+                            break
+                        except (TypeError, ValueError):
+                            continue
 
         # Detect single-service-type rejection (e.g. Anthem CA / CareFirst)
         # These payers require one service type per transaction; BH-specific codes are
@@ -1661,6 +1861,7 @@ class StediService:
         has_explicit_oon_deductible: bool = True,
         has_explicit_oon_oop: bool = True,
         has_explicit_oon_limits: bool = True,
+        remap_n_to_inn: bool = False,
     ):
         """Process a single benefit entry and update parsed dict.
 
@@ -1670,6 +1871,12 @@ class StediService:
         columns (Aetna POS II pattern — "W" means "applies to both networks").
         Defaults to True (safe — skip mirror) for back-compat with callers that
         don't pre-scan the response.
+
+        remap_n_to_inn: when True, treat ``inPlanNetworkIndicatorCode="N"`` as
+        in-network. Set by the caller after the HMO/EPO non-affiliated-provider
+        detection — for those plans, "N" is a provider-affiliation flag rather
+        than a benefit-tier flag, and the dollar values are the plan's only
+        (i.e. in-network) tier.
         """
         code = benefit.get("code")
         name = benefit.get("name", "")
@@ -1683,7 +1890,9 @@ class StediService:
         is_hospital_outpatient = "48" in stcs
         is_pharmacy = "88" in stcs
         is_urgent_care = "UC" in stcs
-        is_emergency = "ER" in stcs or "86" in stcs
+        # STC 51 = "Hospital - Emergency Accident", 52 = "Hospital - Emergency Medical",
+        # ER = "Emergency Services", 86 = "Emergency Room". All four are emergency-tier.
+        is_emergency = "ER" in stcs or "86" in stcs or "51" in stcs or "52" in stcs
         # Residential and PHP — note these STCs are NOT included in is_mh/is_sa above
         is_residential = "BH" in stcs or "BJ" in stcs
         is_php = any(s in stcs for s in ["A8", "82", "83", "BB"])
@@ -1697,6 +1906,12 @@ class StediService:
         network = benefit.get("inPlanNetworkIndicatorCode", "")
         is_in_network = network in ["Y", "W", ""]  # Y=Yes, W=Not applicable, empty=assume in-network
         is_out_of_network = network == "N"
+        # HMO/EPO non-affiliated remap: when the plan has no real OON tier,
+        # treat the "N" tag as a provider-affiliation flag and route the values
+        # to the in-network columns. (See pre-scan block in parse_response.)
+        if remap_n_to_inn and is_out_of_network:
+            is_in_network = True
+            is_out_of_network = False
         # "W" (EDI "Not Applicable") is commonly used by POS-style payers (Aetna POS II etc.)
         # to signal "value applies to both INN and OON." Used in code-C/G branches below to
         # mirror the INN value into OON columns when the response has no explicit net="N"
@@ -2196,8 +2411,36 @@ class StediService:
         Returns list of benefit dicts for ben_benefits table.
         """
         benefits = []
+        raw_benefits = response.get("benefitsInformation", [])
 
-        for benefit in response.get("benefitsInformation", []):
+        # HMO/EPO non-affiliated remap (matches parse_response logic). When the
+        # plan has no real OON tier (HM/HN/EP) AND the payer flagged the
+        # transaction "non-affiliated provider", treat net="N" as in-network at
+        # the per-benefit row level too, so the UI tabs split correctly.
+        HMO_LIKE_INSURANCE_CODES = {"HM", "HN", "EP"}
+        NON_AFFILIATED_PHRASES = (
+            "NON-AFFILIATED PROVIDER", "NON AFFILIATED PROVIDER",
+            "OUT-OF-AREA PROVIDER", "OUT OF AREA PROVIDER",
+            "NOT CONTRACTED",
+            "NON-PARTICIPATING PROVIDER", "NON PARTICIPATING PROVIDER",
+        )
+        _plan_is_hmo_like = any(
+            b.get("insuranceTypeCode") in HMO_LIKE_INSURANCE_CODES
+            for b in raw_benefits
+        )
+        _non_affiliated = False
+        if _plan_is_hmo_like:
+            for b in raw_benefits:
+                for ai in (b.get("additionalInformation") or []):
+                    if any(p in (ai.get("description") or "").upper()
+                           for p in NON_AFFILIATED_PHRASES):
+                        _non_affiliated = True
+                        break
+                if _non_affiliated:
+                    break
+        _remap_n_to_inn = _plan_is_hmo_like and _non_affiliated
+
+        for benefit in raw_benefits:
             # Extract first related entity info if available
             related_entities = benefit.get("benefitsRelatedEntities", [])
             entity_info = related_entities[0] if related_entities else {}
@@ -2257,7 +2500,10 @@ class StediService:
                     benefit.get("coverageLevel")
                 ),
                 "in_plan_network_indicator": benefit.get("inPlanNetworkIndicatorCode"),
-                "is_in_network": benefit.get("inPlanNetworkIndicatorCode") in ["Y", "W", None, ""],
+                "is_in_network": (
+                    benefit.get("inPlanNetworkIndicatorCode") in ["Y", "W", None, ""]
+                    or (_remap_n_to_inn and benefit.get("inPlanNetworkIndicatorCode") == "N")
+                ),
                 "benefit_amount": None,
                 "benefit_percent": None,
                 "benefit_quantity": None,

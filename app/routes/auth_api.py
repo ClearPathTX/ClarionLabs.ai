@@ -58,6 +58,18 @@ class Token(BaseModel):
     user_type: str = "internal"  # "internal" or "saas"
 
 
+class MembershipInfo(BaseModel):
+    """Org-membership snapshot returned alongside the user profile.
+
+    Drives the frontend `useCapability` hook + UI gates. Mirrors the
+    `OrganizationMember` row that ties the user to their primary active
+    organization (one per user in practice today).
+    """
+    organization_id: str
+    role: str
+    status: str
+
+
 class UserResponse(BaseModel):
     id: int
     email: str
@@ -75,6 +87,10 @@ class UserResponse(BaseModel):
     theme: Optional[Literal["light", "dark"]] = None
     deletion_status: Optional[str] = None
     deletion_scheduled_for: Optional[datetime] = None
+    # Active org-membership for this user. NULL for Clarion-internal users
+    # not yet backfilled into an org or for users with no active membership.
+    # Frontend reads `membership.role` for capability gating.
+    membership: Optional[MembershipInfo] = None
 
     class Config:
         from_attributes = True
@@ -561,15 +577,43 @@ async def login(
         )
 
 
+def _build_user_response(user: User, db: Session) -> UserResponse:
+    """Serialize a user with their active org membership attached.
+
+    Used by both GET and PATCH `/me` so the response shape is consistent.
+    Picks the user's first active OrganizationMember row (one per user in
+    practice today); falls back to None for Clarion-internal users that
+    haven't been backfilled into an org.
+    """
+    resp = UserResponse.from_orm(user)
+    membership = (
+        db.query(OrganizationMember)
+        .filter(
+            OrganizationMember.user_id == user.id,
+            OrganizationMember.status == "active",
+        )
+        .order_by(OrganizationMember.created_at.asc())
+        .first()
+    )
+    if membership:
+        resp.membership = MembershipInfo(
+            organization_id=membership.organization_id,
+            role=membership.role,
+            status=membership.status,
+        )
+    return resp
+
+
 @router.get("/me", response_model=UserResponse)
 async def get_current_user_info(
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
 ):
     """
     Get current authenticated user's information.
     Requires valid JWT token in Authorization header.
     """
-    return UserResponse.from_orm(current_user)
+    return _build_user_response(current_user, db)
 
 
 @router.patch("/me", response_model=UserResponse)
@@ -610,7 +654,7 @@ async def update_current_user(
             db.refresh(current_user)
             logger.info(f"User profile updated: user_id={current_user.id} fields={list(changes.keys())}")
 
-        return UserResponse.from_orm(current_user)
+        return _build_user_response(current_user, db)
 
     except Exception as e:
         db.rollback()
@@ -1049,16 +1093,32 @@ async def cancel_deletion(
     return {"message": "Account deletion cancelled. Your account is active again."}
 
 
-def require_admin(current_user: User = Depends(get_current_active_user)) -> User:
-    """Dependency to ensure user is an admin"""
+def require_admin(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> User:
+    """Dependency for rep CRUD + admin-deletion endpoints.
+
+    Capability-first: SaaS-tenant admins/managers resolve via the
+    `dialer.rep.manage` capability. Clarion-internal staff with the
+    legacy `User.role` axis (`admin` / `rep_admin`, or unset for legacy
+    admin users) fall through as a safety net.
+    """
+    from app.core.security import user_has_capability
+    if user_has_capability(current_user, "dialer.rep.manage", db):
+        return current_user
+
     role = getattr(current_user, 'role', 'admin')
-    # Allow admin, rep_admin roles, or users without a role set (legacy admin users)
-    if role not in ['admin', 'rep_admin', None, '']:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access required"
-        )
-    return current_user
+    if (
+        getattr(current_user, "user_type", "internal") == "internal"
+        and role in ('admin', 'rep_admin', None, '')
+    ):
+        return current_user
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Admin access required"
+    )
 
 
 @router.post("/admin/deletion-override/{user_id}")

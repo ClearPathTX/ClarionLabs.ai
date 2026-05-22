@@ -1,45 +1,27 @@
 import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
-import { Icon, type IconName } from '../Icon'
+import { Icon } from '../Icon'
 import { Tooltip } from '../sf/Tooltip'
-import { saasApi, type SubscriptionStatus, type BillingEvent } from '../../../services/saasApi'
+import {
+  saasApi,
+  type SubscriptionStatus,
+  type BillingEvent,
+  type BillingPlan,
+} from '../../../services/saasApi'
 import { useCapability } from '../../../hooks/useCapability'
 
-interface AddOn {
-  name: string
-  sub: string
-  price: string
-  cta: string
-  status: 'available' | 'locked'
-  icon: IconName
-}
-// Add-on catalog is still hardcoded — the Stripe backend doesn't expose
-// a products endpoint yet. Tracked in the ClickUp ticket for full
-// catalog wiring. The plan tier card below pulls from real subscription state.
-const ADDONS: AddOn[] = [
-  { name: 'B.E.N. (Benefits Eligibility Navigator)', sub: 'Automated insurance verification across 240+ payers',
-    price: 'Custom', cta: 'Contact sales', status: 'available', icon: 'shield' },
-  { name: 'Media Generator', sub: 'AI-powered ad creative generation & variant testing',
-    price: 'Custom', cta: 'Contact sales', status: 'available', icon: 'sparkle' },
-  { name: 'Advanced Attribution', sub: 'Multi-touch attribution with custom decay models',
-    price: '$1,200/mo', cta: 'Contact sales', status: 'available', icon: 'activity' },
-  { name: 'Dedicated CSM', sub: 'Named customer success manager + quarterly business reviews',
-    price: 'Included on Enterprise', cta: 'Upgrade plan', status: 'locked', icon: 'crown' },
-]
 
-const TIER_LABELS: Record<string, string> = {
-  free: 'Free',
-  starter: 'Starter',
-  professional: 'Professional',
-  enterprise: 'Enterprise',
-  trial: 'Trial',
-}
+// ============================================================================
+// Formatting helpers
+// ============================================================================
 
 const fmtDate = (iso?: string) => {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    return new Date(iso).toLocaleDateString(undefined, {
+      month: 'short', day: 'numeric', year: 'numeric',
+    })
   } catch {
     return iso
   }
@@ -48,31 +30,164 @@ const fmtDate = (iso?: string) => {
 const fmtAmount = (cents?: number, currency = 'USD') => {
   if (typeof cents !== 'number') return '—'
   try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase() }).format(cents / 100)
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency', currency: currency.toUpperCase(),
+    }).format(cents / 100)
   } catch {
     return `$${(cents / 100).toFixed(2)}`
   }
 }
 
-const tierLabel = (raw?: string) => {
-  if (!raw) return 'Free'
-  const lower = raw.toLowerCase()
-  return TIER_LABELS[lower] || raw.charAt(0).toUpperCase() + raw.slice(1)
+/** $1,500 / mo formatter. Returns "Custom" for Enterprise (price = 0). */
+const fmtTierPrice = (cents: number): string => {
+  if (!cents) return 'Custom'
+  const dollars = Math.round(cents / 100)
+  return `$${dollars.toLocaleString()}`
 }
 
-const statusBadge = (status?: SubscriptionStatus['subscription_status']) => {
+/** Compact token count: 1000000 → "1M", 5000000 → "5M". Mirrors what's
+ *  meaningful to a customer reading their usage bar — exact ones digit
+ *  doesn't matter, the order of magnitude does. */
+const fmtTokens = (n: number): string => {
+  if (n >= 1_000_000) {
+    const millions = n / 1_000_000
+    return `${millions % 1 === 0 ? millions.toFixed(0) : millions.toFixed(1)}M`
+  }
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`
+  return String(n)
+}
+
+const usagePct = (used: number, included: number): number => {
+  if (included <= 0) return 0
+  return Math.min(100, Math.round((used / included) * 100))
+}
+
+
+// ============================================================================
+// Status badge
+// ============================================================================
+
+const statusBadge = (
+  status: SubscriptionStatus['subscription_status'] | undefined,
+  isLegacy: boolean,
+) => {
+  if (isLegacy) {
+    return (
+      <span className="badge badge-ok">
+        <Icon name="crown" size={10} /> Founding customer
+      </span>
+    )
+  }
   switch (status) {
-    case 'active': return <span className="badge badge-ok"><span className="dot" />Active</span>
-    case 'trialing': return <span className="badge badge-ok"><span className="dot" />Trialing</span>
-    case 'past_due': return <span className="badge badge-warn"><span className="dot" />Past due</span>
-    case 'canceled': return <span className="badge badge-mute"><span className="dot" />Canceled</span>
-    case 'incomplete': return <span className="badge badge-warn"><span className="dot" />Incomplete</span>
-    default: return <span className="badge badge-mute"><span className="dot" />—</span>
+    case 'active':
+      return <span className="badge badge-ok"><span className="dot" />Active</span>
+    case 'trialing':
+      return <span className="badge badge-ok"><span className="dot" />Trialing</span>
+    case 'past_due':
+      return <span className="badge badge-warn"><span className="dot" />Past due</span>
+    case 'canceled':
+      return <span className="badge badge-mute"><span className="dot" />Canceled</span>
+    case 'incomplete':
+      return <span className="badge badge-warn"><span className="dot" />Incomplete</span>
+    default:
+      return <span className="badge badge-mute"><span className="dot" />—</span>
   }
 }
 
+
+// ============================================================================
+// Usage tile
+// ============================================================================
+
+interface UsageTileProps {
+  label: string
+  used: number
+  included: number
+  /** Display formatter for `used` and `included` values. */
+  fmt: (n: number) => string
+  /** Optional helper text shown below the bar. */
+  hint?: string
+}
+
+function UsageTile({ label, used, included, fmt, hint }: UsageTileProps) {
+  const pct = usagePct(used, included)
+  const isOver = used > included
+  // Heuristic: 80%+ flips to warn; over-cap flips to crit. Below that the
+  // bar reads as "you have headroom" and stays accent-tinted.
+  const barClass = isOver ? 'bar-crit' : pct >= 80 ? 'bar-warn' : 'bar-ok'
+  return (
+    <div
+      style={{
+        background: 'var(--surface-2)',
+        border: '1px solid var(--hairline)',
+        borderRadius: 'var(--r-md)',
+        padding: 16,
+      }}
+    >
+      <div
+        style={{
+          fontFamily: 'var(--f-mono)',
+          fontSize: 10,
+          letterSpacing: '0.16em',
+          textTransform: 'uppercase',
+          color: 'var(--ink-mute)',
+          marginBottom: 8,
+        }}
+      >
+        {label}
+      </div>
+      <div
+        style={{
+          fontFamily: 'var(--f-display)',
+          fontSize: 22,
+          fontWeight: 700,
+          color: 'var(--ink)',
+          marginBottom: 8,
+        }}
+      >
+        {fmt(used)}{' '}
+        <span style={{ fontWeight: 400, color: 'var(--ink-mute)', fontSize: 14 }}>
+          / {fmt(included)}
+        </span>
+      </div>
+      <div
+        style={{
+          width: '100%',
+          height: 6,
+          background: 'var(--surface-3)',
+          borderRadius: 999,
+          overflow: 'hidden',
+          marginBottom: hint ? 8 : 0,
+        }}
+      >
+        <div
+          className={barClass}
+          style={{
+            width: `${Math.max(pct, isOver ? 100 : 0)}%`,
+            height: '100%',
+            background:
+              barClass === 'bar-crit' ? 'var(--crit)'
+              : barClass === 'bar-warn' ? 'var(--warn)'
+              : 'var(--accent)',
+            transition: 'width 0.3s ease',
+          }}
+        />
+      </div>
+      {hint && (
+        <div style={{ fontSize: 11, color: 'var(--ink-mute)' }}>{hint}</div>
+      )}
+    </div>
+  )
+}
+
+
+// ============================================================================
+// Page
+// ============================================================================
+
 export function BillingPage() {
   const [sub, setSub] = useState<SubscriptionStatus | null>(null)
+  const [plans, setPlans] = useState<BillingPlan[]>([])
   const [history, setHistory] = useState<BillingEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -86,15 +201,16 @@ export function BillingPage() {
     Promise.all([
       saasApi.getSubscriptionStatus().catch((e) => {
         if (cancelled) return null
-        // Missing subscription is not an error — render the empty / free state
         const msg = e instanceof Error ? e.message : String(e)
         if (!/not found|no subscription/i.test(msg)) setErr(msg)
         return null
       }),
+      saasApi.getPlans().catch(() => null),
       saasApi.getBillingHistory(20).catch(() => [] as BillingEvent[]),
-    ]).then(([subResp, hist]) => {
+    ]).then(([subResp, plansResp, hist]) => {
       if (cancelled) return
       setSub(subResp)
+      setPlans(plansResp?.plans || [])
       setHistory(hist || [])
     }).finally(() => {
       if (!cancelled) setLoading(false)
@@ -115,23 +231,33 @@ export function BillingPage() {
     }
   }
 
-  const tier = tierLabel(sub?.subscription_tier)
-  const tierLower = (sub?.subscription_tier || '').toLowerCase()
+  const isLegacy = !!sub?.is_legacy
   const isCanceling = !!sub?.cancel_at_period_end
+  const currentTierKey = (sub?.subscription_tier || '').toLowerCase()
+  const tierName = sub?.tier_name || 'Pro'
 
   return (
     <>
       <PageBar
         eyebrow="07 · Plan"
         title="Billing"
-        tag="Plan, add-ons, payment, and invoice history."
+        tag={isLegacy
+          ? 'You\'re on a founding-customer plan — full Operator-tier access at no charge.'
+          : 'Plan, usage, payment, and invoice history.'}
         right={
-          canManage ? (
+          // Legacy customers don't have a Stripe customer to manage, and
+          // shouldn't see an "Open portal" button anyway. Hide it for them.
+          isLegacy ? null
+          : canManage ? (
             <button
               className="btn btn-primary btn-sm"
               onClick={handleOpenPortal}
               disabled={portalLoading || !sub?.stripe_customer_id}
-              title={!sub?.stripe_customer_id ? 'No Stripe customer on file yet' : 'Open Stripe customer portal'}
+              title={
+                !sub?.stripe_customer_id
+                  ? 'No Stripe customer on file yet'
+                  : 'Open Stripe customer portal'
+              }
             >
               {portalLoading ? <Loader2 size={14} className="animate-spin" /> : <Icon name="settings" size={14} />}
               Manage subscription
@@ -163,160 +289,244 @@ export function BillingPage() {
         </div>
       ) : (
         <>
-          {/* HERO — driven by real subscription state */}
+          {/* ──────────────────────────────────────────────────────────
+              CURRENT PLAN — large hero card with tier, status,
+              renewal date, and the two usage tiles.
+              ────────────────────────────────────────────────────────── */}
           <div className="bill-hero">
             <div className="bill-hero-band">
               <div className="bill-hero-eye">
-                <span className="bill-hero-eye-dot" /> Current plan · {statusBadge(sub?.subscription_status)}
-                {isCanceling && <span style={{ marginLeft: 10, color: 'var(--warn)' }}>· cancels at period end</span>}
+                <span className="bill-hero-eye-dot" /> Current plan ·{' '}
+                {statusBadge(sub?.subscription_status, isLegacy)}
+                {isCanceling && (
+                  <span style={{ marginLeft: 10, color: 'var(--warn)' }}>
+                    · cancels at period end
+                  </span>
+                )}
               </div>
             </div>
             <div className="bill-hero-grid">
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div className="bill-hero-name">
-                  {tier}<span className="dot">.</span>
+                  {tierName}<span className="dot">.</span>
                 </div>
                 <p className="bill-hero-tag">
-                  {sub
-                    ? 'Subscription state is synced live from Stripe. Use Manage subscription to change plan, payment method, or download invoices.'
-                    : 'No active subscription. Contact sales or upgrade to unlock billing details here.'}
+                  {isLegacy
+                    ? 'You\'re a pre-launch Clarion customer. Operator-tier feature access at no charge — thanks for being early.'
+                    : sub?.subscription_status === 'trialing'
+                      ? 'You\'re currently in your free trial. Pick a plan below before it ends to keep your data flowing.'
+                      : 'Active subscription. Use Manage subscription to change plan, payment method, or download invoices.'}
                 </p>
-                <div className="bill-hero-stats">
-                  <div>
-                    <div className="bill-hero-stat-eye">Status</div>
-                    <div className="bill-hero-stat-val" style={{ fontSize: 20 }}>
-                      {sub?.subscription_status ? sub.subscription_status.replace(/_/g, ' ') : '—'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="bill-hero-stat-eye">Renews</div>
-                    <div className="bill-hero-stat-val" style={{ fontSize: 20 }}>{fmtDate(sub?.current_period_end)}</div>
-                  </div>
-                  <div>
-                    <div className="bill-hero-stat-eye">Customer</div>
-                    <div className="bill-hero-stat-val" style={{ fontSize: 13, fontFamily: 'var(--f-mono)' }}>
-                      {sub?.stripe_customer_id ? sub.stripe_customer_id.slice(0, 14) + '…' : '—'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="bill-hero-stat-eye">Subscription</div>
-                    <div className="bill-hero-stat-val" style={{ fontSize: 13, fontFamily: 'var(--f-mono)' }}>
-                      {sub?.stripe_subscription_id ? sub.stripe_subscription_id.slice(0, 14) + '…' : '—'}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
 
-          {/* Tiers — still a reference list; selecting a tier hands off to the Stripe portal */}
-          <div className="bill-tiers">
-            <div className={`bill-tier${tierLower === 'starter' ? ' current' : ''}`}>
-              <div className="bill-tier-eye">{tierLower === 'starter' && <span className="bill-tier-dot" />} Starter</div>
-              <div className="bill-tier-price">$600<span>/mo</span></div>
-              <ul className="bill-tier-features">
-                <li>3 ad platform connections</li>
-                <li>Salesforce sync (one-way)</li>
-                <li>5 seats, email support</li>
-              </ul>
-              <button className="btn btn-ghost btn-sm" onClick={handleOpenPortal} disabled={portalLoading || !sub?.stripe_customer_id}>
-                {tierLower === 'starter' ? 'Current plan' : 'Switch in portal'}
-              </button>
-            </div>
-            <div className={`bill-tier${tierLower === 'professional' ? ' current' : ''}`}>
-              <div className="bill-tier-eye">
-                {tierLower === 'professional' && <span className="bill-tier-dot" />} Professional
-              </div>
-              <div className="bill-tier-name">Professional</div>
-              <div className="bill-tier-price">$2,400<span>/mo</span></div>
-              <ul className="bill-tier-features">
-                <li>Unlimited connections &amp; seats</li>
-                <li>Full bidirectional Salesforce sync</li>
-                <li>Pulse insights + custom dashboards</li>
-                <li>Priority Slack-shared support</li>
-              </ul>
-              <button
-                className={`btn ${tierLower === 'professional' ? 'btn-primary' : 'btn-secondary'} btn-sm`}
-                onClick={handleOpenPortal}
-                disabled={portalLoading || !sub?.stripe_customer_id}
-              >
-                {tierLower === 'professional' ? 'Current plan' : 'Switch in portal'}
-              </button>
-            </div>
-            <div className={`bill-tier${tierLower === 'enterprise' ? ' current' : ''}`}>
-              <div className="bill-tier-eye">{tierLower === 'enterprise' && <span className="bill-tier-dot" />} Enterprise</div>
-              <div className="bill-tier-price">Custom</div>
-              <ul className="bill-tier-features">
-                <li>Dedicated CSM + named SE</li>
-                <li>SSO, SCIM, audit log streaming</li>
-                <li>Custom data residency · BAA</li>
-                <li>99.95% SLA + 24/7 oncall</li>
-              </ul>
-              <a className="btn btn-secondary btn-sm" href="mailto:sales@clarionlabs.io?subject=Enterprise%20plan">
-                <Icon name="crown" size={12} /> Talk to sales
-              </a>
-            </div>
-          </div>
-
-          {/* Add-ons — reference catalog (preview) */}
-          <div className="card">
-            <div className="card-head">
-              <div className="card-icon rose"><Icon name="sparkle" size={20} /></div>
-              <div className="card-titles">
-                <div className="card-eyebrow">B.2 · Modules <span className="preview-chip">Preview</span></div>
-                <h3 className="card-title">Add-ons</h3>
-                <p className="card-sub">Optional capability modules. Contact sales to add to your plan.</p>
-              </div>
-            </div>
-            <div className="bill-addons">
-              {ADDONS.map((a) => (
-                <div key={a.name} className={`bill-addon${a.status === 'locked' ? ' locked' : ''}`}>
-                  <div className="bill-addon-icon"><Icon name={a.icon} size={18} /></div>
-                  <div className="bill-addon-body">
-                    <div className="bill-addon-name">{a.name}</div>
-                    <div className="bill-addon-sub">{a.sub}</div>
-                    <div className="bill-addon-price">{a.price}</div>
-                  </div>
-                  <a
-                    className={`btn btn-sm ${a.status === 'locked' ? 'btn-ghost' : 'btn-secondary'}`}
-                    href={`mailto:sales@clarionlabs.io?subject=${encodeURIComponent(a.name)}`}
+                {/* Usage tiles. Always render — even for legacy customers
+                    so they can see how their consumption compares to the
+                    Operator caps they're benefiting from. */}
+                {sub?.vob_usage && sub?.token_usage && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gap: 12,
+                      marginTop: 16,
+                    }}
                   >
-                    {a.cta}<Icon name="chevron_r" size={12} />
-                  </a>
+                    <UsageTile
+                      label="VOB checks this period"
+                      used={sub.vob_usage.used}
+                      included={sub.vob_usage.included}
+                      fmt={(n) => n.toLocaleString()}
+                      hint={
+                        sub.vob_usage.overage > 0
+                          ? `${sub.vob_usage.overage.toLocaleString()} over cap · $1.00/check`
+                          : `${(sub.vob_usage.included - sub.vob_usage.used).toLocaleString()} remaining`
+                      }
+                    />
+                    <UsageTile
+                      label="Analyst tokens this period"
+                      used={sub.token_usage.used}
+                      included={sub.token_usage.included}
+                      fmt={fmtTokens}
+                      hint={
+                        sub.token_usage.overage > 0
+                          ? `${fmtTokens(sub.token_usage.overage)} over cap · $25/M`
+                          : `${fmtTokens(sub.token_usage.included - sub.token_usage.used)} remaining`
+                      }
+                    />
+                  </div>
+                )}
+
+                {/* Stripe identifiers — only meaningful when there's a
+                    real Stripe customer behind this org. Hide for legacy. */}
+                {!isLegacy && (
+                  <div className="bill-hero-stats" style={{ marginTop: 16 }}>
+                    <div>
+                      <div className="bill-hero-stat-eye">Renews</div>
+                      <div className="bill-hero-stat-val" style={{ fontSize: 20 }}>
+                        {fmtDate(sub?.current_period_end)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="bill-hero-stat-eye">Customer</div>
+                      <div
+                        className="bill-hero-stat-val"
+                        style={{ fontSize: 13, fontFamily: 'var(--f-mono)' }}
+                      >
+                        {sub?.stripe_customer_id
+                          ? sub.stripe_customer_id.slice(0, 14) + '…'
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* ──────────────────────────────────────────────────────────
+              TIER COMPARISON — Pro / Business / Operator / Enterprise.
+              Sources from /saas/billing/plans so the constants in
+              app/core/tiers.py are the single source of truth.
+              ────────────────────────────────────────────────────────── */}
+          {plans.length > 0 && (
+            <>
+              <div
+                style={{
+                  fontFamily: 'var(--f-mono)',
+                  fontSize: 11,
+                  letterSpacing: '0.18em',
+                  textTransform: 'uppercase',
+                  color: 'var(--ink-mute)',
+                  margin: '32px 0 12px',
+                }}
+              >
+                Plans
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                  gap: 14,
+                }}
+              >
+                {plans.map((plan) => {
+                  const isCurrent = plan.key === currentTierKey
+                  return (
+                    <div
+                      key={plan.key}
+                      className={`bill-tier${isCurrent ? ' current' : ''}`}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        // Subtle accent for the customer's current tier
+                        outline: isCurrent
+                          ? '2px solid var(--accent)'
+                          : '1px solid var(--hairline)',
+                        outlineOffset: -1,
+                      }}
+                    >
+                      <div className="bill-tier-eye">
+                        {isCurrent && <span className="bill-tier-dot" />}
+                        {plan.name}
+                      </div>
+                      <div className="bill-tier-price">
+                        {fmtTierPrice(plan.monthly_price_cents)}
+                        {plan.monthly_price_cents > 0 && <span>/mo</span>}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--ink-mute)',
+                          marginBottom: 8,
+                          minHeight: 28,
+                        }}
+                      >
+                        {plan.tagline}
+                      </div>
+                      <ul
+                        className="bill-tier-features"
+                        style={{ flex: 1 }}
+                      >
+                        {plan.features.map((f, i) => <li key={i}>{f}</li>)}
+                      </ul>
+
+                      {/* CTA logic:
+                          - Current tier (or legacy org viewing Operator): show
+                            "Current plan" badge instead of a button
+                          - Enterprise: always "Contact sales"
+                          - Other tiers: "Upgrade" stub (no Stripe yet — shows
+                            a coming-soon tooltip + disabled button) */}
+                      {isCurrent || (isLegacy && plan.key === 'operator') ? (
+                        <button className="btn btn-primary btn-sm" disabled>
+                          {isLegacy && plan.key === 'operator' ? 'Founding plan' : 'Current plan'}
+                        </button>
+                      ) : !plan.is_self_serve ? (
+                        <a
+                          className="btn btn-secondary btn-sm"
+                          href="mailto:sales@clarionlabs.ai?subject=Enterprise%20plan"
+                        >
+                          <Icon name="crown" size={12} /> Contact sales
+                        </a>
+                      ) : (
+                        <Tooltip
+                          content="Self-serve upgrades coming soon. Contact sales to switch tiers today."
+                          side="top"
+                        >
+                          <button className="btn btn-secondary btn-sm" disabled>
+                            Upgrade · soon
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+
+          {/* ──────────────────────────────────────────────────────────
+              PAYMENT METHOD — Stripe Customer Portal handoff.
+              Hidden for legacy customers (no Stripe customer to manage).
+              ────────────────────────────────────────────────────────── */}
+          {!isLegacy && (
+            <div className="card" style={{ marginTop: 24 }}>
+              <div className="card-head">
+                <div className="card-icon"><Icon name="card" size={20} /></div>
+                <div className="card-titles">
+                  <div className="card-eyebrow">B.3 · Payment</div>
+                  <h3 className="card-title">Payment method</h3>
+                  <p className="card-sub">
+                    Update your card, billing address, and tax ID in the
+                    Stripe customer portal.
+                  </p>
                 </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Payment + Contact — payment method UI deferred; portal handles it */}
-          <div className="card">
-            <div className="card-head">
-              <div className="card-icon"><Icon name="card" size={20} /></div>
-              <div className="card-titles">
-                <div className="card-eyebrow">B.3 · Payment</div>
-                <h3 className="card-title">Payment method</h3>
-                <p className="card-sub">Update your card, billing address, and tax ID in the Stripe customer portal.</p>
-              </div>
-              <div className="card-aside">
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleOpenPortal}
-                  disabled={portalLoading || !sub?.stripe_customer_id}
-                >
-                  Open portal
-                </button>
+                <div className="card-aside">
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleOpenPortal}
+                    disabled={portalLoading || !sub?.stripe_customer_id}
+                  >
+                    Open portal
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Billing history — real billing events */}
-          <div className="card">
+          {/* ──────────────────────────────────────────────────────────
+              BILLING HISTORY — real events from Stripe webhooks.
+              Even legacy customers can see this section (it'll just
+              be empty for them since they have no Stripe events).
+              ────────────────────────────────────────────────────────── */}
+          <div className="card" style={{ marginTop: 24 }}>
             <div className="card-head">
               <div className="card-icon"><Icon name="download" size={20} /></div>
               <div className="card-titles">
                 <div className="card-eyebrow">B.5 · History</div>
                 <h3 className="card-title">Billing history</h3>
-                <p className="card-sub">Recent billing events. Download or refund individual invoices from the Stripe portal.</p>
+                <p className="card-sub">
+                  Recent billing events. Download or refund individual
+                  invoices from the Stripe portal.
+                </p>
               </div>
             </div>
             <div>
@@ -332,7 +542,9 @@ export function BillingPage() {
                     borderRadius: 'var(--r-md)',
                   }}
                 >
-                  No billing events yet.
+                  {isLegacy
+                    ? 'No billing events — you\'re on a founding-customer plan.'
+                    : 'No billing events yet.'}
                 </div>
               ) : (
                 <>
@@ -347,8 +559,12 @@ export function BillingPage() {
                     <div key={ev.id} className="bill-invoice-row">
                       <span className="bill-invoice-date">{fmtDate(ev.created_at)}</span>
                       <span className="bill-invoice-num">{ev.event_type}</span>
-                      <span className="bill-invoice-desc">{ev.event_type.replace(/_/g, ' ')}</span>
-                      <span className="bill-invoice-amt">{fmtAmount(ev.amount_cents, ev.currency)}</span>
+                      <span className="bill-invoice-desc">
+                        {ev.event_type.replace(/_/g, ' ')}
+                      </span>
+                      <span className="bill-invoice-amt">
+                        {fmtAmount(ev.amount_cents, ev.currency)}
+                      </span>
                       <span>
                         {ev.status
                           ? <span className="badge badge-ok"><span className="dot" />{ev.status}</span>
