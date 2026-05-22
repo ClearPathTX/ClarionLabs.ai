@@ -452,9 +452,13 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Schedule - org-scoped shift management + slot self-claim */}
+        {/* Schedule - org-scoped shift management + slot self-claim.
+            No AdminOnlyGuard on /templates: backend gates by `schedule.admin`
+            capability (which rep_admin + manager hold). Role-based guard
+            previously bounced rep_admin users — who see the Templates button
+            on /schedule — to /home. */}
         <Route path="/schedule" element={<ProtectedRoute><Schedule /></ProtectedRoute>} />
-        <Route path="/schedule/templates" element={<ProtectedRoute><AdminOnlyGuard><ScheduleTemplates /></AdminOnlyGuard></ProtectedRoute>} />
+        <Route path="/schedule/templates" element={<ProtectedRoute><ScheduleTemplates /></ProtectedRoute>} />
 
         {/* Auto-Dialer — actual page is mounted by <PersistentDialerHost/>
             (App root, lazy: only mounts after first visit) so the rep can
