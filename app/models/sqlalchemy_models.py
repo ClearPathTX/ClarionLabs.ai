@@ -3369,7 +3369,6 @@ class Facility(Base):
         String(36),
         ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     name = Column(String(255), nullable=False)
     slug = Column(String(255), nullable=False)
