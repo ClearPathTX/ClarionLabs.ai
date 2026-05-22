@@ -37,6 +37,7 @@ interface RotationGridProps {
   priorityDays?: string[]            // ["mon","fri"] etc — highlighted columns
   violations?: ViolationRead[]
   readOnly?: boolean
+  shiftHours?: number                // hours per assigned shift; drives per-rep totals
   onCellClick?: (userId: number, weekIndex: number, weekday: number) => void
 }
 
@@ -47,6 +48,7 @@ export function RotationGrid({
   priorityDays = [],
   violations = [],
   readOnly = false,
+  shiftHours = 8,
   onCellClick,
 }: RotationGridProps) {
   // Index slots for O(1) lookup
@@ -76,6 +78,19 @@ export function RotationGrid({
     [priorityDays],
   )
 
+  // Per-rep, per-week shift counts derived directly from slotMap so the
+  // totals stay in sync with the grid even before validation has run.
+  // shiftsByRepWeek.get(`${user_id}:${weekIdx}`) = number of M+E cells.
+  const shiftsByRepWeek = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const s of slots) {
+      if (s.shift_type === 'OFF') continue
+      const k = `${s.user_id}:${s.week_index}`
+      m.set(k, (m.get(k) ?? 0) + 1)
+    }
+    return m
+  }, [slots])
+
   return (
     <div className="overflow-auto rounded-lg border border-gray-200 bg-white">
       <table className="w-full text-xs">
@@ -93,6 +108,12 @@ export function RotationGrid({
                 Week {weekIdx + 1}
               </th>
             ))}
+            <th
+              colSpan={periodWeeks + 1}
+              className="border-l-2 border-gray-300 px-2 py-2 text-center font-semibold"
+            >
+              Hours
+            </th>
           </tr>
           <tr>
             <th className="sticky left-0 z-20 border-b border-r border-gray-200 bg-gray-50" />
@@ -110,11 +131,31 @@ export function RotationGrid({
                 ))}
               </Fragment>
             ))}
+            {Array.from({ length: periodWeeks }).map((_, weekIdx) => (
+              <th
+                key={`hours-h-${weekIdx}`}
+                className={`border-b border-l border-gray-200 px-2 py-1 text-center font-medium text-gray-600 ${
+                  weekIdx === 0 ? 'border-l-2 border-gray-300' : ''
+                }`}
+              >
+                Wk {weekIdx + 1}
+              </th>
+            ))}
+            <th className="border-b border-l border-gray-200 px-2 py-1 text-center font-semibold">
+              Total
+            </th>
           </tr>
         </thead>
         <tbody>
           {reps.map((rep) => {
             const tierBadge = TIER_BADGE[rep.tier] ?? TIER_BADGE.regular
+            const weekHours = Array.from({ length: periodWeeks }, (_, weekIdx) =>
+              (shiftsByRepWeek.get(`${rep.user_id}:${weekIdx}`) ?? 0) * shiftHours,
+            )
+            const totalHours = weekHours.reduce((a, b) => a + b, 0)
+            // Highlight obvious under/over-allocation: max_shifts_per_week=5
+            // → 40h is the steady-state target at shiftHours=8.
+            const targetWeekHours = 5 * shiftHours
             return (
               <tr key={rep.user_id} className="hover:bg-gray-50">
                 <td className="sticky left-0 z-10 border-r border-b border-gray-200 bg-white px-3 py-2">
@@ -165,6 +206,32 @@ export function RotationGrid({
                     })}
                   </Fragment>
                 ))}
+                {weekHours.map((h, weekIdx) => {
+                  // Green at target (5×shiftHours), amber under, red 2+ under, blue over.
+                  const delta = h - targetWeekHours
+                  const tone =
+                    delta === 0
+                      ? 'text-emerald-700 bg-emerald-50'
+                      : delta > 0
+                      ? 'text-sky-700 bg-sky-50'
+                      : delta >= -shiftHours
+                      ? 'text-amber-700 bg-amber-50'
+                      : 'text-red-700 bg-red-50'
+                  return (
+                    <td
+                      key={`hours-${rep.user_id}-${weekIdx}`}
+                      className={`border-b border-l border-gray-200 px-2 py-2 text-center tabular-nums ${tone} ${
+                        weekIdx === 0 ? 'border-l-2 border-gray-300' : ''
+                      }`}
+                      title={`Week ${weekIdx + 1}: ${h / shiftHours} shift(s) × ${shiftHours}h`}
+                    >
+                      {h}h
+                    </td>
+                  )
+                })}
+                <td className="border-b border-l border-gray-200 bg-gray-50 px-2 py-2 text-center font-semibold tabular-nums">
+                  {totalHours}h
+                </td>
               </tr>
             )
           })}

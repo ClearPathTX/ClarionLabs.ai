@@ -304,6 +304,7 @@ export function RotationBuilder() {
               slots={slots}
               priorityDays={priorityDays}
               violations={validation?.errors ?? []}
+              shiftHours={profile?.shift_hours ?? 8}
               onCellClick={handleCellClick}
             />
           </div>
