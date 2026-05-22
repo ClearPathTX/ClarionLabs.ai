@@ -11,7 +11,6 @@
  * email reminders.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   Activity,
   Calendar as CalendarIcon,
@@ -75,7 +74,6 @@ function statusTone(status: string): string {
 }
 
 export function Schedule() {
-  const navigate = useNavigate()
   const toast = useToast()
   const isAdmin = authApi.isRepAdmin() || authApi.isAdmin()
   // Derive the prefix from the user's account type, not the URL. A SaaS user
