@@ -112,14 +112,14 @@ class TestAuthGate:
                     "metrics": {
                         "cpl": {"value": 100.0, "rank": 1, "percentile": 100, "winner": True},
                     },
-                    "delta_vs_org_avg": {"cpl": -50.0},
+                    "delta_vs_org_total": {"cpl": -50.0},
                 },
                 {
                     "id": "fac-b", "name": "Seaside", "is_default": True,
                     "metrics": {
                         "cpl": {"value": 200.0, "rank": 2, "percentile": 50, "winner": False},
                     },
-                    "delta_vs_org_avg": {"cpl": 50.0},
+                    "delta_vs_org_total": {"cpl": 50.0},
                 },
             ],
             "org_aggregate": {"cpl": 150.0},
@@ -197,7 +197,7 @@ class TestInputValidation:
             {
                 "id": f"fac-{i}", "name": f"F{i}", "is_default": False,
                 "metrics": {"cpl": {"value": float(i), "rank": i, "percentile": 100 - i * 5, "winner": i == 1}},
-                "delta_vs_org_avg": {"cpl": 0.0},
+                "delta_vs_org_total": {"cpl": 0.0},
             }
             for i in range(1, 21)
         ]
@@ -230,12 +230,12 @@ class TestInputValidation:
             {
                 "id": "fac-a", "name": "A", "is_default": False,
                 "metrics": {"cpl": {"value": 100.0, "rank": 1, "percentile": 100, "winner": True}},
-                "delta_vs_org_avg": {"cpl": -50.0},
+                "delta_vs_org_total": {"cpl": -50.0},
             },
             {
                 "id": "fac-b", "name": "B", "is_default": False,
                 "metrics": {"cpl": {"value": 200.0, "rank": 2, "percentile": 50, "winner": False}},
-                "delta_vs_org_avg": {"cpl": 50.0},
+                "delta_vs_org_total": {"cpl": 50.0},
             },
         ]
         with patch(

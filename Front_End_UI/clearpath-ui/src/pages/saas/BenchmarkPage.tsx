@@ -285,7 +285,7 @@ function BenchmarkPage() {
                   </td>
                   {metrics.map((m) => {
                     const cell = f.metrics[m]
-                    const delta = f.delta_vs_org_avg[m]
+                    const delta = f.delta_vs_org_total[m]
                     return (
                       <td key={m} style={tdStyle}>
                         <div style={{ fontWeight: 600 }}>

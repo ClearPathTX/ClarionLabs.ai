@@ -42,7 +42,7 @@ def _bench_payload(metric_value_by_fid: dict[str, float], metric: str = "cpl") -
             "slug": fid,
             "is_active": True,
             "metrics": m,
-            "delta_vs_org_avg": {mname: None for mname in m},
+            "delta_vs_org_total": {mname: None for mname in m},
         })
     return {
         "date_range": {"start": "2026-05-14", "end": "2026-05-21"},

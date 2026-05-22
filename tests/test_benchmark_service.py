@@ -194,7 +194,7 @@ class TestComputeFacilityBenchmark:
         for m in SUPPORTED_METRICS:
             assert out["org_aggregate"][m] == 99.0
 
-    def test_delta_vs_org_avg(self, stub_db_with_facilities):
+    def test_delta_vs_org_total(self, stub_db_with_facilities):
         db, _facs = stub_db_with_facilities
         # CPL: a=100, b=200, c=150. Org-avg=150 (artificial).
         per_fac_metrics = {
@@ -216,7 +216,7 @@ class TestComputeFacilityBenchmark:
                 start_date=date(2026, 5, 1),
                 end_date=date(2026, 5, 21),
             )
-        deltas = {f["id"]: f["delta_vs_org_avg"]["cpl"] for f in out["facilities"]}
+        deltas = {f["id"]: f["delta_vs_org_total"]["cpl"] for f in out["facilities"]}
         assert deltas["fac-a"] == -50.0  # $50 below org avg
         assert deltas["fac-b"] == 50.0
         assert deltas["fac-c"] == 0.0

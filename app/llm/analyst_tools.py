@@ -1761,7 +1761,7 @@ class AnalystToolExecutor:
              "ranked": [
                 {"facility_id": ..., "facility_name": ..., "value": ...,
                  "rank": ..., "percentile": ..., "winner": bool,
-                 "delta_vs_org_avg": ...}, ...
+                 "delta_vs_org_total": ...}, ...
              ],
              "org_aggregate": ..., "alerts": [...]}
         """
@@ -1841,7 +1841,7 @@ class AnalystToolExecutor:
                     "rank": f["metrics"][metric]["rank"],
                     "percentile": f["metrics"][metric]["percentile"],
                     "winner": f["metrics"][metric]["winner"],
-                    "delta_vs_org_avg": f["delta_vs_org_avg"][metric],
+                    "delta_vs_org_total": f["delta_vs_org_total"][metric],
                 }
                 for f in payload["facilities"]
             ],

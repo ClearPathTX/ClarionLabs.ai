@@ -29,7 +29,7 @@ export interface BenchmarkFacility {
   is_active: boolean
   is_default: boolean
   metrics: Record<BenchmarkMetric, BenchmarkMetricCell>
-  delta_vs_org_avg: Record<BenchmarkMetric, number | null>
+  delta_vs_org_total: Record<BenchmarkMetric, number | null>
 }
 
 export interface BenchmarkAlert {
