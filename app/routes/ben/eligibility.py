@@ -986,6 +986,9 @@ async def check_eligibility(
         db_check.referral_required = parsed.get("referral_required")
 
         db_check.payer_notes = parsed.get("payer_notes")
+        db_check.provider_affiliation_status = parsed.get("provider_affiliation_status")
+        db_check.plan_is_hmo_like = parsed.get("plan_is_hmo_like")
+        db_check.non_affiliated_remap_applied = parsed.get("non_affiliated_remap_applied")
         db_check.summary_json = summary_json
 
         # Store normalized benefits

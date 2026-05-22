@@ -1275,6 +1275,12 @@ class StediService:
             "payer_notes": None,
             "bh_benefits_note": None,
 
+            # Provider-affiliation status (HMO/EPO plans use net="N" as an
+            # affiliation flag, not a tier flag; see _hmo_affiliation_remap docs)
+            "provider_affiliation_status": None,  # "affiliated" | "non_affiliated" | None
+            "plan_is_hmo_like": False,  # HM/HN/EP — no real OON tier exists
+            "non_affiliated_remap_applied": False,  # True when HMO net="N" was remapped to INN
+
             # Stedi IDs
             "stedi_eligibility_search_id": response.get("eligibilitySearchId"),
             "stedi_trace_id": response.get("meta", {}).get("outboundTraceId"),
@@ -1619,17 +1625,72 @@ class StediService:
         benefits = response.get("benefitsInformation", [])
         payer_notes_list = []
 
+        # ---------------------------------------------------------------
+        # HMO/EPO non-affiliated remap (ClickUp: BCBS-TX MyBlue Health probe)
+        # ---------------------------------------------------------------
+        # When the patient's plan is an HMO (HM/HN) or EPO (EP), there is no
+        # structured out-of-network tier — non-emergency OON care is simply not
+        # covered. If the payer returns financials tagged inPlanNetworkIndicator
+        # ="N" *along with* a "BENEFITS RETURNED BASED ON NON-AFFILIATED PROVIDER
+        # STATUS." (or similar) note, the "N" is the payer's way of flagging
+        # provider-affiliation status, not a benefit tier. The dollar values are
+        # the plan's only set of values — which IS the in-network tier.
+        #
+        # Gate: BOTH signals required (HMO-like insurance code AND explicit
+        # non-affiliated text). Without both, we leave behavior unchanged.
+        HMO_LIKE_INSURANCE_CODES = {"HM", "HN", "EP"}
+        NON_AFFILIATED_PHRASES = (
+            "NON-AFFILIATED PROVIDER",
+            "NON AFFILIATED PROVIDER",
+            "OUT-OF-AREA PROVIDER",
+            "OUT OF AREA PROVIDER",
+            "NOT CONTRACTED",
+            "NON-PARTICIPATING PROVIDER",
+            "NON PARTICIPATING PROVIDER",
+        )
+
+        plan_is_hmo_like = any(
+            b.get("insuranceTypeCode") in HMO_LIKE_INSURANCE_CODES
+            for b in benefits
+        )
+        non_affiliated_text_found = False
+        for b in benefits:
+            for ai in (b.get("additionalInformation") or []):
+                desc = (ai.get("description") or "").upper()
+                if any(p in desc for p in NON_AFFILIATED_PHRASES):
+                    non_affiliated_text_found = True
+                    break
+            if non_affiliated_text_found:
+                break
+
+        parsed["plan_is_hmo_like"] = plan_is_hmo_like
+        if plan_is_hmo_like and non_affiliated_text_found:
+            parsed["provider_affiliation_status"] = "non_affiliated"
+        elif plan_is_hmo_like:
+            parsed["provider_affiliation_status"] = "affiliated"
+
+        remap_n_to_inn = plan_is_hmo_like and non_affiliated_text_found
+        parsed["non_affiliated_remap_applied"] = remap_n_to_inn
+        if remap_n_to_inn:
+            logger.info(
+                "HMO/EPO non-affiliated remap applied — routing net='N' financials "
+                "to in-network columns (plan has no real OON tier)"
+            )
+
         # Pre-scan for explicit OON entries so the net="W" mirror logic knows
         # when to defer. See _process_benefit's code-"C"/"G" branches.
-        has_explicit_oon_deductible = any(
+        # When the HMO non-affiliated remap is active, every "N" becomes INN
+        # so there are no "explicit OON" entries to defer to — skip the W mirror
+        # gating entirely (it doesn't apply).
+        has_explicit_oon_deductible = (not remap_n_to_inn) and any(
             b.get("code") == "C" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
-        has_explicit_oon_oop = any(
+        has_explicit_oon_oop = (not remap_n_to_inn) and any(
             b.get("code") == "G" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
-        has_explicit_oon_limits = any(
+        has_explicit_oon_limits = (not remap_n_to_inn) and any(
             b.get("code") == "F" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
@@ -1640,11 +1701,53 @@ class StediService:
                 has_explicit_oon_deductible=has_explicit_oon_deductible,
                 has_explicit_oon_oop=has_explicit_oon_oop,
                 has_explicit_oon_limits=has_explicit_oon_limits,
+                remap_n_to_inn=remap_n_to_inn,
             )
 
         # Combine payer notes
         if payer_notes_list:
             parsed["payer_notes"] = "\n".join(payer_notes_list)
+
+        # General-tier fallback for HMO/EPO non-affiliated plans:
+        # BCBS-TX and similar payers often return copay/coinsurance only with
+        # service-type-specific scopes (STC 51 emergency-accident, 52 emergency-
+        # medical, UC urgent-care) — no STC 30 "general" entry. For HMO/EPO
+        # plans where the remap is active, those values ARE the plan's only
+        # tier and effectively describe the patient's out-of-pocket exposure.
+        # Promote the first emergency/urgent-care percentage and copay into
+        # the general copay_amount/coinsurance_percent columns so the UI's
+        # "Your Coverage" summary doesn't show dashes.
+        if remap_n_to_inn:
+            if parsed["coinsurance_percent"] is None:
+                for b in benefits:
+                    if b.get("code") != "A":
+                        continue
+                    stcs_b = b.get("serviceTypeCodes") or []
+                    if any(s in stcs_b for s in ("51", "52", "UC")):
+                        pct_raw = b.get("benefitPercent")
+                        if pct_raw is None:
+                            continue
+                        try:
+                            pct_val = float(pct_raw)
+                            pct_int = int(pct_val * 100) if pct_val <= 1 else int(pct_val)
+                            parsed["coinsurance_percent"] = pct_int
+                            break
+                        except (TypeError, ValueError):
+                            continue
+            if parsed["copay_amount"] is None:
+                for b in benefits:
+                    if b.get("code") != "B":
+                        continue
+                    stcs_b = b.get("serviceTypeCodes") or []
+                    if any(s in stcs_b for s in ("51", "52", "UC")):
+                        amt_raw = b.get("benefitAmount")
+                        if amt_raw is None:
+                            continue
+                        try:
+                            parsed["copay_amount"] = float(amt_raw)
+                            break
+                        except (TypeError, ValueError):
+                            continue
 
         # Detect single-service-type rejection (e.g. Anthem CA / CareFirst)
         # These payers require one service type per transaction; BH-specific codes are
@@ -1701,6 +1804,7 @@ class StediService:
         has_explicit_oon_deductible: bool = True,
         has_explicit_oon_oop: bool = True,
         has_explicit_oon_limits: bool = True,
+        remap_n_to_inn: bool = False,
     ):
         """Process a single benefit entry and update parsed dict.
 
@@ -1710,6 +1814,12 @@ class StediService:
         columns (Aetna POS II pattern — "W" means "applies to both networks").
         Defaults to True (safe — skip mirror) for back-compat with callers that
         don't pre-scan the response.
+
+        remap_n_to_inn: when True, treat ``inPlanNetworkIndicatorCode="N"`` as
+        in-network. Set by the caller after the HMO/EPO non-affiliated-provider
+        detection — for those plans, "N" is a provider-affiliation flag rather
+        than a benefit-tier flag, and the dollar values are the plan's only
+        (i.e. in-network) tier.
         """
         code = benefit.get("code")
         name = benefit.get("name", "")
@@ -1723,7 +1833,9 @@ class StediService:
         is_hospital_outpatient = "48" in stcs
         is_pharmacy = "88" in stcs
         is_urgent_care = "UC" in stcs
-        is_emergency = "ER" in stcs or "86" in stcs
+        # STC 51 = "Hospital - Emergency Accident", 52 = "Hospital - Emergency Medical",
+        # ER = "Emergency Services", 86 = "Emergency Room". All four are emergency-tier.
+        is_emergency = "ER" in stcs or "86" in stcs or "51" in stcs or "52" in stcs
         # Residential and PHP — note these STCs are NOT included in is_mh/is_sa above
         is_residential = "BH" in stcs or "BJ" in stcs
         is_php = any(s in stcs for s in ["A8", "82", "83", "BB"])
@@ -1737,6 +1849,12 @@ class StediService:
         network = benefit.get("inPlanNetworkIndicatorCode", "")
         is_in_network = network in ["Y", "W", ""]  # Y=Yes, W=Not applicable, empty=assume in-network
         is_out_of_network = network == "N"
+        # HMO/EPO non-affiliated remap: when the plan has no real OON tier,
+        # treat the "N" tag as a provider-affiliation flag and route the values
+        # to the in-network columns. (See pre-scan block in parse_response.)
+        if remap_n_to_inn and is_out_of_network:
+            is_in_network = True
+            is_out_of_network = False
         # "W" (EDI "Not Applicable") is commonly used by POS-style payers (Aetna POS II etc.)
         # to signal "value applies to both INN and OON." Used in code-C/G branches below to
         # mirror the INN value into OON columns when the response has no explicit net="N"
@@ -2236,8 +2354,36 @@ class StediService:
         Returns list of benefit dicts for ben_benefits table.
         """
         benefits = []
+        raw_benefits = response.get("benefitsInformation", [])
 
-        for benefit in response.get("benefitsInformation", []):
+        # HMO/EPO non-affiliated remap (matches parse_response logic). When the
+        # plan has no real OON tier (HM/HN/EP) AND the payer flagged the
+        # transaction "non-affiliated provider", treat net="N" as in-network at
+        # the per-benefit row level too, so the UI tabs split correctly.
+        HMO_LIKE_INSURANCE_CODES = {"HM", "HN", "EP"}
+        NON_AFFILIATED_PHRASES = (
+            "NON-AFFILIATED PROVIDER", "NON AFFILIATED PROVIDER",
+            "OUT-OF-AREA PROVIDER", "OUT OF AREA PROVIDER",
+            "NOT CONTRACTED",
+            "NON-PARTICIPATING PROVIDER", "NON PARTICIPATING PROVIDER",
+        )
+        _plan_is_hmo_like = any(
+            b.get("insuranceTypeCode") in HMO_LIKE_INSURANCE_CODES
+            for b in raw_benefits
+        )
+        _non_affiliated = False
+        if _plan_is_hmo_like:
+            for b in raw_benefits:
+                for ai in (b.get("additionalInformation") or []):
+                    if any(p in (ai.get("description") or "").upper()
+                           for p in NON_AFFILIATED_PHRASES):
+                        _non_affiliated = True
+                        break
+                if _non_affiliated:
+                    break
+        _remap_n_to_inn = _plan_is_hmo_like and _non_affiliated
+
+        for benefit in raw_benefits:
             # Extract first related entity info if available
             related_entities = benefit.get("benefitsRelatedEntities", [])
             entity_info = related_entities[0] if related_entities else {}
@@ -2297,7 +2443,10 @@ class StediService:
                     benefit.get("coverageLevel")
                 ),
                 "in_plan_network_indicator": benefit.get("inPlanNetworkIndicatorCode"),
-                "is_in_network": benefit.get("inPlanNetworkIndicatorCode") in ["Y", "W", None, ""],
+                "is_in_network": (
+                    benefit.get("inPlanNetworkIndicatorCode") in ["Y", "W", None, ""]
+                    or (_remap_n_to_inn and benefit.get("inPlanNetworkIndicatorCode") == "N")
+                ),
                 "benefit_amount": None,
                 "benefit_percent": None,
                 "benefit_quantity": None,

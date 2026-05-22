@@ -736,6 +736,11 @@ class EligibilityCheckResponse(BaseModel):
     # Payer notes
     payer_notes: Optional[str] = None
 
+    # Provider-affiliation status (HMO/EPO non-affiliated-provider banner)
+    provider_affiliation_status: Optional[str] = None  # "affiliated" | "non_affiliated"
+    plan_is_hmo_like: Optional[bool] = None
+    non_affiliated_remap_applied: Optional[bool] = None
+
     # Detailed benefits (from ben_benefits table)
     benefits: List[BenefitDetail] = []
 

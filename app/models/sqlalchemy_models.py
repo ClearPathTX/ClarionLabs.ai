@@ -3865,6 +3865,13 @@ class BenEligibilityCheck(Base):
     # Payer notes/messages
     payer_notes = Column(Text, nullable=True)
 
+    # HMO/EPO non-affiliated remap signal — set when the plan has no real OON
+    # tier (HM/HN/EP) AND the payer flagged the transaction non-affiliated.
+    # UI uses these to render the "not contracted" banner above the In/Out tabs.
+    provider_affiliation_status = Column(String(20), nullable=True)  # "affiliated" | "non_affiliated"
+    plan_is_hmo_like = Column(Boolean, nullable=True)
+    non_affiliated_remap_applied = Column(Boolean, nullable=True)
+
     # Team features
     assigned_to = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     priority = Column(String(20), default='normal')  # urgent, high, normal, low

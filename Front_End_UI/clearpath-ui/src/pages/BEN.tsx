@@ -317,6 +317,10 @@ interface EligibilityCheck {
   prior_auth_phone?: string
   referral_required?: boolean
   payer_notes?: string
+  // HMO/EPO non-affiliated-provider remap signals — drive the "not contracted" banner
+  provider_affiliation_status?: 'affiliated' | 'non_affiliated' | null
+  plan_is_hmo_like?: boolean | null
+  non_affiliated_remap_applied?: boolean | null
   benefits?: Benefit[]
   created_at: string
   response_received_at?: string
@@ -6313,6 +6317,26 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
 
         {/* Tab Content */}
         <div className="max-w-7xl mx-auto">
+          {currentCheck.provider_affiliation_status === 'non_affiliated' && (
+            <div className="mx-4 mt-4 rounded-lg border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              <div className="flex gap-3">
+                <span aria-hidden className="text-amber-300 text-base leading-5">⚠</span>
+                <div>
+                  <p className="font-semibold text-amber-100">
+                    Non-affiliated provider — facility not contracted with this plan
+                  </p>
+                  <p className="mt-1 text-amber-200/90">
+                    The payer reports this facility's NPI is not in-network for the patient's
+                    {currentCheck.plan_name ? <> <span className="font-medium">{currentCheck.plan_name}</span></> : ''}
+                    {currentCheck.plan_is_hmo_like ? ' HMO/EPO' : ''} plan. The values below
+                    are the plan's only benefit tier. Because HMO/EPO plans don't cover non-emergency
+                    out-of-network care, patient may be responsible for the full amount unless prior
+                    authorization or a referral is obtained.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="bg-(--surface)/30 min-h-[600px]">
             {activeTab === 'coverage' && renderYourCoverageTab()}
             {activeTab === 'details' && renderVOBDetailsTab()}
