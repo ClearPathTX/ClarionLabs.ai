@@ -3981,43 +3981,143 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
           )
         })()}
 
-        {/* Payer Rejected — supplementary details card. Shows the raw AAA code,
-            description, and Stedi's possibleResolutions hint so the agent has the
-            full context for what to fix before re-running. */}
-        {(currentCheck.coverage_status || '').toLowerCase() === 'payer rejected' && (
-          <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-xl">
-            <div className="flex items-start gap-3">
-              <div className="p-1.5 bg-red-500/15 rounded">
-                <AlertCircle className="w-4 h-4 text-red-300" />
-              </div>
-              <div className="flex-1 space-y-2 text-sm">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-300">
-                    AAA {currentCheck.payer_error_code}
-                  </span>
-                  {currentCheck.payer_error_location && (
-                    <span className="text-xs px-2 py-0.5 rounded bg-navy-700 text-gray-400">
-                      Location: {currentCheck.payer_error_location}
+        {/* Payer Rejected — supplementary details card. Builds an actionable
+            "what to check" panel keyed off the AAA code, so the rep knows exactly
+            which field to compare against the insurance card before re-running.
+            Falls back to the raw description if the code isn't categorized. */}
+        {(currentCheck.coverage_status || '').toLowerCase() === 'payer rejected' && (() => {
+          const code = currentCheck.payer_error_code || ''
+          // Categorize the AAA code into action buckets so we can render the
+          // right "what to verify" list. Three categories:
+          //   - patient: rep should re-check name/DOB/member ID against the card
+          //   - provider: rep should check facility NPI/taxonomy/enrollment
+          //   - system: payer-side issue, just retry or escalate
+          const PATIENT_CODES = ['58','60','61','64','65','66','67','68','69','71','72','73','75','77','78','79']
+          const PROVIDER_CODES = ['43','44','47','48','49','50','51','52','76','97']
+          const SYSTEM_CODES = ['04','41','42','80','T4']
+          const isPatient = PATIENT_CODES.includes(code)
+          const isProvider = PROVIDER_CODES.includes(code)
+          const isSystem = SYSTEM_CODES.includes(code)
+
+          // Per-code field hint lists. Only items the rep can act on.
+          const patientChecks: Record<string, string[]> = {
+            '58': ['Date of birth (re-enter)'],
+            '60': ['Date of birth', 'Date of service'],
+            '61': ['Patient identity — payer has them marked deceased'],
+            '64': ['If dependent: subscriber name & DOB', 'Relationship (spouse/child/other)'],
+            '65': ['Patient name — exact spelling, suffixes, spaces'],
+            '67': ['Patient name (spelling)', 'Date of birth'],
+            '68': ['If dependent: enter the subscriber\'s information'],
+            '69': ['Gender field — may also signal a name/DOB mismatch'],
+            '71': ['Date of birth — compare to card exactly'],
+            '72': ['Member ID — watch for 0/O, 1/l/I, missing digits'],
+            '73': ['Patient name — apostrophes, hyphens, suffixes matter', 'Try with middle initial in first name'],
+            '75': ['Patient name', 'Date of birth', 'Member ID'],
+            '77': ['Dependent\'s name & DOB', 'Subscriber relationship'],
+            '78': ['Patient may have lost coverage — run Insurance Discovery'],
+            '79': ['Patient name (exact spelling)', 'Date of birth', 'Member ID'],
+          }
+          const providerChecks: Record<string, string[]> = {
+            '43': ['Facility NPI in Settings → Facility'],
+            '47': ['Facility taxonomy code (e.g. 261QR0405X for SUD)'],
+            '48': ['Facility specialty / taxonomy'],
+            '49': ['HMO requires PCP — have PCP run, or call payer'],
+            '50': ['Facility may not be credentialed with this payer'],
+            '51': ['Facility enrollment with this payer'],
+            '52': ['Facility enrollment dates'],
+            '76': ['Duplicate provider record at payer — call provider services'],
+            '97': ['Facility address on file with payer'],
+          }
+          const checks = patientChecks[code] || providerChecks[code] || []
+
+          let categoryLabel = ''
+          let categoryColor = 'text-red-300'
+          if (isPatient) { categoryLabel = 'Verify patient details against the insurance card'; categoryColor = 'text-amber-300' }
+          else if (isProvider) { categoryLabel = 'Verify facility/provider setup'; categoryColor = 'text-orange-300' }
+          else if (isSystem) { categoryLabel = 'Payer-side issue — retry or contact the payer'; categoryColor = 'text-blue-300' }
+
+          return (
+            <div className="p-5 bg-red-500/5 border border-red-500/20 rounded-xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2 bg-red-500/15 rounded-lg flex-shrink-0">
+                  <AlertCircle className="w-5 h-5 text-red-300" />
+                </div>
+                <div className="flex-1 space-y-3">
+                  {/* Header row: code badge, location, raw description */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-300">
+                      AAA {currentCheck.payer_error_code}
                     </span>
+                    {currentCheck.payer_error_location && (
+                      <span className="text-xs px-2 py-0.5 rounded bg-navy-700 text-gray-400">
+                        Location: {currentCheck.payer_error_location}
+                      </span>
+                    )}
+                    {categoryLabel && (
+                      <span className={`text-xs font-medium ${categoryColor}`}>
+                        {categoryLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Primary message — promoted from the small banner body */}
+                  {(currentCheck.payer_error_user_message || currentCheck.payer_error_description) && (
+                    <p className="text-sm text-gray-200 leading-relaxed">
+                      {currentCheck.payer_error_user_message || currentCheck.payer_error_description}
+                    </p>
                   )}
+
+                  {/* Actionable checklist */}
+                  {checks.length > 0 && (
+                    <div className="bg-navy-800/50 border border-navy-600 rounded-lg p-3">
+                      <p className="text-xs font-semibold text-(--ink-soft) uppercase tracking-wider mb-2">
+                        Check these against the insurance card
+                      </p>
+                      <ul className="space-y-1">
+                        {checks.map((item, i) => (
+                          <li key={i} className="text-sm text-gray-200 flex gap-2">
+                            <span className="text-(--accent) mt-0.5">→</span>
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* What to do next — context-aware */}
+                  <div className="text-xs text-(--ink-soft)">
+                    {isPatient && (
+                      <p>After confirming the fields above, click <span className="font-medium text-(--ink)">Re-Verify</span> in the page header.</p>
+                    )}
+                    {isProvider && (
+                      <p>This isn't a data-entry issue with the patient. Update facility settings or contact the payer's provider services line.</p>
+                    )}
+                    {isSystem && (
+                      <p>Wait a minute and click <span className="font-medium text-(--ink)">Re-Verify</span>. If it keeps failing, contact the payer directly.</p>
+                    )}
+                  </div>
+
+                  {/* Raw description (collapsed) — for debugging or escalation to support */}
                   {currentCheck.payer_error_description && (
-                    <span className="text-gray-300">{currentCheck.payer_error_description}</span>
+                    <details className="text-xs text-gray-400">
+                      <summary className="cursor-pointer text-(--ink-soft) hover:text-(--ink)">
+                        Raw payer response (for support)
+                      </summary>
+                      <p className="mt-2 whitespace-pre-line pl-2 border-l border-navy-600">
+                        {currentCheck.payer_error_description}
+                      </p>
+                      {currentCheck.payer_error_resolution && (
+                        <p className="mt-2 whitespace-pre-line pl-2 border-l border-navy-600">
+                          {currentCheck.payer_error_resolution}
+                        </p>
+                      )}
+                    </details>
                   )}
                 </div>
-                {currentCheck.payer_error_resolution && (
-                  <details className="text-xs text-gray-400">
-                    <summary className="cursor-pointer text-(--ink-soft) hover:text-(--ink)">
-                      Resolution hint from Stedi
-                    </summary>
-                    <p className="mt-2 whitespace-pre-line pl-2 border-l border-navy-600">
-                      {currentCheck.payer_error_resolution}
-                    </p>
-                  </details>
-                )}
               </div>
             </div>
-          </div>
-        )}
+          )
+        })()}
 
         {/* Trust Plan Info card — surfaces the group/plan/admin details and
             the EB*U Contact Following Entity phone the agent needs to call.
@@ -6416,14 +6516,24 @@ export const BEN = ({ saas = false }: { saas?: boolean }) => {
                   <p className="font-semibold text-amber-100">
                     Non-affiliated provider — facility not contracted with this plan
                   </p>
-                  <p className="mt-1 text-amber-200/90">
-                    The payer reports this facility's NPI is not in-network for the patient's
-                    {currentCheck.plan_name ? <> <span className="font-medium">{currentCheck.plan_name}</span></> : ''}
-                    {currentCheck.plan_is_hmo_like ? ' HMO/EPO' : ''} plan. The values below
-                    are the plan's only benefit tier. Because HMO/EPO plans don't cover non-emergency
-                    out-of-network care, patient may be responsible for the full amount unless prior
-                    authorization or a referral is obtained.
-                  </p>
+                  {currentCheck.plan_is_hmo_like ? (
+                    <p className="mt-1 text-amber-200/90">
+                      The payer reports this facility's NPI is not in-network for the patient's
+                      {currentCheck.plan_name ? <> <span className="font-medium">{currentCheck.plan_name}</span></> : ''} HMO/EPO plan.
+                      The values below are the plan's only benefit tier. Because HMO/EPO plans
+                      don't cover non-emergency out-of-network care, patient may be responsible for
+                      the full amount unless prior authorization or a referral is obtained.
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-amber-200/90">
+                      The payer reports this facility's NPI is not in-network for the patient's
+                      {currentCheck.plan_name ? <> <span className="font-medium">{currentCheck.plan_name}</span></> : ''} plan.
+                      All financial values are shown under <span className="font-medium">Out-of-Network</span> because
+                      the payer returned them tagged as non-affiliated. In-network amounts may differ if
+                      the facility were contracted with this plan — contact the payer's provider services
+                      line to confirm or pursue a single-case agreement.
+                    </p>
+                  )}
                 </div>
               </div>
             </div>

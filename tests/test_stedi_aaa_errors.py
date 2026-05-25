@@ -115,11 +115,49 @@ class TestExtractAaaFiltering:
 
 class TestAaaUserMessage:
     @pytest.mark.parametrize("code", ["71", "72", "73", "75", "42", "80", "43", "51", "65"])
-    def test_all_nine_observed_codes_have_user_messages(self, code):
+    def test_originally_observed_codes_have_user_messages(self, code):
+        """The 9 codes originally observed in production. Locked in to prevent regression."""
         assert code in _AAA_CODE_USER_MESSAGE
         assert aaa_user_message(code) == _AAA_CODE_USER_MESSAGE[code]
         # Each message should be agent-actionable, not raw schema text
         assert len(_AAA_CODE_USER_MESSAGE[code]) >= 20
+
+    # The expanded set added after the Shannon Bell / Javier Segoviano support
+    # tickets where reps reported "Payer Rejected" as a BEN bug because the
+    # message wasn't specific enough about what to fix.
+    @pytest.mark.parametrize("code", [
+        # Patient-side rejections (rep checks the insurance card)
+        "58", "60", "61", "64", "66", "67", "68", "69", "77", "78", "79",
+        # Provider-side rejections (rep checks facility settings)
+        "44", "47", "48", "49", "50", "52", "76", "97",
+        # System / payer-side issues (rep retries or escalates)
+        "04", "41", "T4",
+    ])
+    def test_expanded_codes_have_actionable_messages(self, code):
+        assert code in _AAA_CODE_USER_MESSAGE
+        msg = _AAA_CODE_USER_MESSAGE[code]
+        # Sanity checks on message quality — each must be a real sentence,
+        # not a stub or the raw description.
+        assert len(msg) >= 30, f"Code {code} message too short: {msg!r}"
+        assert msg.endswith("."), f"Code {code} message missing period"
+
+    def test_code_79_addresses_all_three_identifier_fields(self):
+        """79 is 'Invalid Participant Identification' — the payer can't ID the
+        person at all. The message must explicitly name name + DOB + member ID.
+        """
+        msg = aaa_user_message("79")
+        assert msg is not None
+        lower = msg.lower()
+        assert "name" in lower
+        assert ("dob" in lower or "date of birth" in lower)
+        assert "member id" in lower
+
+    def test_code_72_calls_out_lookalike_characters(self):
+        """72 = wrong member ID. Message should warn about confusable chars."""
+        msg = aaa_user_message("72")
+        assert msg is not None
+        # Must hint at typo sources — at least one lookalike pair
+        assert any(p in msg for p in ("0/O", "1/l", "typo"))
 
     def test_unknown_code_falls_back_to_description(self):
         out = aaa_user_message("999", "Some Stedi Description")

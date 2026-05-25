@@ -55,16 +55,54 @@ _UMBRELLA_STC = "30"
 # AAA error codes Stedi/payers return when a 270 lookup is rejected. Mapped to a
 # short, action-oriented message the agent sees in the UI banner. Codes not in
 # this map fall back to the raw description from the AAA entry.
+#
+# Each message follows the same structure:
+#   1. Plain-English statement of what was wrong (no EDI jargon)
+#   2. Specific field(s) to verify against the patient's insurance card
+#   3. What to try if the field already looks correct
+#
+# Maintenance: when adding codes, prefer specificity over generality so the rep
+# knows exactly which input to fix. Vague "verify everything" messages waste time.
 _AAA_CODE_USER_MESSAGE: Dict[str, str] = {
+    # --- System / payer-side issues (rep should retry or escalate, not edit) ---
+    "04": "The payer reports an authorization or access restriction. Contact the payer's provider services line.",
+    "41": "The provider's account isn't authorized to query this payer. Check enrollment status with the payer.",
     "42": "The payer's system is temporarily unavailable. Wait a few minutes and re-run.",
-    "43": "Provider identification (NPI) was rejected by the payer. Verify the facility's NPI.",
-    "51": "The provider isn't on file with this payer. Confirm enrollment or use a different facility.",
-    "65": "The patient name format was rejected. Re-enter the name exactly as it appears on the card.",
-    "71": "The patient's date of birth doesn't match the payer's record. Verify DOB.",
-    "72": "The member ID was rejected. Re-check the format and re-enter.",
-    "73": "The subscriber name was rejected. Re-enter exactly as it appears on the card (apostrophes, hyphens, spaces matter).",
-    "75": "The payer couldn't locate this subscriber. Verify name, DOB, and member ID — or try Insurance Discovery.",
     "80": "The payer didn't respond in time. Re-run the verification.",
+    "T4": "The payer name on the 271 came back missing. Re-run; if it persists, the payer routing may be misconfigured.",
+
+    # --- Provider-side issues (NPI / enrollment) ---
+    "43": "The facility's NPI was rejected. Verify the NPI in Settings → Facility, and confirm the facility is enrolled with this payer.",
+    "44": "Too many lookups for this provider with this payer today. Wait a few minutes or contact the payer.",
+    "47": "The provider's taxonomy code was rejected. Check the facility's taxonomy in Settings (e.g. 261QR0405X for SUD facilities).",
+    "48": "The provider's specialty was rejected by the payer. Verify the taxonomy code in Settings → Facility.",
+    "49": "This is an HMO that requires the member's PCP to query benefits. Have the patient's PCP run the verification, or contact the payer directly.",
+    "50": "The provider isn't eligible to query eligibility for this payer (typically a credentialing or facility-type issue). Contact the payer's provider services.",
+    "51": "The provider isn't on file with this payer. Confirm the NPI is enrolled, or use a different facility.",
+    "52": "The provider wasn't enrolled with this payer on the date of service. Verify enrollment dates.",
+    "76": "The payer has a duplicate record for this NPI. Contact the payer's provider services to resolve.",
+    "97": "The facility's address on file with the payer is missing or invalid. Update with the payer.",
+
+    # --- Patient-side issues (rep should re-check what they entered) ---
+    "57": "The date of service entered is invalid. Verify the date of service field.",
+    "58": "The patient's date of birth is missing or in the wrong format. Re-enter the DOB.",
+    "60": "The patient's DOB falls after the date of service entered. Verify DOB and date of service.",
+    "61": "The payer has this patient marked as deceased before the date of service. Verify the patient's identity with the cardholder, or contact the payer.",
+    "62": "The date of service is too far in the past for the payer to verify. Re-run with today's date.",
+    "63": "The date of service is too far in the future. Re-run with today's date or a near-term DOS.",
+    "64": "The dependent ID is missing. If the patient is NOT the subscriber, enter the subscriber's info and select the correct relationship.",
+    "65": "The patient name was rejected by the payer's name-format check. Re-enter exactly as it appears on the insurance card — including spaces, hyphens, apostrophes, and suffixes (Jr., III, etc.).",
+    "66": "The payer flagged this record as confidentiality-restricted (e.g. minor on a parent's plan). Contact the payer directly.",
+    "67": "The payer couldn't find this patient. Double-check the spelling of the name and the DOB against the insurance card.",
+    "68": "The payer found multiple matches for this patient. Add the subscriber's information if the patient is a dependent, or contact the payer.",
+    "69": "The gender entered doesn't match what the payer has on file. Verify the gender field — or it may be a name/DOB mismatch the payer is flagging this way.",
+    "71": "The patient's date of birth doesn't match the payer's records. Verify the DOB exactly as it appears on the insurance card.",
+    "72": "The member ID was rejected by the payer. Re-check the member ID against the insurance card — watch for typos, missing/extra digits, and confusing characters (0/O, 1/l/I).",
+    "73": "The patient name doesn't match the payer's records. Re-enter exactly as it appears on the insurance card — apostrophes, hyphens, spaces, and suffixes all matter. If the card has a middle initial, try including it in the first-name field.",
+    "75": "The payer couldn't locate this member. Verify name, DOB, AND member ID against the insurance card. If all three look right, try Insurance Discovery to confirm coverage exists.",
+    "77": "The payer recognizes the subscriber but not this patient. If the patient is a dependent, make sure the dependent's name and DOB are entered correctly and the relationship is set (spouse/child).",
+    "78": "The payer found this person but they aren't currently enrolled in the plan you queried. Coverage may have ended. Verify with the patient or run Insurance Discovery.",
+    "79": "The payer couldn't identify this patient at all. Verify all three: full name spelling, date of birth, AND member ID against the insurance card. A single wrong character is enough to trigger this.",
 }
 
 
@@ -1667,9 +1705,16 @@ class StediService:
                 break
 
         parsed["plan_is_hmo_like"] = plan_is_hmo_like
-        if plan_is_hmo_like and non_affiliated_text_found:
+        # Surface the non_affiliated status for ALL plan types (HMO/EPO/PPO/POS)
+        # so the UI banner can render with appropriate copy. The data REMAP (N→INN)
+        # remains gated on HMO/EPO only — PPO/POS legitimately have an OON tier
+        # so we don't know whether non-affiliated PPO values are INN or OON.
+        if non_affiliated_text_found:
             parsed["provider_affiliation_status"] = "non_affiliated"
         elif plan_is_hmo_like:
+            # HMO with no non-affiliated text → provider is affiliated. For PPO
+            # we can't infer "affiliated" from absence (most PPO 271s never
+            # mention affiliation), so leave it None.
             parsed["provider_affiliation_status"] = "affiliated"
 
         remap_n_to_inn = plan_is_hmo_like and non_affiliated_text_found
@@ -1678,6 +1723,12 @@ class StediService:
             logger.info(
                 "HMO/EPO non-affiliated remap applied — routing net='N' financials "
                 "to in-network columns (plan has no real OON tier)"
+            )
+        elif non_affiliated_text_found:
+            logger.info(
+                "Non-HMO non-affiliated provider detected (plan_type=%s) — "
+                "banner will render, but values stay in OON columns",
+                parsed.get("plan_type"),
             )
 
         # Pre-scan for explicit OON entries so the net="W" mirror logic knows

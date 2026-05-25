@@ -95,19 +95,50 @@ def test_epo_non_affiliated_remaps_to_in_network():
     assert parsed["ind_deductible_oon_total"] is None
 
 
-def test_ppo_with_non_affiliated_note_does_not_remap():
-    """PPO has a real OON tier — even with non-affiliated text, leave net='N' as OON."""
+def test_ppo_with_non_affiliated_note_surfaces_status_but_keeps_oon_data():
+    """PPO has a real OON tier — even with non-affiliated text, leave net='N' as OON.
+    But the status flag fires so the UI banner can explain why everything is OON.
+    """
     svc = StediService()
     parsed = svc.parse_response(_bcbs_tx_myblue_health_style(insurance_type_code="PP"))
 
     assert parsed["plan_is_hmo_like"] is False
-    assert parsed["provider_affiliation_status"] is None
+    # PPO non-affiliated SHOULD surface the status (banner uses this)
+    assert parsed["provider_affiliation_status"] == "non_affiliated"
+    # ...but the data REMAP stays off (PPO has a real OON tier; we don't know
+    # whether non-affiliated values are INN or OON, so leave them where the
+    # 271 put them)
     assert parsed["non_affiliated_remap_applied"] is False
     # Existing PPO behavior preserved: net='N' values land in OON
     assert parsed["ind_deductible_total"] is None
     assert parsed["ind_deductible_oon_total"] == 500.0
     assert parsed["ind_oop_max"] is None
     assert parsed["ind_oop_oon_max"] == 8500.0
+
+
+def test_pos_with_non_affiliated_note_surfaces_status_but_keeps_oon_data():
+    """POS plans also have a real OON tier — same banner-only treatment as PPO."""
+    svc = StediService()
+    parsed = svc.parse_response(_bcbs_tx_myblue_health_style(insurance_type_code="PS"))
+
+    assert parsed["plan_is_hmo_like"] is False
+    assert parsed["provider_affiliation_status"] == "non_affiliated"
+    assert parsed["non_affiliated_remap_applied"] is False
+    assert parsed["ind_deductible_oon_total"] == 500.0
+    assert parsed["ind_oop_oon_max"] == 8500.0
+
+
+def test_ppo_without_non_affiliated_note_leaves_status_none():
+    """PPO without non-affiliated text — no banner trigger, no inferred status."""
+    svc = StediService()
+    parsed = svc.parse_response(_bcbs_tx_myblue_health_style(
+        insurance_type_code="PP", include_non_affiliated_note=False,
+    ))
+
+    assert parsed["plan_is_hmo_like"] is False
+    # Without the trigger text, PPO status stays None — we can't infer it
+    assert parsed["provider_affiliation_status"] is None
+    assert parsed["non_affiliated_remap_applied"] is False
 
 
 def test_hmo_without_non_affiliated_note_does_not_remap():
