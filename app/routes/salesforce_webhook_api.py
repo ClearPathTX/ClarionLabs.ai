@@ -228,8 +228,12 @@ async def salesforce_dnc_webhook(
     Always stores the raw SF status in sf_status_override on matched leads.
 
     Special case: "Attempted Contact" schedules leads for the dialer queue
-    24h after the status change (keep_in_dialer=True, dialer_status='scheduled',
-    next_retry_at=now+24h).
+    5 min after the status change. "Long Term Follow Up" schedules them
+    7 days out. (keep_in_dialer=True, dialer_status='scheduled', next_retry_at=activate_at)
+
+    Note: SF does not fire an Outbound Message for the default "Open" status
+    on lead creation (ISCHANGED returns false on insert). Open-lead age-gating
+    is handled in the dialer queue query, not here.
 
     Three-tier allowlist model (for all other statuses):
     1. DNC statuses (SALESFORCE_DNC_STATUSES) → hard block: dialer_status='do_not_call'
@@ -307,8 +311,8 @@ async def salesforce_dnc_webhook(
             # ================================================================
             # SPECIAL CASE: "Attempted Contact" or "Long Term Follow Up"
             #   → (re)schedule lead for dialer
-            #     - "attempted contact":   5 min  (rep is actively trying)
-            #     - "long term follow up": 7 days (cold-list, don't churn)
+            #     - "attempted contact":   5 min   (rep is actively working this lead)
+            #     - "long term follow up": 7 days  (cold-list, don't churn)
             # Age-group bucketing remains driven by the lead's original
             # created_time — we do NOT touch it here, so a long-sitting lead
             # will land in whichever bucket its actual age dictates.
