@@ -32,6 +32,7 @@ INCLUDE_MODULES = [
     'app.workers.meta_forms_discovery_tasks',
     'app.workers.ctm_forward_tasks',
     'app.workers.ctm_form_reactors_sync_tasks',
+    'app.workers.ctm_webhook_health_tasks',
     'app.workers.queue_depth_tasks',
     'app.workers.connection_health_tasks',
     'app.workers.meta_sync_health_tasks',
@@ -488,6 +489,25 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_sync_health_tasks.check_meta_sync_health',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 600}
+    },
+    # =========================================================================
+    # CTM WEBHOOK INGESTION HEALTH MONITORING
+    # =========================================================================
+    # Inbound CTM webhooks go silent when the CTM dashboard config is changed
+    # or disabled — our endpoint is fine, but no new prospects land. Hourly
+    # scan catches this within ~25h instead of the 15-day blind spot that
+    # motivated this task.
+    'check-ctm-webhook-health': {
+        'task': 'app.workers.ctm_webhook_health_tasks.check_ctm_webhook_health',
+        'schedule': crontab(minute=7),  # Hourly at :07 (off the :00 stampede)
+        'options': {'expires': 3000}
+    },
+    # Reset CTMWebhookConfig.webhooks_received_today at UTC midnight so the
+    # column name matches reality (it was previously a lifetime counter).
+    'reset-ctm-webhook-daily-counters': {
+        'task': 'app.workers.ctm_webhook_health_tasks.reset_ctm_webhook_daily_counters',
+        'schedule': crontab(hour=0, minute=2),
+        'options': {'expires': 3600}
     },
     # =========================================================================
     # TRIAL ENFORCEMENT

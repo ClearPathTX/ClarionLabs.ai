@@ -48,6 +48,7 @@ INCLUDE_MODULES = [
     'app.workers.meta_forms_discovery_tasks',
     'app.workers.ctm_forward_tasks',
     'app.workers.connection_health_tasks',
+    'app.workers.ctm_webhook_health_tasks',
     'app.workers.meta_leads_health_tasks',
     'app.workers.meta_sync_health_tasks',
     'app.workers.insight_digest_tasks',
@@ -77,6 +78,11 @@ INCLUDE_MODULES = [
     'app.workers.crm_notification_tasks',
     'app.workers.rep_analytics_tasks',
     'app.workers.crm_prospect_sync_tasks',
+    # One-shot backfills for CRM search columns (migration 216 +). Re-runnable
+    # and idempotent; included here so the worker image bakes the task list
+    # at build time per the CLAUDE.md gotcha about silent "task X is dead!"
+    # findings when a task module is added without rebuilding the image.
+    'app.workers.crm_search_backfill_tasks',
     # Command Center hero — Clarion-driven dashboard surface (epic 12).
     # session_delta_tasks removed in v2.1 (the "since you were last here"
     # strip was dropped from the hero layout).
@@ -439,6 +445,25 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_sync_health_tasks.check_meta_sync_health',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 600}
+    },
+    # =========================================================================
+    # CTM WEBHOOK INGESTION HEALTH MONITORING
+    # =========================================================================
+    # Inbound CTM webhooks go silent when the CTM dashboard config is changed
+    # or disabled — our endpoint is fine, but no new prospects land. Hourly
+    # scan catches this within ~25h instead of the 15-day blind spot that
+    # motivated this task.
+    'check-ctm-webhook-health': {
+        'task': 'app.workers.ctm_webhook_health_tasks.check_ctm_webhook_health',
+        'schedule': crontab(minute=7),  # Hourly at :07 (off the :00 stampede)
+        'options': {'expires': 3000}
+    },
+    # Reset CTMWebhookConfig.webhooks_received_today at UTC midnight so the
+    # column name matches reality (it was previously a lifetime counter).
+    'reset-ctm-webhook-daily-counters': {
+        'task': 'app.workers.ctm_webhook_health_tasks.reset_ctm_webhook_daily_counters',
+        'schedule': crontab(hour=0, minute=2),
+        'options': {'expires': 3600}
     },
     # =========================================================================
     # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
