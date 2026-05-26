@@ -10,6 +10,13 @@ from typing import List, Optional, Dict, Any
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.routes.crm._field_validators import (
+    validate_phone as _v_phone,
+    validate_email_with_tld as _v_email,
+    validate_zip as _v_zip,
+    validate_state as _v_state,
+)
+
 
 # =============================================================================
 # DATA COMPLETENESS
@@ -611,6 +618,26 @@ class LeadUpdateRequest(BaseModel):
             return None
         return s
 
+    # Bundle 5 — server-side mirror of the Zod schemas in
+    # Front_End_UI/clearpath-ui/src/lib/validators.ts. Closes the QA gap
+    # where a client bypassing the form could PATCH a lead with
+    # contact_email="test@test" / contact_zip="ASLDK" etc.
+    _validate_phone_fields = field_validator(
+        "contact_phone", "ec1_phone", "ec2_phone", "guest_phone",
+        "marketing_phone", "sec_provider_phone",
+        check_fields=False, mode="after",
+    )(lambda cls, v: _v_phone(v))
+    _validate_email_fields = field_validator(
+        "contact_email", "ec1_email", "ec2_email", "marketing_email",
+        check_fields=False, mode="after",
+    )(lambda cls, v: _v_email(v))
+    _validate_zip_fields = field_validator(
+        "contact_zip", check_fields=False, mode="after",
+    )(lambda cls, v: _v_zip(v))
+    _validate_state_fields = field_validator(
+        "contact_state", check_fields=False, mode="after",
+    )(lambda cls, v: _v_state(v))
+
 
 class LeadCreateRequest(BaseModel):
     """Request to create a new lead manually (Feature 1.1)"""
@@ -661,6 +688,22 @@ class LeadCreateRequest(BaseModel):
         if not s or s == "--None--":
             return None
         return s
+
+    # Bundle 5 — server-side mirror of the Zod schemas in
+    # Front_End_UI/clearpath-ui/src/lib/validators.ts. See identical
+    # block on LeadUpdateRequest for context.
+    _validate_phone_fields = field_validator(
+        "contact_phone", check_fields=False, mode="after",
+    )(lambda cls, v: _v_phone(v))
+    _validate_email_fields = field_validator(
+        "contact_email", check_fields=False, mode="after",
+    )(lambda cls, v: _v_email(v))
+    _validate_zip_fields = field_validator(
+        "contact_zip", check_fields=False, mode="after",
+    )(lambda cls, v: _v_zip(v))
+    _validate_state_fields = field_validator(
+        "contact_state", check_fields=False, mode="after",
+    )(lambda cls, v: _v_state(v))
 
 
 # =============================================================================

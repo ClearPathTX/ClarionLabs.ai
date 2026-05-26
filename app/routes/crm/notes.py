@@ -349,7 +349,18 @@ async def delete_lead_note(
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
-    """Delete a note. Users can only delete their own notes (unless admin)."""
+    """Delete a note. Users can only delete their own notes (unless admin).
+
+    Soft-delete semantics for parents with replies (Bundle 7.11):
+      - If the note has children (replies hanging off parent_note_id), we
+        convert it to a tombstone (note_type='deleted', content cleared,
+        metadata_json wiped) rather than hard-deleting. Replies stay
+        intact and read as "Reply to [deleted comment]" on the frontend,
+        matching the Slack convention QA preferred over CASCADE.
+      - Standalone notes and replies themselves are hard-deleted.
+    The decision is made server-side so any client (web, future mobile,
+    API consumers) gets the same behaviour without needing to coordinate.
+    """
     org_id = get_org_id_for_user(user, app_db)
 
     note = db.query(CRMNote).filter(
@@ -364,12 +375,30 @@ async def delete_lead_note(
     if user and note.user_id != user.id and getattr(user, 'role', '') != 'admin':
         raise HTTPException(status_code=403, detail="Can only delete your own notes")
 
+    # Check for live replies before deciding hard vs soft delete.
+    has_replies = (
+        db.query(CRMNote)
+        .filter(CRMNote.parent_note_id == note.id)
+        .first()
+        is not None
+    )
+
     log_audit(db, org_id, user.id if user else None,
               ACTION_DELETE, "lead_note", resource_id=note.id,
-              ip_address=get_client_ip(request))
+              ip_address=get_client_ip(request),
+              changes={"soft_delete": has_replies})
 
-    db.delete(note)
-    db.commit()
+    if has_replies:
+        # Tombstone — preserve the row so reply threads remain coherent.
+        note.note_type = "deleted"
+        note.content = "[deleted]"
+        note.metadata_json = None
+        note.is_pinned = False
+        note.updated_at = datetime.utcnow()
+        db.commit()
+    else:
+        db.delete(note)
+        db.commit()
 
 
 # =============================================================================

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react'
-import { X, UserPlus, Phone, Mail, MapPin, FileText, Building2, Users } from 'lucide-react'
+import { AlertCircle, X, UserPlus, Phone, Mail, MapPin, FileText, Building2, Users } from 'lucide-react'
+import { z } from 'zod'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
 import type { LeadCreateRequest, LeadDetail } from '../../services/crmApi'
@@ -7,6 +8,54 @@ import { QUALIFYING_FACTORS } from '../../constants/leadEnums'
 import DualListbox from './DualListbox'
 import { saasApi } from '../../services/saasApi'
 import { usePicklists } from '../../hooks/usePicklists'
+import {
+  phoneSchema,
+  emailSchema,
+  optionalAddressSchema,
+  optionalCitySchema,
+  optionalZipSchema,
+  optionalStateSchema,
+  firstError,
+  US_STATE_ABBREVIATIONS,
+} from '../../lib/validators'
+
+// Bundle 3 pilot — first form wired to Zod. Composed from the shared
+// primitive schemas in `src/lib/validators.ts` so the rules stay
+// consistent as we roll out to Contact / Travel / Marketing forms in
+// Bundle 5. Every field is individually optional (the QA-reported gap
+// is "junk values pass," not "everything is required"); the at-least-
+// one-contact-method rule from the old `handleSubmit` is preserved via
+// a `refine` on the whole object.
+const leadFormSchema = z
+  .object({
+    contact_name: z
+      .string()
+      .trim()
+      .max(255, 'Name is too long')
+      .optional()
+      .or(z.literal('')),
+    contact_phone: z
+      .union([z.literal(''), phoneSchema])
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
+    contact_email: z
+      .union([z.literal(''), emailSchema])
+      .optional()
+      .transform((v) => (v === '' ? undefined : v)),
+    contact_address: optionalAddressSchema,
+    contact_city: optionalCitySchema,
+    contact_state: optionalStateSchema,
+    contact_zip: optionalZipSchema,
+  })
+  .refine(
+    (data) => !!(data.contact_name && data.contact_name.trim()) || !!data.contact_phone || !!data.contact_email,
+    {
+      message: 'Provide at least a name, phone number, or email',
+      // The error is associated with contact_name so the asterisked field
+      // visibly highlights — this is the field most users will fill first.
+      path: ['contact_name'],
+    },
+  )
 
 interface Campaign {
   id: number
@@ -21,27 +70,17 @@ interface CreateLeadModalProps {
   defaultStatus?: string
 }
 
-const US_STATES = [
-  { code: 'AL', name: 'Alabama' }, { code: 'AK', name: 'Alaska' }, { code: 'AZ', name: 'Arizona' },
-  { code: 'AR', name: 'Arkansas' }, { code: 'CA', name: 'California' }, { code: 'CO', name: 'Colorado' },
-  { code: 'CT', name: 'Connecticut' }, { code: 'DE', name: 'Delaware' }, { code: 'FL', name: 'Florida' },
-  { code: 'GA', name: 'Georgia' }, { code: 'HI', name: 'Hawaii' }, { code: 'ID', name: 'Idaho' },
-  { code: 'IL', name: 'Illinois' }, { code: 'IN', name: 'Indiana' }, { code: 'IA', name: 'Iowa' },
-  { code: 'KS', name: 'Kansas' }, { code: 'KY', name: 'Kentucky' }, { code: 'LA', name: 'Louisiana' },
-  { code: 'ME', name: 'Maine' }, { code: 'MD', name: 'Maryland' }, { code: 'MA', name: 'Massachusetts' },
-  { code: 'MI', name: 'Michigan' }, { code: 'MN', name: 'Minnesota' }, { code: 'MS', name: 'Mississippi' },
-  { code: 'MO', name: 'Missouri' }, { code: 'MT', name: 'Montana' }, { code: 'NE', name: 'Nebraska' },
-  { code: 'NV', name: 'Nevada' }, { code: 'NH', name: 'New Hampshire' }, { code: 'NJ', name: 'New Jersey' },
-  { code: 'NM', name: 'New Mexico' }, { code: 'NY', name: 'New York' }, { code: 'NC', name: 'North Carolina' },
-  { code: 'ND', name: 'North Dakota' }, { code: 'OH', name: 'Ohio' }, { code: 'OK', name: 'Oklahoma' },
-  { code: 'OR', name: 'Oregon' }, { code: 'PA', name: 'Pennsylvania' }, { code: 'RI', name: 'Rhode Island' },
-  { code: 'SC', name: 'South Carolina' }, { code: 'SD', name: 'South Dakota' }, { code: 'TN', name: 'Tennessee' },
-  { code: 'TX', name: 'Texas' }, { code: 'UT', name: 'Utah' }, { code: 'VT', name: 'Vermont' },
-  { code: 'VA', name: 'Virginia' }, { code: 'WA', name: 'Washington' }, { code: 'WV', name: 'West Virginia' },
-  { code: 'WI', name: 'Wisconsin' }, { code: 'WY', name: 'Wyoming' }
-]
+// US_STATES — now sourced from US_STATE_ABBREVIATIONS in lib/validators.ts
+// so the dropdown options and the Zod stateSchema enum stay in lockstep.
+// Bundle 4 swap (was a 51-entry hardcoded object array; now a const tuple
+// of 2-letter codes that doubles as the stateSchema's allowed set).
 
-const LEAD_SOURCES = [
+// LEAD_SOURCES / REFERRAL_SOURCES / ALUMNI_STAGES below are kept as
+// fallbacks. The Select components consume the memoized {leadSource,
+// referralSource, alumniStage}Options derived from usePicklists() —
+// the hardcoded arrays only get rendered before the picklist API
+// has resolved on initial mount.
+const LEAD_SOURCES_FALLBACK = [
   { value: 'manual', label: 'Manual Entry' },
   { value: 'referral', label: 'Referral' },
   { value: 'phone_call', label: 'Phone Call' },
@@ -79,7 +118,7 @@ const DISPOSITIONS_FALLBACK = [
   { value: 'admitted', label: 'Admitted' },
 ]
 
-const REFERRAL_SOURCES = [
+const REFERRAL_SOURCES_FALLBACK = [
   { value: '', label: '--None--' },
   { value: 'family', label: 'Family Member' },
   { value: 'friend', label: 'Friend' },
@@ -91,7 +130,7 @@ const REFERRAL_SOURCES = [
   { value: 'other', label: 'Other' },
 ]
 
-const ALUMNI_STAGES = [
+const ALUMNI_STAGES_FALLBACK = [
   { value: '', label: '--None--' },
   { value: 'active', label: 'Active Alumni' },
   { value: '30_day', label: '30-Day Follow-up' },
@@ -109,7 +148,11 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   campaigns = [],
   defaultStatus,
 }) => {
-  // Org-specific disposition options from picklist API
+  // Org-configurable dropdown options sourced from the picklist API.
+  // Each falls back to the hardcoded array while the picklist call is
+  // in flight (avoids an empty Select on first paint). Bundle 4 expanded
+  // this beyond `disposition` so every dropdown stays in lockstep with
+  // CRM admin edits.
   const { getOptions } = usePicklists()
   const dispositionOptions = useMemo(() => {
     const opts = getOptions('disposition')
@@ -117,6 +160,26 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
       return [{ value: '', label: '--None--' }, ...opts.map(o => ({ value: o.value, label: o.label }))]
     }
     return DISPOSITIONS_FALLBACK
+  }, [getOptions])
+  const leadSourceOptions = useMemo(() => {
+    const opts = getOptions('lead_source')
+    return opts.length > 0
+      ? opts.map(o => ({ value: o.value, label: o.label }))
+      : LEAD_SOURCES_FALLBACK
+  }, [getOptions])
+  const referralSourceOptions = useMemo(() => {
+    const opts = getOptions('referral_source')
+    if (opts.length > 0) {
+      return [{ value: '', label: '--None--' }, ...opts.map(o => ({ value: o.value, label: o.label }))]
+    }
+    return REFERRAL_SOURCES_FALLBACK
+  }, [getOptions])
+  const alumniStageOptions = useMemo(() => {
+    const opts = getOptions('alumni_stage')
+    if (opts.length > 0) {
+      return [{ value: '', label: '--None--' }, ...opts.map(o => ({ value: o.value, label: o.label }))]
+    }
+    return ALUMNI_STAGES_FALLBACK
   }, [getOptions])
 
   // Dynamic facility list (scoped to user's assigned facilities)
@@ -180,6 +243,11 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   // UI state
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Per-field validation errors. Keyed by the schema field name
+  // (contact_name, contact_phone, ...) so it lines up with the LeadCreateRequest
+  // shape. Cleared on submit-attempt and on each keystroke for the
+  // affected field.
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
 
   // Reset form when modal closes
   useEffect(() => {
@@ -210,20 +278,72 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
       setQualifyingFactors([])
       setHowDidYouHear('')
       setError(null)
+      setFieldErrors({})
     }
   }, [isOpen])
 
   if (!isOpen) return null
 
+  // Tailwind class helpers — kept inline because they only matter to this
+  // modal. baseInputClass mirrors the existing per-input styling so the
+  // diff stays surgical; the only addition is the red-border swap when
+  // fieldErrors[name] is set.
+  const inputClass = (fieldName: string): string => {
+    const base = 'w-full bg-(--surface-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2'
+    return fieldErrors[fieldName]
+      ? `${base} border border-(--crit) focus:ring-(--crit)/40`
+      : `${base} border border-(--hairline-2) focus:ring-(--accent)/50`
+  }
+
+  const FieldError = ({ name }: { name: string }) =>
+    fieldErrors[name] ? (
+      <div role="alert" className="mt-1 flex items-center gap-1 text-xs text-(--crit)">
+        <AlertCircle className="w-3 h-3 flex-shrink-0" />
+        <span>{fieldErrors[name]}</span>
+      </div>
+    ) : null
+
+  // Clear a field's error as the user fixes it. Used on every onChange
+  // for fields tracked by the Zod schema so the red state is dismissed
+  // when the user is actively repairing the value.
+  const clearFieldError = (fieldName: string) => {
+    if (!fieldErrors[fieldName]) return
+    setFieldErrors((prev) => {
+      const next = { ...prev }
+      delete next[fieldName]
+      return next
+    })
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
+    setFieldErrors({})
 
-    // Validation
-    if (!contactName && !contactPhone && !contactEmail) {
-      setError('Please provide at least a name, phone number, or email')
+    // Zod schema validation — covers individual field formats AND the
+    // "at least one contact method" rule via the refine on the schema.
+    const parseResult = leadFormSchema.safeParse({
+      contact_name: contactName,
+      contact_phone: contactPhone,
+      contact_email: contactEmail,
+      contact_address: contactAddress,
+      contact_city: contactCity,
+      contact_state: contactState,
+      contact_zip: contactZip,
+    })
+    if (!parseResult.success) {
+      const errors = firstError(parseResult)
+      setFieldErrors(errors)
+      // Surface the at-least-one-method message at the top banner too
+      // since contact_name's inline error isn't where users naturally
+      // look when they've left every contact field blank.
+      const refineMsg = errors.contact_name
+      if (refineMsg && !contactName && !contactPhone && !contactEmail) {
+        setError(refineMsg)
+      }
       return
     }
+    const validated = parseResult.data
 
     setLoading(true)
     try {
@@ -234,13 +354,13 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
         campaign_id: campaignId ? Number(campaignId) : undefined,
         campaign_name: selectedCampaign?.name,
         status,
-        contact_name: contactName || undefined,
-        contact_phone: contactPhone || undefined,
-        contact_email: contactEmail || undefined,
-        contact_address: contactAddress || undefined,
-        contact_city: contactCity || undefined,
-        contact_state: contactState || undefined,
-        contact_zip: contactZip || undefined,
+        contact_name: validated.contact_name || undefined,
+        contact_phone: validated.contact_phone,
+        contact_email: validated.contact_email,
+        contact_address: validated.contact_address,
+        contact_city: validated.contact_city,
+        contact_state: validated.contact_state,
+        contact_zip: validated.contact_zip,
         notes: notes || undefined,
         // Salesforce-like fields
         lead_status_flag: leadStatusFlag,
@@ -363,7 +483,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                       <SelectValue placeholder="Select source" />
                     </SelectTrigger>
                     <SelectContent>
-                      {LEAD_SOURCES.map((source) => (
+                      {leadSourceOptions.map((source) => (
                         <SelectItem key={source.value} value={source.value}>
                           {source.label}
                         </SelectItem>
@@ -518,7 +638,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                       <SelectValue placeholder="Select referral source" />
                     </SelectTrigger>
                     <SelectContent>
-                      {REFERRAL_SOURCES.map((r) => (
+                      {referralSourceOptions.map((r) => (
                         <SelectItem key={r.value} value={r.value}>
                           {r.label}
                         </SelectItem>
@@ -551,7 +671,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                       <SelectValue placeholder="Select stage" />
                     </SelectTrigger>
                     <SelectContent>
-                      {ALUMNI_STAGES.map((a) => (
+                      {alumniStageOptions.map((a) => (
                         <SelectItem key={a.value} value={a.value}>
                           {a.label}
                         </SelectItem>
@@ -578,10 +698,12 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 <input
                   type="text"
                   value={contactName}
-                  onChange={(e) => setContactName(e.target.value)}
+                  onChange={(e) => { setContactName(e.target.value); clearFieldError('contact_name') }}
                   placeholder="John Smith"
-                  className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                  aria-invalid={fieldErrors.contact_name ? 'true' : undefined}
+                  className={inputClass('contact_name')}
                 />
+                <FieldError name="contact_name" />
               </div>
 
               <div>
@@ -592,10 +714,12 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 <input
                   type="tel"
                   value={contactPhone}
-                  onChange={(e) => setContactPhone(e.target.value)}
+                  onChange={(e) => { setContactPhone(e.target.value); clearFieldError('contact_phone') }}
                   placeholder="(555) 123-4567"
-                  className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                  aria-invalid={fieldErrors.contact_phone ? 'true' : undefined}
+                  className={inputClass('contact_phone')}
                 />
+                <FieldError name="contact_phone" />
               </div>
 
               <div className="md:col-span-2">
@@ -606,10 +730,12 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 <input
                   type="email"
                   value={contactEmail}
-                  onChange={(e) => setContactEmail(e.target.value)}
+                  onChange={(e) => { setContactEmail(e.target.value); clearFieldError('contact_email') }}
                   placeholder="john@example.com"
-                  className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                  aria-invalid={fieldErrors.contact_email ? 'true' : undefined}
+                  className={inputClass('contact_email')}
                 />
+                <FieldError name="contact_email" />
               </div>
             </div>
 
@@ -623,10 +749,12 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 <input
                   type="text"
                   value={contactAddress}
-                  onChange={(e) => setContactAddress(e.target.value)}
+                  onChange={(e) => { setContactAddress(e.target.value); clearFieldError('contact_address') }}
                   placeholder="123 Main St"
-                  className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                  aria-invalid={fieldErrors.contact_address ? 'true' : undefined}
+                  className={inputClass('contact_address')}
                 />
+                <FieldError name="contact_address" />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
@@ -637,29 +765,35 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <input
                     type="text"
                     value={contactCity}
-                    onChange={(e) => setContactCity(e.target.value)}
+                    onChange={(e) => { setContactCity(e.target.value); clearFieldError('contact_city') }}
                     placeholder="City"
-                    className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                    aria-invalid={fieldErrors.contact_city ? 'true' : undefined}
+                    className={inputClass('contact_city')}
                   />
+                  <FieldError name="contact_city" />
                 </div>
 
                 <div>
                   <label className="block text-sm font-medium text-(--ink-soft) mb-1">
                     State
                   </label>
-                  <Select value={contactState || '__none__'} onValueChange={(val) => setContactState(val === '__none__' ? '' : val)}>
-                    <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
+                  <Select value={contactState || '__none__'} onValueChange={(val) => { setContactState(val === '__none__' ? '' : val); clearFieldError('contact_state') }}>
+                    <SelectTrigger
+                      aria-invalid={fieldErrors.contact_state ? 'true' : undefined}
+                      className={inputClass('contact_state')}
+                    >
                       <SelectValue placeholder="--" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__none__">--</SelectItem>
-                      {US_STATES.map((state) => (
-                        <SelectItem key={state.code} value={state.code}>
-                          {state.code}
+                      {US_STATE_ABBREVIATIONS.map((code) => (
+                        <SelectItem key={code} value={code}>
+                          {code}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  <FieldError name="contact_state" />
                 </div>
 
                 <div>
@@ -669,11 +803,13 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <input
                     type="text"
                     value={contactZip}
-                    onChange={(e) => setContactZip(e.target.value)}
+                    onChange={(e) => { setContactZip(e.target.value); clearFieldError('contact_zip') }}
                     placeholder="12345"
                     maxLength={10}
-                    className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-(--accent)/50"
+                    aria-invalid={fieldErrors.contact_zip ? 'true' : undefined}
+                    className={inputClass('contact_zip')}
                   />
+                  <FieldError name="contact_zip" />
                 </div>
               </div>
             </div>

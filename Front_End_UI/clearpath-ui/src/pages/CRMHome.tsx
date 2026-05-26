@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import {
@@ -179,6 +179,22 @@ const CRMHomeInner = () => {
   const [quarterAnalytics, setQuarterAnalytics] = useState<CRMAnalytics | null>(null)
   const [todaysTasks, setTodaysTasks] = useState<CRMTask[]>([])
   const [overdueTasks, setOverdueTasks] = useState<CRMTask[]>([])
+
+  // Bundle 6.16 — mark a task done from the Today's Agenda card. Optimistic
+  // drop from both lists, then PATCH; on failure, log and let the next
+  // refresh reconcile (we don't roll back the optimistic state because the
+  // user already saw the row disappear and a revert mid-flow is worse UX
+  // than a stale optimistic state that the next page refresh fixes).
+  const completeTaskFromAgenda = useCallback(async (task: CRMTask) => {
+    if (!task.lead_id || task.status === 'done') return
+    setOverdueTasks((prev) => prev.filter((t) => t.id !== task.id))
+    setTodaysTasks((prev) => prev.filter((t) => t.id !== task.id))
+    try {
+      await crmApi.updateLeadTask(task.lead_id, task.id, { status: 'done' })
+    } catch (e) {
+      console.error('Failed to complete task from agenda:', e)
+    }
+  }, [])
   const [taskStats, setTaskStats] = useState<TaskStats | null>(null)
   const [contactStats, setContactStats] = useState<ContactStats | null>(null)
   const [myLeadsBuckets, setMyLeadsBuckets] = useState<Record<string, number>>({})
@@ -676,9 +692,21 @@ const CRMHomeInner = () => {
                     </p>
                     <ul className="space-y-1.5">
                       {overdueTasks.slice(0, 3).map(t => (
-                        <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}`) : undefined}
+                        <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}?tab=tasks`) : undefined}
                           className={`px-2.5 py-2 rounded-md bg-(--accent-2-soft) border border-(--accent-2-line) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--accent-2-soft)' : ''}`}>
-                          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent-2)" />
+                          {/* Click to mark complete — stopPropagation so the
+                              row click (navigate to lead) doesn't also fire.
+                              Bundle 6.16 fix for QA report "tasks populate
+                              but cannot be marked complete." */}
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); completeTaskFromAgenda(t) }}
+                            className="mt-0.5 shrink-0 hover:text-(--ok) transition-colors"
+                            title="Mark complete"
+                            aria-label="Mark task complete"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 text-(--accent-2)" />
+                          </button>
                           <div className="flex-1 min-w-0">
                             <p className="text-(--ink) truncate">{t.task_text}</p>
                             <div className="flex items-center gap-2 mt-0.5">
@@ -699,9 +727,17 @@ const CRMHomeInner = () => {
                     {overdueTasks.length > 0 && <p className="text-[10px] uppercase tracking-wider text-(--accent) mb-1.5">Due Today ({todaysTasks.length})</p>}
                     <ul className="space-y-1.5 max-h-[140px] overflow-y-auto">
                       {todaysTasks.slice(0, 5).map(t => (
-                        <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}`) : undefined}
+                        <li key={t.id} onClick={() => t.lead_id ? navigate(`${crmBase}/prospects/${t.lead_id}?tab=tasks`) : undefined}
                           className={`px-2.5 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs flex items-start gap-2 ${t.lead_id ? 'cursor-pointer hover:bg-(--surface-3)' : ''}`}>
-                          <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--accent)" />
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); completeTaskFromAgenda(t) }}
+                            className="mt-0.5 shrink-0 hover:text-(--ok) transition-colors"
+                            title="Mark complete"
+                            aria-label="Mark task complete"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-(--accent)" />
+                          </button>
                           <div className="flex-1 min-w-0">
                             <p className="text-(--ink) truncate">{t.task_text}</p>
                             <div className="flex items-center gap-2 mt-0.5">

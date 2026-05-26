@@ -29,7 +29,14 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request, UploadFile, File
 from loguru import logger
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, EmailStr, field_validator
+
+from app.routes.crm._field_validators import (
+    validate_phone as _v_phone,
+    validate_email_with_tld as _v_email,
+    validate_zip as _v_zip,
+    validate_state as _v_state,
+)
 from sqlalchemy import desc, func, or_, and_
 from sqlalchemy.orm import Session
 
@@ -83,6 +90,23 @@ class ContactBase(BaseModel):
     next_activity_at: Optional[datetime] = None
     owner_user_id: Optional[int] = None
 
+    # Bundle 5 — server-side mirror of the Zod contactFormSchema in
+    # Front_End_UI/clearpath-ui/src/pages/Contacts.tsx. Catches malformed
+    # values from clients that bypass the Zod gate (other CRM imports,
+    # direct API consumers, etc.). Inherited by ContactCreate.
+    _validate_phone_fields = field_validator(
+        "phone", "mobile", check_fields=False, mode="after",
+    )(lambda cls, v: _v_phone(v))
+    _validate_email_field = field_validator(
+        "email", check_fields=False, mode="after",
+    )(lambda cls, v: _v_email(v))
+    _validate_zip_field = field_validator(
+        "mailing_zip", check_fields=False, mode="after",
+    )(lambda cls, v: _v_zip(v))
+    _validate_state_field = field_validator(
+        "mailing_state", check_fields=False, mode="after",
+    )(lambda cls, v: _v_state(v))
+
 
 class ContactCreate(ContactBase):
     pass
@@ -114,6 +138,22 @@ class ContactUpdate(BaseModel):
     description: Optional[str] = None
     next_activity_at: Optional[datetime] = None
     owner_user_id: Optional[int] = None
+
+    # Bundle 5 — duplicate of the ContactBase validators above; can't
+    # inherit because ContactUpdate is its own BaseModel (every field
+    # optional so PATCH semantics work). Same validators, same contract.
+    _validate_phone_fields = field_validator(
+        "phone", "mobile", check_fields=False, mode="after",
+    )(lambda cls, v: _v_phone(v))
+    _validate_email_field = field_validator(
+        "email", check_fields=False, mode="after",
+    )(lambda cls, v: _v_email(v))
+    _validate_zip_field = field_validator(
+        "mailing_zip", check_fields=False, mode="after",
+    )(lambda cls, v: _v_zip(v))
+    _validate_state_field = field_validator(
+        "mailing_state", check_fields=False, mode="after",
+    )(lambda cls, v: _v_state(v))
 
 
 class ContactResponse(BaseModel):

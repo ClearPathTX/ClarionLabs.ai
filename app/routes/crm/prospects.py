@@ -71,6 +71,11 @@ def _lead_to_prospect_dict(lead: CRMEnhancement) -> dict:
         "account_id": None,
         "name": lead.contact_name or f"Prospect #{lead.id}",
         "stage_name": None,
+        # Top-level `status` mirrors lead_data.status so the SPA can render
+        # the LeadStatusBadge next to the prospect's name without digging
+        # into the nested lead_data envelope. Backwards-compatible: callers
+        # that read lead_data.status still see the same value.
+        "status": lead.status,
         "amount": float(lead.rate) if getattr(lead, "rate", None) else None,
         "probability": float(getattr(lead, "probability", None)) if getattr(lead, "probability", None) else None,
         "expected_revenue": None,
@@ -173,6 +178,20 @@ async def list_prospects(
             CRMEnhancement.lead_id.ilike(f"{search_term}%"),
             CRMEnhancement.gclid.ilike(f"{search_term}%"),
             CRMEnhancement.facility_name.ilike(f"%{search_term}%"),
+            # Substring search on the patient's name. contact_name itself
+            # is EncryptedString and can't be ilike'd; contact_name_search
+            # is the lowercased projection populated by the ORM listener
+            # on CRMEnhancement (see sqlalchemy_models.py) and backed by
+            # the pg_trgm GIN index from migration 216
+            # (ix_crm_enhancement_contact_name_search_trgm). Do NOT wrap
+            # the column in func.lower() — the index is on the raw column,
+            # so wrapping defeats it and forces a full sequential scan
+            # (catastrophic at Flagler's 1.4M-row scale). The listener
+            # plus the migration-216 backfill task together guarantee
+            # every populated row is already lowercased.
+            CRMEnhancement.contact_name_search.ilike(
+                f"%{search_term.lower()}%"
+            ),
         ]
         digits_only = re.sub(r"\D", "", search_term)
         if digits_only:

@@ -304,6 +304,11 @@ def _lead_to_opp_dict(
         "account_id": None,
         "name": lead.contact_name or f"Lead #{lead.id}",
         "stage_name": stage_label,
+        # Top-level `status` mirrors lead_data.status — see equivalent
+        # comment in app/routes/crm/prospects.py::_lead_to_prospect_dict.
+        # Surfaces the raw lead_status picklist value (e.g. "pending_vob",
+        # "referred_out") for the LeadStatusBadge component.
+        "status": lead.status,
         "amount": float(lead.rate) if getattr(lead, "rate", None) else None,
         "probability": float(getattr(lead, "probability", None)) if getattr(lead, "probability", None) else None,
         "expected_revenue": None,

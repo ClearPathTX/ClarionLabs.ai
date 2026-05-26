@@ -7,6 +7,7 @@ inbound lead sources (CTM calls, Google Ads, Meta lead forms).
 Every lead enters the CRM pipeline directly as status='new'.
 """
 
+import re
 import uuid
 from datetime import datetime
 from typing import Optional, Tuple
@@ -23,6 +24,80 @@ from app.core.pii_encryption import compute_pii_hash, compute_crm_phone_hash
 from app.services.audit_service import log_audit, ACTION_CREATE
 
 DEFAULT_PROSPECT_STATUS = "new"
+
+
+# ---------------------------------------------------------------------------
+# Location-string filter for caller_name
+# ---------------------------------------------------------------------------
+# CTM's caller_name field falls back to the caller's geographic location
+# (e.g. "MIAMI        FL", "Salt Lk City UT") when contact lookup fails.
+# Storing that as the prospect's name pollutes the Prospects list with
+# "names" like "FEDERAL WAY WA" and "NEW YORK NY". This helper detects
+# the pattern so the intake path can null out the field instead — the UI
+# then falls back to "Prospect <id>" which is honestly placeholder-y
+# rather than misleadingly authoritative.
+
+_US_STATE_ABBR = frozenset({
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
+    "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+    "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+    "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
+    "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+    "DC", "PR", "GU", "VI", "AS", "MP",
+})
+
+# "<one or more tokens that look like a city><whitespace><2-letter state>"
+# We don't require the city to look "nice" because CTM uses fixed-width
+# padding with extra spaces (e.g. "MEMPHIS      TN") so simple word counts
+# break. We just require the suffix to be a real US state abbreviation.
+_LOCATION_TAIL_RE = re.compile(r"^.+?\s+([A-Za-z]{2})\s*$")
+
+
+def _looks_like_a_location(name: Optional[str]) -> bool:
+    """Return True if ``name`` matches the CTM "City + STATE" fallback pattern.
+
+    Examples that match:
+        "MIAMI        FL"          (fixed-width CTM padding)
+        "Salt Lk City UT"
+        "NEW YORK, NY"
+        "wilkes barre pa"
+    Examples that DO NOT match:
+        "Eric Arbuckle"            (real name, last token isn't a state)
+        "Mary Schnitzer"           (last token isn't a state)
+        ""                         (empty)
+        "Ali"                      (single token, no state suffix)
+
+    The check requires (a) the string contain at least one space-separated
+    token, (b) the trailing two letters be a real US state abbreviation
+    after upper-casing. A real person whose last name *happens* to be two
+    letters that map to a state (e.g. "Eric Va") is a theoretical false
+    positive — accept that to clean up the much larger pool of actual
+    location-as-name pollution from CTM.
+    """
+    if not name:
+        return False
+    m = _LOCATION_TAIL_RE.match(name.strip())
+    if not m:
+        return False
+    return m.group(1).upper() in _US_STATE_ABBR
+
+
+def _clean_caller_name(name: Optional[str]) -> Optional[str]:
+    """Return ``name`` if it's a real person's name, else ``None``.
+
+    Wraps ``_looks_like_a_location`` so callers can use a single function
+    at the boundary. Logs at debug so we can spot if CTM ever starts
+    emitting a new fallback pattern we don't recognize.
+    """
+    if not name:
+        return None
+    cleaned = name.strip()
+    if not cleaned:
+        return None
+    if _looks_like_a_location(cleaned):
+        logger.debug(f"[PROSPECT-INTAKE] Dropping location-shaped caller_name: {cleaned!r}")
+        return None
+    return cleaned
 
 
 def _get_initial_status(db: Session, org_id: str) -> str:
@@ -82,6 +157,14 @@ def create_prospect_from_source(
     Returns:
         (lead, action) where action is ``"created"`` or ``"deduped"``.
     """
+
+    # ── Filter caller_name through location-detection ───────────────────
+    # CTM falls back to "City STATE" when contact lookup fails — see
+    # _clean_caller_name() at the top of this file. Drop the field rather
+    # than persist a misleading name. Hash recomputed off the cleaned
+    # value so cross-source name-match dedup doesn't keep using the bad
+    # string either.
+    contact_name = _clean_caller_name(contact_name)
 
     # ── Compute PII hashes ───────────────────────────────────────────────
     phone_hash = compute_crm_phone_hash(contact_phone)

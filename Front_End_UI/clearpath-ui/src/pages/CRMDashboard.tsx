@@ -83,6 +83,10 @@ export const CRMDashboard = () => {
   const [convTimeseries, setConvTimeseries] = useState<ConversionTimeseries | null>(null)
   const [leadGeo, setLeadGeo] = useState<LeadGeographicAnalytics | null>(null)
   const [forecast, setForecast] = useState<PipelineForecast | null>(null)
+  // Bundle 6.14 — distinguish "secondary fetch hasn't fired yet" from
+  // "secondary fetch fired and returned nothing". Without this, a rejected
+  // getPipelineForecast() leaves the spinner up forever.
+  const [forecastLoaded, setForecastLoaded] = useState(false)
   const [teamPerformance, setTeamPerformance] = useState<TeamPerformance | null>(null)
   const [stageTransitions, setStageTransitions] = useState<StageTransitions | null>(null)
   const [activityTimeseries, setActivityTimeseries] = useState<ActivityTimeseries | null>(null)
@@ -135,6 +139,9 @@ export const CRMDashboard = () => {
       if (stats.status === 'fulfilled') setTaskStats(stats.value)
       if (tasks.status === 'fulfilled') setOverdueTasks(tasks.value.tasks)
       if (fc.status === 'fulfilled') setForecast(fc.value)
+      // Always mark the forecast load attempt complete so the UI can
+      // distinguish "still loading" from "loaded but no data."
+      setForecastLoaded(true)
       if (tp.status === 'fulfilled' && tp.value) setTeamPerformance(tp.value)
       if (st.status === 'fulfilled' && st.value) setStageTransitions(st.value)
       if (at.status === 'fulfilled' && at.value) setActivityTimeseries(at.value)
@@ -338,8 +345,12 @@ export const CRMDashboard = () => {
           </div>
           <div className="flex items-end justify-between">
             <div>
+              {/* Bundle 6.20 — explicit "Due today" vs "Open total" labels.
+                  Previously the card showed a big number with no scope tag
+                  underneath the "X open total" line, so QA read it as the
+                  open total being a different metric than the headline. */}
               <p className="text-2xl font-bold text-(--ink)">{taskStats?.due_today ?? '—'}</p>
-              <p className="text-[10px] text-(--ink-mute) mt-1">{taskStats?.total_open ?? 0} open total</p>
+              <p className="text-[10px] text-(--ink-mute) mt-1">Due today &middot; {taskStats?.total_open ?? 0} open total</p>
             </div>
             {sparklines.tasks.length >= 2 && (
               <Sparkline data={sparklines.tasks} width={80} height={28} color={palette.warn} />
@@ -528,7 +539,11 @@ export const CRMDashboard = () => {
             </GlassCard>
 
             {/* Lead Source Breakdown */}
-            <GlassCard title="Prospects by Source" subtitle="Where your prospects are coming from" icon={TrendingUp} accent="blue">
+            {/* Bundle 6.20 — date-range label on the subtitle so users know
+                why the source counts don't match the all-time funnel above.
+                Both cards source from the same date-range state, but only
+                the funnel was hinting at its scope. */}
+            <GlassCard title="Prospects by Source" subtitle={`Where your prospects are coming from — last ${dateRange} days`} icon={TrendingUp} accent="blue">
               {sourceData.length > 0 ? (
                 <ResponsiveContainer width="100%" height={200}>
                   <BarChart data={sourceData}>
@@ -766,6 +781,15 @@ export const CRMDashboard = () => {
                 </GlassCard>
               )}
             </>
+          ) : forecastLoaded ? (
+            // Load attempt finished but no data — either the endpoint
+            // returned null or it rejected. Either way, surface the state
+            // instead of spinning forever (QA report 3.14).
+            <div className="flex flex-col items-center gap-2 py-16">
+              <Gauge className="w-10 h-10 text-(--ink-mute)" />
+              <p className="text-sm text-(--ink-soft)">Forecast data unavailable.</p>
+              <p className="text-xs text-(--ink-mute)">Try refreshing the page. If this persists, ping ops.</p>
+            </div>
           ) : (
             <div className="flex flex-col items-center gap-2 py-16">
               <Gauge className="w-10 h-10 text-(--ink-mute)" />
