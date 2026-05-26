@@ -59,7 +59,12 @@ import sqlalchemy as sa
 
 
 revision = "218_lead_status_additions"
-down_revision = "216_crm_enhancement_contact_name_search"
+# Merge revision: collapses the two alembic heads that existed after the
+# CRMBugs.md branch was merged into main. The CRMBugs.md branch chained
+# off 216_crm_enhancement_contact_name_search → 215, while main had its
+# own 216_widen_meta_free_text_columns → 217_ctm_call_transfer_schema
+# chain. This tuple pulls both heads into a single linear history.
+down_revision = ("216_crm_enhancement_contact_name_search", "217_ctm_call_transfer_schema")
 branch_labels = None
 depends_on = None
 
