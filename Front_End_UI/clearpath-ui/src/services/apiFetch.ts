@@ -30,7 +30,16 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   // Track which storage key the token came from so we can write the
   // renewed token back to the same key on the way out.
   let tokenStorageKey: 'saas_token' | 'auth_token' | null = null;
-  if (!callerHeaders.has('Authorization')) {
+  // IMPORTANT: check for non-empty, not just .has(). Several call sites
+  // (crmApi.getHeaders, contactApi._authHeaders) build a headers object
+  // with `Authorization: token ? \`Bearer ${token}\` : ''` — which sets
+  // the header to an EMPTY string when authApi.getToken() returns null.
+  // Headers.has('Authorization') returns true for empty strings, so the
+  // fallback below was being silently skipped, shipping requests with
+  // Authorization: '' → 401 every time. Treat empty/missing the same.
+  const existingAuth = callerHeaders.get('Authorization');
+  if (!existingAuth) {
+    callerHeaders.delete('Authorization');
     try {
       const saasToken = localStorage.getItem('saas_token');
       const authToken = localStorage.getItem('auth_token');
@@ -43,6 +52,19 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       // localStorage unavailable (private mode, sandboxed iframe) — fall
       // through. The request will 401/403 on auth-required endpoints,
       // which the caller's error handling can deal with.
+    }
+  } else {
+    // Track the storage key even when the caller supplied the token, so
+    // sliding-refresh below can update the right key.
+    try {
+      const saasToken = localStorage.getItem('saas_token');
+      if (saasToken && existingAuth.includes(saasToken)) {
+        tokenStorageKey = 'saas_token';
+      } else if (localStorage.getItem('auth_token')) {
+        tokenStorageKey = 'auth_token';
+      }
+    } catch {
+      // ignore
     }
   }
   callerHeaders.set('X-Requested-With', 'XMLHttpRequest');
