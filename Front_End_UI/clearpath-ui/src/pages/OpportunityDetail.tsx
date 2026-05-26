@@ -1115,6 +1115,18 @@ const OpportunityDetailInner = () => {
 
   const { STAGES } = useMemo(() => buildStageMaps(getOptions('pipeline_stage')), [getOptions])
 
+  const leadStatusOptions = useMemo(
+    () => getOptions('lead_status').map(o => ({ value: o.value, label: o.label })),
+    [getOptions],
+  )
+  const dispositionOptions = useMemo(
+    () => [
+      { value: '', label: '--None--' },
+      ...getOptions('disposition').map(o => ({ value: o.value, label: o.label })),
+    ],
+    [getOptions],
+  )
+
   const [opp, setOpp] = useState<OpportunityItem | null>(null)
   const [notes, setNotes] = useState<LeadNote[]>([])
   const [tasks, setTasks] = useState<CRMTask[]>([])
@@ -2147,24 +2159,13 @@ const OpportunityDetailInner = () => {
               <>
                 {/* Lead Info */}
                 <Section icon={ClipboardList} title="Prospect Information" accent="emerald">
-                  <Field label="Prospect Status" value={leadData.status}
+                  <Field label="Prospect Status" value={leadStatusOptions.find(o => o.value === leadData.status)?.label ?? leadData.status}
                     editable fieldKey={'status' as any} fieldType="select"
-                    options={[
-                      { value: 'new', label: 'New' }, { value: 'open', label: 'Open' },
-                      { value: 'contacted', label: 'Contacted' }, { value: 'qualified', label: 'Qualified' },
-                      { value: 'vob', label: 'VOB' }, { value: 'admitted', label: 'Admitted' },
-                      { value: 'lost', label: 'Lost' },
-                    ]}
+                    options={leadStatusOptions}
                     onSave={(_, v) => handleLeadFieldSave('status', v)} />
-                  <Field label="Disposition" value={leadData.disposition}
+                  <Field label="Disposition" value={dispositionOptions.find(o => o.value === leadData.disposition)?.label ?? leadData.disposition}
                     editable fieldKey={'disposition' as any} fieldType="select"
-                    options={[
-                      { value: '', label: '--None--' },
-                      { value: 'no_answer', label: 'No Answer' }, { value: 'left_voicemail', label: 'Left Voicemail' },
-                      { value: 'callback_scheduled', label: 'Callback Scheduled' }, { value: 'not_interested', label: 'Not Interested' },
-                      { value: 'wrong_number', label: 'Wrong Number' }, { value: 'qualified', label: 'Qualified' },
-                      { value: 'appointment_set', label: 'Appointment Set' }, { value: 'admitted', label: 'Admitted' },
-                    ]}
+                    options={dispositionOptions}
                     onSave={(_, v) => handleLeadFieldSave('disposition', v)} />
                   <Field label="Facility" value={leadData.facility_name}
                     editable fieldKey={'facility_name' as any}
