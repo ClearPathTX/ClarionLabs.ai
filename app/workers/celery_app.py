@@ -74,6 +74,7 @@ INCLUDE_MODULES = [
     'app.workers.db_pool_metrics_tasks',
     'app.workers.gdpr_tasks',
     'app.workers.meta_lead_transfer_tasks',
+    'app.workers.ctm_call_transfer_tasks',
     'app.workers.crm_notification_tasks',
     'app.workers.rep_analytics_tasks',
     'app.workers.crm_prospect_sync_tasks',
@@ -169,6 +170,7 @@ celery_config['task_routes'] = {
     'app.workers.change_learning_tasks.*':          {'queue': 'batch'},
     'app.workers.copy_learning_tasks.*':            {'queue': 'batch'},
     'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
+    'app.workers.ctm_call_transfer_tasks.*':        {'queue': 'batch'},
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
     'app.workers.thread_memory_tasks.*':            {'queue': 'batch'},
     'app.workers.project_memory_tasks.*':           {'queue': 'batch'},
@@ -232,12 +234,9 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=4, minute=0),  # Run daily at 4:00 AM (after linkage)
     },
     # B.E.N. Eligibility Tasks
-    # DISABLED 2026-05-20 (per user request) — re-enable by uncommenting.
-    # 'ben-auto-reverify-census': {
-    #     'task': 'app.workers.ben_eligibility_tasks.auto_reverify_census',
-    #     'schedule': crontab(hour=8, minute=0),  # Run daily at 8 AM - re-verify stale eligibility checks
-    #     'options': {'expires': 3600}
-    # },
+    # auto_reverify_census REMOVED 2026-05-26 — was re-running 270/271
+    # against Stedi for stale patients without rep authorization. Task code
+    # deleted entirely so it can't be re-enabled by accident.
     'ben-check-expiring-coverage': {
         'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
@@ -553,6 +552,14 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 900},
     },
     # =========================================================================
+    # CTM CALL TRANSFER (CTM calls to tenant orgs, by tracking_source)
+    # =========================================================================
+    'transfer-ctm-calls-to-tenant-orgs': {
+        'task': 'app.workers.ctm_call_transfer_tasks.sync_all_ctm_call_transfers',
+        'schedule': crontab(hour=6, minute=0),  # Daily at 6 AM UTC
+        'options': {'expires': 3600},
+    },
+    # =========================================================================
     # CRM NOTIFICATION TASKS
     # =========================================================================
     'check-crm-overdue-tasks': {
@@ -682,6 +689,14 @@ celery_app.conf.beat_schedule = {
     'send-weekly-schedule-digest': {
         'task': 'app.workers.schedule_tasks.send_weekly_schedule_digest',
         'schedule': crontab(day_of_week=0, hour=18, minute=0),
+        'options': {'expires': 7200},
+    },
+    # Roll the rotation materialization horizon forward by 4 weeks for every
+    # active rotation. Runs 15 minutes after template expansion to avoid
+    # contention. Idempotent — existing shifts are skipped.
+    'expand-active-rotations': {
+        'task': 'app.workers.schedule_tasks.expand_active_rotations',
+        'schedule': crontab(hour=2, minute=15),
         'options': {'expires': 7200},
     },
 }

@@ -3090,119 +3090,11 @@ class TestInsuranceDiscovery:
 import os as _os_celery
 
 
-class TestAutoReverifyCensus:
-    """B.E.N.md 23.1-23.21 — auto_reverify_census worker tests."""
-
-    # 23.2 — Default max_age_hours
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_default_max_age_hours(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        result = auto_reverify_census()
-        assert result["processed"] == 0
-
-    # 23.3 — Custom max_age_hours
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_custom_max_age_hours(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        result = auto_reverify_census(max_age_hours=48)
-        assert result["processed"] == 0
-
-    # 23.4 — Limit param
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_limit_param(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        result = auto_reverify_census(limit=10)
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.assert_called_with(10)
-
-    # 23.17 — Commits at end
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_commits_at_end(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        auto_reverify_census()
-        mock_db.commit.assert_called()
-
-    # 23.19 — DB closed in finally
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_db_closed(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        auto_reverify_census()
-        mock_db.close.assert_called()
-
-    # 23.20 — Facility NPI from env
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    @patch.dict("os.environ", {"DEFAULT_FACILITY_NPI": "TEST_NPI"})
-    def test_facility_npi_from_env(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        result = auto_reverify_census()
-        assert result is not None
-
-
-class TestSendCoverageLapseAlerts:
-    """B.E.N.md 23.22-23.28 — send_coverage_lapse_alerts worker tests."""
-
-    # 23.23 — Without email service (ImportError fallback)
-    @patch("app.workers.ben_eligibility_tasks.logger")
-    def test_without_email_service(self, mock_logger):
-        from app.workers.ben_eligibility_tasks import send_coverage_lapse_alerts
-        alerts = [{"change_type": "lapsed", "patient_name": "Test", "payer": "Aetna"}]
-        with patch.dict("sys.modules", {"app.services.email_service": None}):
-            result = send_coverage_lapse_alerts(alerts)
-        assert result.get("sent", 0) == 0 or result.get("logged", 0) >= 0
-
-    # 23.25 — Admin email from env
-    @patch.dict("os.environ", {"ADMIN_EMAIL": "admin@test.com"})
-    def test_admin_email_from_env(self):
-        admin = _os_celery.environ.get("ADMIN_EMAIL", "benjamin@clearpathtx.com")
-        assert admin == "admin@test.com"
-
-    # 23.26 — Admin email default
-    def test_admin_email_default(self):
-        with patch.dict("os.environ", {}, clear=False):
-            _os_celery.environ.pop("ADMIN_EMAIL", None)
-            admin = _os_celery.environ.get("ADMIN_EMAIL", "benjamin@clearpathtx.com")
-            assert admin == "benjamin@clearpathtx.com"
-
-    # 23.28 — Subject format
-    def test_subject_format(self):
-        lapsed = [{"change_type": "lapsed"}] * 3
-        activated = [{"change_type": "activated"}] * 2
-        alerts = lapsed + activated
-        n_lapsed = len([a for a in alerts if a["change_type"] == "lapsed"])
-        n_activated = len([a for a in alerts if a["change_type"] == "activated"])
-        subject = f"B.E.N. Coverage Alert: {n_lapsed} lapsed, {n_activated} activated"
-        assert "3 lapsed" in subject
-        assert "2 activated" in subject
+# TestAutoReverifyCensus and TestSendCoverageLapseAlerts were removed on
+# 2026-05-26 along with the underlying auto_reverify_census and
+# send_coverage_lapse_alerts task functions (see app/workers/ben_eligibility_tasks.py
+# header for context). Restoring those tests should follow restoration of the
+# tasks behind a per-org opt-in flag, not a straight `git revert`.
 
 
 class TestCheckExpiringCoverage:
@@ -3236,32 +3128,9 @@ class TestCheckExpiringCoverage:
         assert days_until == 10
 
 
-class TestProcessBatchEligibility:
-    """B.E.N.md 23.29-23.36 — process_batch_eligibility worker tests."""
-
-    # 23.35 — Commits at end
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_batch_commits(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import process_batch_eligibility
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        result = process_batch_eligibility(batch_id="batch-001", checks=[])
-        mock_db.commit.assert_called()
-
-    # 23.36 — Rollback on top-level exception
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_batch_rollback_on_exception(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import process_batch_eligibility
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.side_effect = Exception("DB error")
-        result = process_batch_eligibility(
-            batch_id="batch-001",
-            checks=[{"patient_id": "p1", "policy_id": "po1"}],
-        )
-        assert result is not None
+# TestProcessBatchEligibility was removed on 2026-05-26 along with the
+# process_batch_eligibility task function (see app/workers/ben_eligibility_tasks.py
+# header for context).
 
 
 # ===========================================================================
@@ -3590,6 +3459,203 @@ class TestE2EWorkflows:
         assert r.status_code == 200
         check_id = r.json()["check_id"]
         assert check_id is not None
+
+
+# ===========================================================================
+# Section 29 — ASO (self-insured trust) detection
+# ===========================================================================
+
+
+class TestAsoThinPatternDetector:
+    """`stedi_service._detect_aso_thin_pattern` identifies the thin-Active
+    response shape characteristic of ASO/self-insured trust plans.
+
+    Pattern (all must hold):
+      - is_active is True
+      - group_number is present
+      - no benefit cost fields populated
+      - at least one benefitsInformation entry with code "U"
+    """
+
+    @staticmethod
+    def _parsed(**overrides):
+        """Minimal parsed dict with the fields the detector reads."""
+        base = {
+            "is_active": True,
+            "subscriber_group_number": "P88833",
+            "group_number_from_response": None,
+            "copay_amount": None,
+            "coinsurance_percent": None,
+            "copay_oon_amount": None,
+            "coinsurance_oon_percent": None,
+            "ind_deductible_total": None,
+            "ind_deductible_remaining": None,
+            "fam_deductible_total": None,
+            "fam_deductible_remaining": None,
+            "ind_deductible_oon_total": None,
+            "fam_deductible_oon_total": None,
+            "ind_oop_max": None,
+            "ind_oop_remaining": None,
+            "fam_oop_max": None,
+            "fam_oop_remaining": None,
+            "mh_copay": None,
+            "mh_coinsurance_percent": None,
+            "sa_copay": None,
+            "sa_coinsurance_percent": None,
+        }
+        base.update(overrides)
+        return base
+
+    @staticmethod
+    def _response(eb_codes):
+        """Minimal raw 271 dict with the given EB codes."""
+        return {"benefitsInformation": [{"code": c} for c in eb_codes]}
+
+    def test_classic_aso_thin_active_pattern_is_detected(self):
+        """The SMW Local 73 / P88833 pattern: Active + group + EB*1 (Active
+        Coverage) + EB*U (Contact Following Entity) + no cost data."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(),
+            self._response(["1", "U", "V", "P"]),
+        )
+        assert result is True
+
+    def test_inactive_is_never_aso(self):
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(is_active=False),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_unknown_status_is_never_aso(self):
+        """is_active=None (Unknown / not yet determined) shouldn't trigger."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(is_active=None),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_missing_group_number_is_never_aso(self):
+        """Without a group_number we can't direct the agent to a specific
+        trust's customer-service — too thin to claim ASO with confidence."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(subscriber_group_number=None, group_number_from_response=None),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_populated_copay_disqualifies_aso(self):
+        """If the carrier surfaced a copay, the 271 isn't thin — not ASO."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(copay_amount=30.0),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_populated_deductible_disqualifies_aso(self):
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(ind_deductible_total=2000.0),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_populated_mh_copay_disqualifies_aso(self):
+        """MH-specific cost data still means the carrier surfaced benefits."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(mh_copay=40.0),
+            self._response(["1", "U"]),
+        )
+        assert result is False
+
+    def test_no_contact_following_entity_segment_disqualifies_aso(self):
+        """EB*U is the carrier explicitly redirecting to the trust's
+        administrator. Without it, the thin-Active shape could mean other
+        things (Stedi quirk, partial response) — don't claim ASO."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(),
+            self._response(["1", "V", "P"]),
+        )
+        assert result is False
+
+    def test_group_number_from_response_alternative_path(self):
+        """Some 271s populate planInformation.groupNumber instead of
+        subscriber.groupNumber. Either source should be acceptable."""
+        from app.services.stedi_service import StediService
+
+        result = StediService._detect_aso_thin_pattern(
+            self._parsed(
+                subscriber_group_number=None,
+                group_number_from_response="P88833",
+            ),
+            self._response(["1", "U"]),
+        )
+        assert result is True
+
+
+class TestAsoEndToEndParseResponse:
+    """parse_response sets is_aso correctly on the parsed dict."""
+
+    def test_parse_response_sets_is_aso_on_synthetic_aso_271(self):
+        """Synthetic BCBS IL / SMW-style 271 — Active, group P88833, EB*U,
+        no cost data — should come out with parsed['is_aso'] == True."""
+        from app.services.stedi_service import StediService
+
+        svc = StediService.__new__(StediService)  # skip __init__ (no API key needed)
+        response = {
+            "planStatus": [{"statusCode": "1", "status": "Active Coverage"}],
+            "subscriber": {
+                "firstName": "JESUS",
+                "lastName": "MURILLO",
+                "groupNumber": "P88833",
+            },
+            "payer": {"name": "BLUE CROSS AND BLUE SHIELD OF ILLINOIS"},
+            "benefitsInformation": [
+                {"code": "1", "serviceTypeCodes": ["30"], "planCoverage": "PREFERRED PROVIDER OPTION PLUS MEDICAL"},
+                {"code": "U", "name": "Contact Following Entity for Eligibility or Benefit Info"},
+                {"code": "V", "name": "Cannot Process"},
+                {"code": "P", "name": "Benefit Disclaimer"},
+            ],
+        }
+        parsed = svc.parse_response(response)
+        assert parsed["is_aso"] is True
+
+    def test_parse_response_fully_insured_response_is_not_aso(self):
+        """Same shape but with a copay → not ASO."""
+        from app.services.stedi_service import StediService
+
+        svc = StediService.__new__(StediService)
+        response = {
+            "planStatus": [{"statusCode": "1", "status": "Active Coverage"}],
+            "subscriber": {
+                "firstName": "JANE",
+                "lastName": "DOE",
+                "groupNumber": "12345",
+            },
+            "payer": {"name": "AETNA"},
+            "benefitsInformation": [
+                {"code": "1", "serviceTypeCodes": ["30"]},
+                {"code": "B", "serviceTypeCodes": ["MH"], "benefitAmount": "30", "name": "Co-Payment"},
+                {"code": "U"},
+            ],
+        }
+        parsed = svc.parse_response(response)
+        assert parsed["is_aso"] is False
 
 
 # ===========================================================================

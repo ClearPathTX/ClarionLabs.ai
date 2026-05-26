@@ -42,6 +42,7 @@ INCLUDE_MODULES = [
     'app.workers.demo_tasks',
     'app.workers.meta_leads_webhook_tasks',
     'app.workers.meta_lead_transfer_tasks',
+    'app.workers.ctm_call_transfer_tasks',
     # Phase 1 scaling plan — CloudWatch custom metric publishers
     'app.workers.db_pool_metrics_tasks',
     'app.workers.http_metrics_tasks',
@@ -142,6 +143,7 @@ celery_config['task_routes'] = {
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
     'app.workers.schedule_tasks.*':                 {'queue': 'batch'},
+    'app.workers.ctm_call_transfer_tasks.*':        {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
@@ -293,11 +295,10 @@ celery_app.conf.beat_schedule = {
     # the copy-generation UI ships and rows start flowing.
 
     # B.E.N. Eligibility Tasks
-    'ben-auto-reverify-census': {
-        'task': 'app.workers.ben_eligibility_tasks.auto_reverify_census',
-        'schedule': crontab(hour=8, minute=0),  # Run daily at 8 AM - re-verify stale eligibility checks
-        'options': {'expires': 3600}
-    },
+    # auto_reverify_census REMOVED 2026-05-26 — was re-running 270/271
+    # against Stedi for stale patients without rep authorization, causing
+    # support tickets and unnecessary payer load. Task code deleted entirely
+    # so it can't be re-enabled by accident.
     'ben-check-expiring-coverage': {
         'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
@@ -533,6 +534,14 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 600}
     },
     # =========================================================================
+    # CTM CALL TRANSFER (CTM calls → tenant orgs, by tracking_source)
+    # =========================================================================
+    'transfer-ctm-calls-to-tenant-orgs': {
+        'task': 'app.workers.ctm_call_transfer_tasks.sync_all_ctm_call_transfers',
+        'schedule': crontab(hour=6, minute=0),  # Daily at 6 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
     # DIALER CALL-ATTEMPT FINALIZER
     # Recovers rows stuck at outcome=NULL (dropped webhook, cross-instance race,
     # silent analytics exception). Queries Twilio REST to get the real state.
@@ -633,6 +642,13 @@ celery_app.conf.beat_schedule = {
     'send-weekly-schedule-digest': {
         'task': 'app.workers.schedule_tasks.send_weekly_schedule_digest',
         'schedule': crontab(day_of_week=0, hour=18, minute=0),
+        'options': {'expires': 7200}
+    },
+    # Rotation engine — materializes the next 4 weeks of shifts for every
+    # active ScheduleRotation. Runs 15 minutes after template expansion.
+    'expand-active-rotations': {
+        'task': 'app.workers.schedule_tasks.expand_active_rotations',
+        'schedule': crontab(hour=2, minute=15),
         'options': {'expires': 7200}
     },
 }

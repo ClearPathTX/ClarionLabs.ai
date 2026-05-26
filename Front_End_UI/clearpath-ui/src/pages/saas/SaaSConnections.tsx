@@ -308,6 +308,12 @@ export const ConnectionsPanel = () => {
     const meta = SERVICE_META[service]
     if (!meta) return
 
+    // Any settings-initiated connect should not honor a leftover registration
+    // return URL — clearing here covers the case where a user abandoned
+    // /saas/register after kicking off Meta OAuth, then later returned to
+    // Settings to connect a different service.
+    try { localStorage.removeItem('meta_oauth_return') } catch { /* noop */ }
+
     if (meta.connectionType === 'api_key') {
       setCtmReconnectId(connectionId || null)
       setShowCTMModal(true)
@@ -426,6 +432,11 @@ export const ConnectionsPanel = () => {
   const handleMetaOAuth = async () => {
     setMetaConnecting(true)
     setError(null)
+
+    // Clear any stale meta_oauth_return left over from a previous registration
+    // flow. Settings-initiated OAuth should always fall back to
+    // /saas/settings?tab=connections, never bounce back to /saas/register.
+    try { localStorage.removeItem('meta_oauth_return') } catch { /* noop */ }
 
     try {
       const authUrl = await saasApi.getOAuthUrl(

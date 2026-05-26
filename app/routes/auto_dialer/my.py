@@ -2384,10 +2384,28 @@ async def submit_lead_decision(
     if request.decision not in ['claim', 'keep_in_dialer']:
         raise HTTPException(status_code=400, detail="Decision must be 'claim' or 'keep_in_dialer'")
 
-    lead = marketing_db.query(PowerDialerLead).filter(
-        PowerDialerLead.id == int(request.lead_id),
-        PowerDialerLead.organization_id == ctx.org_id,
-    ).first()
+    # lead_id may arrive as the integer PK (normal path) or, occasionally,
+    # a non-numeric string like a meta_lead_id / UUID when the claim modal
+    # was populated from a non-integer source. Resolve either way instead
+    # of `int(...)` crashing the request with an unhandled ValueError —
+    # an uncaught exception here bypasses CORSMiddleware and the browser
+    # reports a misleading "No Access-Control-Allow-Origin" error.
+    raw_lead_id = (request.lead_id or "").strip()
+    lead = None
+    if raw_lead_id.isdigit():
+        lead = marketing_db.query(PowerDialerLead).filter(
+            PowerDialerLead.id == int(raw_lead_id),
+            PowerDialerLead.organization_id == ctx.org_id,
+        ).first()
+    if lead is None and raw_lead_id:
+        logger.warning(
+            f"lead-decision: non-numeric lead_id={raw_lead_id!r} from "
+            f"user_id={current_user.id}; falling back to meta_lead_id lookup"
+        )
+        lead = marketing_db.query(PowerDialerLead).filter(
+            PowerDialerLead.meta_lead_id == raw_lead_id,
+            PowerDialerLead.organization_id == ctx.org_id,
+        ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -2447,12 +2465,14 @@ async def submit_lead_decision(
     marketing_db.commit()
 
     # Track claim/keep decision in analytics DB (dialer_call_attempts)
-    # Find the most recent call attempt for this lead and update its outcome
+    # Find the most recent call attempt for this lead and update its outcome.
+    # Use the resolved integer PK from the lead we just loaded — request.lead_id
+    # may be a meta_lead_id string and dialer_call_attempts.lead_id is Integer.
     try:
         from app.models.sqlalchemy_models import DialerCallAttemptDB
         with SessionLocal() as analytics_db:
             recent_attempt = analytics_db.query(DialerCallAttemptDB).filter(
-                DialerCallAttemptDB.lead_id == int(request.lead_id),
+                DialerCallAttemptDB.lead_id == lead.id,
                 DialerCallAttemptDB.rep_id == current_user.id,
             ).order_by(DialerCallAttemptDB.started_at.desc()).first()
             if recent_attempt:

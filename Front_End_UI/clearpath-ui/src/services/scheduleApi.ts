@@ -6,12 +6,26 @@
 import { API_URL } from '../config'
 import { apiFetch } from './apiFetch'
 import type {
+  ActivateRotationRequest,
+  ActivateRotationResponse,
   AssignSlotRequest,
+  AutoFillRequest,
+  AutoFillResponse,
+  ConstraintProfileCreate,
+  ConstraintProfileRead,
+  ConstraintProfileUpdate,
   DropRequestCreate,
   DropRequestListResponse,
   DropRequestRead,
+  RepAttributeRead,
+  RepAttributeUpdate,
   RepWeekResponse,
   RepWeekUsage,
+  RotationCreate,
+  RotationDetail,
+  RotationRead,
+  RotationSlotsReplaceRequest,
+  RotationUpdate,
   ShiftCreateRequest,
   ShiftEventLogResponse,
   ShiftListResponse,
@@ -22,6 +36,7 @@ import type {
   TemplateExpandResponse,
   TemplateRead,
   TemplateUpdateRequest,
+  ValidationResponse,
 } from '../types/schedule'
 
 class ScheduleApi {
@@ -271,6 +286,159 @@ class ScheduleApi {
       body: JSON.stringify(payload),
     })
     if (!res.ok) throw new Error(`Failed to expand template (${res.status})`)
+    return res.json()
+  }
+
+  // -------------------------------------------------------------------------
+  // Rotation engine — constraint profiles
+  // -------------------------------------------------------------------------
+
+  async listConstraintProfiles(): Promise<ConstraintProfileRead[]> {
+    const res = await apiFetch(`${this.baseUrl}/constraint-profiles`)
+    if (!res.ok) throw new Error(`Failed to list profiles (${res.status})`)
+    return res.json()
+  }
+
+  async createConstraintProfile(
+    payload: ConstraintProfileCreate,
+  ): Promise<ConstraintProfileRead> {
+    const res = await apiFetch(`${this.baseUrl}/constraint-profiles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(`Failed to create profile (${res.status})`)
+    return res.json()
+  }
+
+  async updateConstraintProfile(
+    profileId: string,
+    payload: ConstraintProfileUpdate,
+  ): Promise<ConstraintProfileRead> {
+    const res = await apiFetch(`${this.baseUrl}/constraint-profiles/${profileId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(`Failed to update profile (${res.status})`)
+    return res.json()
+  }
+
+  // -------------------------------------------------------------------------
+  // Rotation engine — rep attributes
+  // -------------------------------------------------------------------------
+
+  async listRepAttributes(): Promise<RepAttributeRead[]> {
+    const res = await apiFetch(`${this.baseUrl}/rep-attributes`)
+    if (!res.ok) throw new Error(`Failed to list rep attributes (${res.status})`)
+    return res.json()
+  }
+
+  async updateRepAttribute(
+    userId: number,
+    payload: RepAttributeUpdate,
+  ): Promise<RepAttributeRead> {
+    const res = await apiFetch(`${this.baseUrl}/rep-attributes/${userId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(`Failed to update rep attribute (${res.status})`)
+    return res.json()
+  }
+
+  // -------------------------------------------------------------------------
+  // Rotation engine — rotations
+  // -------------------------------------------------------------------------
+
+  async listRotations(status?: 'draft' | 'active' | 'archived'): Promise<RotationRead[]> {
+    const qs = status ? `?status=${status}` : ''
+    const res = await apiFetch(`${this.baseUrl}/rotations${qs}`)
+    if (!res.ok) throw new Error(`Failed to list rotations (${res.status})`)
+    return res.json()
+  }
+
+  async getRotation(rotationId: string): Promise<RotationDetail> {
+    const res = await apiFetch(`${this.baseUrl}/rotations/${rotationId}`)
+    if (!res.ok) throw new Error(`Failed to load rotation (${res.status})`)
+    return res.json()
+  }
+
+  async createRotation(payload: RotationCreate): Promise<RotationDetail> {
+    const res = await apiFetch(`${this.baseUrl}/rotations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(`Failed to create rotation (${res.status})`)
+    return res.json()
+  }
+
+  async updateRotation(
+    rotationId: string,
+    payload: RotationUpdate,
+  ): Promise<RotationDetail> {
+    const res = await apiFetch(`${this.baseUrl}/rotations/${rotationId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(`Failed to update rotation (${res.status})`)
+    return res.json()
+  }
+
+  async replaceRotationSlots(
+    rotationId: string,
+    payload: RotationSlotsReplaceRequest,
+  ): Promise<RotationDetail> {
+    const res = await apiFetch(`${this.baseUrl}/rotations/${rotationId}/slots`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(`Failed to save rotation grid (${res.status})`)
+    return res.json()
+  }
+
+  async validateRotation(rotationId: string): Promise<ValidationResponse> {
+    const res = await apiFetch(`${this.baseUrl}/rotations/${rotationId}/validate`, {
+      method: 'POST',
+    })
+    if (!res.ok) throw new Error(`Failed to validate rotation (${res.status})`)
+    return res.json()
+  }
+
+  async autoFillRotation(
+    rotationId: string,
+    payload: AutoFillRequest = { only_unassigned: true },
+  ): Promise<AutoFillResponse> {
+    const res = await apiFetch(`${this.baseUrl}/rotations/${rotationId}/auto-fill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(`Failed to auto-fill rotation (${res.status})`)
+    return res.json()
+  }
+
+  async activateRotation(
+    rotationId: string,
+    payload: ActivateRotationRequest = { horizon_weeks: 4 },
+  ): Promise<ActivateRotationResponse> {
+    const res = await apiFetch(`${this.baseUrl}/rotations/${rotationId}/activate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(`Failed to activate rotation (${res.status})`)
+    return res.json()
+  }
+
+  async archiveRotation(rotationId: string): Promise<RotationRead> {
+    const res = await apiFetch(`${this.baseUrl}/rotations/${rotationId}/archive`, {
+      method: 'POST',
+    })
+    if (!res.ok) throw new Error(`Failed to archive rotation (${res.status})`)
     return res.json()
   }
 }

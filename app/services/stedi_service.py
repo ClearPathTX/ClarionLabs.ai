@@ -55,16 +55,54 @@ _UMBRELLA_STC = "30"
 # AAA error codes Stedi/payers return when a 270 lookup is rejected. Mapped to a
 # short, action-oriented message the agent sees in the UI banner. Codes not in
 # this map fall back to the raw description from the AAA entry.
+#
+# Each message follows the same structure:
+#   1. Plain-English statement of what was wrong (no EDI jargon)
+#   2. Specific field(s) to verify against the patient's insurance card
+#   3. What to try if the field already looks correct
+#
+# Maintenance: when adding codes, prefer specificity over generality so the rep
+# knows exactly which input to fix. Vague "verify everything" messages waste time.
 _AAA_CODE_USER_MESSAGE: Dict[str, str] = {
+    # --- System / payer-side issues (rep should retry or escalate, not edit) ---
+    "04": "The payer reports an authorization or access restriction. Contact the payer's provider services line.",
+    "41": "The provider's account isn't authorized to query this payer. Check enrollment status with the payer.",
     "42": "The payer's system is temporarily unavailable. Wait a few minutes and re-run.",
-    "43": "Provider identification (NPI) was rejected by the payer. Verify the facility's NPI.",
-    "51": "The provider isn't on file with this payer. Confirm enrollment or use a different facility.",
-    "65": "The patient name format was rejected. Re-enter the name exactly as it appears on the card.",
-    "71": "The patient's date of birth doesn't match the payer's record. Verify DOB.",
-    "72": "The member ID was rejected. Re-check the format and re-enter.",
-    "73": "The subscriber name was rejected. Re-enter exactly as it appears on the card (apostrophes, hyphens, spaces matter).",
-    "75": "The payer couldn't locate this subscriber. Verify name, DOB, and member ID — or try Insurance Discovery.",
     "80": "The payer didn't respond in time. Re-run the verification.",
+    "T4": "The payer name on the 271 came back missing. Re-run; if it persists, the payer routing may be misconfigured.",
+
+    # --- Provider-side issues (NPI / enrollment) ---
+    "43": "The facility's NPI was rejected. Verify the NPI in Settings → Facility, and confirm the facility is enrolled with this payer.",
+    "44": "Too many lookups for this provider with this payer today. Wait a few minutes or contact the payer.",
+    "47": "The provider's taxonomy code was rejected. Check the facility's taxonomy in Settings (e.g. 261QR0405X for SUD facilities).",
+    "48": "The provider's specialty was rejected by the payer. Verify the taxonomy code in Settings → Facility.",
+    "49": "This is an HMO that requires the member's PCP to query benefits. Have the patient's PCP run the verification, or contact the payer directly.",
+    "50": "The provider isn't eligible to query eligibility for this payer (typically a credentialing or facility-type issue). Contact the payer's provider services.",
+    "51": "The provider isn't on file with this payer. Confirm the NPI is enrolled, or use a different facility.",
+    "52": "The provider wasn't enrolled with this payer on the date of service. Verify enrollment dates.",
+    "76": "The payer has a duplicate record for this NPI. Contact the payer's provider services to resolve.",
+    "97": "The facility's address on file with the payer is missing or invalid. Update with the payer.",
+
+    # --- Patient-side issues (rep should re-check what they entered) ---
+    "57": "The date of service entered is invalid. Verify the date of service field.",
+    "58": "The patient's date of birth is missing or in the wrong format. Re-enter the DOB.",
+    "60": "The patient's DOB falls after the date of service entered. Verify DOB and date of service.",
+    "61": "The payer has this patient marked as deceased before the date of service. Verify the patient's identity with the cardholder, or contact the payer.",
+    "62": "The date of service is too far in the past for the payer to verify. Re-run with today's date.",
+    "63": "The date of service is too far in the future. Re-run with today's date or a near-term DOS.",
+    "64": "The dependent ID is missing. If the patient is NOT the subscriber, enter the subscriber's info and select the correct relationship.",
+    "65": "The patient name was rejected by the payer's name-format check. Re-enter exactly as it appears on the insurance card — including spaces, hyphens, apostrophes, and suffixes (Jr., III, etc.).",
+    "66": "The payer flagged this record as confidentiality-restricted (e.g. minor on a parent's plan). Contact the payer directly.",
+    "67": "The payer couldn't find this patient. Double-check the spelling of the name and the DOB against the insurance card.",
+    "68": "The payer found multiple matches for this patient. Add the subscriber's information if the patient is a dependent, or contact the payer.",
+    "69": "The gender entered doesn't match what the payer has on file. Verify the gender field — or it may be a name/DOB mismatch the payer is flagging this way.",
+    "71": "The patient's date of birth doesn't match the payer's records. Verify the DOB exactly as it appears on the insurance card.",
+    "72": "The member ID was rejected by the payer. Re-check the member ID against the insurance card — watch for typos, missing/extra digits, and confusing characters (0/O, 1/l/I).",
+    "73": "The patient name doesn't match the payer's records. Re-enter exactly as it appears on the insurance card — apostrophes, hyphens, spaces, and suffixes all matter. If the card has a middle initial, try including it in the first-name field.",
+    "75": "The payer couldn't locate this member. Verify name, DOB, AND member ID against the insurance card. If all three look right, try Insurance Discovery to confirm coverage exists.",
+    "77": "The payer recognizes the subscriber but not this patient. If the patient is a dependent, make sure the dependent's name and DOB are entered correctly and the relationship is set (spouse/child).",
+    "78": "The payer found this person but they aren't currently enrolled in the plan you queried. Coverage may have ended. Verify with the patient or run Insurance Discovery.",
+    "79": "The payer couldn't identify this patient at all. Verify all three: full name spelling, date of birth, AND member ID against the insurance card. A single wrong character is enough to trigger this.",
 }
 
 
@@ -1117,6 +1155,9 @@ class StediService:
             # policy.payer_name even past the "already canonical" guard.
             "payer_name_resolved_from_prefix": False,
 
+            # ASO (self-insured trust) detection. See _detect_aso_thin_pattern.
+            "is_aso": None,
+
             # Additional plan details
             "plan_number": None,
             "group_number_from_response": None,
@@ -1274,6 +1315,12 @@ class StediService:
             # Payer notes
             "payer_notes": None,
             "bh_benefits_note": None,
+
+            # Provider-affiliation status (HMO/EPO plans use net="N" as an
+            # affiliation flag, not a tier flag; see _hmo_affiliation_remap docs)
+            "provider_affiliation_status": None,  # "affiliated" | "non_affiliated" | None
+            "plan_is_hmo_like": False,  # HM/HN/EP — no real OON tier exists
+            "non_affiliated_remap_applied": False,  # True when HMO net="N" was remapped to INN
 
             # Stedi IDs
             "stedi_eligibility_search_id": response.get("eligibilitySearchId"),
@@ -1619,17 +1666,85 @@ class StediService:
         benefits = response.get("benefitsInformation", [])
         payer_notes_list = []
 
+        # ---------------------------------------------------------------
+        # HMO/EPO non-affiliated remap (ClickUp: BCBS-TX MyBlue Health probe)
+        # ---------------------------------------------------------------
+        # When the patient's plan is an HMO (HM/HN) or EPO (EP), there is no
+        # structured out-of-network tier — non-emergency OON care is simply not
+        # covered. If the payer returns financials tagged inPlanNetworkIndicator
+        # ="N" *along with* a "BENEFITS RETURNED BASED ON NON-AFFILIATED PROVIDER
+        # STATUS." (or similar) note, the "N" is the payer's way of flagging
+        # provider-affiliation status, not a benefit tier. The dollar values are
+        # the plan's only set of values — which IS the in-network tier.
+        #
+        # Gate: BOTH signals required (HMO-like insurance code AND explicit
+        # non-affiliated text). Without both, we leave behavior unchanged.
+        HMO_LIKE_INSURANCE_CODES = {"HM", "HN", "EP"}
+        NON_AFFILIATED_PHRASES = (
+            "NON-AFFILIATED PROVIDER",
+            "NON AFFILIATED PROVIDER",
+            "OUT-OF-AREA PROVIDER",
+            "OUT OF AREA PROVIDER",
+            "NOT CONTRACTED",
+            "NON-PARTICIPATING PROVIDER",
+            "NON PARTICIPATING PROVIDER",
+        )
+
+        plan_is_hmo_like = any(
+            b.get("insuranceTypeCode") in HMO_LIKE_INSURANCE_CODES
+            for b in benefits
+        )
+        non_affiliated_text_found = False
+        for b in benefits:
+            for ai in (b.get("additionalInformation") or []):
+                desc = (ai.get("description") or "").upper()
+                if any(p in desc for p in NON_AFFILIATED_PHRASES):
+                    non_affiliated_text_found = True
+                    break
+            if non_affiliated_text_found:
+                break
+
+        parsed["plan_is_hmo_like"] = plan_is_hmo_like
+        # Surface the non_affiliated status for ALL plan types (HMO/EPO/PPO/POS)
+        # so the UI banner can render with appropriate copy. The data REMAP (N→INN)
+        # remains gated on HMO/EPO only — PPO/POS legitimately have an OON tier
+        # so we don't know whether non-affiliated PPO values are INN or OON.
+        if non_affiliated_text_found:
+            parsed["provider_affiliation_status"] = "non_affiliated"
+        elif plan_is_hmo_like:
+            # HMO with no non-affiliated text → provider is affiliated. For PPO
+            # we can't infer "affiliated" from absence (most PPO 271s never
+            # mention affiliation), so leave it None.
+            parsed["provider_affiliation_status"] = "affiliated"
+
+        remap_n_to_inn = plan_is_hmo_like and non_affiliated_text_found
+        parsed["non_affiliated_remap_applied"] = remap_n_to_inn
+        if remap_n_to_inn:
+            logger.info(
+                "HMO/EPO non-affiliated remap applied — routing net='N' financials "
+                "to in-network columns (plan has no real OON tier)"
+            )
+        elif non_affiliated_text_found:
+            logger.info(
+                "Non-HMO non-affiliated provider detected (plan_type=%s) — "
+                "banner will render, but values stay in OON columns",
+                parsed.get("plan_type"),
+            )
+
         # Pre-scan for explicit OON entries so the net="W" mirror logic knows
         # when to defer. See _process_benefit's code-"C"/"G" branches.
-        has_explicit_oon_deductible = any(
+        # When the HMO non-affiliated remap is active, every "N" becomes INN
+        # so there are no "explicit OON" entries to defer to — skip the W mirror
+        # gating entirely (it doesn't apply).
+        has_explicit_oon_deductible = (not remap_n_to_inn) and any(
             b.get("code") == "C" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
-        has_explicit_oon_oop = any(
+        has_explicit_oon_oop = (not remap_n_to_inn) and any(
             b.get("code") == "G" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
-        has_explicit_oon_limits = any(
+        has_explicit_oon_limits = (not remap_n_to_inn) and any(
             b.get("code") == "F" and b.get("inPlanNetworkIndicatorCode") == "N"
             for b in benefits
         )
@@ -1640,11 +1755,53 @@ class StediService:
                 has_explicit_oon_deductible=has_explicit_oon_deductible,
                 has_explicit_oon_oop=has_explicit_oon_oop,
                 has_explicit_oon_limits=has_explicit_oon_limits,
+                remap_n_to_inn=remap_n_to_inn,
             )
 
         # Combine payer notes
         if payer_notes_list:
             parsed["payer_notes"] = "\n".join(payer_notes_list)
+
+        # General-tier fallback for HMO/EPO non-affiliated plans:
+        # BCBS-TX and similar payers often return copay/coinsurance only with
+        # service-type-specific scopes (STC 51 emergency-accident, 52 emergency-
+        # medical, UC urgent-care) — no STC 30 "general" entry. For HMO/EPO
+        # plans where the remap is active, those values ARE the plan's only
+        # tier and effectively describe the patient's out-of-pocket exposure.
+        # Promote the first emergency/urgent-care percentage and copay into
+        # the general copay_amount/coinsurance_percent columns so the UI's
+        # "Your Coverage" summary doesn't show dashes.
+        if remap_n_to_inn:
+            if parsed["coinsurance_percent"] is None:
+                for b in benefits:
+                    if b.get("code") != "A":
+                        continue
+                    stcs_b = b.get("serviceTypeCodes") or []
+                    if any(s in stcs_b for s in ("51", "52", "UC")):
+                        pct_raw = b.get("benefitPercent")
+                        if pct_raw is None:
+                            continue
+                        try:
+                            pct_val = float(pct_raw)
+                            pct_int = int(pct_val * 100) if pct_val <= 1 else int(pct_val)
+                            parsed["coinsurance_percent"] = pct_int
+                            break
+                        except (TypeError, ValueError):
+                            continue
+            if parsed["copay_amount"] is None:
+                for b in benefits:
+                    if b.get("code") != "B":
+                        continue
+                    stcs_b = b.get("serviceTypeCodes") or []
+                    if any(s in stcs_b for s in ("51", "52", "UC")):
+                        amt_raw = b.get("benefitAmount")
+                        if amt_raw is None:
+                            continue
+                        try:
+                            parsed["copay_amount"] = float(amt_raw)
+                            break
+                        except (TypeError, ValueError):
+                            continue
 
         # Detect single-service-type rejection (e.g. Anthem CA / CareFirst)
         # These payers require one service type per transaction; BH-specific codes are
@@ -1691,7 +1848,61 @@ class StediService:
             if parsed["plan_type"] and parsed["plan_name"]:
                 break
 
+        parsed["is_aso"] = self._detect_aso_thin_pattern(parsed, response)
+
         return parsed
+
+    @staticmethod
+    def _detect_aso_thin_pattern(parsed: Dict[str, Any], response: Dict[str, Any]) -> bool:
+        """ASO (self-insured trust) plans: the carrier (BCBS, Aetna, etc.) admins
+        the network and confirms eligibility, but the trust's SPD owns benefit
+        terms — so the 271 comes back Active with a group/plan name and an
+        EB*U "Contact Following Entity" pointing to customer service, but no
+        copay/deductible/coinsurance fields populated.
+
+        EDI cleverness won't surface those benefits (per-STC retries return the
+        same thin response — see scripts/bcbs_il_stc_probe.py). The UI needs to
+        render a dedicated banner instead of an empty benefits panel.
+
+        Conservative detection — all must hold:
+          - is_active is True (carrier confirmed eligibility)
+          - group_number present (subscriber.groupNumber or planInformation)
+          - no cost data populated on any standard benefit field
+          - at least one benefitsInformation entry with code "U" (Contact
+            Following Entity for Eligibility or Benefit Info)
+        """
+        if parsed.get("is_active") is not True:
+            return False
+
+        group_number = parsed.get("subscriber_group_number") or parsed.get("group_number_from_response")
+        if not group_number:
+            return False
+
+        # If any cost-bearing field is populated, the carrier did surface
+        # benefits — this is not an ASO thin-Active case.
+        cost_fields = (
+            "copay_amount", "coinsurance_percent",
+            "copay_oon_amount", "coinsurance_oon_percent",
+            "ind_deductible_total", "ind_deductible_remaining",
+            "fam_deductible_total", "fam_deductible_remaining",
+            "ind_deductible_oon_total", "fam_deductible_oon_total",
+            "ind_oop_max", "ind_oop_remaining",
+            "fam_oop_max", "fam_oop_remaining",
+            "mh_copay", "mh_coinsurance_percent",
+            "sa_copay", "sa_coinsurance_percent",
+        )
+        if any(parsed.get(f) is not None for f in cost_fields):
+            return False
+
+        benefits_info = response.get("benefitsInformation", []) or []
+        has_contact_following_entity = any(
+            isinstance(b, dict) and b.get("code") == "U"
+            for b in benefits_info
+        )
+        if not has_contact_following_entity:
+            return False
+
+        return True
 
     def _process_benefit(
         self,
@@ -1701,6 +1912,7 @@ class StediService:
         has_explicit_oon_deductible: bool = True,
         has_explicit_oon_oop: bool = True,
         has_explicit_oon_limits: bool = True,
+        remap_n_to_inn: bool = False,
     ):
         """Process a single benefit entry and update parsed dict.
 
@@ -1710,6 +1922,12 @@ class StediService:
         columns (Aetna POS II pattern — "W" means "applies to both networks").
         Defaults to True (safe — skip mirror) for back-compat with callers that
         don't pre-scan the response.
+
+        remap_n_to_inn: when True, treat ``inPlanNetworkIndicatorCode="N"`` as
+        in-network. Set by the caller after the HMO/EPO non-affiliated-provider
+        detection — for those plans, "N" is a provider-affiliation flag rather
+        than a benefit-tier flag, and the dollar values are the plan's only
+        (i.e. in-network) tier.
         """
         code = benefit.get("code")
         name = benefit.get("name", "")
@@ -1723,7 +1941,9 @@ class StediService:
         is_hospital_outpatient = "48" in stcs
         is_pharmacy = "88" in stcs
         is_urgent_care = "UC" in stcs
-        is_emergency = "ER" in stcs or "86" in stcs
+        # STC 51 = "Hospital - Emergency Accident", 52 = "Hospital - Emergency Medical",
+        # ER = "Emergency Services", 86 = "Emergency Room". All four are emergency-tier.
+        is_emergency = "ER" in stcs or "86" in stcs or "51" in stcs or "52" in stcs
         # Residential and PHP — note these STCs are NOT included in is_mh/is_sa above
         is_residential = "BH" in stcs or "BJ" in stcs
         is_php = any(s in stcs for s in ["A8", "82", "83", "BB"])
@@ -1737,6 +1957,12 @@ class StediService:
         network = benefit.get("inPlanNetworkIndicatorCode", "")
         is_in_network = network in ["Y", "W", ""]  # Y=Yes, W=Not applicable, empty=assume in-network
         is_out_of_network = network == "N"
+        # HMO/EPO non-affiliated remap: when the plan has no real OON tier,
+        # treat the "N" tag as a provider-affiliation flag and route the values
+        # to the in-network columns. (See pre-scan block in parse_response.)
+        if remap_n_to_inn and is_out_of_network:
+            is_in_network = True
+            is_out_of_network = False
         # "W" (EDI "Not Applicable") is commonly used by POS-style payers (Aetna POS II etc.)
         # to signal "value applies to both INN and OON." Used in code-C/G branches below to
         # mirror the INN value into OON columns when the response has no explicit net="N"
@@ -2236,8 +2462,36 @@ class StediService:
         Returns list of benefit dicts for ben_benefits table.
         """
         benefits = []
+        raw_benefits = response.get("benefitsInformation", [])
 
-        for benefit in response.get("benefitsInformation", []):
+        # HMO/EPO non-affiliated remap (matches parse_response logic). When the
+        # plan has no real OON tier (HM/HN/EP) AND the payer flagged the
+        # transaction "non-affiliated provider", treat net="N" as in-network at
+        # the per-benefit row level too, so the UI tabs split correctly.
+        HMO_LIKE_INSURANCE_CODES = {"HM", "HN", "EP"}
+        NON_AFFILIATED_PHRASES = (
+            "NON-AFFILIATED PROVIDER", "NON AFFILIATED PROVIDER",
+            "OUT-OF-AREA PROVIDER", "OUT OF AREA PROVIDER",
+            "NOT CONTRACTED",
+            "NON-PARTICIPATING PROVIDER", "NON PARTICIPATING PROVIDER",
+        )
+        _plan_is_hmo_like = any(
+            b.get("insuranceTypeCode") in HMO_LIKE_INSURANCE_CODES
+            for b in raw_benefits
+        )
+        _non_affiliated = False
+        if _plan_is_hmo_like:
+            for b in raw_benefits:
+                for ai in (b.get("additionalInformation") or []):
+                    if any(p in (ai.get("description") or "").upper()
+                           for p in NON_AFFILIATED_PHRASES):
+                        _non_affiliated = True
+                        break
+                if _non_affiliated:
+                    break
+        _remap_n_to_inn = _plan_is_hmo_like and _non_affiliated
+
+        for benefit in raw_benefits:
             # Extract first related entity info if available
             related_entities = benefit.get("benefitsRelatedEntities", [])
             entity_info = related_entities[0] if related_entities else {}
@@ -2297,7 +2551,10 @@ class StediService:
                     benefit.get("coverageLevel")
                 ),
                 "in_plan_network_indicator": benefit.get("inPlanNetworkIndicatorCode"),
-                "is_in_network": benefit.get("inPlanNetworkIndicatorCode") in ["Y", "W", None, ""],
+                "is_in_network": (
+                    benefit.get("inPlanNetworkIndicatorCode") in ["Y", "W", None, ""]
+                    or (_remap_n_to_inn and benefit.get("inPlanNetworkIndicatorCode") == "N")
+                ),
                 "benefit_amount": None,
                 "benefit_percent": None,
                 "benefit_quantity": None,

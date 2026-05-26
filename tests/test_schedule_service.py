@@ -255,6 +255,22 @@ def test_list_admin_shifts_does_not_leak_across_orgs(db, orgs_and_users):
     assert [s.name for s in b_shifts] == ["Beta-only"]
 
 
+def test_list_admin_shifts_hides_cancelled_by_default(db, orgs_and_users):
+    ctx = _ctx(orgs_and_users)
+    keep = schedule_service.create_one_off_shift(db, ctx, _shift_payload(shift_date=date(2026, 6, 1), name="Keep"))
+    dropped = schedule_service.create_one_off_shift(db, ctx, _shift_payload(shift_date=date(2026, 6, 3), name="Cancelled"))
+
+    from app.models.sqlalchemy_models import ScheduleShift
+    db.query(ScheduleShift).filter(ScheduleShift.id == dropped.id).update({"status": "cancelled"})
+    db.commit()
+
+    default_view = schedule_service.list_admin_shifts(db, ctx, date(2026, 6, 1), date(2026, 6, 7))
+    assert [s.name for s in default_view] == ["Keep"]
+
+    full_view = schedule_service.list_admin_shifts(db, ctx, date(2026, 6, 1), date(2026, 6, 7), include_cancelled=True)
+    assert {s.name for s in full_view} == {"Keep", "Cancelled"}
+
+
 # ---------------------------------------------------------------------------
 # list_rep_week
 # ---------------------------------------------------------------------------

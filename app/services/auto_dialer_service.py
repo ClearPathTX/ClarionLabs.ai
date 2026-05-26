@@ -1292,6 +1292,14 @@ class AutoDialerService:
                         PowerDialerLead.next_retry_at <= now
                     ),
 
+                    # Brand-new leads must age >=15 min before they're dialable.
+                    # Retry/scheduled leads have their own cadence (next_retry_at) and bypass this.
+                    or_(
+                        PowerDialerLead.dialer_status != 'new',
+                        func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+                            <= now - timedelta(minutes=15),
+                    ),
+
                     # Must not have exhausted attempts - use dynamic max based on lead age
                     or_(
                         PowerDialerLead.attempts < dynamic_max_attempts,
@@ -1511,6 +1519,14 @@ class AutoDialerService:
                         PowerDialerLead.attempts == 0,  # Reset leads are always ready
                         PowerDialerLead.next_retry_at.is_(None),
                         PowerDialerLead.next_retry_at <= now
+                    ),
+
+                    # Brand-new leads must age >=15 min before they're dialable.
+                    # Retry leads bypass this (they've already been worked).
+                    or_(
+                        PowerDialerLead.dialer_status != 'new',
+                        func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+                            <= now - timedelta(minutes=15),
                     ),
 
                     # Must not have exhausted attempts for current age bracket

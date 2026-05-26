@@ -355,6 +355,7 @@ class SmartVerifyResponse(BaseModel):
     check_id: Optional[str] = None  # DB check UUID if saved
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
+    is_aso: Optional[bool] = None  # Self-insured trust plan; benefits live in SPD, not 271
     plan_name: Optional[str] = None
     plan_type: Optional[str] = None
     plan_begin_date: Optional[date] = None
@@ -533,6 +534,7 @@ class EligibilityCheckResponse(BaseModel):
     # Full coverage details
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
+    is_aso: Optional[bool] = None  # Self-insured trust plan; benefits live in SPD, not 271
     # Plan-status matcher outputs (ClickUp 86e12jq67). Resolve which planStatus[]
     # entry in the 271 corresponds to the entered policy, and surface other Active
     # plans the member has on file for agent follow-up.
@@ -736,6 +738,11 @@ class EligibilityCheckResponse(BaseModel):
     # Payer notes
     payer_notes: Optional[str] = None
 
+    # Provider-affiliation status (HMO/EPO non-affiliated-provider banner)
+    provider_affiliation_status: Optional[str] = None  # "affiliated" | "non_affiliated"
+    plan_is_hmo_like: Optional[bool] = None
+    non_affiliated_remap_applied: Optional[bool] = None
+
     # Detailed benefits (from ben_benefits table)
     benefits: List[BenefitDetail] = []
 
@@ -771,6 +778,7 @@ class EligibilityCheckListItem(BaseModel):
     status: str
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
+    is_aso: Optional[bool] = None  # Self-insured trust plan flag for list filter
     created_at: datetime
     # New fields for enhanced list view
     plan_type: Optional[str] = None  # PPO, HMO, etc.

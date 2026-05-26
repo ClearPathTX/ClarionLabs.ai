@@ -501,3 +501,73 @@ def expand_active_templates(self) -> dict:
         }
     finally:
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# expand_active_rotations (Phase 4 — rotation engine)
+# ---------------------------------------------------------------------------
+
+@celery_app.task(
+    bind=True,
+    name="app.workers.schedule_tasks.expand_active_rotations",
+)
+def expand_active_rotations(self) -> dict:
+    """
+    Roll the rotation materialization horizon forward by 4 weeks for every
+    active ScheduleRotation across every org. Mirrors the template
+    expansion task — idempotent (existing shifts skipped), per-org loop.
+
+    Runs nightly at 2:15am UTC, 15 minutes after the template expansion
+    so they don't contend on the same DB session.
+    """
+    from app.models.sqlalchemy_models import ScheduleRotation
+    from app.services.rotation_materialization import materialize_rotation
+
+    horizon = date.today() + timedelta(weeks=_EXPAND_HORIZON_WEEKS)
+    db = SessionLocal()
+    try:
+        rotations = (
+            db.query(ScheduleRotation)
+            .filter(ScheduleRotation.status == "active")
+            .all()
+        )
+
+        results: dict[str, dict] = {}
+        total_shifts = 0
+        for rotation in rotations:
+            ctx = SimpleNamespace(
+                org_id=rotation.organization_id,
+                user=SimpleNamespace(id=rotation.created_by_user_id),
+            )
+            try:
+                resp = materialize_rotation(
+                    db=db,
+                    ctx=ctx,
+                    rotation_id=rotation.id,
+                    horizon_end=horizon,
+                    actor_user_id=rotation.created_by_user_id,
+                    publish=True,
+                )
+                results.setdefault(rotation.organization_id, {"shifts": 0, "slots": 0})
+                results[rotation.organization_id]["shifts"] += resp.get("shifts_created", 0)
+                results[rotation.organization_id]["slots"] += resp.get("slots_created", 0)
+                total_shifts += resp.get("shifts_created", 0)
+            except Exception as exc:  # noqa: BLE001 — one bad rotation shouldn't block the rest
+                logger.warning(
+                    "expand_active_rotations: rotation {rid} failed: {err}",
+                    rid=rotation.id,
+                    err=exc,
+                )
+
+        logger.info(
+            f"expand_active_rotations: horizon={horizon} "
+            f"rotations={len(rotations)} shifts_created={total_shifts}"
+        )
+        return {
+            "horizon_end": horizon.isoformat(),
+            "rotations_processed": len(rotations),
+            "total_shifts_created": total_shifts,
+            "by_org": results,
+        }
+    finally:
+        db.close()

@@ -5,10 +5,16 @@ export interface PanelScope {
   campaignId: string
   adGroupId?: string
   adId?: string
-  days: string  // '7' | '30' | '90' | 'custom'
+  days: string  // '7' | '30' | '90' | 'all' | 'custom'
   startDate: string
   endDate: string
 }
+
+// 'All time' sentinel — anchored well before any plausible Google Ads data
+// (Google Ads launched 2000-10-23). Backend resolve_date_range requires both
+// start_date and end_date to bypass the days-default branch.
+const ALL_TIME_START = '2000-01-01'
+const todayYmd = (): string => new Date().toISOString().slice(0, 10)
 
 /* Build the API options object from the panel's scope. Keeps every panel
  * consistent on how custom date ranges vs. day-count windows are sent. */
@@ -17,6 +23,9 @@ export const buildOptions = (scope: PanelScope): GoogleAdsApiOptions => {
   if (scope.days === 'custom' && scope.startDate && scope.endDate) {
     opts.start_date = scope.startDate
     opts.end_date = scope.endDate
+  } else if (scope.days === 'all') {
+    opts.start_date = ALL_TIME_START
+    opts.end_date = todayYmd()
   } else {
     const n = Number(scope.days) || 30
     opts.days = n
@@ -35,6 +44,8 @@ export const buildDrillQuery = (scope: PanelScope): string => {
   if (scope.days === 'custom' && scope.startDate && scope.endDate) {
     p.set('start_date', scope.startDate)
     p.set('end_date', scope.endDate)
+  } else if (scope.days === 'all') {
+    p.set('days', 'all')
   } else {
     p.set('days', scope.days || '30')
   }

@@ -8,13 +8,11 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { useTwilioDevice, type TwilioDeviceState } from '../hooks/useTwilioDevice'
 
-const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
-
 const TwilioDeviceContext = createContext<TwilioDeviceState | null>(null)
 
 export function TwilioDeviceProvider({ children }: { children: ReactNode }) {
-  const enabled = DIALER_MODE === 'standalone'
-  const device = useTwilioDevice(enabled)
+  // Dialer is standalone-only. Always register a Twilio Device.
+  const device = useTwilioDevice(true)
 
   return (
     <TwilioDeviceContext.Provider value={device}>

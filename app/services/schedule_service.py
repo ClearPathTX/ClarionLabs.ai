@@ -228,9 +228,17 @@ def list_admin_shifts(
     ctx: TenantContext,
     start: date,
     end: date,
+    include_cancelled: bool = False,
 ) -> list[ShiftRead]:
-    """Every shift in the org for a date range, with slots embedded."""
-    shifts = (
+    """
+    Admin shifts in a date range, with slots embedded.
+
+    Cancelled shifts (e.g. from an archived template) are excluded by
+    default so the calendar stays clean. Pass ``include_cancelled=True``
+    to surface them — the event log and slot timestamps remain intact
+    in the DB regardless.
+    """
+    query = (
         db.query(ScheduleShift)
         .options(joinedload(ScheduleShift.slots))
         .filter(
@@ -238,9 +246,10 @@ def list_admin_shifts(
             ScheduleShift.shift_date >= start,
             ScheduleShift.shift_date <= end,
         )
-        .order_by(ScheduleShift.shift_date, ScheduleShift.start_time)
-        .all()
     )
+    if not include_cancelled:
+        query = query.filter(ScheduleShift.status != "cancelled")
+    shifts = query.order_by(ScheduleShift.shift_date, ScheduleShift.start_time).all()
     assignees = _load_assignees(db, shifts)
     return [_serialize_shift(s, assignees) for s in shifts]
 
