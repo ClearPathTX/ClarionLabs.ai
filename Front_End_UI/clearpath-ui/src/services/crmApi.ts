@@ -1433,7 +1433,17 @@ class CRMApiService {
     })
 
     if (!response.ok) {
-      throw new Error('Failed to fetch prospect details')
+      // Surface the status + body so debug logs from real users tell us
+      // 401 vs 403 vs 404 vs 422 vs 500 instead of all collapsing into
+      // "Failed to fetch prospect details" — we burned hours guessing.
+      let detail = ''
+      try {
+        const body = await response.json()
+        detail = body?.detail ? ` — ${typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)}` : ''
+      } catch {
+        detail = ''
+      }
+      throw new Error(`Failed to fetch prospect details (HTTP ${response.status})${detail}`)
     }
 
     return response.json()
