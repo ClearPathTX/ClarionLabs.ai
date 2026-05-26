@@ -39,7 +39,9 @@ class DataCompleteness(BaseModel):
 class LeadListItem(BaseModel):
     """Lead item for list view"""
     id: int
-    lead_id: str
+    # Nullable: CTM- and Meta-created prospects don't have a Google Ads lead_id
+    # string. Only Google-Ads-sourced rows populate this column.
+    lead_id: Optional[str] = None
     status: Optional[str]
     campaign_name: Optional[str]
     ad_group_name: Optional[str]
@@ -99,7 +101,9 @@ class LeadListItem(BaseModel):
 class LeadDetail(BaseModel):
     """Detailed lead information - Full Salesforce Parity"""
     id: int
-    lead_id: str
+    # Nullable: CTM- and Meta-created prospects don't have a Google Ads lead_id
+    # string. Only Google-Ads-sourced rows populate this column.
+    lead_id: Optional[str] = None
     gclid: Optional[str]
     campaign_id: Optional[int]
     campaign_name: Optional[str]

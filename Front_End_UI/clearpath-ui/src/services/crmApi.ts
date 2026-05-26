@@ -10,7 +10,8 @@ const API_BASE_URL = API_URL
 // Types
 export interface LeadListItem {
   id: number
-  lead_id: string
+  // Nullable: CTM- and Meta-created prospects don't carry a Google Ads lead_id.
+  lead_id: string | null
   gclid: string | null
   campaign_id: number | null
   campaign_name: string | null
@@ -221,7 +222,8 @@ export interface LeadsFilters {
 
 export interface LeadDetail {
   id: number
-  lead_id: string
+  // Nullable: CTM- and Meta-created prospects don't carry a Google Ads lead_id.
+  lead_id: string | null
   gclid: string | null
   campaign_id: number | null
   campaign_name: string | null
