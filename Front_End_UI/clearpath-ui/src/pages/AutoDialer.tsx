@@ -65,7 +65,9 @@ import { useActiveCall } from '../contexts/ActiveCallContext'
 import { useTheme } from '../context/ThemeContext'
 import { useCapability } from '../hooks/useCapability'
 
-const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
+// Dialer is standalone-only. CTM transfer mode is disabled product-wide.
+// VITE_DIALER_MODE is intentionally ignored; isStandaloneMode is always true.
+const DIALER_MODE = 'standalone' as const
 import { FACILITY_NAMES } from '../data/facilityData'
 import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
@@ -4375,7 +4377,14 @@ export const AutoDialer = () => {
                 <button
                   type="button"
                   onClick={() => { setDialerStalled(false); handleStart() }}
-                  disabled={queue.length === 0}
+                  disabled={queue.length === 0 || !twilioDevice?.isRegistered}
+                  title={
+                    !twilioDevice?.isRegistered
+                      ? 'Connecting to Twilio… start is disabled until standalone mode is ready'
+                      : queue.length === 0
+                        ? 'No leads in queue'
+                        : undefined
+                  }
                   className="dialer-btn dialer-btn-success"
                 >
                   <Play size={14} />

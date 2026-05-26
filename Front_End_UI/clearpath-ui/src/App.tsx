@@ -149,7 +149,10 @@ const ResourcesChangelog = lazyNamed(() => import('./pages/resources/ResourcesCh
 const ResourcesBlog = lazyNamed(() => import('./pages/resources/ResourcesBlog'), 'ResourcesBlog')
 const ResourcesDocs = lazyNamed(() => import('./pages/resources/ResourcesDocs'), 'ResourcesDocs')
 
-const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
+// Dialer is standalone-only. CTM transfer mode is disabled product-wide;
+// VITE_DIALER_MODE is intentionally ignored so a misconfigured build can't
+// flip the dialer back to a mode that's no longer supported.
+const DIALER_MODE = 'standalone' as const
 
 // SaaS Platform — eager pages are auth + utility (verify email, accept invite,
 // SSO callback) that hit first paint. The dashboards are lazy.
