@@ -508,12 +508,17 @@ async def list_opportunities(
             CRMEnhancement.lead_id.ilike(f"{search_term}%"),
             CRMEnhancement.gclid.ilike(f"{search_term}%"),
             CRMEnhancement.facility_name.ilike(f"%{search_term}%"),
+            # Patient name — contact_name is encrypted (Fernet) so we can't
+            # ilike it. contact_name_search is the lowercased-plaintext
+            # projection added by migration 216 for exactly this case.
+            # Trigram index on the column makes substring search fast.
+            CRMEnhancement.contact_name_search.ilike(f"%{search_term.lower()}%"),
         ]
         # PII hash search for phone
         digits_only = re.sub(r"\D", "", search_term)
         if len(digits_only) >= 7:
-            from app.core.pii_encryption import compute_pii_hash
-            phone_hash = compute_pii_hash(digits_only, "phone")
+            from app.core.pii_encryption import compute_crm_phone_hash
+            phone_hash = compute_crm_phone_hash(digits_only)
             if phone_hash:
                 search_conditions.append(
                     CRMEnhancement.contact_phone_hash == phone_hash

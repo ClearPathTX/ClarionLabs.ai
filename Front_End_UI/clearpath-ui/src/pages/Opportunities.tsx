@@ -31,6 +31,7 @@ import { crmApi } from '../services/crmApi'
 import type { OpportunityItem, TeamMember, PicklistValue } from '../services/crmApi'
 import { authApi } from '../services/authApi'
 import { usePicklists } from '../hooks/usePicklists'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
 // ---------------------------------------------------------------------------
 // Pipeline stage helpers — derived from org picklists at render time.
@@ -404,6 +405,11 @@ export const Opportunities = () => {
   const [pageSize] = useState(50)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  // 300ms debounce so typing doesn't fire one API call per keystroke.
+  // Server-side search reaches all 388k prospects, not just the 50 on
+  // screen — typing 'kim burbank' returns Kim regardless of which page
+  // they sit on.
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // The list is fetched newest-first with no view filter — calling it
   // "Recently Viewed" was misleading reps into thinking it was a curated
@@ -439,7 +445,13 @@ export const Opportunities = () => {
         // webhook dedup on phone hash) updates last_activity_at but not
         // created_at, so created_at sort buries them under brand-new
         // prospects. last_activity_at bubbles whoever just called to the top.
-        crmApi.getOpportunities({ page, page_size: pageSize, sort_by: 'last_activity_at', sort_order: 'desc' }),
+        crmApi.getOpportunities({
+          page,
+          page_size: pageSize,
+          search: debouncedSearch.trim() || undefined,
+          sort_by: 'last_activity_at',
+          sort_order: 'desc',
+        }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
       setOpps(res.opportunities)
@@ -457,6 +469,12 @@ export const Opportunities = () => {
     }
   }
 
+  // Reset to page 1 when search changes so users always see the first
+  // slice of matches, not "page 7 of the old result set".
+  useEffect(() => {
+    setPage(1)
+  }, [debouncedSearch])
+
   useEffect(() => {
     fetchData()
     if (typeof window !== 'undefined') {
@@ -465,21 +483,23 @@ export const Opportunities = () => {
     // Clear the "+N new" indicator on manual page nav — diff baseline moved.
     setNewSinceLastRefresh(0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page])
+  }, [page, debouncedSearch])
 
-  // Auto-refresh every 30s on page 1. We deliberately gate on page=1 so
-  // the rug doesn't get pulled out while a rep is paginating. The 30s
-  // interval matches the CTM webhook cadence (calls trickle in at ~1/min
-  // peak) — frequent enough to feel live, infrequent enough to not hammer
-  // the API which is the heaviest hit on /crm/prospects.
+  // Auto-refresh every 30s on page 1 with no active search. We gate on
+  // page=1+search='' so paging or typing doesn't yank the rug out from
+  // under the rep mid-task. The 30s interval matches the CTM webhook
+  // cadence (calls trickle in at ~1/min peak) — frequent enough to feel
+  // live, infrequent enough to not hammer the API which is the heaviest
+  // hit on /crm/prospects.
   useEffect(() => {
     if (page !== 1) return
+    if (debouncedSearch.trim()) return
     const id = window.setInterval(() => {
       fetchData({ silent: true })
     }, 30_000)
     return () => window.clearInterval(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page])
+  }, [page, debouncedSearch])
 
   // Quick-filter logic
   const quickFiltered = useMemo(() => {
@@ -503,16 +523,11 @@ export const Opportunities = () => {
     }
   }, [opps, quickFilter, currentUserId])
 
-  const filtered = useMemo(() => {
-    if (!search.trim()) return quickFiltered
-    const q = search.toLowerCase()
-    return quickFiltered.filter(
-      (o) =>
-        prospectName(o).toLowerCase().includes(q) ||
-        (o.facility_name || '').toLowerCase().includes(q) ||
-        (o.contact_email || '').toLowerCase().includes(q),
-    )
-  }, [quickFiltered, search])
+  // Search is now server-side via the `search` param on getOpportunities —
+  // hits all 388k prospects, not just the rendered 50. The QuickFilter
+  // pass above is the only client-side narrowing left (no_activity /
+  // overdue / hotlist all need fields the API doesn't filter on directly).
+  const filtered = quickFiltered
 
   const ownerNameFn = useCallback((opp: OpportunityItem) => {
     if (!opp.owner_user_id) return '\u2014'
