@@ -329,6 +329,26 @@ function App() {
     void authApi.repairLegacySession()
   }, [])
 
+  // Auth-expired listener. apiFetch dispatches `clarion:auth-expired` when
+  // a backend call returns 401 with a Bearer token attached. This is the
+  // single place that handles the cleanup so individual call sites don't
+  // each open-code logout-and-redirect logic. Skipped if already on a
+  // public/login route to avoid a redirect loop after voluntary logout.
+  useEffect(() => {
+    const onExpired = () => {
+      const path = window.location.pathname
+      if (path === '/login' || path === '/client-login' || path === '/') return
+      authApi.logout()
+      // Preserve where the user was so we can bounce them back after login.
+      // Login.tsx reads `?redirect=` (the existing post-login nav param) and
+      // `?session_expired=1` (handled below) to show a clear notice.
+      const redirect = encodeURIComponent(path + window.location.search)
+      window.location.href = `/login?session_expired=1&redirect=${redirect}`
+    }
+    window.addEventListener('clarion:auth-expired', onExpired)
+    return () => window.removeEventListener('clarion:auth-expired', onExpired)
+  }, [])
+
   // Billers get a stripped-down portal — no global widgets (B.E.N., Clarion,
   // Phone, Help, Messenger FAB, MiniCallBar). Re-read on every render so a
   // post-login navigation picks the new role up without a hard refresh.

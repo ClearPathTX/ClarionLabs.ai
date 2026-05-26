@@ -52,6 +52,20 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
         {"value": "vob", "label": "VOB", "is_system": True, "color": "bg-purple-500/15 text-purple-300", "metadata_json": None},
         {"value": "admitted", "label": "Admitted", "is_system": True, "color": "bg-emerald-600/20 text-emerald-200", "metadata_json": None},
         {"value": "lost", "label": "Lost", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+        # ----- 2026-05-26 additions -----------------------------------------
+        # Operational/outcome statuses requested by the client. is_system=False
+        # so an org that doesn't use a given outcome can deactivate it via
+        # CRMSettings without affecting other tenants. Backfilled into all
+        # existing orgs by migration 217_lead_status_additions; new orgs pick
+        # them up automatically through seed_org_picklists().
+        {"value": "referred_out", "label": "Referred Out", "is_system": False, "color": "bg-violet-500/15 text-violet-300", "metadata_json": None},
+        {"value": "waiting_on_direction", "label": "Waiting On Direction", "is_system": False, "color": "bg-yellow-500/15 text-yellow-300", "metadata_json": None},
+        {"value": "clinically_denied", "label": "Clinically/Medically Denied", "is_system": False, "color": "bg-rose-500/15 text-rose-300", "metadata_json": None},
+        {"value": "financially_declined", "label": "Financially Declined", "is_system": False, "color": "bg-pink-500/15 text-pink-300", "metadata_json": None},
+        {"value": "no_coverage", "label": "No Coverage/State Insurance", "is_system": False, "color": "bg-slate-500/15 text-slate-300", "metadata_json": None},
+        {"value": "unqualified", "label": "Unqualified", "is_system": False, "color": "bg-stone-500/15 text-stone-300", "metadata_json": None},
+        {"value": "dwa", "label": "DWA", "is_system": False, "color": "bg-gray-500/15 text-gray-300", "metadata_json": None},
+        {"value": "mhs_facility_call", "label": "MHS Facility Call", "is_system": False, "color": "bg-fuchsia-500/15 text-fuchsia-300", "metadata_json": None},
     ],
     "disposition": [
         {"value": "no_answer", "label": "No Answer", "is_system": False, "color": None, "metadata_json": None},
@@ -143,6 +157,52 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
         {"value": "at_risk", "label": "At Risk", "is_system": False, "color": None, "metadata_json": None},
         {"value": "lost_contact", "label": "Lost Contact", "is_system": False, "color": None, "metadata_json": None},
         {"value": "readmitted", "label": "Readmitted", "is_system": False, "color": None, "metadata_json": None},
+    ],
+    # ---------------------------------------------------------------------
+    # Bundle 4 additions — categories the frontend was hardcoding inline.
+    # Values mirror the existing UI strings exactly so we don't have to
+    # translate between picklist key and tab label anywhere in the SPA.
+    # ---------------------------------------------------------------------
+    "vob_priority": [
+        {"value": "low", "label": "Low", "is_system": False, "color": "bg-slate-500/15 text-slate-300", "metadata_json": None},
+        {"value": "normal", "label": "Normal", "is_default": True, "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
+        {"value": "high", "label": "High", "is_system": False, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "urgent", "label": "Urgent", "is_system": False, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+    ],
+    "vob_status": [
+        # Values mirror the VOB Queue tab labels in the SPA. is_system=True
+        # everywhere because the 6-stage state machine in
+        # app/services/vob_status_service.py refers to these by value.
+        {"value": "sent", "label": "Sent", "is_default": True, "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
+        {"value": "in_progress", "label": "In Progress", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
+        {"value": "pending_approval", "label": "Pending Approval", "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "approved", "label": "Approved", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "approved_with_funds", "label": "Approved w/ Funds", "is_system": True, "color": "bg-emerald-600/20 text-emerald-200", "metadata_json": None},
+        {"value": "denied", "label": "Denied", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+        {"value": "expired", "label": "Expired", "is_system": True, "color": "bg-slate-500/15 text-slate-300", "metadata_json": None},
+    ],
+    "insurance_picklist": [
+        # US payer-type set. Mirrors the categories in
+        # app/services/insurance_normalizer.py so the picklist value and
+        # the normalizer's plan-type bucket match.
+        {"value": "hmo", "label": "HMO", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "ppo", "label": "PPO", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "epo", "label": "EPO", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "pos", "label": "POS", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "hmo_pos", "label": "HMO-POS", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "indemnity", "label": "Indemnity", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "medicare", "label": "Medicare", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "medicaid", "label": "Medicaid", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "tricare", "label": "Tricare", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "self_pay", "label": "Self-Pay", "is_system": True, "color": None, "metadata_json": None},
+    ],
+    "willing_to_travel": [
+        # 3-state on purpose — "unknown" is clinically distinct from "no"
+        # (rep hasn't asked vs. patient refused). Matches the underlying
+        # String(20) column in crm_enhancement (sqlalchemy_models.py:439).
+        {"value": "yes", "label": "Yes", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "no", "label": "No", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+        {"value": "unknown", "label": "Unknown", "is_default": True, "is_system": True, "color": "bg-slate-500/15 text-slate-300", "metadata_json": None},
     ],
 }
 
@@ -361,6 +421,51 @@ async def list_picklist_names(
         .all()
     )
     return [r.picklist_name for r in rows]
+
+
+class FacilityOptionResponse(BaseModel):
+    """Slim shape for facility dropdowns. `value` is the slug used in
+    crm_enhancement.facility_name; `label` is the display name."""
+    value: str
+    label: str
+
+
+@router.get("/picklists/facility-options", response_model=List[FacilityOptionResponse])
+async def list_facility_options(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Org-scoped facility list, formatted as picklist-shaped options.
+
+    Sourced from the `facilities` table rather than `crm_picklist_values`
+    because facilities are a first-class entity per the FacilityRegistry
+    architecture (CLAUDE.md memory + facility_registry.py): seeding the
+    list into the picklist table would drift on every facility add/remove.
+
+    Returns active facilities only, alphabetized by display name. The
+    `value` field uses the facility name verbatim — matches how
+    crm_enhancement.facility_name is written today, so existing rows
+    round-trip through the dropdown without a migration. SaaS admins
+    can still manage display names via the Facility CRUD endpoints; the
+    label updates here on next page load.
+    """
+    from app.models.sqlalchemy_models import Facility
+
+    org_id = get_org_id_for_user(user, db)
+    if not org_id:
+        return []
+
+    rows = (
+        db.query(Facility.name)
+        .filter(
+            Facility.organization_id == org_id,
+            Facility.is_active == True,  # noqa: E712 — SQLAlchemy idiom
+        )
+        .order_by(Facility.name.asc())
+        .all()
+    )
+    return [FacilityOptionResponse(value=name, label=name) for (name,) in rows]
 
 
 @router.post("/picklists", response_model=PicklistValueResponse, status_code=201)

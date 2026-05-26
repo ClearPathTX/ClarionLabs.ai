@@ -37,6 +37,12 @@ export const Login = () => {
     }
   }, [searchParams])
 
+  // Surface session-expired notice. Set by apiFetch's 401 interceptor in
+  // App.tsx — the user was bounced here after their token aged out and the
+  // sliding-window renewal couldn't keep them logged in (e.g. they hit the
+  // 24h absolute session cap, or were idle past the next renewal window).
+  const sessionExpired = searchParams.get('session_expired') === '1'
+
   // Clear ALL auth data on mount to ensure fresh login
   useEffect(() => {
     localStorage.removeItem('auth_token')
@@ -170,6 +176,23 @@ export const Login = () => {
               Sign in to your ClarionLabs workspace.
             </p>
           </div>
+
+          {sessionExpired && (
+            <div
+              role="status"
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: 'rgba(244, 162, 97, 0.12)',
+                border: '1px solid rgba(244, 162, 97, 0.35)',
+                color: COLOR.ink,
+                fontSize: TYPE.body.size,
+                lineHeight: TYPE.body.leading,
+              }}
+            >
+              Your session expired. Sign in again to pick up where you left off.
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             <Field label="Work email">

@@ -37,6 +37,7 @@ import {
   ArrowRightCircle,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase, RunVobCheckModal, ReferOutModal } from '../components/crm'
+import LeadStatusBadge from '../components/crm/LeadStatusBadge'
 import { PreScreenForm } from '../components/crm/PreScreenForm'
 import { LeadDetailSalesforce } from './LeadDetailSalesforce'
 import { useCRM, CRMProvider } from '../contexts/CRMContext'
@@ -1642,7 +1643,13 @@ const ProspectDetailInner = () => {
             {/* Name + Meta + Actions */}
             <div className="flex items-start justify-between gap-8 mb-6">
               <div className="min-w-0">
-                <h1 className="text-2xl font-bold text-(--ink) tracking-tight mb-2.5">{prospectName}</h1>
+                <div className="flex items-center gap-3 flex-wrap mb-2.5">
+                  <h1 className="text-2xl font-bold text-(--ink) tracking-tight">{prospectName}</h1>
+                  {/* Lead status pill inline with the name. Renders nothing
+                      when status is null so prospects without a status set
+                      don't get a "missing" placeholder. */}
+                  <LeadStatusBadge status={opp.status} />
+                </div>
                 <div className="flex items-center gap-3 flex-wrap">
                   <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-500/10 text-teal-400 border border-teal-500/20">
                     Prospect
@@ -1815,7 +1822,12 @@ const ProspectDetailInner = () => {
                 </div>
                 <div className="min-w-0">
                   <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Prospect</p>
-                  <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{prospectName}</h1>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{prospectName}</h1>
+                    {/* Sticky-header status pill — uses sm size so it sits
+                        cleanly beside the (smaller) h1 in this header. */}
+                    <LeadStatusBadge status={opp.status} size="sm" />
+                  </div>
                 </div>
               </div>
               {/* Action buttons */}

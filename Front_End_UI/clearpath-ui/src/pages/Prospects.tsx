@@ -3,11 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import {
   Search,
   Plus,
-  Tag,
   RefreshCw,
   UserSearch,
-  ChevronDown,
-  Filter,
+  ChevronRight,
   List,
   Phone,
   Globe,
@@ -22,9 +20,11 @@ import {
 } from 'lucide-react'
 import { CRMLayout, getCrmBase } from '../components/crm'
 import CreateLeadModal from '../components/crm/CreateLeadModal'
+import LeadStatusBadge from '../components/crm/LeadStatusBadge'
 import { crmApi } from '../services/crmApi'
 import type { OpportunityItem, TeamMember } from '../services/crmApi'
 import { authApi } from '../services/authApi'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -163,6 +163,9 @@ export const Prospects = () => {
   const [pageSize] = useState(50)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  // Debounce so typing doesn't fire one fetch per keystroke. 300ms is the
+  // sweet spot between perceived snappiness and not flooding the API.
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [viewName] = useState('Recently Viewed')
   const [showCreate, setShowCreate] = useState(false)
@@ -180,7 +183,13 @@ export const Prospects = () => {
     setLoading(true)
     try {
       const [res, team] = await Promise.all([
-        crmApi.getProspects({ page, page_size: pageSize, sort_by: 'created_at', sort_order: 'desc' }),
+        crmApi.getProspects({
+          page,
+          page_size: pageSize,
+          search: debouncedSearch.trim() || undefined,
+          sort_by: 'created_at',
+          sort_order: 'desc',
+        }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
       setProspects(res.prospects)
@@ -191,6 +200,12 @@ export const Prospects = () => {
     }
   }
 
+  // Reset to page 1 whenever the search changes so users always see the
+  // first slice of matches, not "page 7 of the old result set."
+  useEffect(() => {
+    setPage(1)
+  }, [debouncedSearch])
+
   useEffect(() => {
     fetchData()
     // Scroll back to the top of the list so users see the new page's rows
@@ -199,7 +214,7 @@ export const Prospects = () => {
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page])
+  }, [page, debouncedSearch])
 
   // Quick-filter logic
   const quickFiltered = useMemo(() => {
@@ -223,16 +238,11 @@ export const Prospects = () => {
     }
   }, [prospects, quickFilter, currentUserId])
 
-  const filtered = useMemo(() => {
-    if (!search.trim()) return quickFiltered
-    const q = search.toLowerCase()
-    return quickFiltered.filter(
-      (o) =>
-        prospectName(o).toLowerCase().includes(q) ||
-        (o.facility_name || '').toLowerCase().includes(q) ||
-        (o.contact_email || '').toLowerCase().includes(q),
-    )
-  }, [quickFiltered, search])
+  // Search is now server-side via `search` -> `getProspects()`. The QuickFilter
+  // pass below is the only client-side narrowing left (no_activity / overdue /
+  // hotlist all need fields the API doesn't filter on directly). What we
+  // render = quickFiltered.
+  const filtered = quickFiltered
 
   const ownerNameFn = useCallback((opp: OpportunityItem) => {
     if (!opp.owner_user_id) return '\u2014'
@@ -292,14 +302,12 @@ export const Prospects = () => {
               </div>
               <div>
                 <p className="text-xs text-violet-300 font-medium uppercase tracking-wider">Prospects</p>
-                <button className="flex items-center gap-1.5 text-(--ink) font-medium text-sm hover:text-(--accent) transition-colors">
-                  {viewName}
-                  <ChevronDown className="w-4 h-4" />
-                </button>
+                {/* Bundle 7.15 — was a dropdown-styled button with a chevron
+                    but no menu opens on click. Demoted to plain text until
+                    the saved-view selector is actually wired. */}
+                <p className="text-(--ink) font-medium text-sm">{viewName}</p>
               </div>
-              <button className="ml-2 text-(--ink-soft) hover:text-(--accent) transition-colors" title="Pin list">
-                <Tag className="w-4 h-4" />
-              </button>
+              {/* Bundle 7.15 — removed unwired "Pin list" Tag icon. */}
             </div>
 
             <div className="flex items-center gap-2">
@@ -309,12 +317,17 @@ export const Prospects = () => {
               >
                 <Plus className="w-3.5 h-3.5" /> New
               </button>
+              {/* Bundle 7.15 — Actions button stays force-disabled until a
+                  bulk handler is wired. Was previously enabled on selection
+                  but had no onClick, leaving QA staring at a lit-up
+                  unresponsive control. */}
               <button
-                disabled={selected.size === 0}
-                className="px-3.5 py-1.5 rounded-full bg-(--surface-3) border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                disabled
+                aria-disabled="true"
+                className="px-3.5 py-1.5 rounded-full bg-(--surface-3) border border-(--hairline) text-(--ink-soft) text-xs font-medium flex items-center gap-1.5 opacity-40 cursor-not-allowed"
                 title="Bulk actions coming soon"
               >
-                <Tag className="w-4 h-4" /> Actions
+                Actions
               </button>
             </div>
           </div>
@@ -395,9 +408,9 @@ export const Prospects = () => {
                   className="pl-8 pr-3 py-1.5 w-64 rounded-full bg-(--surface) border border-(--hairline) text-(--ink) text-xs placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all"
                 />
               </div>
-              <button className="p-1.5 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Filter">
-                <Filter className="w-4 h-4" />
-              </button>
+              {/* Bundle 7.15 — removed unwired Filter icon. Wire it back
+                  once a filter panel is built (quick-filter pills handle
+                  the common cases in the meantime). */}
               <button onClick={() => fetchData()} className="p-1.5 rounded-lg hover:bg-(--surface-3) text-(--ink-soft) hover:text-(--ink) transition-colors" title="Refresh">
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -483,6 +496,12 @@ export const Prospects = () => {
                             >
                               {prospectName(opp)}
                             </button>
+                            {/* Status pill next to name — picks up label + color
+                                from the org's lead_status picklist via
+                                usePicklists (cached, 5min TTL). Hidden when
+                                status is null so legacy rows don't get a
+                                visual hole. */}
+                            <LeadStatusBadge status={opp.status} size="sm" className="shrink-0" />
                             {opp.is_won && <UserSearch className="w-3 h-3 text-(--ok) shrink-0" />}
                           </div>
                           {/* Hover detail preview strip */}
@@ -527,11 +546,16 @@ export const Prospects = () => {
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-center">
+                          {/* Bundle 7.15 — swapped misleading ChevronDown
+                              (looked like an expand-row affordance but
+                              actually navigates) for ChevronRight, which
+                              correctly reads as "open detail page." */}
                           <button
                             onClick={() => navigate(`${crmBase}/prospects/${opp.id}`)}
                             className="text-(--ink-soft) hover:text-(--ink)"
+                            aria-label="Open prospect detail"
                           >
-                            <ChevronDown className="w-4 h-4" />
+                            <ChevronRight className="w-4 h-4" />
                           </button>
                         </td>
                       </tr>

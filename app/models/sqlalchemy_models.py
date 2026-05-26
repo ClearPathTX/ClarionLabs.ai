@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, Time, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
-    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON
+    SmallInteger, Index, UniqueConstraint, Numeric, func, JSON, event
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
 
 # Optional pgvector support (for RAG/embeddings)
@@ -254,6 +254,13 @@ class CRMEnhancement(Base):
     contact_phone_hash = Column(String(64), nullable=True)
     contact_email_hash = Column(String(64), nullable=True)
     contact_name_hash = Column(String(64), nullable=True)
+
+    # Lowercased, non-encrypted projection of contact_name for substring
+    # search. Kept in sync by the before_insert / before_update listener
+    # below — never set this directly. The hash column above gives exact-
+    # match lookups; this column gives `ilike '%kim%'` substring matches
+    # backed by a pg_trgm GIN index (see migration 216_*).
+    contact_name_search = Column(String(255), nullable=True, index=False)
 
     # Assignment & Follow-up Tracking (Feature 1.7)
     assigned_to_user_id = Column(Integer, index=True)  # References users.id in app_db (cross-db)
@@ -510,6 +517,32 @@ class CRMEnhancement(Base):
         Index('ix_crm_org_lead_created', 'organization_id', 'lead_created_at'),  # KPI trend queries
         Index('ix_crm_org_campaign_lead_created', 'organization_id', 'campaign_id', 'lead_created_at'),  # Campaign-filtered KPIs
     )
+
+
+def _sync_crm_enhancement_search_columns(_mapper, _connection, target):
+    """Keep ``contact_name_search`` aligned with ``contact_name``.
+
+    ``contact_name`` is stored as ``EncryptedString`` so we can't run
+    ``ilike`` against it. ``contact_name_search`` is a non-encrypted,
+    lowercased projection used by the Prospects search endpoint (see
+    ``app/routes/crm/prospects.py``). The hash column ``contact_name_hash``
+    handles exact-match lookups; this column handles substring search.
+    Driven from this listener instead of route-level code so that EVERY
+    write path stays consistent — including bulk imports, Celery jobs,
+    and admin scripts that bypass the route layer.
+    """
+    name = target.contact_name
+    if name is None:
+        target.contact_name_search = None
+    else:
+        # Coerce to str + lowercase + trim. Truncate to the column length
+        # cap so an oversized contact_name doesn't blow up the insert.
+        normalized = str(name).strip().lower()
+        target.contact_name_search = normalized[:255] if normalized else None
+
+
+event.listen(CRMEnhancement, "before_insert", _sync_crm_enhancement_search_columns)
+event.listen(CRMEnhancement, "before_update", _sync_crm_enhancement_search_columns)
 
 
 class CallLevelData(Base):

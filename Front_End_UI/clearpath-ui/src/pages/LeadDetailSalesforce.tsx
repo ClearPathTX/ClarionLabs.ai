@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   User, Phone, MapPin, Building2, Heart,
   DollarSign, Plane, AlertCircle, Briefcase, BarChart3, Settings,
@@ -13,6 +13,7 @@ import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckMod
 import { PreScreenForm } from '../components/crm/PreScreenForm'
 import { crmApi } from '../services/crmApi'
 import { authApi } from '../services/authApi'
+import { usePicklists } from '../hooks/usePicklists'
 import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest, PreScreenRecord, VobRecord } from '../services/crmApi'
 
 // Facility list for VOB and Admit Alert checkboxes
@@ -142,6 +143,45 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
   // Team members for assignment dropdowns
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
 
+  // Resolve a user FK (e.g. created_by_user_id, assigned_to_user_id) to a
+  // display name using the already-fetched team-members list. Falls back to
+  // "User #82" if the user isn't in the list yet (initial render before
+  // teamMembers loads) or genuinely doesn't exist anymore (deactivated
+  // staff who created leads months ago). Bundle 6 fix for QA report 3.9
+  // — "Created By: 82" showing a raw integer instead of a name.
+  const resolveUserName = useCallback(
+    (userId: number | null | undefined): string | null => {
+      if (userId == null) return null
+      const member = teamMembers.find((m) => m.user_id === userId)
+      if (!member) return `User #${userId}`
+      const name = [member.first_name, member.last_name].filter(Boolean).join(' ').trim()
+      return name || member.email || `User #${userId}`
+    },
+    [teamMembers],
+  )
+
+  // Bundle 4 — org-configurable picklist options for the dropdown
+  // EditableFields on this page. usePicklists() shares a module-level
+  // cache so this call doesn't re-fetch on every render. The `mapped`
+  // shape ({value, label}) matches EditableField's `options` prop.
+  const { getOptions: getPicklistOptions } = usePicklists()
+  const vobPriorityOptions = useMemo(
+    () => getPicklistOptions('vob_priority').map((o) => ({ value: o.value, label: o.label })),
+    [getPicklistOptions],
+  )
+  const vobStatusOptions = useMemo(
+    () => getPicklistOptions('vob_status').map((o) => ({ value: o.value, label: o.label })),
+    [getPicklistOptions],
+  )
+  const willingToTravelOptions = useMemo(
+    () => getPicklistOptions('willing_to_travel').map((o) => ({ value: o.value, label: o.label })),
+    [getPicklistOptions],
+  )
+  const insuranceTypeOptions = useMemo(
+    () => getPicklistOptions('insurance_picklist').map((o) => ({ value: o.value, label: o.label })),
+    [getPicklistOptions],
+  )
+
   // Notes state
   const [notes, setNotes] = useState<LeadNote[]>([])
   const [notesLoading, setNotesLoading] = useState(false)
@@ -233,6 +273,23 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     }
     window.addEventListener('open-prescreen-form', handler)
     return () => window.removeEventListener('open-prescreen-form', handler)
+  }, [])
+
+  // Bundle 6 — deep-link to a specific tab via `?tab=`. The CRM Notes tab
+  // list passes `?tab=notes` so clicking a prospect there opens directly on
+  // the Activity tab instead of dumping the user on Details and making them
+  // hunt. Accepts the tab id verbatim plus the `notes` alias (the Activity
+  // tab is what users mean when they say "notes"). Runs once on mount —
+  // subsequent in-page tab clicks don't re-read the URL.
+  const [searchParams] = useSearchParams()
+  useEffect(() => {
+    const tab = searchParams.get('tab')
+    if (!tab) return
+    const aliased = tab === 'notes' ? 'activity' : tab
+    if (['details', 'activity', 'messenger', 'tasks', 'pre-screen'].includes(aliased)) {
+      setActiveTab(aliased as typeof activeTab)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const loadNotes = async () => {
@@ -808,12 +865,12 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               <div className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                   <EditableField label="Rx Bin" value={lead.rx_bin} fieldKey="rx_bin" onSave={handleFieldSave} />
-                  <EditableField label="VOB Priority" value={lead.vob_priority} fieldKey="vob_priority" onSave={handleFieldSave} />
+                  <EditableField label="VOB Priority" value={lead.vob_priority} fieldKey="vob_priority" onSave={handleFieldSave} type="select" options={vobPriorityOptions} placeholder="Select priority" />
                   <EditableField label="Rx PCN" value={lead.rx_pcn} fieldKey="rx_pcn" onSave={handleFieldSave} />
-                  <EditableField label="VOB Status" value={lead.vob_status} fieldKey="vob_status" onSave={handleFieldSave} />
+                  <EditableField label="VOB Status" value={lead.vob_status} fieldKey="vob_status" onSave={handleFieldSave} type="select" options={vobStatusOptions} placeholder="Select status" />
                   <EditableField label="Rx Group" value={lead.rx_group} fieldKey="rx_group" onSave={handleFieldSave} />
                   <EditableField label="VOB Working" value={lead.vob_working} fieldKey="vob_working" onSave={handleFieldSave} type="checkbox" />
-                  <EditableField label="VOB Pulled By" value={lead.vob_pulled_by_user_id} fieldKey="vob_pulled_by_user_id" onSave={handleFieldSave} />
+                  <EditableField label="VOB Pulled By" value={resolveUserName(lead.vob_pulled_by_user_id)} fieldKey="vob_pulled_by_user_id" onSave={handleFieldSave} disabled />
                   <EditableField label="VOB Complete" value={lead.vob_verified} fieldKey="vob_verified" onSave={handleFieldSave} type="checkbox" />
                   <EditableField label="VOB Pulled Date" value={lead.vob_pulled_date} fieldKey="vob_pulled_date" onSave={handleFieldSave} type="date" />
                 </div>
@@ -1180,14 +1237,14 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 <EditableField label="Amount Collected" value={lead.amount_collected} fieldKey="amount_collected" onSave={handleFieldSave} type="currency" />
                 <EditableField label="Date Processed" value={lead.date_processed} fieldKey="date_processed" onSave={handleFieldSave} type="datetime" />
                 <EditableField label="Type of Payment" value={lead.type_of_payment} fieldKey="type_of_payment" onSave={handleFieldSave} type="select" options={[{ value: 'cash', label: 'Cash' }, { value: 'credit_card', label: 'Credit Card' }, { value: 'insurance', label: 'Insurance' }, { value: 'check', label: 'Check' }, { value: 'wire', label: 'Wire' }, { value: 'other', label: 'Other' }]} />
-                <EditableField label="Processed By" value={lead.processed_by_user_id} fieldKey="processed_by_user_id" onSave={handleFieldSave} type="number" />
+                <EditableField label="Processed By" value={resolveUserName(lead.processed_by_user_id)} fieldKey="processed_by_user_id" onSave={handleFieldSave} disabled />
                 <div className="md:col-span-2">
                   <EditableField label="Financial Notes" value={lead.financial_notes} fieldKey="financial_notes" onSave={handleFieldSave} type="textarea" />
                 </div>
                 <EditableField label="Add. Funds Collected" value={lead.additional_funds_collected} fieldKey="additional_funds_collected" onSave={handleFieldSave} type="currency" />
                 <EditableField label="Add. Funds Date" value={lead.additional_funds_date} fieldKey="additional_funds_date" onSave={handleFieldSave} type="datetime" />
                 <EditableField label="Was HFA Discussed For Flight/PR" value={lead.hfa_discussed_for_travel} fieldKey="hfa_discussed_for_travel" onSave={handleFieldSave} type="checkbox" />
-                <EditableField label="Add. Funds By" value={lead.additional_funds_by_user_id} fieldKey="additional_funds_by_user_id" onSave={handleFieldSave} type="number" />
+                <EditableField label="Add. Funds By" value={resolveUserName(lead.additional_funds_by_user_id)} fieldKey="additional_funds_by_user_id" onSave={handleFieldSave} disabled />
                 <EditableField label="Ct HFA'd Travel" value={lead.cost_hfa_travel} fieldKey="cost_hfa_travel" onSave={handleFieldSave} type="currency" />
               </div>
             </CollapsibleSection>
@@ -1241,8 +1298,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
             {/* Section 10: Business Development */}
             <CollapsibleSection title="Business Development" icon={<Briefcase className="w-5 h-5" />} accentColor="purple">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Insurance Type" value={lead.refer_out_insurance_type} fieldKey="refer_out_insurance_type" onSave={handleFieldSave} />
-                <EditableField label="Willing to Travel?" value={lead.willing_to_travel} fieldKey="willing_to_travel" onSave={handleFieldSave} />
+                <EditableField label="Insurance Type" value={lead.refer_out_insurance_type} fieldKey="refer_out_insurance_type" onSave={handleFieldSave} type="select" options={insuranceTypeOptions} placeholder="Select insurance type" />
+                <EditableField label="Willing to Travel?" value={lead.willing_to_travel} fieldKey="willing_to_travel" onSave={handleFieldSave} type="select" options={willingToTravelOptions} placeholder="Yes / No / Unknown" />
                 <EditableField label="SA/MH?" value={lead.sa_or_mh} fieldKey="sa_or_mh" onSave={handleFieldSave} />
                 <EditableField label="Desired LOC" value={lead.desired_loc} fieldKey="desired_loc" onSave={handleFieldSave} />
                 <EditableField label="Transferred To" value={lead.transferred_to} fieldKey="transferred_to" onSave={handleFieldSave} />
@@ -1282,8 +1339,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
             {/* Section 12: System Information */}
             <CollapsibleSection title="System Information" icon={<Settings className="w-5 h-5" />} accentColor="blue" defaultOpen={false}>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Created By" value={lead.created_by_user_id} fieldKey="created_by_user_id" onSave={handleFieldSave} type="number" disabled />
-                <EditableField label="Last Modified By" value={lead.last_modified_by_user_id} fieldKey="last_modified_by_user_id" onSave={handleFieldSave} type="number" disabled />
+                <EditableField label="Created By" value={resolveUserName(lead.created_by_user_id)} fieldKey="created_by_user_id" onSave={handleFieldSave} disabled />
+                <EditableField label="Last Modified By" value={resolveUserName(lead.last_modified_by_user_id)} fieldKey="last_modified_by_user_id" onSave={handleFieldSave} disabled />
                 <EditableField label="Created At" value={lead.created_at} fieldKey="created_at" onSave={handleFieldSave} type="datetime" disabled />
                 <EditableField label="Last Modified At" value={lead.last_modified_at} fieldKey="last_modified_at" onSave={handleFieldSave} type="datetime" disabled />
                 <EditableField label="Company" value={lead.company} fieldKey="company" onSave={handleFieldSave} />
@@ -1661,7 +1718,10 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                               {' '}
                               {new Date(note.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                             </span>
-                            {!isSystem && (
+                            {/* Hide pin/edit/delete on tombstoned parent notes —
+                                Bundle 7.11 soft-delete keeps replies intact but
+                                the parent is now read-only. */}
+                            {!isSystem && note.note_type !== 'deleted' && (
                               <div className="flex items-center gap-0.5 ml-2">
                                 <button onClick={() => handlePinNote(note.id, note.is_pinned)} className="p-1 hover:bg-gray-700 rounded text-(--ink-mute) hover:text-(--warn)" title={note.is_pinned ? 'Unpin' : 'Pin'}>
                                   <Pin className="w-3 h-3" />
@@ -1689,24 +1749,54 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                               <Button variant="secondary" size="sm" onClick={() => setEditingNote(null)}>Cancel</Button>
                             </div>
                           </div>
+                        ) : note.note_type === 'deleted' ? (
+                          // Tombstone — the parent was deleted but its replies
+                          // remain. Italic + muted matches the Slack convention
+                          // and tells the reader the thread context is gone.
+                          <p className="text-sm text-(--ink-mute) italic">[deleted comment]</p>
                         ) : (
                           <p className="text-sm text-(--ink-soft) whitespace-pre-wrap">{note.content}</p>
                         )}
 
-                        {/* Replies */}
+                        {/* Replies — Bundle 7.11 added edit/delete on each
+                            reply (was previously read-only). Shares the same
+                            editingNote state as the parent, so only one note
+                            at a time is in edit mode across the whole thread. */}
                         {note.replies.length > 0 && (
                           <div className="mt-3 ml-6 border-l-2 border-(--hairline-2) pl-3 space-y-2">
                             {note.replies.map((reply) => (
-                              <div key={reply.id} className="text-sm">
-                                <div className="flex items-center gap-2 mb-0.5">
-                                  <span className="font-medium text-(--ink) text-xs">{reply.user_name || reply.user_email || 'System'}</span>
-                                  <span className="text-xs text-(--ink-mute)">
-                                    {new Date(reply.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                                    {' '}
-                                    {new Date(reply.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
-                                  </span>
+                              <div key={reply.id} className="text-sm group/reply">
+                                <div className="flex items-center justify-between mb-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-medium text-(--ink) text-xs">{reply.user_name || reply.user_email || 'System'}</span>
+                                    <span className="text-xs text-(--ink-mute)">
+                                      {new Date(reply.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                                      {' '}
+                                      {new Date(reply.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                                    </span>
+                                  </div>
+                                  {/* Inline actions — opacity-0 reveals on hover
+                                      to keep the reply rail visually clean. */}
+                                  <div className="flex items-center gap-0.5 opacity-0 group-hover/reply:opacity-100 transition-opacity">
+                                    <button onClick={() => { setEditingNote(reply.id); setEditContent(reply.content) }} className="p-1 hover:bg-gray-700 rounded text-(--ink-mute) hover:text-(--ink)" title="Edit">
+                                      <Edit3 className="w-3 h-3" />
+                                    </button>
+                                    <button onClick={() => handleDeleteNote(reply.id)} className="p-1 hover:bg-gray-700 rounded text-(--ink-mute) hover:text-(--crit)" title="Delete">
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
                                 </div>
-                                <p className="text-(--ink-soft) text-xs">{reply.content}</p>
+                                {editingNote === reply.id ? (
+                                  <div className="flex gap-2 mt-1">
+                                    <textarea value={editContent} onChange={(e) => setEditContent(e.target.value)} rows={2} className="flex-1 bg-(--surface-2)/50 border border-(--hairline-2) rounded-lg px-2 py-1.5 text-xs text-(--ink) focus:border-(--accent) focus:outline-none resize-none" />
+                                    <div className="flex flex-col gap-1">
+                                      <Button variant="primary" size="sm" onClick={() => handleEditNote(reply.id)}>Save</Button>
+                                      <Button variant="secondary" size="sm" onClick={() => setEditingNote(null)}>Cancel</Button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <p className="text-(--ink-soft) text-xs">{reply.content}</p>
+                                )}
                               </div>
                             ))}
                           </div>

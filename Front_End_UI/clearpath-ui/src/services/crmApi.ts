@@ -80,6 +80,14 @@ export interface OpportunityItem {
   account_id: string | null
   name: string
   stage_name: string | null
+  /**
+   * Raw lead_status picklist VALUE (e.g. "pending_vob", "referred_out") —
+   * NOT the human label. Source is crm_enhancement.status promoted to the
+   * top of the list/detail response by _lead_to_prospect_dict /
+   * _lead_to_opp_dict on the backend. Render via <LeadStatusBadge> which
+   * resolves the label + color from the lead_status picklist.
+   */
+  status: string | null
   amount: number | null
   probability: number | null
   expected_revenue: number | null
@@ -1103,6 +1111,14 @@ export interface PicklistBulkResponse {
   picklists: Record<string, PicklistValue[]>
 }
 
+// Bundle 4 — facility-options have a slimmer shape than the generic
+// picklist values because they're sourced from the `facilities` table
+// (org-scoped, first-class entities) rather than crm_picklist_values.
+export interface FacilityOption {
+  value: string
+  label: string
+}
+
 class CRMApiService {
   private baseUrl: string
 
@@ -1825,6 +1841,19 @@ class CRMApiService {
       throw new Error('Failed to fetch picklists')
     }
 
+    return response.json()
+  }
+
+  /**
+   * Fetch the calling org's facilities, formatted as picklist options.
+   * Distinct from getPicklists() because facilities are entities, not
+   * picklist values — see backend list_facility_options docstring.
+   */
+  async getFacilityOptions(): Promise<FacilityOption[]> {
+    const response = await apiFetch(`${this.baseUrl}/picklists/facility-options`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
     return response.json()
   }
 
