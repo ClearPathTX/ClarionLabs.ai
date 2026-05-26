@@ -42,6 +42,7 @@ INCLUDE_MODULES = [
     'app.workers.demo_tasks',
     'app.workers.meta_leads_webhook_tasks',
     'app.workers.meta_lead_transfer_tasks',
+    'app.workers.ctm_call_transfer_tasks',
     # Phase 1 scaling plan — CloudWatch custom metric publishers
     'app.workers.db_pool_metrics_tasks',
     'app.workers.http_metrics_tasks',
@@ -142,6 +143,7 @@ celery_config['task_routes'] = {
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
     'app.workers.schedule_tasks.*':                 {'queue': 'batch'},
+    'app.workers.ctm_call_transfer_tasks.*':        {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
@@ -530,6 +532,14 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 600}
+    },
+    # =========================================================================
+    # CTM CALL TRANSFER (CTM calls → tenant orgs, by tracking_source)
+    # =========================================================================
+    'transfer-ctm-calls-to-tenant-orgs': {
+        'task': 'app.workers.ctm_call_transfer_tasks.sync_all_ctm_call_transfers',
+        'schedule': crontab(hour=6, minute=0),  # Daily at 6 AM UTC
+        'options': {'expires': 3600}
     },
     # =========================================================================
     # DIALER CALL-ATTEMPT FINALIZER

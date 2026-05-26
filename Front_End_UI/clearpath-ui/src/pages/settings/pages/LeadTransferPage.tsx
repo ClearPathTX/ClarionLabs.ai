@@ -2,14 +2,15 @@ import { useEffect, useState } from 'react'
 import { Loader2, Plus, Power, Play, Edit2, Trash2, RefreshCw } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
 import { Icon } from '../Icon'
-import { authApi } from '../../../services/authApi'
+import { apiFetch } from '../../../services/apiFetch'
 import { API_URL } from '../../../config'
+import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 
 interface TransferConfig {
   org_id: string
   org_name: string
   enabled: boolean
-  source_lead_sources: string[]
+  sources: string[]
 }
 interface TransferStatus {
   org_id: string
@@ -17,24 +18,92 @@ interface TransferStatus {
   last_run?: { ran_at: string; transferred: number; skipped_dup: number }
 }
 
+// Each section is configured by these endpoints + payload-shape adapters.
+// The SF and CTM backends share the same overall API shape but use different
+// field names for the source allowlist (lead_sources vs. tracking_sources).
+interface SectionConfig {
+  basePath: string  // e.g. /admin/sf-lead-transfer
+  sourcesListEndpoint: string  // /available-lead-sources OR /available-tracking-sources
+  sourcesListField: string  // "lead_sources" OR "tracking_sources"
+  configSourcesField: string  // "source_lead_sources" OR "source_tracking_sources"
+  itemNoun: string  // "lead source" / "tracking source"
+}
+
+const SF_CONFIG: SectionConfig = {
+  basePath: '/admin/sf-lead-transfer',
+  sourcesListEndpoint: '/available-lead-sources',
+  sourcesListField: 'lead_sources',
+  configSourcesField: 'source_lead_sources',
+  itemNoun: 'lead source',
+}
+
+const CTM_CONFIG: SectionConfig = {
+  basePath: '/admin/ctm-call-transfer',
+  sourcesListEndpoint: '/available-tracking-sources',
+  sourcesListField: 'tracking_sources',
+  configSourcesField: 'source_tracking_sources',
+  itemNoun: 'tracking source',
+}
+
 /**
- * Internal-only admin tab. Lifted from the legacy Settings.tsx lead-transfer
- * tab. Functional CRUD preserved; visual treatment matches the new shell.
+ * Internal-only admin tab. Houses cross-tenant transfer configuration for both
+ * Salesforce leads and CTM calls — switchable via the sub-tab bar at the top.
  *
- * A redesign of this surface is scheduled — see the ClickUp ticket for the
- * follow-up. Don't gold-plate here.
+ * The SF and CTM systems share the same CRUD shape (configs / status / trigger
+ * / available-orgs / available-sources) so a single `<TransferSection />` drives
+ * both, parametrized by `SectionConfig`.
  */
 export function LeadTransferPage() {
+  const [subTab, setSubTab] = useState<'sf-leads' | 'ctm-calls'>('sf-leads')
+
+  return (
+    <>
+      <PageBar
+        eyebrow="10 · Internal · Routing"
+        title="Cross-tenant Transfers"
+        tag="Forward Salesforce leads or CTM calls from ClearPath's master org into external tenant orgs. Internal admin only."
+      />
+
+      <div
+        style={{
+          display: 'flex',
+          gap: 8,
+          marginBottom: 14,
+          borderBottom: '1px solid var(--hairline)',
+          paddingBottom: 8,
+        }}
+      >
+        <button
+          type="button"
+          className={`badge ${subTab === 'sf-leads' ? 'badge-warn' : 'badge-mute'}`}
+          onClick={() => setSubTab('sf-leads')}
+          style={{ cursor: 'pointer', fontSize: 13, padding: '6px 12px' }}
+        >
+          Salesforce Leads
+        </button>
+        <button
+          type="button"
+          className={`badge ${subTab === 'ctm-calls' ? 'badge-warn' : 'badge-mute'}`}
+          onClick={() => setSubTab('ctm-calls')}
+          style={{ cursor: 'pointer', fontSize: 13, padding: '6px 12px' }}
+        >
+          CTM Calls
+        </button>
+      </div>
+
+      {subTab === 'sf-leads' && <TransferSection config={SF_CONFIG} />}
+      {subTab === 'ctm-calls' && <TransferSection config={CTM_CONFIG} />}
+    </>
+  )
+}
+
+function TransferSection({ config }: { config: SectionConfig }) {
   const [configs, setConfigs] = useState<TransferConfig[]>([])
   const [statuses, setStatuses] = useState<TransferStatus[]>([])
   const [availableOrgs, setAvailableOrgs] = useState<{ id: string; name: string }[]>([])
   const [availableSources, setAvailableSources] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  // Structured error breakdown — captured when the trigger or any backend
-  // op returns a richer payload than a plain string. Surfaces status code,
-  // backend error type, and any per-record failure list so the user can
-  // see WHY a transfer failed rather than the generic "Failed to ___".
   const [errorDetail, setErrorDetail] = useState<{
     operation: string
     status?: number
@@ -51,9 +120,17 @@ export function LeadTransferPage() {
   const [editingSources, setEditingSources] = useState<string[]>([])
   const [triggering, setTriggering] = useState<string | null>(null)
 
-  const headers = () => ({
-    Authorization: `Bearer ${authApi.getToken()}`,
-    'Content-Type': 'application/json',
+  const jsonHeaders = { 'Content-Type': 'application/json' }
+  const baseUrl = `${API_URL}${config.basePath}`
+
+  // Normalize backend's per-config shape into the local TransferConfig.
+  // SF uses `source_lead_sources`; CTM uses `source_tracking_sources` — both
+  // surfaced as `sources` for the UI.
+  const normalizeConfig = (raw: Record<string, unknown>): TransferConfig => ({
+    org_id: String(raw.org_id || ''),
+    org_name: String(raw.org_name || ''),
+    enabled: Boolean(raw.enabled),
+    sources: (raw[config.configSourcesField] as string[]) || [],
   })
 
   const fetchAll = async () => {
@@ -61,15 +138,18 @@ export function LeadTransferPage() {
     setError(null)
     try {
       const [cfg, st, orgs, src] = await Promise.all([
-        fetch(`${API_URL}/admin/sf-lead-transfer/configs`, { headers: headers() }),
-        fetch(`${API_URL}/admin/sf-lead-transfer/status`, { headers: headers() }),
-        fetch(`${API_URL}/admin/sf-lead-transfer/available-orgs`, { headers: headers() }),
-        fetch(`${API_URL}/admin/sf-lead-transfer/available-lead-sources`, { headers: headers() }),
+        apiFetch(`${baseUrl}/configs`),
+        apiFetch(`${baseUrl}/status`),
+        apiFetch(`${baseUrl}/available-orgs`),
+        apiFetch(`${baseUrl}${config.sourcesListEndpoint}`),
       ])
-      if (cfg.ok) setConfigs((await cfg.json()).configs || [])
+      if (cfg.ok) {
+        const json = await cfg.json()
+        setConfigs((json.configs || []).map(normalizeConfig))
+      }
       if (st.ok) setStatuses((await st.json()).statuses || [])
       if (orgs.ok) setAvailableOrgs((await orgs.json()).orgs || [])
-      if (src.ok) setAvailableSources((await src.json()).lead_sources || [])
+      if (src.ok) setAvailableSources((await src.json())[config.sourcesListField] || [])
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load transfer data')
     } finally {
@@ -77,17 +157,18 @@ export function LeadTransferPage() {
     }
   }
 
-  useEffect(() => { fetchAll() }, [])
+  useEffect(() => { fetchAll() }, [config.basePath])  // refetch on tab switch
 
   const handleCreate = async () => {
     if (!newOrgId || newSources.length === 0) {
-      setError('Select a target org and at least one lead source')
+      setError(`Select a target org and at least one ${config.itemNoun}`)
       return
     }
     try {
-      const r = await fetch(`${API_URL}/admin/sf-lead-transfer/configs`, {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ target_org_id: newOrgId, source_lead_sources: newSources }),
+      const body: Record<string, unknown> = { target_org_id: newOrgId }
+      body[config.configSourcesField] = newSources
+      const r = await apiFetch(`${baseUrl}/configs`, {
+        method: 'POST', headers: jsonHeaders, body: JSON.stringify(body),
       })
       if (r.ok) {
         setSuccess('Transfer configuration created')
@@ -103,10 +184,10 @@ export function LeadTransferPage() {
   const handleUpdate = async (orgId: string, sources?: string[], enabled?: boolean) => {
     try {
       const body: Record<string, unknown> = {}
-      if (sources) body.source_lead_sources = sources
+      if (sources) body[config.configSourcesField] = sources
       if (enabled !== undefined) body.enabled = enabled
-      const r = await fetch(`${API_URL}/admin/sf-lead-transfer/configs/${orgId}`, {
-        method: 'PUT', headers: headers(), body: JSON.stringify(body),
+      const r = await apiFetch(`${baseUrl}/configs/${orgId}`, {
+        method: 'PUT', headers: jsonHeaders, body: JSON.stringify(body),
       })
       if (r.ok) {
         setSuccess('Transfer configuration updated')
@@ -122,9 +203,7 @@ export function LeadTransferPage() {
   const handleDelete = async (orgId: string) => {
     if (!confirm('Remove this transfer configuration?')) return
     try {
-      const r = await fetch(`${API_URL}/admin/sf-lead-transfer/configs/${orgId}`, {
-        method: 'DELETE', headers: headers(),
-      })
+      const r = await apiFetch(`${baseUrl}/configs/${orgId}`, { method: 'DELETE' })
       if (r.ok) {
         setSuccess('Transfer configuration removed')
         fetchAll()
@@ -137,8 +216,8 @@ export function LeadTransferPage() {
     setErrorDetail(null)
     try {
       setTriggering(orgId || 'all')
-      const r = await fetch(`${API_URL}/admin/sf-lead-transfer/trigger`, {
-        method: 'POST', headers: headers(),
+      const r = await apiFetch(`${baseUrl}/trigger`, {
+        method: 'POST', headers: jsonHeaders,
         body: JSON.stringify({ target_org_id: orgId || null, dry_run: false }),
       })
       if (r.ok) {
@@ -147,8 +226,6 @@ export function LeadTransferPage() {
         setTimeout(fetchAll, 3000)
         return
       }
-      // Failure — try to parse a structured backend error so the user
-      // can see WHY rather than just a generic message.
       let body: unknown = null
       try { body = await r.json() } catch { /* non-JSON */ }
       const op = orgId ? `Run transfer for org ${orgId.slice(0, 8)}…` : 'Run all transfers'
@@ -160,7 +237,6 @@ export function LeadTransferPage() {
       if (typeof detail === 'string') {
         setError(detail)
       } else if (detail && typeof detail === 'object') {
-        // FastAPI sometimes returns detail as an object with its own message field
         const d = detail as { message?: string; reason?: string }
         setError(d.message || d.reason || 'Transfer failed')
       } else {
@@ -190,28 +266,21 @@ export function LeadTransferPage() {
 
   return (
     <>
-      <PageBar
-        eyebrow="10 · Internal · Routing"
-        title="Lead Transfer"
-        tag="Forward Meta-originated Salesforce leads to external tenant orgs. Internal-org admin only."
-        right={
-          <>
-            <button className="btn btn-secondary btn-sm" onClick={fetchAll} title="Refresh">
-              <RefreshCw size={14} />
-            </button>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => handleTrigger()}
-              disabled={triggering === 'all'}
-            >
-              {triggering === 'all' ? 'Running…' : 'Run All Now'}
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={() => { setShowAdd(true); setNewOrgId(''); setNewSources([]) }}>
-              <Plus size={14} /> Add config
-            </button>
-          </>
-        }
-      />
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 10 }}>
+        <button className="btn btn-secondary btn-sm" onClick={fetchAll} title="Refresh">
+          <RefreshCw size={14} />
+        </button>
+        <button
+          className="btn btn-secondary btn-sm"
+          onClick={() => handleTrigger()}
+          disabled={triggering === 'all'}
+        >
+          {triggering === 'all' ? 'Running…' : 'Run All Now'}
+        </button>
+        <button className="btn btn-primary btn-sm" onClick={() => { setShowAdd(true); setNewOrgId(''); setNewSources([]) }}>
+          <Plus size={14} /> Add config
+        </button>
+      </div>
 
       {error && (
         <div className="msg error">
@@ -279,7 +348,7 @@ export function LeadTransferPage() {
             <div className="card-eyebrow">LT.1 · Active routes</div>
             <h3 className="card-title">Transfer configurations</h3>
             <p className="card-sub">
-              Each target org receives the listed lead sources on a recurring schedule.
+              Each target org receives the listed {config.itemNoun}s on a recurring schedule.
               {configs.length > 0 && <> {configs.length} {configs.length === 1 ? 'route' : 'routes'} configured.</>}
             </p>
           </div>
@@ -325,7 +394,7 @@ export function LeadTransferPage() {
                     </button>
                     <button
                       className="btn btn-secondary btn-sm btn-icon"
-                      onClick={() => { setEditingOrgId(c.org_id); setEditingSources(c.source_lead_sources || []) }}
+                      onClick={() => { setEditingOrgId(c.org_id); setEditingSources(c.sources || []) }}
                       title="Edit sources"
                     >
                       <Edit2 size={14} />
@@ -347,16 +416,18 @@ export function LeadTransferPage() {
                       <Trash2 size={14} />
                     </button>
                   </div>
-                  {!isEditing && c.source_lead_sources?.length > 0 && (
+                  {!isEditing && c.sources?.length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                      {c.source_lead_sources.map((s) => (
+                      {c.sources.map((s) => (
                         <span key={s} className="badge badge-warn">{s}</span>
                       ))}
                     </div>
                   )}
                   {isEditing && (
                     <div style={{ marginTop: 10 }}>
-                      <div style={{ fontSize: 12, color: 'var(--ink-mute)', marginBottom: 6 }}>Select lead sources:</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-mute)', marginBottom: 6 }}>
+                        Select {config.itemNoun}s:
+                      </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                         {availableSources.map((s) => (
                           <button
@@ -407,17 +478,17 @@ export function LeadTransferPage() {
           <div className="form-grid full">
             <div className="field">
               <label>Target organization</label>
-              <select value={newOrgId} onChange={(e) => setNewOrgId(e.target.value)}>
-                <option value="">Select an organization…</option>
-                {availableOrgs
+              <SearchableSelect
+                value={newOrgId}
+                onChange={setNewOrgId}
+                placeholder="Search organizations…"
+                options={availableOrgs
                   .filter((org) => !configs.some((c) => c.org_id === org.id))
-                  .map((org) => (
-                    <option key={org.id} value={org.id}>{org.name}</option>
-                  ))}
-              </select>
+                  .map((org) => ({ value: org.id, label: org.name }))}
+              />
             </div>
             <div className="field">
-              <label>Lead sources to transfer</label>
+              <label>{config.itemNoun.charAt(0).toUpperCase() + config.itemNoun.slice(1)}s to transfer</label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '8px 0' }}>
                 {availableSources.map((s) => (
                   <button
@@ -432,7 +503,7 @@ export function LeadTransferPage() {
                 ))}
                 {availableSources.length === 0 && (
                   <span style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
-                    No lead sources available.
+                    No {config.itemNoun}s available.
                   </span>
                 )}
               </div>

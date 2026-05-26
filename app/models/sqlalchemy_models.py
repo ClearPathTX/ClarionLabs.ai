@@ -516,8 +516,12 @@ class CallLevelData(Base):
     __tablename__ = "call_level_data"
 
     gclid = Column(String, index=True)
-    call_id = Column(BigInteger, primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    # Composite PK (organization_id, call_id) — migration 217. Same source call_id
+    # can exist under multiple tenants when cross-tenant CTM transfer is enabled.
+    call_id = Column(BigInteger, primary_key=True, autoincrement=False, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), primary_key=True, nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    # Set on transferred rows — points at the source ClearPath call_id. NULL for native rows.
+    source_call_id = Column(BigInteger, nullable=True, index=True)
     caller_phone = Column(EncryptedString)
     caller_phone_hash = Column(String(64), nullable=True)
     call_datetime = Column(DateTime, index=True)

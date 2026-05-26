@@ -74,6 +74,7 @@ INCLUDE_MODULES = [
     'app.workers.db_pool_metrics_tasks',
     'app.workers.gdpr_tasks',
     'app.workers.meta_lead_transfer_tasks',
+    'app.workers.ctm_call_transfer_tasks',
     'app.workers.crm_notification_tasks',
     'app.workers.rep_analytics_tasks',
     'app.workers.crm_prospect_sync_tasks',
@@ -169,6 +170,7 @@ celery_config['task_routes'] = {
     'app.workers.change_learning_tasks.*':          {'queue': 'batch'},
     'app.workers.copy_learning_tasks.*':            {'queue': 'batch'},
     'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
+    'app.workers.ctm_call_transfer_tasks.*':        {'queue': 'batch'},
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
     'app.workers.thread_memory_tasks.*':            {'queue': 'batch'},
     'app.workers.project_memory_tasks.*':           {'queue': 'batch'},
@@ -548,6 +550,14 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 900},
+    },
+    # =========================================================================
+    # CTM CALL TRANSFER (CTM calls to tenant orgs, by tracking_source)
+    # =========================================================================
+    'transfer-ctm-calls-to-tenant-orgs': {
+        'task': 'app.workers.ctm_call_transfer_tasks.sync_all_ctm_call_transfers',
+        'schedule': crontab(hour=6, minute=0),  # Daily at 6 AM UTC
+        'options': {'expires': 3600},
     },
     # =========================================================================
     # CRM NOTIFICATION TASKS
