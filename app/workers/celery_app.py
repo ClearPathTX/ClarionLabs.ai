@@ -232,12 +232,9 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=4, minute=0),  # Run daily at 4:00 AM (after linkage)
     },
     # B.E.N. Eligibility Tasks
-    # DISABLED 2026-05-20 (per user request) — re-enable by uncommenting.
-    # 'ben-auto-reverify-census': {
-    #     'task': 'app.workers.ben_eligibility_tasks.auto_reverify_census',
-    #     'schedule': crontab(hour=8, minute=0),  # Run daily at 8 AM - re-verify stale eligibility checks
-    #     'options': {'expires': 3600}
-    # },
+    # auto_reverify_census REMOVED 2026-05-26 — was re-running 270/271
+    # against Stedi for stale patients without rep authorization. Task code
+    # deleted entirely so it can't be re-enabled by accident.
     'ben-check-expiring-coverage': {
         'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM

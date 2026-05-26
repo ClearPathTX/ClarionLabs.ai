@@ -3090,119 +3090,11 @@ class TestInsuranceDiscovery:
 import os as _os_celery
 
 
-class TestAutoReverifyCensus:
-    """B.E.N.md 23.1-23.21 — auto_reverify_census worker tests."""
-
-    # 23.2 — Default max_age_hours
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_default_max_age_hours(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        result = auto_reverify_census()
-        assert result["processed"] == 0
-
-    # 23.3 — Custom max_age_hours
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_custom_max_age_hours(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        result = auto_reverify_census(max_age_hours=48)
-        assert result["processed"] == 0
-
-    # 23.4 — Limit param
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_limit_param(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        result = auto_reverify_census(limit=10)
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.assert_called_with(10)
-
-    # 23.17 — Commits at end
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_commits_at_end(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        auto_reverify_census()
-        mock_db.commit.assert_called()
-
-    # 23.19 — DB closed in finally
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_db_closed(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        auto_reverify_census()
-        mock_db.close.assert_called()
-
-    # 23.20 — Facility NPI from env
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    @patch.dict("os.environ", {"DEFAULT_FACILITY_NPI": "TEST_NPI"})
-    def test_facility_npi_from_env(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import auto_reverify_census
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.return_value.join.return_value.outerjoin.return_value \
-            .group_by.return_value.having.return_value.limit.return_value.all.return_value = []
-        result = auto_reverify_census()
-        assert result is not None
-
-
-class TestSendCoverageLapseAlerts:
-    """B.E.N.md 23.22-23.28 — send_coverage_lapse_alerts worker tests."""
-
-    # 23.23 — Without email service (ImportError fallback)
-    @patch("app.workers.ben_eligibility_tasks.logger")
-    def test_without_email_service(self, mock_logger):
-        from app.workers.ben_eligibility_tasks import send_coverage_lapse_alerts
-        alerts = [{"change_type": "lapsed", "patient_name": "Test", "payer": "Aetna"}]
-        with patch.dict("sys.modules", {"app.services.email_service": None}):
-            result = send_coverage_lapse_alerts(alerts)
-        assert result.get("sent", 0) == 0 or result.get("logged", 0) >= 0
-
-    # 23.25 — Admin email from env
-    @patch.dict("os.environ", {"ADMIN_EMAIL": "admin@test.com"})
-    def test_admin_email_from_env(self):
-        admin = _os_celery.environ.get("ADMIN_EMAIL", "benjamin@clearpathtx.com")
-        assert admin == "admin@test.com"
-
-    # 23.26 — Admin email default
-    def test_admin_email_default(self):
-        with patch.dict("os.environ", {}, clear=False):
-            _os_celery.environ.pop("ADMIN_EMAIL", None)
-            admin = _os_celery.environ.get("ADMIN_EMAIL", "benjamin@clearpathtx.com")
-            assert admin == "benjamin@clearpathtx.com"
-
-    # 23.28 — Subject format
-    def test_subject_format(self):
-        lapsed = [{"change_type": "lapsed"}] * 3
-        activated = [{"change_type": "activated"}] * 2
-        alerts = lapsed + activated
-        n_lapsed = len([a for a in alerts if a["change_type"] == "lapsed"])
-        n_activated = len([a for a in alerts if a["change_type"] == "activated"])
-        subject = f"B.E.N. Coverage Alert: {n_lapsed} lapsed, {n_activated} activated"
-        assert "3 lapsed" in subject
-        assert "2 activated" in subject
+# TestAutoReverifyCensus and TestSendCoverageLapseAlerts were removed on
+# 2026-05-26 along with the underlying auto_reverify_census and
+# send_coverage_lapse_alerts task functions (see app/workers/ben_eligibility_tasks.py
+# header for context). Restoring those tests should follow restoration of the
+# tasks behind a per-org opt-in flag, not a straight `git revert`.
 
 
 class TestCheckExpiringCoverage:
@@ -3236,32 +3128,9 @@ class TestCheckExpiringCoverage:
         assert days_until == 10
 
 
-class TestProcessBatchEligibility:
-    """B.E.N.md 23.29-23.36 — process_batch_eligibility worker tests."""
-
-    # 23.35 — Commits at end
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_batch_commits(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import process_batch_eligibility
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        result = process_batch_eligibility(batch_id="batch-001", checks=[])
-        mock_db.commit.assert_called()
-
-    # 23.36 — Rollback on top-level exception
-    @patch("app.workers.ben_eligibility_tasks.get_db")
-    @patch("app.workers.ben_eligibility_tasks.stedi_service")
-    def test_batch_rollback_on_exception(self, mock_stedi, mock_get_db):
-        from app.workers.ben_eligibility_tasks import process_batch_eligibility
-        mock_db = MagicMock()
-        mock_get_db.return_value = mock_db
-        mock_db.query.side_effect = Exception("DB error")
-        result = process_batch_eligibility(
-            batch_id="batch-001",
-            checks=[{"patient_id": "p1", "policy_id": "po1"}],
-        )
-        assert result is not None
+# TestProcessBatchEligibility was removed on 2026-05-26 along with the
+# process_batch_eligibility task function (see app/workers/ben_eligibility_tasks.py
+# header for context).
 
 
 # ===========================================================================
