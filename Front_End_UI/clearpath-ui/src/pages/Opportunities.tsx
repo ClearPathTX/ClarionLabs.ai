@@ -435,7 +435,11 @@ export const Opportunities = () => {
       const previousTopId = opps[0]?.id
       const previousTotal = total
       const [res, team] = await Promise.all([
-        crmApi.getOpportunities({ page, page_size: pageSize, sort_by: 'created_at', sort_order: 'desc' }),
+        // Sort by last_activity_at, not created_at: a repeat caller (CTM
+        // webhook dedup on phone hash) updates last_activity_at but not
+        // created_at, so created_at sort buries them under brand-new
+        // prospects. last_activity_at bubbles whoever just called to the top.
+        crmApi.getOpportunities({ page, page_size: pageSize, sort_by: 'last_activity_at', sort_order: 'desc' }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
       setOpps(res.opportunities)

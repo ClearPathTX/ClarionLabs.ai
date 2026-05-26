@@ -562,9 +562,15 @@ async def list_opportunities(
     total = q.count()
 
     # --- sort ---
+    # last_activity_at is the right default for inbound-call orgs: a repeat
+    # caller (existing prospect, dedup'd by phone hash) updates only this
+    # column, not created_at — so sorting by created_at hides them under
+    # brand-new prospects from today. Sorting by last_activity_at bubbles
+    # the rep's hottest leads (anyone who just called) to the top.
     sort_map = {
         "created_at": CRMEnhancement.created_at,
         "updated_at": CRMEnhancement.updated_at,
+        "last_activity_at": CRMEnhancement.last_activity_at,
         "contact_name": CRMEnhancement.contact_name,
         "status": CRMEnhancement.status,
         "stage_name": CRMEnhancement.status,
