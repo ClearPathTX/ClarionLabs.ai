@@ -405,8 +405,16 @@ export const Opportunities = () => {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [viewName] = useState('Recently Viewed')
+  // The list is fetched newest-first with no view filter — calling it
+  // "Recently Viewed" was misleading reps into thinking it was a curated
+  // personal list and missing fresh CTM/Meta intake. Label matches what we
+  // actually serve.
+  const [viewName] = useState('All Prospects · Newest First')
   const [showCreate, setShowCreate] = useState(false)
+  // Auto-refresh state — surfaced in the toolbar so reps see freshness +
+  // a "+N new" badge when polling detects fresh intake.
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null)
+  const [newSinceLastRefresh, setNewSinceLastRefresh] = useState(0)
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list')
   const [draggedOpp, setDraggedOpp] = useState<OpportunityItem | null>(null)
@@ -419,9 +427,13 @@ export const Opportunities = () => {
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
-  const fetchData = async () => {
-    setLoading(true)
+  // `silent=true` skips the loading spinner so the 30s polling doesn't
+  // flash the list every cycle.
+  const fetchData = async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (!silent) setLoading(true)
     try {
+      const previousTopId = opps[0]?.id
+      const previousTotal = total
       const [res, team] = await Promise.all([
         crmApi.getOpportunities({ page, page_size: pageSize, sort_by: 'created_at', sort_order: 'desc' }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
@@ -429,8 +441,15 @@ export const Opportunities = () => {
       setOpps(res.opportunities)
       setTotal(res.total)
       setTeamMembers(team)
+      // For silent (poll) refreshes, surface a "+N new" pill when the
+      // top-of-list ID changed AND the total grew — both axes must move
+      // before we count it as fresh arrivals, which excludes ordinary edits.
+      if (silent && previousTopId && previousTopId !== res.opportunities[0]?.id) {
+        setNewSinceLastRefresh(Math.max(0, res.total - previousTotal))
+      }
+      setLastRefreshedAt(new Date())
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
@@ -439,6 +458,22 @@ export const Opportunities = () => {
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
+    // Clear the "+N new" indicator on manual page nav — diff baseline moved.
+    setNewSinceLastRefresh(0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page])
+
+  // Auto-refresh every 30s on page 1. We deliberately gate on page=1 so
+  // the rug doesn't get pulled out while a rep is paginating. The 30s
+  // interval matches the CTM webhook cadence (calls trickle in at ~1/min
+  // peak) — frequent enough to feel live, infrequent enough to not hammer
+  // the API which is the heaviest hit on /crm/prospects.
+  useEffect(() => {
+    if (page !== 1) return
+    const id = window.setInterval(() => {
+      fetchData({ silent: true })
+    }, 30_000)
+    return () => window.clearInterval(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page])
 
@@ -675,6 +710,20 @@ export const Opportunities = () => {
               {selected.size > 0 && (
                 <span className="ml-3 text-(--accent) font-medium">
                   {selected.size} selected
+                </span>
+              )}
+              {newSinceLastRefresh > 0 && (
+                <button
+                  onClick={() => { setNewSinceLastRefresh(0); fetchData() }}
+                  className="ml-3 px-2 py-0.5 rounded-full bg-(--ok)/15 border border-(--ok)/30 text-(--ok) font-medium text-[10px] uppercase tracking-wider hover:bg-(--ok)/25 transition-colors"
+                  title="New prospects arrived since the last refresh \u2014 click to acknowledge"
+                >
+                  +{newSinceLastRefresh} new
+                </button>
+              )}
+              {lastRefreshedAt && (
+                <span className="ml-3 text-(--ink-mute) text-[10px]" title="Auto-refreshes every 30s on page 1">
+                  Updated {lastRefreshedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                 </span>
               )}
             </span>
