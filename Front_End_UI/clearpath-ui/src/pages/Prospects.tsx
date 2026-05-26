@@ -167,8 +167,17 @@ export const Prospects = () => {
   // sweet spot between perceived snappiness and not flooding the API.
   const debouncedSearch = useDebouncedValue(search, 300)
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [viewName] = useState('Recently Viewed')
+  // The list is actually fetched with sort_by=created_at,desc and no view
+  // filtering — calling it "Recently Viewed" was misleading users into
+  // thinking it was a curated personal list and missing brand-new CTM /
+  // Meta intake. Label matches what we actually return: newest-first all.
+  const [viewName] = useState('All Prospects · Newest First')
   const [showCreate, setShowCreate] = useState(false)
+  // Track when the table was last refreshed and how many new rows arrived
+  // on the most recent auto-refresh — surfaced in the header so reps
+  // notice fresh intake without having to read the row IDs.
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null)
+  const [newSinceLastRefresh, setNewSinceLastRefresh] = useState(0)
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all')
   const [hoveredRow, setHoveredRow] = useState<string | null>(null)
@@ -179,26 +188,43 @@ export const Prospects = () => {
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
-  const fetchData = async () => {
-    setLoading(true)
-    try {
-      const [res, team] = await Promise.all([
-        crmApi.getProspects({
-          page,
-          page_size: pageSize,
-          search: debouncedSearch.trim() || undefined,
-          sort_by: 'created_at',
-          sort_order: 'desc',
-        }),
-        crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
-      ])
-      setProspects(res.prospects)
-      setTotal(res.total)
-      setTeamMembers(team)
-    } finally {
-      setLoading(false)
-    }
-  }
+  // `silent=true` skips the loading spinner and the row-count diff: used by
+  // the 30s auto-refresh so reps don't see the list flash every poll.
+  const fetchData = useCallback(
+    async (opts: { silent?: boolean } = {}) => {
+      const { silent = false } = opts
+      if (!silent) setLoading(true)
+      try {
+        const previousTopId = prospects[0]?.id
+        const previousTotal = total
+        const [res, team] = await Promise.all([
+          crmApi.getProspects({
+            page,
+            page_size: pageSize,
+            search: debouncedSearch.trim() || undefined,
+            sort_by: 'created_at',
+            sort_order: 'desc',
+          }),
+          crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
+        ])
+        setProspects(res.prospects)
+        setTotal(res.total)
+        setTeamMembers(team)
+        // For the silent (polling) refresh, surface a small "+N new" badge so
+        // reps notice fresh CTM/Meta intake without having to scan IDs. We
+        // diff on the top-of-list ID + the total count — both have to change
+        // for it to count as "new arrivals", which excludes ordinary edits.
+        if (silent && previousTopId && previousTopId !== res.prospects[0]?.id) {
+          setNewSinceLastRefresh(Math.max(0, res.total - previousTotal))
+        }
+        setLastRefreshedAt(new Date())
+      } finally {
+        if (!silent) setLoading(false)
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [page, pageSize, debouncedSearch],
+  )
 
   // Reset to page 1 whenever the search changes so users always see the
   // first slice of matches, not "page 7 of the old result set."
@@ -213,6 +239,25 @@ export const Prospects = () => {
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
+    // Clear the "+N new since last refresh" indicator on any manual nav
+    // (page change or new search) since the diff baseline just moved.
+    setNewSinceLastRefresh(0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, debouncedSearch])
+
+  // Auto-refresh every 30s while the user is on page 1 with no active search.
+  // We deliberately skip polling while paginating or searching so the user
+  // never has the rug pulled out from under them mid-task. The interval is
+  // long enough to avoid hammering the API (org has 380k+ prospects, the
+  // list query is the heaviest hit on /crm/prospects) and short enough that
+  // new CTM/Meta intake feels live rather than batched.
+  useEffect(() => {
+    if (page !== 1) return
+    if (debouncedSearch.trim()) return
+    const id = window.setInterval(() => {
+      fetchData({ silent: true })
+    }, 30_000)
+    return () => window.clearInterval(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, debouncedSearch])
 
@@ -369,6 +414,20 @@ export const Prospects = () => {
               {selected.size > 0 && (
                 <span className="ml-3 text-(--accent) font-medium">
                   {selected.size} selected
+                </span>
+              )}
+              {newSinceLastRefresh > 0 && (
+                <button
+                  onClick={() => { setNewSinceLastRefresh(0); fetchData() }}
+                  className="ml-3 px-2 py-0.5 rounded-full bg-(--ok)/15 border border-(--ok)/30 text-(--ok) font-medium text-[10px] uppercase tracking-wider hover:bg-(--ok)/25 transition-colors"
+                  title="New prospects arrived since the last refresh \u2014 click to acknowledge"
+                >
+                  +{newSinceLastRefresh} new
+                </button>
+              )}
+              {lastRefreshedAt && (
+                <span className="ml-3 text-(--ink-mute) text-[10px]" title="Auto-refreshes every 30s on page 1">
+                  Updated {lastRefreshedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                 </span>
               )}
             </span>
