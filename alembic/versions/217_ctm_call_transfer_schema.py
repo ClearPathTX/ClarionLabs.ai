@@ -76,8 +76,11 @@ def upgrade():
             "ADD CONSTRAINT call_level_data_pkey "
             "PRIMARY KEY (organization_id, call_id)"
         )
-    elif current_pk_cols == ['organization_id', 'call_id']:
-        pass  # already migrated
+    elif set(current_pk_cols) == {'organization_id', 'call_id'}:
+        # Already composite. Column ordering doesn't affect uniqueness, so
+        # accept either order — the ORM declares both as primary_key=True
+        # and metadata.create_all may have built it in either sequence.
+        pass
     else:
         raise RuntimeError(
             f"Unexpected PK on call_level_data: {current_pk_cols}. "
