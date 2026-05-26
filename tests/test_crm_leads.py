@@ -49,7 +49,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, RevokedToken,
-    CRMEnhancement, CallLevelData, PowerDialerLead,
+    CrmLead, CallLevelData, PowerDialerLead,
     AuditLog, CampaignPerformance,
     BenPatient, BenInsurancePolicy, BenEligibilityCheck, BenPayer,
     CRMListView,
@@ -73,7 +73,7 @@ _TEST_TABLES = [
     User.__table__,
     RevokedToken.__table__,
     OrganizationMember.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CallLevelData.__table__,
     PowerDialerLead.__table__,
     AuditLog.__table__,
@@ -203,7 +203,7 @@ def unauth_client(db_session):
 # ── Helper: create leads directly in DB ───────────────────────────────────
 
 def _make_lead(db_session, org_id=ORG_A_ID, **overrides):
-    """Insert a CRMEnhancement row and return it."""
+    """Insert a CrmLead row and return it."""
     defaults = dict(
         organization_id=org_id,
         lead_id=f"TEST-{os.urandom(6).hex()}",
@@ -217,7 +217,7 @@ def _make_lead(db_session, org_id=ORG_A_ID, **overrides):
         lead_status_flag="none",
     )
     defaults.update(overrides)
-    lead = CRMEnhancement(**defaults)
+    lead = CrmLead(**defaults)
     db_session.add(lead)
     db_session.flush()
     return lead
@@ -2946,7 +2946,7 @@ class TestBulkLeadLabel:
         assert resp.json()["updated_count"] == 3
 
         for lid in ids:
-            lead = db_session.query(CRMEnhancement).filter(CRMEnhancement.id == lid).first()
+            lead = db_session.query(CrmLead).filter(CrmLead.id == lid).first()
             assert "VIP" in (lead.labels or [])
 
     def test_label_not_duplicated(self, client_a, db_session):

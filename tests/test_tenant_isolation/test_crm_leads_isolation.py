@@ -1,7 +1,7 @@
 """
 CRM Leads Tenant Isolation Tests
 
-Verifies that leads (CRMEnhancement) are scoped to the requesting user's
+Verifies that leads (CrmLead) are scoped to the requesting user's
 organization. Covers list, detail, search, bulk operations, and delete.
 """
 from tests.conftest import ORG_A_ID, ORG_B_ID

@@ -102,7 +102,7 @@ from app.models.sqlalchemy_models import (
     MetaAdsCreative, MetaAdsImage, MetaAdsVideo, MetaAdsInsightsDemographics,
     OrganizationMetaPage, MetaLeadForm, OrganizationMetaLead,
     CTMWebhookConfig, CTMTrackingNumberMapping, CTMLeadRoutingRule, CtmFormReactor,
-    CRMEnhancement, PowerDialerLead, CallLevelData,
+    CrmLead, PowerDialerLead, CallLevelData,
     Conversation, Message, Project,
     BenPatient, BenInsurancePolicy, BenEligibilityCheck, BenPayer,
     OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount, OrganizationGA4Account,
@@ -170,7 +170,7 @@ _DEMO_TEST_TABLES = [
     OrganizationLeadSourceMapping.__table__,
     OrganizationLeadSourceCampaignMapping.__table__,
     # CRM / dialer / calls
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     PowerDialerLead.__table__,
     CallLevelData.__table__,
     Project.__table__,
@@ -353,8 +353,8 @@ class TestSeedAllDemoData:
         assert insights_count == 1080
 
         # CRM Leads: 500
-        crm_count = db_session.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == DEMO_ORG_ID
+        crm_count = db_session.query(CrmLead).filter(
+            CrmLead.organization_id == DEMO_ORG_ID
         ).count()
         assert crm_count == 500
 
@@ -467,8 +467,8 @@ class TestDemoDataPatterns:
         """Lead statuses follow the expected distribution."""
         seed_all_demo_data(db_session)
 
-        leads = db_session.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == DEMO_ORG_ID
+        leads = db_session.query(CrmLead).filter(
+            CrmLead.organization_id == DEMO_ORG_ID
         ).all()
 
         status_counts = {}

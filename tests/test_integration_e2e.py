@@ -52,7 +52,7 @@ from app.db.session import Base, get_db
 from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, AuditLog, Notification,
-    CRMEnhancement, CRMLeadNote, CRMVOBRecord, CRMLeadFile,
+    CrmLead, CRMLeadNote, CRMVOBRecord, CRMLeadFile,
     CRMPreScreenRecord, CRMWorkflowRule, CRMTeamGroup, CRMTeamGroupMember,
     CRMAccount, CRMContact, CRMNotificationPref, Task,
 )
@@ -68,7 +68,7 @@ _TEST_TABLES = [
     Organization.__table__,
     User.__table__,
     OrganizationMember.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CRMAccount.__table__,
     CRMContact.__table__,
     CRMLeadNote.__table__,
@@ -272,7 +272,7 @@ def test_mention_creates_notification(auth_client, db, seed):
     """Posting a note with @mention dispatches in-app notification."""
 
     # Create a lead first
-    lead = CRMEnhancement(
+    lead = CrmLead(
         organization_id=ORG_ID, status="new", lead_id="MENTION-001",
         lead_source="test", contact_name="Mention Test Lead",
     )
@@ -305,7 +305,7 @@ def test_mention_creates_notification(auth_client, db, seed):
 def test_pitch_note_integration(auth_client, db):
     """Pitch notes blocked without metadata, allowed with it, other types unaffected."""
 
-    lead = CRMEnhancement(
+    lead = CrmLead(
         organization_id=ORG_ID, status="contacted", lead_id="PITCH-E2E",
         lead_source="test",
     )
@@ -369,7 +369,7 @@ def test_workflow_email_blast_on_status_change(mock_email, auth_client, db, seed
     )
     db.add(rule)
 
-    lead = CRMEnhancement(
+    lead = CrmLead(
         organization_id=ORG_ID, status="contacted", lead_id="WF-E2E",
         lead_source="test", contact_name="Workflow Patient",
         facility_name="Maple Moon Recovery",
@@ -404,7 +404,7 @@ def test_workflow_email_blast_on_status_change(mock_email, auth_client, db, seed
 def test_pre_admit_gate_blocks_then_allows(mock_notify, mock_wf, auth_client, db, seed):
     """Admission blocked without readiness, allowed after all items met."""
 
-    lead = CRMEnhancement(
+    lead = CrmLead(
         organization_id=ORG_ID, status="vob_verified", lead_id="GATE-E2E",
         lead_source="test", contact_name="Gate Patient",
     )

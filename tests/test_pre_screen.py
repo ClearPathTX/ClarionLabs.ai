@@ -53,7 +53,7 @@ from app.db.session import Base, get_db
 from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, AuditLog,
-    CRMEnhancement, CRMLeadNote, CRMPreScreenRecord, Notification,
+    CrmLead, CRMLeadNote, CRMPreScreenRecord, Notification,
     CRMAccount, CRMContact, Task,
 )
 from app.core.security import create_access_token, get_password_hash
@@ -68,7 +68,7 @@ _TEST_TABLES = [
     Organization.__table__,
     User.__table__,
     OrganizationMember.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CRMAccount.__table__,
     CRMContact.__table__,
     CRMLeadNote.__table__,
@@ -128,7 +128,7 @@ def seed(db):
     ])
     db.flush()
 
-    lead = CRMEnhancement(
+    lead = CrmLead(
         organization_id=ORG_ID, status="contacted", lead_source="test",
         lead_id="PS-001", contact_name="Jane Doe",
     )
@@ -244,7 +244,7 @@ def test_clear_pre_screen(mock_notify, client, seed, db):
     db.commit()
 
     # Assign lead to user so notification fires
-    lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == seed["lead"].id).first()
+    lead = db.query(CrmLead).filter(CrmLead.id == seed["lead"].id).first()
     lead.assigned_to_user_id = seed["admin"].id
     db.commit()
 

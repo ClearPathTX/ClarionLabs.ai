@@ -49,7 +49,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, AuditLog,
-    CRMEnhancement, CRMLeadNote, CRMWorkflowRule,
+    CrmLead, CRMLeadNote, CRMWorkflowRule,
 )
 from app.core.security import get_password_hash
 
@@ -58,7 +58,7 @@ _TEST_TABLES = [
     Organization.__table__,
     User.__table__,
     OrganizationMember.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CRMLeadNote.__table__,
     CRMWorkflowRule.__table__,
     AuditLog.__table__,
@@ -116,7 +116,7 @@ def seed(db):
     ])
     db.flush()
 
-    lead = CRMEnhancement(
+    lead = CrmLead(
         organization_id=ORG_ID, status="vob_verified",
         contact_name="Jane Doe", facility_name="Maple Moon Recovery",
     )

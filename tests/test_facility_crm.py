@@ -11,7 +11,7 @@ These tests focus on the substrate-driven helpers added to
     explicit selection in all-facilities mode.
 
 We avoid spinning up the full conftest stack (which is broken on this
-branch due to the CRMEnhancement→CrmLead rename) and instead build small
+branch due to the CrmLead→CrmLead rename) and instead build small
 MagicMock fixtures.
 """
 from __future__ import annotations

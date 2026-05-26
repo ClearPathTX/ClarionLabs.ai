@@ -60,7 +60,7 @@ from app.models.sqlalchemy_models import (
     Conversation, Message, Notification, CampaignAlert,
     UserEmailPreference, MessageTemplate, LLMTokenUsage,
     AdGroupPerformance, FacilityService,
-    CRMEnhancement, CallLevelData, PowerDialerLead, LeadMessage,
+    CrmLead, CallLevelData, PowerDialerLead, LeadMessage,
     AuditLog,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
@@ -101,7 +101,7 @@ _TEST_TABLES = [
     UserActivity.__table__,
     SecurityEvent.__table__,
     SaaSRefreshToken.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CallLevelData.__table__,
     PowerDialerLead.__table__,
     LeadMessage.__table__,
@@ -1487,7 +1487,7 @@ class TestCRMIDOR:
 
     def _create_lead(self, db_session, org_id, contact_name="Test Lead", phone="555-0001"):
         """Create a CRM lead in the given org."""
-        lead = CRMEnhancement(
+        lead = CrmLead(
             organization_id=org_id,
             lead_id=f"LEAD-{uuid.uuid4().hex[:8]}",
             contact_name=contact_name,
@@ -1532,7 +1532,7 @@ class TestCRMIDOR:
             f"Org B user deleted Org A's lead: got {resp.status_code}"
         )
         # Verify lead still exists
-        lead = db_session.query(CRMEnhancement).get(lead_a.id)
+        lead = db_session.query(CrmLead).get(lead_a.id)
         assert lead is not None, "Lead was actually deleted by cross-tenant request"
 
     def test_user_b_cannot_update_org_a_lead_status(self, db_session, tenant_client_b, seed_users):

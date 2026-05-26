@@ -10,7 +10,7 @@ Verifies isolation guarantees that span multiple features:
 from sqlalchemy.orm import Session
 
 from tests.conftest import ORG_A_ID, ORG_B_ID
-from app.models.sqlalchemy_models import CRMEnhancement, PowerDialerLead
+from app.models.sqlalchemy_models import CrmLead, PowerDialerLead
 from app.core.tenant import apply_org_filter, org_query
 from .conftest import make_lead, make_power_dialer_lead
 
@@ -21,13 +21,13 @@ class TestQueryLevelIsolation:
     def test_apply_org_filter_excludes_other_org(
         self, db_session, seed_users
     ):
-        """apply_org_filter on CRMEnhancement excludes other org's records."""
+        """apply_org_filter on CrmLead excludes other org's records."""
         make_lead(db_session, organization_id=ORG_A_ID, contact_name="A-Direct")
         make_lead(db_session, organization_id=ORG_B_ID, contact_name="B-Direct")
         db_session.commit()
 
-        query = db_session.query(CRMEnhancement)
-        filtered = apply_org_filter(query, CRMEnhancement, ORG_A_ID)
+        query = db_session.query(CrmLead)
+        filtered = apply_org_filter(query, CrmLead, ORG_A_ID)
         results = filtered.all()
         names = [r.contact_name for r in results]
         assert "A-Direct" in names
@@ -41,8 +41,8 @@ class TestQueryLevelIsolation:
         make_lead(db_session, organization_id=ORG_B_ID, contact_name="B-Query")
         db_session.commit()
 
-        results_a = org_query(db_session, CRMEnhancement, ORG_A_ID).all()
-        results_b = org_query(db_session, CRMEnhancement, ORG_B_ID).all()
+        results_a = org_query(db_session, CrmLead, ORG_A_ID).all()
+        results_b = org_query(db_session, CrmLead, ORG_B_ID).all()
 
         names_a = [r.contact_name for r in results_a]
         names_b = [r.contact_name for r in results_b]
@@ -58,7 +58,7 @@ class TestQueryLevelIsolation:
         make_lead(db_session, organization_id=ORG_B_ID, contact_name="B-All")
         db_session.commit()
 
-        all_results = db_session.query(CRMEnhancement).all()
+        all_results = db_session.query(CrmLead).all()
         names = [r.contact_name for r in all_results]
         assert "A-All" in names and "B-All" in names
 
@@ -89,7 +89,7 @@ class TestBulkOperationIsolation:
 
         # Verify Org B lead is still "new"
         db_session.expire_all()
-        b_lead = db_session.query(CRMEnhancement).get(lead_b.id)
+        b_lead = db_session.query(CrmLead).get(lead_b.id)
         assert b_lead.status == "new", \
             f"Cross-org lead was modified: status={b_lead.status}"
 

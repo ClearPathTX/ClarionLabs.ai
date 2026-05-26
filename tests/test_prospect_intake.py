@@ -48,7 +48,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base
 from app.models.sqlalchemy_models import (
     Organization, User, OrganizationMember, AuditLog,
-    CRMEnhancement, CRMLeadNote,
+    CrmLead, CRMLeadNote,
 )
 from app.core.security import get_password_hash
 
@@ -58,7 +58,7 @@ _TEST_TABLES = [
     User.__table__,
     OrganizationMember.__table__,
     AuditLog.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CRMLeadNote.__table__,
 ]
 

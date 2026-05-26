@@ -53,7 +53,7 @@ from app.db.session import Base, get_db
 from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, AuditLog,
-    CRMEnhancement, CRMLeadNote, CRMVOBRecord, CRMLeadFile,
+    CrmLead, CRMLeadNote, CRMVOBRecord, CRMLeadFile,
 )
 from app.core.security import create_access_token, get_password_hash
 from app.routes.crm import router as crm_router
@@ -67,7 +67,7 @@ _TEST_TABLES = [
     Organization.__table__,
     User.__table__,
     OrganizationMember.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CRMLeadNote.__table__,
     CRMVOBRecord.__table__,
     CRMLeadFile.__table__,
@@ -119,7 +119,7 @@ def seed(db):
     mem = OrganizationMember(id="mem-001", organization_id=ORG_ID, user_id=user.id, role="admin", status="active")
     db.add(mem)
     db.flush()
-    lead = CRMEnhancement(organization_id=ORG_ID, status="vob_verified", lead_source="test", assessment_status=None, lead_id="TEST-001")
+    lead = CrmLead(organization_id=ORG_ID, status="vob_verified", lead_source="test", assessment_status=None, lead_id="TEST-001")
     db.add(lead)
     db.commit()
     return {"user": user, "lead": lead}

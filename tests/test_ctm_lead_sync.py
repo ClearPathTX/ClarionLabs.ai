@@ -54,7 +54,7 @@ from app.db.session import Base, get_db
 from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, AuditLog,
-    CRMEnhancement, CRMLeadNote, CRMContact, CRMAccount,
+    CrmLead, CRMLeadNote, CRMContact, CRMAccount,
 )
 from app.core.security import create_access_token, get_password_hash, verify_ctm_webhook
 from app.routes.crm import router as crm_router
@@ -68,7 +68,7 @@ _TEST_TABLES = [
     Organization.__table__,
     User.__table__,
     OrganizationMember.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CRMAccount.__table__,
     CRMContact.__table__,
     CRMLeadNote.__table__,
@@ -174,8 +174,8 @@ class TestCTMLeadCreation:
         assert data["disposition"] == "contacted"
 
         # Verify lead in DB
-        lead = db_session.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == ORG_A_ID,
+        lead = db_session.query(CrmLead).filter(
+            CrmLead.organization_id == ORG_A_ID,
         ).first()
         assert lead is not None
         assert lead.lead_source == "ctm"
@@ -212,7 +212,7 @@ class TestCTMDedup:
 
         # Pre-create a lead with matching phone hash
         phone_hash = compute_pii_hash("5551234567", "phone")
-        existing = CRMEnhancement(
+        existing = CrmLead(
             organization_id=ORG_A_ID,
             lead_id="EXISTING-001",
             lead_source="manual",
@@ -244,8 +244,8 @@ class TestCTMDedup:
         assert data["lead_id"] == existing_id
 
         # Verify no duplicate created
-        count = db_session.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == ORG_A_ID,
+        count = db_session.query(CrmLead).filter(
+            CrmLead.organization_id == ORG_A_ID,
         ).count()
         assert count == 1
 
@@ -368,7 +368,7 @@ class TestCTMWorkflowIntegration:
         from app.core.pii_encryption import compute_pii_hash
 
         phone_hash = compute_pii_hash("5554443322", "phone")
-        existing = CRMEnhancement(
+        existing = CrmLead(
             organization_id=ORG_A_ID,
             lead_id="WF-EXISTING-001",
             lead_source="manual",

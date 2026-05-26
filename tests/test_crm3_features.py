@@ -45,7 +45,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, RevokedToken,
-    CRMEnhancement, CRMVOBRecord, CRMLeadNote, CRMPicklistValue,
+    CrmLead, CRMVOBRecord, CRMLeadNote, CRMPicklistValue,
     CRMLeadFile,
     CallLevelData, PowerDialerLead, AuditLog, CampaignPerformance,
     BenPatient, BenInsurancePolicy, BenEligibilityCheck, BenPayer,
@@ -67,7 +67,7 @@ _TEST_TABLES = [
     User.__table__,
     RevokedToken.__table__,
     OrganizationMember.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
     CRMVOBRecord.__table__,
     CRMLeadNote.__table__,
     CRMPicklistValue.__table__,
@@ -236,7 +236,7 @@ def _make_lead(db_session, org_id=ORG_A_ID, **overrides):
         lead_status_flag="none",
     )
     defaults.update(overrides)
-    lead = CRMEnhancement(**defaults)
+    lead = CrmLead(**defaults)
     db_session.add(lead)
     db_session.flush()
     return lead

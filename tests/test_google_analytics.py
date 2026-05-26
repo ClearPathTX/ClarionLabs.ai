@@ -49,7 +49,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember,
-    KeywordPerformance, CallLevelData, CRMEnhancement,
+    KeywordPerformance, CallLevelData, CrmLead,
     AdGroupPerformance, CampaignPerformance,
 )
 from app.core.security import get_current_user
@@ -64,7 +64,7 @@ _TEST_TABLES = [
     CampaignPerformance.__table__,
     KeywordPerformance.__table__,
     CallLevelData.__table__,
-    CRMEnhancement.__table__,
+    CrmLead.__table__,
 ]
 
 
@@ -230,7 +230,7 @@ def make_crm_enhancement(db: Session, org_id: str = ORG_ID, **kwargs):
         admitted=False,
     )
     defaults.update(kwargs)
-    row = CRMEnhancement(**defaults)
+    row = CrmLead(**defaults)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -359,7 +359,7 @@ def seed(db):
         clicks=10, impressions=100, date=DATE_5D,
     )
 
-    # --- CRMEnhancement ---
+    # --- CrmLead ---
     # Current period for campaign A: 5 leads
     for i in range(5):
         make_crm_enhancement(
@@ -666,7 +666,7 @@ class TestKPIsAPI:
         assert resp_filtered.json()["leads"]["value"] <= resp_all.json()["leads"]["value"]
 
     def test_18_5_leads_counted_from_crm(self, admin_client):
-        """TEST 18.5 — Leads counted from CRMEnhancement in date range."""
+        """TEST 18.5 — Leads counted from CrmLead in date range."""
         resp = admin_client.get("/api/v1/analytics/kpis?days=30")
         data = resp.json()
         # We seeded 5 current-period leads for campaign A + 1 for campaign B = 6
@@ -1160,7 +1160,7 @@ class TestCampaignDetailKPIs:
             assert abs(kpis["cost_per_conversion"] - expected) < 0.01
 
     def test_23_11_lead_count_from_crm(self, campaign_detail):
-        """TEST 23.11 — lead_count from CRMEnhancement."""
+        """TEST 23.11 — lead_count from CrmLead."""
         kpis = campaign_detail["kpis"]
         assert kpis["lead_count"] >= 5  # We seeded 5 current-period leads
 
@@ -1828,8 +1828,8 @@ class TestDataAccuracy:
         resp = admin_client.get("/api/v1/analytics/kpis?days=9999")
         kpi_leads = resp.json()["leads"]["value"]
 
-        db_count = db.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == ORG_ID,
+        db_count = db.query(CrmLead).filter(
+            CrmLead.organization_id == ORG_ID,
         ).count()
         # kpi_leads should count leads in the date range
         assert kpi_leads <= db_count
@@ -1841,10 +1841,10 @@ class TestDataAccuracy:
 
         # Count current-period VOBs in DB
         cutoff = NOW - timedelta(days=30)
-        db_count = db.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == ORG_ID,
-            CRMEnhancement.vob_verified == True,
-            CRMEnhancement.lead_created_at >= cutoff,
+        db_count = db.query(CrmLead).filter(
+            CrmLead.organization_id == ORG_ID,
+            CrmLead.vob_verified == True,
+            CrmLead.lead_created_at >= cutoff,
         ).count()
         assert kpi_vob == db_count
 
@@ -1854,10 +1854,10 @@ class TestDataAccuracy:
         kpi_admissions = resp.json()["admissions"]["value"]
 
         cutoff = NOW - timedelta(days=30)
-        db_count = db.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == ORG_ID,
-            CRMEnhancement.admitted == True,
-            CRMEnhancement.lead_created_at >= cutoff,
+        db_count = db.query(CrmLead).filter(
+            CrmLead.organization_id == ORG_ID,
+            CrmLead.admitted == True,
+            CrmLead.lead_created_at >= cutoff,
         ).count()
         assert kpi_admissions == db_count
 
@@ -1957,9 +1957,9 @@ class TestDataAccuracy:
         """TEST 33.13 — Detail lead_count = COUNT(crm_enhancement) for campaign."""
         kpis = campaign_detail["kpis"]
 
-        db_count = db.query(CRMEnhancement).filter(
-            CRMEnhancement.organization_id == ORG_ID,
-            CRMEnhancement.campaign_id == CAMPAIGN_A,
+        db_count = db.query(CrmLead).filter(
+            CrmLead.organization_id == ORG_ID,
+            CrmLead.campaign_id == CAMPAIGN_A,
         ).count()
 
         # kpis.lead_count should be <= total (date-filtered)
