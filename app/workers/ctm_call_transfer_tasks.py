@@ -110,16 +110,21 @@ def transfer_ctm_calls_to_org(self, target_org_id: str, dry_run: bool = False):
 
         watermark = _get_watermark(target_org_id)
 
-        # Pull matching source rows from ClearPath
-        query = db.query(CallLevelData).filter(
-            CallLevelData.organization_id == CLEARPATH_ORG_ID,
-            CallLevelData.tracking_source.in_(source_tracking_sources),
+        # Pull matching source rows from ClearPath as plain row-mappings (dicts).
+        # ORM objects expire on db.commit() inside the loop and lose all their
+        # attribute state, which previously caused NULL inserts on batch 2+
+        # — Core .mappings().all() gives us raw immutable dicts that survive
+        # commits. Bypasses EncryptedString descriptors so encrypted columns
+        # copy as ciphertext.
+        from sqlalchemy import select
+        stmt = select(CallLevelData.__table__).where(
+            CallLevelData.__table__.c.organization_id == CLEARPATH_ORG_ID,
+            CallLevelData.__table__.c.tracking_source.in_(source_tracking_sources),
         )
         if watermark:
-            query = query.filter(CallLevelData.call_datetime > watermark)
-
-        query = query.order_by(CallLevelData.call_datetime.asc())
-        source_rows = query.all()
+            stmt = stmt.where(CallLevelData.__table__.c.call_datetime > watermark)
+        stmt = stmt.order_by(CallLevelData.__table__.c.call_datetime.asc())
+        source_rows = db.execute(stmt).mappings().all()
 
         if not source_rows:
             logger.debug(f"CTM call transfer: no new calls for org {target_org_id}")
@@ -134,15 +139,19 @@ def transfer_ctm_calls_to_org(self, target_org_id: str, dry_run: bool = False):
             batch = source_rows[i:i + BATCH_SIZE]
 
             for source in batch:
+                # `source` is a row-mapping (dict-like). Access values via [].
+                source_call_datetime = source["call_datetime"]
+                source_call_id = source["call_id"]
+
                 if dry_run:
                     transferred += 1
-                    if source.call_datetime:
-                        last_call_datetime = source.call_datetime
+                    if source_call_datetime:
+                        last_call_datetime = source_call_datetime
                     continue
 
                 try:
                     insert_data = _copy_call(source, target_org_id)
-                    stmt = _build_upsert_stmt(
+                    upsert_stmt = _build_upsert_stmt(
                         CallLevelData.__table__,
                         insert_data,
                         ['organization_id', 'call_id'],
@@ -151,11 +160,10 @@ def transfer_ctm_calls_to_org(self, target_org_id: str, dry_run: bool = False):
                     # SAVEPOINT per row so a single bad insert doesn't poison the
                     # outer transaction (Postgres would otherwise raise
                     # InFailedSqlTransaction on every subsequent statement until
-                    # the outer block rolls back). Mirrors the pattern in
-                    # meta_lead_transfer_tasks._copy_lead.
+                    # the outer block rolls back).
                     savepoint = db.begin_nested()
                     try:
-                        result = db.execute(stmt)
+                        result = db.execute(upsert_stmt)
                         savepoint.commit()
                     except Exception:
                         savepoint.rollback()
@@ -165,12 +173,12 @@ def transfer_ctm_calls_to_org(self, target_org_id: str, dry_run: bool = False):
                         transferred += 1
                     else:
                         skipped_dup += 1
-                    if source.call_datetime:
-                        last_call_datetime = source.call_datetime
+                    if source_call_datetime:
+                        last_call_datetime = source_call_datetime
                 except Exception as e:
                     skipped_err += 1
                     logger.warning(
-                        f"CTM call transfer: error copying call {source.call_id}: {e}"
+                        f"CTM call transfer: error copying call {source_call_id}: {e}"
                     )
 
             if not dry_run:
@@ -214,29 +222,25 @@ def transfer_ctm_calls_to_org(self, target_org_id: str, dry_run: bool = False):
 # Field Copy Helper
 # =============================================================================
 
-def _copy_call(source: CallLevelData, target_org_id: str) -> dict:
+def _copy_call(source, target_org_id: str) -> dict:
     """
-    Build an INSERT dict for a new CallLevelData row from source, overriding
-    organization_id and setting source_call_id for lineage.
+    Build an INSERT dict for a new CallLevelData row from `source` (a
+    SQLAlchemy Core RowMapping — dict-like), overriding organization_id and
+    setting source_call_id for lineage.
 
-    Reads raw DB values via `inspect(source).dict` which is the loaded-attribute
-    map. Bypasses EncryptedString descriptors so encrypted columns copy as
-    ciphertext (no decrypt/encrypt cycle).
+    Using a RowMapping instead of an ORM object means values stay intact even
+    after a `db.commit()` clears the ORM session — that bug caused NULL
+    inserts on every row past the first batch when this used inspect(orm_obj).
     """
-    from sqlalchemy import inspect as sa_inspect
-
-    state = sa_inspect(source)
-    loaded = state.dict  # {col_name: raw_db_value} for all eagerly loaded columns
     table = CallLevelData.__table__
-
     insert_data = {}
     for col in table.columns:
         if col.name in _OVERRIDE_COLUMNS:
             continue
-        insert_data[col.name] = loaded.get(col.name)
+        insert_data[col.name] = source[col.name]
 
     insert_data["organization_id"] = target_org_id
-    insert_data["source_call_id"] = source.call_id
+    insert_data["source_call_id"] = source["call_id"]
 
     return insert_data
 
