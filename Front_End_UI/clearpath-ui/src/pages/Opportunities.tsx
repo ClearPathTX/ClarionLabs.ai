@@ -70,12 +70,19 @@ const prospectName = (opp: OpportunityItem) => {
   return opp.name || opp.contact_name || `Prospect ${opp.id.slice(0, 8)}`
 }
 
-const closeDate = (opp: OpportunityItem) => {
-  if (opp.close_date) return new Date(opp.close_date).toLocaleDateString()
-  if (!opp.created_at) return '\u2014'
-  const d = new Date(opp.created_at)
-  d.setDate(d.getDate() + 90)
-  return d.toLocaleDateString()
+/**
+ * Convert a raw lead `status` into a human-readable label.
+ * Used as a fallback when `stage_name` is null (e.g. prospect-status leads
+ * that aren't in the pipeline picklist). Previously the column displayed
+ * STAGES[0] ("Pending VOB") regardless of the underlying status, which made
+ * `prospect` and `disqualified` rows look identical to "Pending VOB" rows.
+ */
+const formatStatusAsLabel = (status: string | null | undefined): string => {
+  if (!status) return ''
+  return status
+    .split('_')
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ')
 }
 
 const formatAmount = (amount: number | null) => {
@@ -427,6 +434,21 @@ export const Opportunities = () => {
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all')
   const [hoveredRow, setHoveredRow] = useState<string | null>(null)
   const [assignDropdown, setAssignDropdown] = useState<{ oppId: string; x: number; y: number } | null>(null)
+  // Server-side sort. Default = last_activity_at desc so repeat callers bubble
+  // up. Toggling the same column flips order; switching to a new column resets
+  // to desc. Column → backend key mapping at SORTABLE_COLUMNS below.
+  const [sortBy, setSortBy] = useState<string>('last_activity_at')
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc')
+  const toggleSort = (col: string) => {
+    if (sortBy === col) {
+      setSortOrder(o => o === 'desc' ? 'asc' : 'desc')
+    } else {
+      setSortBy(col)
+      setSortOrder('desc')
+    }
+  }
+  const sortIndicator = (col: string) =>
+    sortBy === col ? (sortOrder === 'desc' ? ' ↓' : ' ↑') : ''
 
   const currentUser = useMemo(() => authApi.getUser(), [])
   const currentUserId = currentUser ? Number(currentUser.id) : null
@@ -441,16 +463,16 @@ export const Opportunities = () => {
       const previousTopId = opps[0]?.id
       const previousTotal = total
       const [res, team] = await Promise.all([
-        // Sort by last_activity_at, not created_at: a repeat caller (CTM
-        // webhook dedup on phone hash) updates last_activity_at but not
-        // created_at, so created_at sort buries them under brand-new
-        // prospects. last_activity_at bubbles whoever just called to the top.
+        // Default sort is last_activity_at desc so repeat callers (CTM webhook
+        // dedup bumps last_activity_at, not created_at) surface at the top
+        // instead of getting buried under brand-new intake. User can override
+        // via clickable column headers — see toggleSort + <th onClick> below.
         crmApi.getOpportunities({
           page,
           page_size: pageSize,
           search: debouncedSearch.trim() || undefined,
-          sort_by: 'last_activity_at',
-          sort_order: 'desc',
+          sort_by: sortBy,
+          sort_order: sortOrder,
         }),
         crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
       ])
@@ -471,8 +493,15 @@ export const Opportunities = () => {
 
   // Reset to page 1 when search changes so users always see the first
   // slice of matches, not "page 7 of the old result set".
+  // Also reset the client-side QuickFilter to 'all' on a non-empty search:
+  // otherwise the server returns matching rows and a pill like "Mine" or
+  // "Hotlist" silently drops them, making it look like the search broke.
   useEffect(() => {
     setPage(1)
+    if (debouncedSearch.trim() && quickFilter !== 'all') {
+      setQuickFilter('all')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch])
 
   useEffect(() => {
@@ -483,7 +512,7 @@ export const Opportunities = () => {
     // Clear the "+N new" indicator on manual page nav — diff baseline moved.
     setNewSinceLastRefresh(0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedSearch])
+  }, [page, debouncedSearch, sortBy, sortOrder])
 
   // Auto-refresh every 30s on page 1 with no active search. We gate on
   // page=1+search='' so paging or typing doesn't yank the rug out from
@@ -823,13 +852,43 @@ export const Opportunities = () => {
                       />
                     </th>
                     <th className="px-3 py-2.5 w-12 text-left font-medium">#</th>
-                    <th className="px-4 py-2.5 text-left font-medium">Prospect Name</th>
+                    <th
+                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
+                      onClick={() => toggleSort('contact_name')}
+                      title="Sort by name"
+                    >
+                      Prospect Name{sortIndicator('contact_name')}
+                    </th>
                     <th className="px-4 py-2.5 text-left font-medium">Account</th>
-                    <th className="px-4 py-2.5 text-left font-medium">Stage</th>
-                    <th className="px-4 py-2.5 text-left font-medium">Amount</th>
-                    <th className="px-4 py-2.5 text-left font-medium">Close Date</th>
+                    <th
+                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
+                      onClick={() => toggleSort('stage_name')}
+                      title="Sort by stage"
+                    >
+                      Stage{sortIndicator('stage_name')}
+                    </th>
+                    <th
+                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
+                      onClick={() => toggleSort('amount')}
+                      title="Sort by amount"
+                    >
+                      Amount{sortIndicator('amount')}
+                    </th>
+                    <th
+                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
+                      onClick={() => toggleSort('last_activity_at')}
+                      title="Sort by last activity"
+                    >
+                      Last Activity{sortIndicator('last_activity_at')}
+                    </th>
                     <th className="px-4 py-2.5 text-left font-medium">Owner</th>
-                    <th className="px-4 py-2.5 text-left font-medium">Source</th>
+                    <th
+                      className="px-4 py-2.5 text-left font-medium cursor-pointer select-none hover:text-(--ink) transition-colors"
+                      onClick={() => toggleSort('lead_source')}
+                      title="Sort by source"
+                    >
+                      Source{sortIndicator('lead_source')}
+                    </th>
                     <th className="px-3 py-2.5 w-10"></th>
                   </tr>
                 </thead>
@@ -850,7 +909,12 @@ export const Opportunities = () => {
                   )}
                   {!loading &&
                     filtered.map((opp, i) => {
-                      const stage = opp.stage_name || STAGES[0] || 'Pending VOB'
+                      // Prefer stage_name (canonical pipeline label), then fall back to
+                      // the raw status humanized — e.g. "prospect" → "Prospect",
+                      // "long_term_follow_up" → "Long Term Follow Up". Only land on
+                      // STAGES[0] if neither stage_name nor status is set, so we no
+                      // longer mis-render every null-stage row as "Pending VOB".
+                      const stage = opp.stage_name || formatStatusAsLabel(opp.status) || STAGES[0] || 'Pending VOB'
                       const stageColor = STAGE_COLORS[stage] || 'bg-gray-500/15 text-(--ink-soft) border-(--hairline-2)/30'
                       const isSelected = selected.has(opp.id)
                       const isHovered = hoveredRow === opp.id
@@ -923,7 +987,17 @@ export const Opportunities = () => {
                           <td className="px-4 py-2.5 text-(--ok) font-medium text-xs">
                             {amount || '\u2014'}
                           </td>
-                          <td className="px-4 py-2.5 text-(--ink-soft)">{closeDate(opp)}</td>
+                          <td className="px-4 py-2.5 text-(--ink-soft) text-xs whitespace-nowrap" title={opp.updated_at ? new Date(opp.updated_at).toLocaleString() : ''}>
+                            {(() => {
+                              const d = lastActDays
+                              if (d === null) return '—'
+                              if (d === 0) return 'today'
+                              if (d === 1) return 'yesterday'
+                              if (d < 7) return `${d}d ago`
+                              if (d < 30) return `${Math.floor(d / 7)}w ago`
+                              return `${Math.floor(d / 30)}mo ago`
+                            })()}
+                          </td>
                           <td className="px-4 py-2.5">
                             <div className="flex items-center gap-1.5">
                               {ownerName !== '\u2014' && <MiniAvatar name={ownerName} />}

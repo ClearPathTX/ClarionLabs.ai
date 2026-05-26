@@ -219,15 +219,23 @@ async def list_prospects(
     total = q.count()
 
     # --- sort ---
+    # Mirrors the opportunities endpoint's sort_map (see opportunities.py) so
+    # the frontend can pass the same sort_by keys to either endpoint and not
+    # silently fall back to created_at. last_activity_at is the right default
+    # for inbound-call orgs: a repeat caller updates only this column (not
+    # created_at), so sorting by created_at buries them under brand-new rows.
     sort_map = {
         "created_at": CRMEnhancement.created_at,
         "updated_at": CRMEnhancement.updated_at,
+        "last_activity_at": CRMEnhancement.last_activity_at,
         "contact_name": CRMEnhancement.contact_name,
+        "status": CRMEnhancement.status,
+        "stage_name": CRMEnhancement.status,
         "facility_name": CRMEnhancement.facility_name,
         "amount": CRMEnhancement.rate,
         "lead_source": CRMEnhancement.lead_source,
     }
-    sort_col = sort_map.get(sort_by, CRMEnhancement.created_at)
+    sort_col = sort_map.get(sort_by, CRMEnhancement.last_activity_at)
     q = q.order_by(desc(sort_col) if sort_order == "desc" else asc(sort_col))
 
     offset = (page - 1) * page_size
