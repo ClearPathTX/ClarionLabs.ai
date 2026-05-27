@@ -644,6 +644,21 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 3600}
     },
     # =========================================================================
+    # CRM SEARCH BACKFILL — migration 216 (contact_name_search)
+    # =========================================================================
+    # Idempotent: filters rows with contact_name_search IS NULL, so once the
+    # 1.4M-row historical population finishes (~25 min wall time across chunks)
+    # every subsequent run is a fast no-op SELECT. Hourly cadence catches any
+    # pre-216 rows that get re-introduced via restores from RecycleBin or by
+    # CPTS-side writes that bypass our ORM listener. Remove this entry once
+    # `SELECT count(*) FROM crm_enhancement WHERE contact_name_search IS NULL`
+    # is verified stable at 0 across a few hours.
+    'backfill-crm-contact-name-search': {
+        'task': 'app.workers.crm_search_backfill_tasks.backfill_crm_contact_name_search',
+        'schedule': crontab(minute=33),  # Hourly at :33, off the :00 stampede
+        'options': {'expires': 3300},
+    },
+    # =========================================================================
     # SCHEDULE MODULE — daily reminders + template auto-expand
     # Mirror of the entries in app/workers/celery_app.py — keep the two in sync.
     # =========================================================================

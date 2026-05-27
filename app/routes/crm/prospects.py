@@ -226,6 +226,14 @@ async def list_prospects(
     # created_at), so sorting by created_at buries them under brand-new rows.
     sort_map = {
         "created_at": CRMEnhancement.created_at,
+        # `lead_created_at` is when the lead originated (CTM/Meta/import
+        # source date), as opposed to `created_at` which is when the row
+        # was inserted into crm_enhancement (= bulk-import wall time for
+        # historical loads). For "Newest First" on an org with a big
+        # historical import, lead_created_at is what users mean. Backed
+        # by ix_crm_lead_created_at + ix_crm_org_lead_created so the
+        # ORDER BY is index-served at 1.4M-row scale.
+        "lead_created_at": CRMEnhancement.lead_created_at,
         "updated_at": CRMEnhancement.updated_at,
         "last_activity_at": CRMEnhancement.last_activity_at,
         "contact_name": CRMEnhancement.contact_name,
@@ -236,7 +244,11 @@ async def list_prospects(
         "lead_source": CRMEnhancement.lead_source,
     }
     sort_col = sort_map.get(sort_by, CRMEnhancement.last_activity_at)
-    q = q.order_by(desc(sort_col) if sort_order == "desc" else asc(sort_col))
+    # Stable tiebreaker on id — without it, bulk-imported rows that share a
+    # timestamp to the second can shuffle between page loads, causing the
+    # same lead to appear on page 1 and page 2 (or skip a page entirely).
+    primary = desc(sort_col) if sort_order == "desc" else asc(sort_col)
+    q = q.order_by(primary, desc(CRMEnhancement.id))
 
     offset = (page - 1) * page_size
     leads = q.offset(offset).limit(page_size).all()
@@ -316,6 +328,11 @@ async def create_prospect(
         is_manual_entry=True,
         custom_fields=body.custom_fields or {},
         created_at=datetime.utcnow(),
+        # lead_created_at is the column the Prospects list sorts on for
+        # "Newest First" — set it on manual entry so user-created prospects
+        # appear at the top of the list instead of falling to the bottom
+        # (NULLs LAST in DESC ordering).
+        lead_created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
         last_activity_at=datetime.utcnow(),
     )

@@ -604,6 +604,18 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 3600},
     },
     # =========================================================================
+    # CRM SEARCH BACKFILL — migration 216 (contact_name_search)
+    # =========================================================================
+    # Idempotent: filters rows with contact_name_search IS NULL, so once the
+    # 1.4M-row historical population finishes (~25 min wall time across chunks)
+    # every subsequent run is a fast no-op SELECT. Mirrored in
+    # app/core/task_manager.py — keep the two in sync.
+    'backfill-crm-contact-name-search': {
+        'task': 'app.workers.crm_search_backfill_tasks.backfill_crm_contact_name_search',
+        'schedule': crontab(minute=33),  # Hourly at :33, off the :00 stampede
+        'options': {'expires': 3300},
+    },
+    # =========================================================================
     # DIALER CALL-ATTEMPT FINALIZER
     # Recovers rows stuck at outcome=NULL (dropped webhook, cross-instance race,
     # silent analytics exception). Queries Twilio REST to get the real state.

@@ -215,7 +215,12 @@ export const Prospects = () => {
             page,
             page_size: pageSize,
             search: debouncedSearch.trim() || undefined,
-            sort_by: 'created_at',
+            // `lead_created_at` (lead origination time) instead of
+            // `created_at` (row insertion time). For orgs with a big
+            // historical import, created_at clusters around the import
+            // window and buries genuinely new CTM/Meta intake under
+            // imported rows. Backed by ix_crm_org_lead_created.
+            sort_by: 'lead_created_at',
             sort_order: 'desc',
           }),
           crmApi.getTeamMembers().catch(() => [] as TeamMember[]),
