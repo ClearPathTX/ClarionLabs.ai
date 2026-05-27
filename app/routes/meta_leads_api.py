@@ -498,10 +498,7 @@ async def bulk_sync_all_leads(
                                       "phone_number", "phone", "city", "state", "zip",
                                       "zip_code", "country", "street_address"}
                     form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
-
-                    # Determine keep_in_dialer: False by default, True if Ambetter/Oscar insurance
                     lead_form_responses = form_responses if form_responses else None
-                    auto_queue = has_auto_queue_insurance(lead_form_responses)
 
                     # Create lead
                     from app.core.pii_encryption import compute_pii_hash
@@ -530,7 +527,7 @@ async def bulk_sync_all_leads(
                         max_attempts=5,
                         form_responses=lead_form_responses,
                         is_duplicate=False,
-                        keep_in_dialer=auto_queue,
+                        keep_in_dialer=True,
                         phone_number_hash=compute_pii_hash(phone, "phone"),
                         phone_raw_hash=compute_pii_hash(raw_phone, "phone") if raw_phone else None,
                     )
