@@ -100,17 +100,20 @@ const daysSince = (dateStr: string | null | undefined): number | null => {
 }
 
 
-/** Lead source icon */
+/** Lead source icon. Returns null for unknown/null sources so the cell
+ *  falls back to the sibling text without a misleading Plus glyph. */
 const LeadSourceIcon = ({ source }: { source: string | null }) => {
   const cls = 'w-3 h-3'
-  switch ((source || '').toLowerCase()) {
+  const s = (source || '').toLowerCase()
+  if (!s) return null
+  switch (s) {
     case 'google ads': return <Globe className={`${cls} text-(--accent)`} />
     case 'meta ads': return <Megaphone className={`${cls} text-(--accent-2)`} />
     case 'referral': return <Users className={`${cls} text-(--warn)`} />
     case 'inbound call': return <Phone className={`${cls} text-(--ok)`} />
     case 'website': case 'web form': return <Zap className={`${cls} text-(--accent)`} />
     case 'sms': case 'text': return <MessageSquare className={`${cls} text-(--accent-2)`} />
-    default: return <Plus className={`${cls} text-(--ink-mute)`} />
+    default: return null
   }
 }
 
@@ -764,7 +767,7 @@ export const Opportunities = () => {
                 <button
                   onClick={() => { setNewSinceLastRefresh(0); fetchData() }}
                   className="ml-3 px-2 py-0.5 rounded-full bg-(--ok)/15 border border-(--ok)/30 text-(--ok) font-medium text-[10px] uppercase tracking-wider hover:bg-(--ok)/25 transition-colors"
-                  title="New prospects arrived since the last refresh \u2014 click to acknowledge"
+                  title="New prospects arrived since the last refresh — click to acknowledge"
                 >
                   +{newSinceLastRefresh} new
                 </button>
@@ -776,31 +779,10 @@ export const Opportunities = () => {
               )}
             </span>
             <div className="flex items-center gap-2">
-              {/* Pagination controls \u2014 always visible in toolbar so users
-                  can advance without scrolling to the table footer. */}
-              {totalPages > 1 && (
-                <div className="flex items-center gap-1 mr-2 bg-(--surface-2) rounded-lg px-2 py-1 border border-(--hairline)">
-                  <button
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={page <= 1 || loading}
-                    className="px-2 py-0.5 rounded text-(--ink) hover:bg-(--surface-3) disabled:opacity-40 disabled:cursor-not-allowed transition-colors font-bold"
-                    title="Previous page"
-                  >
-                    \u2190
-                  </button>
-                  <span className="px-2 text-(--ink) font-medium">
-                    {page} / {totalPages}
-                  </span>
-                  <button
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={page >= totalPages || loading}
-                    className="px-2 py-0.5 rounded text-(--ink) hover:bg-(--surface-3) disabled:opacity-40 disabled:cursor-not-allowed transition-colors font-bold"
-                    title="Next page"
-                  >
-                    \u2192
-                  </button>
-                </div>
-              )}
+              {/* Pagination lives in the table footer (Previous / Next).
+                  Removed the duplicate top mini-paginator to keep one idiom
+                  on the page — position is still visible in the toolbar
+                  count ("N items · Page X of Y"). */}
               <div className="relative">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-(--ink-mute)" />
                 <input
