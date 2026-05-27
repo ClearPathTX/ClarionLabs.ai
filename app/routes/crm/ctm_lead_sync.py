@@ -24,7 +24,7 @@ CTM webhook URL (configured in CTM dashboard — no query params needed):
 
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -83,6 +83,53 @@ def _get_redis_client():
         return get_redis_client()
     except Exception:
         return None
+
+
+def _find_existing_call_note(
+    db: Session,
+    org_id: str,
+    lead_id: int,
+    ctm_call_id: str,
+    now: datetime,
+):
+    """Return a recent (≤10 min old) system note on this lead that was written
+    for this ``ctm_call_id``, or ``None``. Used to collapse CTM follow-up
+    webhooks (in progress → completed → post_processing) into a single
+    timeline entry.
+
+    The match runs in Python rather than via a JSON path operator so the
+    helper works identically on Postgres (prod) and SQLite (tests) without
+    dialect-specific code. The candidate scan is bounded by the
+    ``(lead_id, created_at)`` index and the 10-minute window — a single lead
+    realistically has 0-3 system notes in that range.
+    """
+    if not ctm_call_id:
+        return None
+    candidates = (
+        db.query(CRMNote)
+        .filter(
+            CRMNote.organization_id == org_id,
+            CRMNote.lead_id == lead_id,
+            CRMNote.note_type == "system",
+            CRMNote.created_at >= now - timedelta(minutes=10),
+        )
+        .order_by(CRMNote.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    for note in candidates:
+        md = note.metadata_json
+        if isinstance(md, str):
+            # Some drivers hand back a JSON-encoded string instead of decoding
+            # to dict (SQLite + older SQLAlchemy combinations). Decode lazily.
+            try:
+                import json as _json
+                md = _json.loads(md)
+            except Exception:
+                continue
+        if isinstance(md, dict) and md.get("ctm_call_id") == ctm_call_id:
+            return note
+    return None
 
 
 def _enrich_from_tracking_number(
@@ -170,7 +217,11 @@ async def ctm_lead_sync_webhook(
         )
 
         if not caller_number:
-            return {"status": "ok", "action": "skipped", "reason": "no_caller_number"}
+            logger.warning(
+                f"[CTM-LEAD-SYNC] Skipped (no_caller_number): "
+                f"ctm_call_id={ctm_call_id}, org={org_id}, status={call_status}"
+            )
+            return {"status": "ok", "action": "skipped", "reason": "no_caller_number", "ctm_call_id": ctm_call_id}
 
         # ── Validate organization exists ────────────────────────────────
         org = db.query(Organization).filter(Organization.id == org_id).first()
@@ -205,15 +256,22 @@ async def ctm_lead_sync_webhook(
                         is_followup = True
                         logger.info(f"[CTM-LEAD-SYNC] Follow-up webhook for callid={ctm_call_id}")
                     else:
-                        logger.info(f"[CTM-LEAD-SYNC] Duplicate: ctm_call_id={ctm_call_id}")
-                        return {"status": "ok", "action": "skipped", "reason": "duplicate"}
+                        logger.info(
+                            f"[CTM-LEAD-SYNC] Skipped (duplicate within 600s): "
+                            f"ctm_call_id={ctm_call_id}, caller={caller_number}, status={call_status}"
+                        )
+                        return {"status": "ok", "action": "skipped", "reason": "duplicate", "ctm_call_id": ctm_call_id}
             except Exception as e:
                 logger.warning(f"[CTM-LEAD-SYNC] Redis dedup failed: {e}")
 
         # ── Normalize phone + compute hash for dedup ────────────────────
         normalized_phone = _normalize_phone(caller_number)
         if len(normalized_phone) < 10:
-            return {"status": "ok", "action": "skipped", "reason": "invalid_phone"}
+            logger.warning(
+                f"[CTM-LEAD-SYNC] Skipped (invalid_phone): "
+                f"ctm_call_id={ctm_call_id}, raw_caller={caller_number}, normalized={normalized_phone}"
+            )
+            return {"status": "ok", "action": "skipped", "reason": "invalid_phone", "ctm_call_id": ctm_call_id}
 
         phone_hash = compute_crm_phone_hash(normalized_phone)
 
@@ -252,21 +310,55 @@ async def ctm_lead_sync_webhook(
             if campaign_label and not existing_lead.campaign_name:
                 existing_lead.campaign_name = campaign_label
 
-            # Log system note for the call
-            note = CRMNote(
-                id=str(uuid.uuid4()),
-                organization_id=org_id,
-                lead_id=existing_lead.id,
-                user_id=None,
-                content=(
-                    f"📞 CTM call received — status: {call_status or 'unknown'}"
-                    f"{f', duration: {call_duration}s' if call_duration else ''}"
-                    f"{f', source: {tracking_source}' if tracking_source else ''}"
-                    f"{' [follow-up webhook]' if is_followup else ''}"
-                ),
-                note_type="system",
+            # Build the call summary note. CTM fires multiple webhooks per call
+            # ("in progress" → "completed" → "post_processing" within seconds),
+            # so we look up an existing system note for this ctm_call_id on
+            # this lead and UPDATE it instead of inserting duplicates. The
+            # call_id is stored in metadata_json so we can find it later for
+            # tracing and audit.
+            note_content = (
+                f"📞 CTM call received — status: {call_status or 'unknown'}"
+                f"{f', duration: {call_duration}s' if call_duration else ''}"
+                f"{f', source: {tracking_source}' if tracking_source else ''}"
             )
-            db.add(note)
+
+            existing_note = _find_existing_call_note(
+                db, org_id, existing_lead.id, ctm_call_id, now
+            )
+
+            if existing_note is not None:
+                existing_note.content = note_content
+                existing_note.updated_at = now
+                md = dict(existing_note.metadata_json or {})
+                md.update({
+                    "ctm_call_id": ctm_call_id,
+                    "last_webhook_status": call_status,
+                    "is_followup": True,
+                    "source": tracking_source,
+                    "duration_seconds": call_duration,
+                })
+                existing_note.metadata_json = md
+                logger.info(
+                    f"[CTM-LEAD-SYNC] Updated existing call note {existing_note.id} "
+                    f"for ctm_call_id={ctm_call_id} (lead {existing_lead.id})"
+                )
+            else:
+                note = CRMNote(
+                    id=str(uuid.uuid4()),
+                    organization_id=org_id,
+                    lead_id=existing_lead.id,
+                    user_id=None,
+                    content=note_content,
+                    note_type="system",
+                    metadata_json=({
+                        "ctm_call_id": ctm_call_id,
+                        "last_webhook_status": call_status,
+                        "is_followup": is_followup,
+                        "source": tracking_source,
+                        "duration_seconds": call_duration,
+                    } if ctm_call_id else None),
+                )
+                db.add(note)
 
             # Fire workflow rules
             changed_fields = {"last_activity_at": now}
@@ -323,6 +415,35 @@ async def ctm_lead_sync_webhook(
                 initial_status_override="prospect",
             )
 
+            # Stamp the call note on the new prospect so its activity timeline
+            # starts with the CTM call, and so follow-up webhooks for the same
+            # call_id collapse onto this note via _find_existing_call_note
+            # instead of writing a second entry. Without this, the first
+            # webhook silently created the lead but no note, then follow-up
+            # webhooks (which hit the upsert path) wrote the first visible
+            # timeline entry — making the create event invisible on the
+            # activity tab.
+            if action == "created":
+                db.add(CRMNote(
+                    id=str(uuid.uuid4()),
+                    organization_id=org_id,
+                    lead_id=lead.id,
+                    user_id=None,
+                    content=(
+                        f"📞 CTM call received — status: {call_status or 'unknown'}"
+                        f"{f', duration: {call_duration}s' if call_duration else ''}"
+                        f"{f', source: {tracking_source}' if tracking_source else ''}"
+                    ),
+                    note_type="system",
+                    metadata_json=({
+                        "ctm_call_id": ctm_call_id,
+                        "last_webhook_status": call_status,
+                        "is_followup": False,
+                        "source": tracking_source,
+                        "duration_seconds": call_duration,
+                    } if ctm_call_id else None),
+                ))
+
             # ── Apply routing rules ─────────────────────────────────────
             try:
                 from app.services.ctm_routing_service import apply_routing_rules
@@ -346,7 +467,16 @@ async def ctm_lead_sync_webhook(
                 f"[CTM-LEAD-SYNC] {action} lead {lead.id} (status={lead.status}) for "
                 f"{normalized_phone} in org {org_id}"
             )
-            return {"status": "ok", "action": action, "lead_id": lead.id}
+            # Include the mapped disposition for symmetry with the upsert path
+            # — callers (CTM dashboard, log scrapers, tests) get the same
+            # response shape regardless of whether this webhook created or
+            # updated a lead.
+            return {
+                "status": "ok",
+                "action": action,
+                "lead_id": lead.id,
+                "disposition": crm_disposition,
+            }
 
     except HTTPException:
         raise
