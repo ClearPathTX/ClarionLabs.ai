@@ -411,6 +411,16 @@ async def remove_member(
               resource_id=str(member_id), ip_address=get_client_ip(request),
               changes={"target_user_id": member.user_id, "target_role": member.role})
     member.status = 'removed'
+
+    # Deactivate the user's dialer rep-assignments so they stop showing up
+    # in the AutoDialer modal's phantom assigned-count. Otherwise the modal
+    # filters its rep list to active org members and silently drops the
+    # deactivated rep while the assignment row keeps is_active=True.
+    from app.services.rep_assignment_cleanup import deactivate_assignments_for_member
+    cleanup_counts = deactivate_assignments_for_member(
+        db, member.user_id, ctx.organization.id
+    )
+
     db.commit()
 
-    return {"status": "removed"}
+    return {"status": "removed", "rep_assignments_deactivated": cleanup_counts}
