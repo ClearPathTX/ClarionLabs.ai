@@ -437,10 +437,16 @@ export const Opportunities = () => {
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all')
   const [hoveredRow, setHoveredRow] = useState<string | null>(null)
   const [assignDropdown, setAssignDropdown] = useState<{ oppId: string; x: number; y: number } | null>(null)
-  // Server-side sort. Default = last_activity_at desc so repeat callers bubble
-  // up. Toggling the same column flips order; switching to a new column resets
-  // to desc. Column → backend key mapping at SORTABLE_COLUMNS below.
-  const [sortBy, setSortBy] = useState<string>('last_activity_at')
+  // Server-side sort. Default = lead_created_at desc so the newest leads
+  // (by source origin date) show first. We deliberately do NOT default to
+  // `created_at` because that clusters around bulk-import wall time (e.g.
+  // Flagler's May 17 Salesforce backfill dropped ~388k rows at the same
+  // minute, burying genuine new CTM/Meta intake). `lead_created_at`
+  // retains the true origin timestamp on both backfilled rows and newly
+  // created intake rows. Toggling the same column flips order; switching
+  // to a new column resets to desc. Column → backend key mapping at
+  // SORTABLE_COLUMNS below.
+  const [sortBy, setSortBy] = useState<string>('lead_created_at')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc')
   const toggleSort = (col: string) => {
     if (sortBy === col) {

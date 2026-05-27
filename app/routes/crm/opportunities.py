@@ -482,7 +482,7 @@ async def list_opportunities(
     is_won: Optional[bool] = Query(None),
     lead_source: Optional[str] = Query(None),
     owner_user_id: Optional[int] = Query(None),
-    sort_by: str = Query("created_at"),
+    sort_by: str = Query("lead_created_at"),
     sort_order: str = Query("desc"),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
@@ -567,12 +567,15 @@ async def list_opportunities(
     total = q.count()
 
     # --- sort ---
-    # last_activity_at is the right default for inbound-call orgs: a repeat
-    # caller (existing prospect, dedup'd by phone hash) updates only this
-    # column, not created_at — so sorting by created_at hides them under
-    # brand-new prospects from today. Sorting by last_activity_at bubbles
-    # the rep's hottest leads (anyone who just called) to the top.
+    # Default sort = lead_created_at desc so newest leads (by source origin
+    # date) bubble to the top. `created_at` clusters around bulk-import wall
+    # time (Flagler dumped 388k rows on 2026-05-17 at the same minute), which
+    # buries genuinely new intake. lead_created_at retains the true origin
+    # on backfilled rows AND on freshly intaken rows. Indexed by
+    # ix_crm_lead_created_at + ix_crm_org_lead_created so ORDER BY is
+    # index-served at 1.4M-row scale.
     sort_map = {
+        "lead_created_at": CRMEnhancement.lead_created_at,
         "created_at": CRMEnhancement.created_at,
         "updated_at": CRMEnhancement.updated_at,
         "last_activity_at": CRMEnhancement.last_activity_at,
@@ -583,8 +586,12 @@ async def list_opportunities(
         "amount": CRMEnhancement.rate,
         "lead_source": CRMEnhancement.lead_source,
     }
-    sort_col = sort_map.get(sort_by, CRMEnhancement.created_at)
-    q = q.order_by(desc(sort_col) if sort_order == "desc" else asc(sort_col))
+    sort_col = sort_map.get(sort_by, CRMEnhancement.lead_created_at)
+    # Stable tiebreaker on id — without it, rows sharing a timestamp to the
+    # second (common in bulk imports) shuffle between page loads, causing
+    # the same lead to appear on page 1 and page 2 (or skip a page).
+    primary = desc(sort_col) if sort_order == "desc" else asc(sort_col)
+    q = q.order_by(primary, desc(CRMEnhancement.id))
 
     offset = (page - 1) * page_size
     leads = q.offset(offset).limit(page_size).all()

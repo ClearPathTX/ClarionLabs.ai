@@ -155,7 +155,7 @@ async def list_prospects(
     search: Optional[str] = Query(None),
     lead_source: Optional[str] = Query(None),
     owner_user_id: Optional[int] = Query(None),
-    sort_by: str = Query("created_at"),
+    sort_by: str = Query("lead_created_at"),
     sort_order: str = Query("desc"),
     db: Session = Depends(get_db),
     auth=Depends(get_user_or_api_key),
@@ -243,7 +243,7 @@ async def list_prospects(
         "amount": CRMEnhancement.rate,
         "lead_source": CRMEnhancement.lead_source,
     }
-    sort_col = sort_map.get(sort_by, CRMEnhancement.last_activity_at)
+    sort_col = sort_map.get(sort_by, CRMEnhancement.lead_created_at)
     # Stable tiebreaker on id — without it, bulk-imported rows that share a
     # timestamp to the second can shuffle between page loads, causing the
     # same lead to appear on page 1 and page 2 (or skip a page entirely).
