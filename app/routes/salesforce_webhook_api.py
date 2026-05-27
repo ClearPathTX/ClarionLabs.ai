@@ -227,21 +227,18 @@ async def salesforce_dnc_webhook(
 
     Always stores the raw SF status in sf_status_override on matched leads.
 
-    Dialable statuses (the only ones that keep a lead in the queue):
-    1. "Attempted Contact"   → dialer_status='scheduled', next_retry_at=now+5min
-    2. "Long Term Follow Up" → dialer_status='scheduled', next_retry_at=now+7d
-    3. "Open"                → no action; queue's 15-min age gate decides
-    (Plus no-SF-status leads, which are handled the same as Open.)
-
-    Everything else is non-dialable:
-    - DNC statuses (SALESFORCE_DNC_STATUSES) → hard block: dialer_status='do_not_call'
-    - Any other status (Not Answering, Missed Call, Needs Follow Up, etc.)
-      → soft remove: dialer_status='contacted', blocked_at=now. Reps must
-      explicitly bounce these back via "Attempted Contact" to re-engage.
+    Special case: "Attempted Contact" schedules leads for the dialer queue
+    5 min after the status change. "Long Term Follow Up" schedules them
+    7 days out. (keep_in_dialer=True, dialer_status='scheduled', next_retry_at=activate_at)
 
     Note: SF does not fire an Outbound Message for the default "Open" status
     on lead creation (ISCHANGED returns false on insert). Open-lead age-gating
     is handled in the dialer queue query, not here.
+
+    Three-tier allowlist model (for all other statuses):
+    1. DNC statuses (SALESFORCE_DNC_STATUSES) → hard block: dialer_status='do_not_call'
+    2. Dialable statuses (SALESFORCE_DIALABLE_STATUSES) → no action, lead stays in queue
+    3. Any other status → soft remove: dialer_status='contacted' (safe by default)
 
     Always returns 200 with SOAP ACK to prevent Salesforce retries.
     """
@@ -259,6 +256,7 @@ async def salesforce_dnc_webhook(
         redis_client = get_redis_client()
 
         dnc_statuses = settings.get_salesforce_dnc_statuses
+        dialable_statuses = settings.get_salesforce_dialable_statuses
         hard_blocked_count = 0
         soft_removed_count = 0
         skipped_count = 0
@@ -352,12 +350,9 @@ async def salesforce_dnc_webhook(
                 continue
 
             # ================================================================
-            # Tier 2: "Open" — the only non-DNC status that stays dialable.
-            # Stores SF status; the dialer queue's 15-min age gate decides
-            # when it's pickable. Every other SF status (Not Answering,
-            # Missed Call, Needs Follow Up, etc.) falls through to Tier 3.
+            # Tier 2: Dialable status — store SF status, no other action
             # ================================================================
-            if status == "open":
+            if status in dialable_statuses:
                 dial_query = db.query(PowerDialerLead).filter(match_filter)
                 if not meta_lead_id:
                     dial_query = dial_query.filter(PowerDialerLead.organization_id == CLEARPATH_ORG_ID)
@@ -367,7 +362,7 @@ async def salesforce_dnc_webhook(
                     lead.sf_status_override = raw_status
                     lead.updated_at = datetime.utcnow()
 
-                logger.info(f"[SF-WEBHOOK] Status 'open' is dialable, stored on {len(matching_leads)} lead(s)")
+                logger.info(f"[SF-WEBHOOK] Status '{status}' is dialable, stored on {len(matching_leads)} lead(s)")
                 skipped_count += 1
                 continue
 

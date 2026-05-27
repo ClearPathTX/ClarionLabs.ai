@@ -2933,7 +2933,7 @@ class PowerDialerLead(Base):
     claimed_at = Column(DateTime(timezone=True), nullable=True)
     claimed_by_rep_id = Column(Integer, nullable=True, index=True)
     claim_reason = Column(String(50), nullable=True)  # 'connected', 'manual'
-    keep_in_dialer = Column(Boolean, default=True, server_default='true', index=True)
+    keep_in_dialer = Column(Boolean, default=False, server_default='false', index=True)
     last_connected_rep_id = Column(Integer, nullable=True)
 
     # Welcome message tracking

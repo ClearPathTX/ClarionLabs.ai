@@ -1300,17 +1300,6 @@ class AutoDialerService:
                             <= now - timedelta(minutes=15),
                     ),
 
-                    # Defense-in-depth: only NULL/Open/Attempted Contact/Long Term Follow Up
-                    # leads are dialable. The SF webhook should already enforce this
-                    # (any other status soft-removes the lead), but a stale lead row
-                    # that slipped past should also be excluded here.
-                    or_(
-                        PowerDialerLead.sf_status_override.is_(None),
-                        func.lower(PowerDialerLead.sf_status_override).in_(
-                            ['open', 'attempted contact', 'long term follow up']
-                        ),
-                    ),
-
                     # Must not have exhausted attempts - use dynamic max based on lead age
                     or_(
                         PowerDialerLead.attempts < dynamic_max_attempts,
@@ -1538,16 +1527,6 @@ class AutoDialerService:
                         PowerDialerLead.dialer_status != 'new',
                         func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
                             <= now - timedelta(minutes=15),
-                    ),
-
-                    # Defense-in-depth: only NULL/Open/Attempted Contact/Long Term Follow Up
-                    # leads are dialable. Mirrors the equivalent guard in
-                    # get_next_leads_from_db; the SF webhook should already enforce this.
-                    or_(
-                        PowerDialerLead.sf_status_override.is_(None),
-                        func.lower(PowerDialerLead.sf_status_override).in_(
-                            ['open', 'attempted contact', 'long term follow up']
-                        ),
                     ),
 
                     # Must not have exhausted attempts for current age bracket
