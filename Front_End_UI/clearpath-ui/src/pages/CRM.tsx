@@ -640,7 +640,7 @@ const CRMInner = () => {
                       onClick={() => setShowViewDropdown(!showViewDropdown)}
                       className="flex items-center gap-1.5 px-2.5 py-1 text-sm rounded-lg bg-(--surface-2) border border-(--hairline-2) text-(--ink-soft) hover:text-(--ink) hover:border-(--accent-line) transition-colors"
                     >
-                      {activeViewId ? savedViews.find(v => v.id === activeViewId)?.name || 'Custom' : 'Recently Viewed'}
+                      {activeViewId ? savedViews.find(v => v.id === activeViewId)?.name || 'Custom' : 'All Leads · Newest First'}
                       <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
                     </button>
                     {showViewDropdown && (
@@ -649,7 +649,7 @@ const CRMInner = () => {
                           onClick={() => { setActiveViewId(null); setShowViewDropdown(false) }}
                           className={`w-full text-left px-3 py-2 text-sm hover:bg-(--surface-3) ${!activeViewId ? 'text-(--accent)' : 'text-(--ink-soft)'}`}
                         >
-                          Recently Viewed
+                          All Leads · Newest First
                         </button>
                         {savedViews.map((v) => (
                           <div key={v.id} className="flex items-center group">

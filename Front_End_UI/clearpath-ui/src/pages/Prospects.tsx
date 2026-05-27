@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from 'react'
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Search,
@@ -17,6 +17,7 @@ import {
   Flame,
   Moon,
   Activity,
+  X,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase } from '../components/crm'
 import CreateLeadModal from '../components/crm/CreateLeadModal'
@@ -56,10 +57,13 @@ const daysSince = (dateStr: string | null | undefined): number | null => {
   return Math.max(0, Math.floor((now - then) / 86_400_000))
 }
 
-/** Lead source icon */
+/** Lead source icon. Returns null when source is unknown so the row shows
+ *  the "—" em-dash text fallback (rendered by the sibling <span>) rather
+ *  than a misleading Plus glyph that reads as an "add source" affordance. */
 const LeadSourceIcon = ({ source }: { source: string | null }) => {
   const cls = 'w-3 h-3'
   const s = (source || '').toLowerCase()
+  if (!s) return null
   if (s.startsWith('google ads')) return <Globe className={`${cls} text-(--accent)`} />
   if (s === 'meta ads') return <Megaphone className={`${cls} text-(--accent-2)`} />
   if (s === 'ctm inbound call') return <Phone className={`${cls} text-(--ok)`} />
@@ -67,7 +71,7 @@ const LeadSourceIcon = ({ source }: { source: string | null }) => {
   if (s === 'inbound call') return <Phone className={`${cls} text-(--ok)`} />
   if (s === 'website' || s === 'web form') return <Zap className={`${cls} text-(--accent)`} />
   if (s === 'sms' || s === 'text') return <MessageSquare className={`${cls} text-(--accent-2)`} />
-  return <Plus className={`${cls} text-(--ink-mute)`} />
+  return null
 }
 
 /** Tiny owner avatar (initials circle) */
@@ -156,6 +160,7 @@ const AssignOwnerDropdown = ({
 export const Prospects = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
+  const searchInputRef = useRef<HTMLInputElement>(null)
 
   const [prospects, setProspects] = useState<OpportunityItem[]>([])
   const [total, setTotal] = useState(0)
@@ -166,7 +171,10 @@ export const Prospects = () => {
   // Debounce so typing doesn't fire one fetch per keystroke. 300ms is the
   // sweet spot between perceived snappiness and not flooding the API.
   const debouncedSearch = useDebouncedValue(search, 300)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  // True while the user is typing but the debounced value hasn't caught up
+  // yet — drives the inline spinner so the input doesn't feel frozen during
+  // the 300ms window.
+  const isSearchPending = search.trim() !== debouncedSearch.trim()
   // The list is actually fetched with sort_by=created_at,desc and no view
   // filtering — calling it "Recently Viewed" was misleading users into
   // thinking it was a curated personal list and missing brand-new CTM /
@@ -187,6 +195,11 @@ export const Prospects = () => {
   const currentUserId = currentUser ? Number(currentUser.id) : null
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
+  // Remember the page we were on when search began so we can restore it
+  // on clear. Without this, the rep is dumped back to page 1 after closing
+  // a search, which is jarring when they were mid-scan on page 7.
+  const pageBeforeSearchRef = useRef<number | null>(null)
 
   // `silent=true` skips the loading spinner and the row-count diff: used by
   // the 30s auto-refresh so reps don't see the list flash every poll.
@@ -226,10 +239,28 @@ export const Prospects = () => {
     [page, pageSize, debouncedSearch],
   )
 
-  // Reset to page 1 whenever the search changes so users always see the
-  // first slice of matches, not "page 7 of the old result set."
+  // When a non-empty search starts, jump to page 1 (so reps see the first
+  // slice of matches) AND remember the page they were on so we can restore
+  // it on clear. Also drop a non-default QuickFilter: the server returns
+  // matching rows but the client-side QuickFilter would silently strip
+  // most of them, making it look like search broke. Mirrors
+  // Opportunities.tsx:499-505.
   useEffect(() => {
-    setPage(1)
+    const trimmed = debouncedSearch.trim()
+    if (trimmed) {
+      // Search just started or changed. Stash page on the first transition
+      // (don't overwrite if we're already in a search).
+      if (pageBeforeSearchRef.current === null) {
+        pageBeforeSearchRef.current = page
+      }
+      setPage(1)
+      if (quickFilter !== 'all') setQuickFilter('all')
+    } else if (pageBeforeSearchRef.current !== null) {
+      // Search just cleared — restore the prior page.
+      setPage(pageBeforeSearchRef.current)
+      pageBeforeSearchRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch])
 
   useEffect(() => {
@@ -251,6 +282,19 @@ export const Prospects = () => {
   // long enough to avoid hammering the API (org has 380k+ prospects, the
   // list query is the heaviest hit on /crm/prospects) and short enough that
   // new CTM/Meta intake feels live rather than batched.
+  // Global Cmd/Ctrl+K focuses the search input from anywhere on the page.
+  // Esc inside the input clears it.
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
+
   useEffect(() => {
     if (page !== 1) return
     if (debouncedSearch.trim()) return
@@ -296,19 +340,6 @@ export const Prospects = () => {
     return [member.first_name, member.last_name].filter(Boolean).join(' ') || member.email
   }, [teamMembers])
 
-  const toggleRow = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-  const toggleAll = () => {
-    if (selected.size === filtered.length) setSelected(new Set())
-    else setSelected(new Set(filtered.map((o) => o.id)))
-  }
-
   const handleAssignOwner = async (oppId: string, userId: number) => {
     setAssignDropdown(null)
     const opp = prospects.find(o => o.id === oppId)
@@ -323,17 +354,19 @@ export const Prospects = () => {
     }
   }
 
-  // Quick filter counts
-  const filterCounts = useMemo(() => {
-    const now = Date.now()
-    return {
-      all: prospects.length,
-      mine: currentUserId ? prospects.filter(o => o.owner_user_id === currentUserId).length : 0,
-      overdue: prospects.filter(o => o.close_date && new Date(o.close_date).getTime() < now && !o.is_closed).length,
-      hotlist: prospects.filter(o => o.is_won).length,
-      no_activity: prospects.filter(o => { const d = daysSince(o.updated_at); return d === null || d >= 7 }).length,
-    }
-  }, [prospects, currentUserId])
+  // Quick filter counts. NOTE: the QuickFilter narrowing itself is still
+  // client-side (only the loaded page is filtered), so per-pill counts
+  // would be misleading — they'd say "Mine: 3" when the user actually has
+  // 200 across all pages. `all` mirrors the full server total; the other
+  // pills are suppressed to 0 (the {count > 0} guard blanks them) until
+  // QuickFilters move server-side in Phase 2.
+  const filterCounts = useMemo(() => ({
+    all: total,
+    mine: 0,
+    overdue: 0,
+    hotlist: 0,
+    no_activity: 0,
+  }), [total])
 
   return (
     <CRMLayout>
@@ -362,18 +395,9 @@ export const Prospects = () => {
               >
                 <Plus className="w-3.5 h-3.5" /> New
               </button>
-              {/* Bundle 7.15 — Actions button stays force-disabled until a
-                  bulk handler is wired. Was previously enabled on selection
-                  but had no onClick, leaving QA staring at a lit-up
-                  unresponsive control. */}
-              <button
-                disabled
-                aria-disabled="true"
-                className="px-3.5 py-1.5 rounded-full bg-(--surface-3) border border-(--hairline) text-(--ink-soft) text-xs font-medium flex items-center gap-1.5 opacity-40 cursor-not-allowed"
-                title="Bulk actions coming soon"
-              >
-                Actions
-              </button>
+              {/* Actions button removed along with the row checkboxes —
+                  selection without a bulk action behind it was just teasing
+                  reps. Restore both together when bulk operations land. */}
             </div>
           </div>
 
@@ -384,7 +408,7 @@ export const Prospects = () => {
               { key: 'all' as QuickFilter, label: 'All', icon: List, count: filterCounts.all },
               { key: 'mine' as QuickFilter, label: 'My Prospects', icon: Users, count: filterCounts.mine },
               { key: 'overdue' as QuickFilter, label: 'Overdue', icon: Clock, count: filterCounts.overdue },
-              { key: 'hotlist' as QuickFilter, label: 'Hotlist', icon: Flame, count: filterCounts.hotlist },
+              { key: 'hotlist' as QuickFilter, label: 'Won', icon: Flame, count: filterCounts.hotlist },
               { key: 'no_activity' as QuickFilter, label: 'No Activity', icon: Moon, count: filterCounts.no_activity },
             ]).map(({ key, label, icon: Icon, count }) => (
               <button
@@ -411,16 +435,11 @@ export const Prospects = () => {
           <div className="px-5 py-2.5 flex items-center justify-between text-xs text-(--ink-soft) border-b border-(--hairline)">
             <span>
               {total.toLocaleString()} item{total === 1 ? '' : 's'} {'\u00b7'} Page {page} of {totalPages}
-              {selected.size > 0 && (
-                <span className="ml-3 text-(--accent) font-medium">
-                  {selected.size} selected
-                </span>
-              )}
               {newSinceLastRefresh > 0 && (
                 <button
                   onClick={() => { setNewSinceLastRefresh(0); fetchData() }}
                   className="ml-3 px-2 py-0.5 rounded-full bg-(--ok)/15 border border-(--ok)/30 text-(--ok) font-medium text-[10px] uppercase tracking-wider hover:bg-(--ok)/25 transition-colors"
-                  title="New prospects arrived since the last refresh \u2014 click to acknowledge"
+                  title="New prospects arrived since the last refresh — click to acknowledge"
                 >
                   +{newSinceLastRefresh} new
                 </button>
@@ -432,40 +451,39 @@ export const Prospects = () => {
               )}
             </span>
             <div className="flex items-center gap-2">
-              {/* Top pagination — duplicated below the table for convenience.
-                  Always visible here so users with short viewports can advance
-                  pages without scrolling to the footer. */}
-              {totalPages > 1 && (
-                <div className="flex items-center gap-1 mr-2">
-                  <button
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={page <= 1 || loading}
-                    className="px-2 py-1 rounded border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-xs"
-                    title="Previous page"
-                  >
-                    ‹
-                  </button>
-                  <span className="px-1 text-(--ink-mute) text-xs">
-                    {page} / {totalPages}
-                  </span>
-                  <button
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={page >= totalPages || loading}
-                    className="px-2 py-1 rounded border border-(--hairline) text-(--ink-soft) hover:bg-(--surface-3) hover:text-(--ink) disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-xs"
-                    title="Next page"
-                  >
-                    ›
-                  </button>
-                </div>
-              )}
+              {/* Pagination lives in the table footer (Previous / Next).
+                  Removed the duplicate top mini-paginator to keep one idiom
+                  on the page — position is still shown in the toolbar
+                  count ("N items · Page X of Y"). */}
               <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-(--ink-mute)" />
+                {isSearchPending ? (
+                  <RefreshCw className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-(--accent) animate-spin" />
+                ) : (
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-(--ink-mute)" />
+                )}
                 <input
+                  ref={searchInputRef}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search this list..."
-                  className="pl-8 pr-3 py-1.5 w-64 rounded-full bg-(--surface) border border-(--hairline) text-(--ink) text-xs placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && search) {
+                      e.preventDefault()
+                      setSearch('')
+                    }
+                  }}
+                  placeholder="Search name, phone, email, lead ID (⌘K)"
+                  className="pl-8 pr-8 py-1.5 w-72 rounded-full bg-(--surface) border border-(--hairline) text-(--ink) text-xs placeholder-gray-500 focus:outline-none focus:border-(--accent-line) focus:ring-1 focus:ring-(--accent-soft) transition-all"
                 />
+                {search && (
+                  <button
+                    onClick={() => { setSearch(''); searchInputRef.current?.focus() }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-(--surface-3) text-(--ink-mute) hover:text-(--ink) transition-colors"
+                    aria-label="Clear search"
+                    title="Clear (Esc)"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </div>
               {/* Bundle 7.15 — removed unwired Filter icon. Wire it back
                   once a filter panel is built (quick-filter pills handle
@@ -483,14 +501,6 @@ export const Prospects = () => {
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-(--surface-2) border-b border-(--hairline) text-[10px] uppercase tracking-wider text-(--ink-mute)">
-                  <th className="px-3 py-2.5 w-10 text-center">
-                    <input
-                      type="checkbox"
-                      checked={filtered.length > 0 && selected.size === filtered.length}
-                      onChange={toggleAll}
-                      className="accent-cyan-500"
-                    />
-                  </th>
                   <th className="px-3 py-2.5 w-12 text-left font-medium">#</th>
                   <th className="px-4 py-2.5 text-left font-medium">Prospect Name</th>
                   <th className="px-4 py-2.5 text-left font-medium">Account</th>
@@ -504,21 +514,29 @@ export const Prospects = () => {
               <tbody>
                 {loading && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-12 text-center text-(--accent) animate-pulse">
+                    <td colSpan={8} className="px-4 py-12 text-center text-(--accent) animate-pulse">
                       Loading prospects...
                     </td>
                   </tr>
                 )}
                 {!loading && filtered.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-12 text-center text-(--ink-mute)">
-                      No prospects match your search.
+                    <td colSpan={8} className="px-4 py-12 text-center text-(--ink-mute)">
+                      {debouncedSearch.trim() ? (
+                        <>
+                          <div className="text-sm">No prospects found for &ldquo;{debouncedSearch.trim()}&rdquo;.</div>
+                          <div className="text-[11px] mt-1 text-(--ink-mute)/70">
+                            Searches name, phone, email, lead ID, GCLID, and facility name.
+                          </div>
+                        </>
+                      ) : (
+                        'No prospects to display.'
+                      )}
                     </td>
                   </tr>
                 )}
                 {!loading &&
                   filtered.map((opp, i) => {
-                    const isSelected = selected.has(opp.id)
                     const isHovered = hoveredRow === opp.id
                     const lastActDays = daysSince(opp.updated_at)
                     const amount = formatAmount(opp.amount)
@@ -528,23 +546,13 @@ export const Prospects = () => {
                       <tr
                         key={opp.id}
                         className={`border-b border-(--hairline) transition-colors ${
-                          isSelected
-                            ? 'bg-(--accent-soft)'
-                            : i % 2 === 0
+                          i % 2 === 0
                             ? 'bg-transparent'
                             : 'bg-(--surface-2)/15'
                         } hover:bg-(--surface-3)`}
                         onMouseEnter={() => setHoveredRow(opp.id)}
                         onMouseLeave={() => setHoveredRow(null)}
                       >
-                        <td className="px-3 py-2.5 text-center">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => toggleRow(opp.id)}
-                            className="accent-cyan-500"
-                          />
-                        </td>
                         <td className="px-3 py-2.5 text-(--ink-mute) text-xs">{i + 1}</td>
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2">
