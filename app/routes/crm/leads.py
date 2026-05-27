@@ -35,7 +35,7 @@ from .schemas import (
     CallDetail,
     DataCompleteness,
 )
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role, apply_facility_filter, check_facility_access
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role, apply_facility_filter, check_facility_access, require_org_for_writer
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMNote
@@ -615,6 +615,7 @@ async def bulk_assign_lead_label(
 ):
     """Add a label/tag to many leads at once (matches Salesforce "Assign Label")."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     if not data.lead_ids:
         return BulkLeadLabelResponse(updated_count=0)
 
@@ -987,6 +988,7 @@ async def create_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
 
         # Generate a unique lead_id for manual entries
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
@@ -1053,6 +1055,8 @@ async def create_lead(
 
         return LeadDetail.model_validate(new_lead)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error creating lead: {str(e)}")
         db.rollback()
@@ -1073,6 +1077,7 @@ async def bulk_update_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
 
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 prospects per bulk update")
@@ -1174,6 +1179,7 @@ async def bulk_delete_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
         require_role(user, org_id, app_db, 'admin', capability='crm.lead.delete')  # RBAC: bulk delete requires admin
 
         if _is_delete_disabled(org_id, db):
@@ -1247,6 +1253,7 @@ async def delete_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
         require_role(user, org_id, app_db, 'member', capability='crm.lead.delete')  # RBAC: viewers cannot delete
 
         if _is_delete_disabled(org_id, db):
@@ -1291,6 +1298,7 @@ async def restore_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
         lead = get_lead_or_403(lead_id, org_id, db)
 
         if not lead.is_deleted:
@@ -1424,6 +1432,7 @@ async def update_lead_status(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_org_for_writer(user, org_id)
         lead = get_lead_or_403(lead_id, org_id, db)
 
         # Check if lead is soft-deleted
@@ -1854,6 +1863,7 @@ async def refer_out_lead(
     refer_out notification to managers.
     """
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     lead = get_lead_or_403(lead_id, org_id, db)
 
     # Update referral fields

@@ -40,7 +40,7 @@ from app.routes.crm._field_validators import (
 from sqlalchemy import desc, func, or_, and_
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_contact_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_contact_or_403, require_org_for_writer
 from app.db.session import get_db
 from app.models.crm_models import CRMContact, CRMAccount, CRMLead
 from app.models.sqlalchemy_models import User
@@ -543,8 +543,7 @@ async def create_contact(
 ):
     """Create one nurture contact."""
     org_id = get_org_id_for_user(user, app_db)
-    if not org_id:
-        raise HTTPException(status_code=400, detail="Organization context required")
+    require_org_for_writer(user, org_id)
 
     if data.account_id:
         account = db.query(CRMAccount).filter(
@@ -624,6 +623,7 @@ async def update_contact(
 ):
     """Patch a contact — updates only fields provided."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db)
 
     payload = data.model_dump(exclude_unset=True)
@@ -656,6 +656,7 @@ async def delete_contact(
 ):
     """Soft delete — flips is_deleted, keeps row for restore."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db, exclude_deleted=False)
     if contact.is_deleted:
         return
@@ -679,6 +680,7 @@ async def restore_contact(
 ):
     """Restore a soft-deleted contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db, exclude_deleted=False)
     contact.is_deleted = False
     contact.deleted_at = None
@@ -708,6 +710,7 @@ async def convert_to_lead(
     historical relationship is preserved.
     """
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db)
     if contact.converted_to_lead_id:
         raise HTTPException(status_code=409, detail="Contact already converted to a prospect")
@@ -765,6 +768,7 @@ async def bulk_assign_label(
 ):
     """Add a tag to many contacts at once (matches "Assign Label" button)."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     if not data.contact_ids:
         return BulkLabelResponse(updated_count=0)
 
