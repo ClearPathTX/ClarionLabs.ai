@@ -218,6 +218,26 @@ class CRMEnhancement(Base):
     vob_working = Column(Boolean)
     vob_pulled_date = Column(DateTime)
 
+    # Manager section fields — F10 (added 2026-05-27). Mirror the manager-level
+    # VOB/PA approval workflow surfaced on the client's Manager section
+    # screenshot. The analogous fields on crm_vob_records (migration 161)
+    # cover the VOB record lifecycle; these live on the lead so the Lead
+    # Detail page can render and edit them without a VOB JOIN.
+    vob_approval = Column(String(50))                       # picklist: approved/denied/pending
+    vob_approved_denied_by_user_id = Column(Integer)        # FK to users.id (cross-db)
+    vob_denial_reason = Column(Text)
+    vob_approved = Column(Boolean)                          # checkbox shortcut
+    vob_approval_notes = Column(Text)
+    minimum_amount_needed = Column(Numeric(12, 2))
+    submit_to_google = Column(Boolean)                      # "Good Payer / Submit to Google"
+    pa_approval_status = Column(String(50))
+    pa_reviewed_by_user_id = Column(Integer)                # FK to users.id (cross-db)
+    pa_approval_notes = Column(Text)
+    program = Column(String(100))
+    file_priority = Column(String(20))                      # picklist: High/Med/Low
+    loss_qa = Column(Boolean)
+    loss_review_by_user_id = Column(Integer)                # FK to users.id (cross-db)
+
     # Legacy columns from Salesforce import — encrypted at rest
     name = Column(EncryptedString)  # Legacy: Use contact_name instead
     phone = Column(EncryptedString)  # Legacy: Use contact_phone instead
@@ -336,6 +356,8 @@ class CRMEnhancement(Base):
     verify_tx_link = Column(String(500))
     insurance_name = Column(String(255))
     insurance_picklist = Column(String(255))
+    plan_type = Column(String(100))  # F6 — added 2026-05-27. Mirrors sec_plan_type for primary insurance.
+    insurance_phone = Column(String(50))  # F6 — added 2026-05-27. Insurance provider phone for primary insurance.
     policy_number = Column(String(100))
     group_id = Column(String(100))
     primary_subscriber = Column(String(100))

@@ -384,7 +384,7 @@ export const Prospects = () => {
                 <UserSearch className="w-4.5 h-4.5 text-(--accent-2)" />
               </div>
               <div>
-                <p className="text-xs text-violet-300 font-medium uppercase tracking-wider">Prospects</p>
+                <p className="text-xs text-violet-300 font-medium uppercase tracking-wider">Leads</p>
                 {/* Bundle 7.15 — was a dropdown-styled button with a chevron
                     but no menu opens on click. Demoted to plain text until
                     the saved-view selector is actually wired. */}
@@ -507,7 +507,7 @@ export const Prospects = () => {
               <thead>
                 <tr className="bg-(--surface-2) border-b border-(--hairline) text-[10px] uppercase tracking-wider text-(--ink-mute)">
                   <th className="px-3 py-2.5 w-12 text-left font-medium">#</th>
-                  <th className="px-4 py-2.5 text-left font-medium">Prospect Name</th>
+                  <th className="px-4 py-2.5 text-left font-medium">Lead Name</th>
                   <th className="px-4 py-2.5 text-left font-medium">Account</th>
                   <th className="px-4 py-2.5 text-left font-medium">Amount</th>
                   <th className="px-4 py-2.5 text-left font-medium">Close Date</th>
@@ -520,7 +520,7 @@ export const Prospects = () => {
                 {loading && (
                   <tr>
                     <td colSpan={8} className="px-4 py-12 text-center text-(--accent) animate-pulse">
-                      Loading prospects...
+                      Loading leads...
                     </td>
                   </tr>
                 )}

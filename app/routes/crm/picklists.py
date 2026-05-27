@@ -42,46 +42,55 @@ router = APIRouter(tags=["CRM - Picklists"])
 
 DEFAULT_PICKLISTS: dict[str, list[dict]] = {
     "lead_status": [
-        {"value": "new", "label": "New", "is_default": True, "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
+        # ----- 2026-05-27: client-canonical Stage values (CRM_CLIENT_FEEDBACK F1 + F9) ---
+        # Pending VOB is now the default first stage. The previous "new" sentinel
+        # is retained for legacy data + the CTM hot path but is no longer the
+        # default.
+        {"value": "pending_vob", "label": "Pending VOB", "is_default": True, "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "needs_followup", "label": "Needs F/U", "is_system": True, "color": "bg-yellow-500/15 text-yellow-300", "metadata_json": None},
+        {"value": "needs_assessment", "label": "Needs Assessment", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
+        {"value": "approved_for_admission", "label": "Approved for Admission", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "pending_admit", "label": "Pending Admit", "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
+        {"value": "rebook", "label": "Rebook", "is_system": True, "color": "bg-purple-500/15 text-purple-300", "metadata_json": None},
+        {"value": "admitted", "label": "Admitted", "is_system": True, "color": "bg-emerald-600/20 text-emerald-200", "metadata_json": None},
+        {"value": "referred_out", "label": "Referred Out", "is_system": True, "color": "bg-violet-500/15 text-violet-300", "metadata_json": None},
+        {"value": "long_term_follow_up", "label": "Long Term Follow Up", "is_system": True, "color": "bg-teal-500/15 text-teal-300", "metadata_json": None},
+        # ----- Legacy stages kept active for backward compat with existing data. ---
+        # These pre-date the F9 canonical list. Orgs can deactivate them via
+        # CRMSettings if they don't use them. Migration 219 backfills the new
+        # values above into all existing orgs.
+        {"value": "new", "label": "New", "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
         {"value": "open", "label": "Open", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
         {"value": "contacted", "label": "Contacted", "is_system": True, "color": "bg-indigo-500/15 text-indigo-300", "metadata_json": None},
-        {"value": "needs_follow_up", "label": "Needs Follow Up", "is_system": False, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "needs_follow_up", "label": "Needs Follow Up (legacy)", "is_system": False, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
         {"value": "ltfu_potential", "label": "LTFU Potential", "is_system": False, "color": "bg-orange-500/15 text-orange-300", "metadata_json": None},
         {"value": "long_term_sober", "label": "Long Term Sober", "is_system": False, "color": "bg-teal-500/15 text-teal-300", "metadata_json": None},
         {"value": "qualified", "label": "Qualified", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
-        {"value": "vob", "label": "VOB", "is_system": True, "color": "bg-purple-500/15 text-purple-300", "metadata_json": None},
-        {"value": "admitted", "label": "Admitted", "is_system": True, "color": "bg-emerald-600/20 text-emerald-200", "metadata_json": None},
+        {"value": "vob", "label": "VOB (legacy)", "is_system": True, "color": "bg-purple-500/15 text-purple-300", "metadata_json": None},
         {"value": "lost", "label": "Lost", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
-        # ----- 2026-05-26 additions -----------------------------------------
-        # Operational/outcome statuses requested by the client. is_system=False
-        # so an org that doesn't use a given outcome can deactivate it via
-        # CRMSettings without affecting other tenants. Backfilled into all
-        # existing orgs by migration 217_lead_status_additions; new orgs pick
-        # them up automatically through seed_org_picklists().
-        {"value": "referred_out", "label": "Referred Out", "is_system": False, "color": "bg-violet-500/15 text-violet-300", "metadata_json": None},
-        {"value": "waiting_on_direction", "label": "Waiting On Direction", "is_system": False, "color": "bg-yellow-500/15 text-yellow-300", "metadata_json": None},
-        {"value": "clinically_denied", "label": "Clinically/Medically Denied", "is_system": False, "color": "bg-rose-500/15 text-rose-300", "metadata_json": None},
-        {"value": "financially_declined", "label": "Financially Declined", "is_system": False, "color": "bg-pink-500/15 text-pink-300", "metadata_json": None},
-        {"value": "no_coverage", "label": "No Coverage/State Insurance", "is_system": False, "color": "bg-slate-500/15 text-slate-300", "metadata_json": None},
-        {"value": "unqualified", "label": "Unqualified", "is_system": False, "color": "bg-stone-500/15 text-stone-300", "metadata_json": None},
-        {"value": "dwa", "label": "DWA", "is_system": False, "color": "bg-gray-500/15 text-gray-300", "metadata_json": None},
-        {"value": "mhs_facility_call", "label": "MHS Facility Call", "is_system": False, "color": "bg-fuchsia-500/15 text-fuchsia-300", "metadata_json": None},
     ],
     "disposition": [
-        {"value": "no_answer", "label": "No Answer", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "left_voicemail", "label": "Left Voicemail", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "contacted", "label": "Contacted", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "callback_scheduled", "label": "Callback Scheduled", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "not_interested", "label": "Not Interested", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "wrong_number", "label": "Wrong Number", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "not_qualified", "label": "Not Qualified", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "spam", "label": "Spam / Robocall", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "duplicate", "label": "Duplicate Record", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "insurance_issue", "label": "Insurance Issue", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "referred_out", "label": "Referred Out", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "qualified", "label": "Qualified", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "appointment_set", "label": "Appointment Set", "is_system": False, "color": None, "metadata_json": None},
-        {"value": "admitted", "label": "Admitted", "is_system": False, "color": None, "metadata_json": None},
+        # ----- 2026-05-27: client-canonical 17-value disposition list (F9) ---
+        # Replaces the prior call-outcome-only set. Drives the Disposition
+        # dropdown on Lead Detail. is_default = "needs_followup" so a freshly
+        # created lead lands here until a rep changes it.
+        {"value": "needs_followup", "label": "Needs F/U", "is_default": True, "is_system": True, "color": None, "metadata_json": None},
+        {"value": "needs_assessment", "label": "Needs Assessment", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "pending_vob", "label": "Pending VOB", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "approved_for_admission", "label": "Approved for Admission", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "pending_admit", "label": "Pending Admit", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "rebook", "label": "Rebook", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "admitted", "label": "Admitted", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "referred_out", "label": "Referred Out", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "long_term_follow_up", "label": "Long Term Follow Up", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "do_not_call", "label": "Do not call", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "waiting_on_direction", "label": "Waiting On Direction", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "clinically_denied", "label": "Clinically/Medically Denied", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "financially_declined", "label": "Financially Declined", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "no_coverage", "label": "No Coverage/State Insurance", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "unqualified", "label": "Unqualified", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "dwa", "label": "DWA", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "mhs_facility_call", "label": "MHS Facility Call", "is_system": True, "color": None, "metadata_json": None},
     ],
     "lead_source": [
         {"value": "manual", "label": "Manual Entry", "is_default": True, "is_system": False, "color": None, "metadata_json": None},
@@ -204,6 +213,32 @@ DEFAULT_PICKLISTS: dict[str, list[dict]] = {
         {"value": "no", "label": "No", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
         {"value": "unknown", "label": "Unknown", "is_default": True, "is_system": True, "color": "bg-slate-500/15 text-slate-300", "metadata_json": None},
     ],
+    # ---------------------------------------------------------------------
+    # F10 Manager-section picklists (added 2026-05-27)
+    # Backing columns added in migration 220.
+    # ---------------------------------------------------------------------
+    "vob_approval": [
+        {"value": "pending", "label": "Pending", "is_default": True, "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "approved", "label": "Approved", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "denied", "label": "Denied", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+    ],
+    "pa_approval_status": [
+        {"value": "pending", "label": "Pending Review", "is_default": True, "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "approved", "label": "Approved", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "denied", "label": "Denied", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+    ],
+    "program": [
+        {"value": "detox", "label": "Detox", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "residential", "label": "Residential", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "php", "label": "PHP", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "iop", "label": "IOP", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "op", "label": "OP", "is_system": True, "color": None, "metadata_json": None},
+    ],
+    "file_priority": [
+        {"value": "high", "label": "High", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+        {"value": "medium", "label": "Medium", "is_default": True, "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "low", "label": "Low", "is_system": True, "color": "bg-slate-500/15 text-slate-300", "metadata_json": None},
+    ],
 }
 
 
@@ -284,6 +319,19 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
     # Old pipeline_stage values to deactivate (removed from the stage list)
     _PIPELINE_DEACTIVATE = {"waiting_on", "already_in_tx", "spanish_only"}
 
+    # ----- 2026-05-27: client canonical disposition set (F9). Previous
+    # call-outcome defaults are removed from the active dropdown. They stay
+    # in the table for historical data continuity but is_active=False so they
+    # don't appear in the dropdown. The new 17-value set is the active list.
+    _DISPOSITION_DEACTIVATE = {
+        "no_answer", "left_voicemail", "contacted", "callback_scheduled",
+        "not_interested", "wrong_number", "not_qualified", "spam",
+        "duplicate", "insurance_issue", "qualified", "appointment_set",
+    }
+    # Stages no longer in the canonical Stage list — kept active for backward
+    # compatibility with leads already at those values. Orgs that don't use
+    # them can flip is_active=False in CRMSettings.
+
     for old_val, new_val in _PIPELINE_RENAMES.items():
         old_key = ("pipeline_stage", old_val)
         new_key = ("pipeline_stage", new_val)
@@ -314,6 +362,15 @@ def seed_org_picklists(db: Session, org_id: str) -> int:
             if row.is_active:
                 row.is_active = False
                 logger.info(f"Deactivated pipeline_stage '{deactivate_val}' for org {org_id}")
+
+    # ----- Deactivate legacy disposition values (replaced by F9 canonical set) ---
+    for deactivate_val in _DISPOSITION_DEACTIVATE:
+        key = ("disposition", deactivate_val)
+        if key in existing_by_key:
+            row = existing_by_key[key]
+            if row.is_active:
+                row.is_active = False
+                logger.info(f"Deactivated disposition '{deactivate_val}' for org {org_id}")
 
     # --- Insert missing values for all picklists ---
     inserted = 0

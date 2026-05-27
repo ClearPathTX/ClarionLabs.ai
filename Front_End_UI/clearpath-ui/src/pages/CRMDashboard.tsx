@@ -482,7 +482,7 @@ export const CRMDashboard = () => {
       {/* ── Tab Toggle ───────────────────────────────────────────── */}
       <div className="px-6 pt-5 flex items-center gap-1.5">
         {[
-          { key: 'pipeline' as const, label: 'Prospect Pipeline', icon: BarChart3 },
+          { key: 'pipeline' as const, label: 'Lead Pipeline', icon: BarChart3 },
           { key: 'geographic' as const, label: 'Geographic', icon: Globe },
           { key: 'forecast' as const, label: 'Forecast', icon: Gauge },
           { key: 'velocity' as const, label: 'Velocity', icon: Zap },
@@ -543,15 +543,15 @@ export const CRMDashboard = () => {
                 why the source counts don't match the all-time funnel above.
                 Both cards source from the same date-range state, but only
                 the funnel was hinting at its scope. */}
-            <GlassCard title="Prospects by Source" subtitle={`Where your prospects are coming from — last ${dateRange} days`} icon={TrendingUp} accent="blue">
+            <GlassCard title="Leads by Source" subtitle={`Where your leads are coming from — last ${dateRange} days`} icon={TrendingUp} accent="blue">
               {sourceData.length > 0 ? (
                 <ResponsiveContainer width="100%" height={200}>
                   <BarChart data={sourceData}>
                     <CartesianGrid strokeDasharray="3 3" stroke={palette.hairline} />
                     <XAxis dataKey="source" stroke={palette.inkSoft} angle={-30} textAnchor="end" height={60} fontSize={10} />
                     <YAxis stroke={palette.inkSoft} fontSize={10} />
-                    <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Prospects']} />
-                    <Bar dataKey="count" fill={palette.accent} name="Prospects" radius={[3, 3, 0, 0]} />
+                    <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => [formatNumber(v), 'Leads']} />
+                    <Bar dataKey="count" fill={palette.accent} name="Leads" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
@@ -606,7 +606,7 @@ export const CRMDashboard = () => {
                     <thead>
                       <tr className="border-b border-(--hairline)">
                         <th className="px-5 py-2.5 text-left text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">State</th>
-                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Prospects</th>
+                        <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Leads</th>
                         <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">VOB</th>
                         <th className="px-4 py-2.5 text-center text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">VOB Rate</th>
                         <th className="px-4 py-2.5 text-right text-[10px] font-bold text-(--ink-soft) uppercase tracking-wider">Admitted</th>

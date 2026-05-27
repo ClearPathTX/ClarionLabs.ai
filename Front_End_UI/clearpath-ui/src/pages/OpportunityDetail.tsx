@@ -1549,7 +1549,7 @@ const OpportunityDetailInner = () => {
       <CRMLayout loading loadingMessage="Loading prospect..."
         breadcrumbs={[
           { label: 'Sales Hub', path: crmBase },
-          { label: 'Prospects', path: `${crmBase}/prospects` },
+          { label: 'Leads', path: `${crmBase}/prospects` },
           { label: `Prospect` },
         ]}
       >
@@ -1564,7 +1564,7 @@ const OpportunityDetailInner = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Prospects', path: `${crmBase}/prospects` },
+        { label: 'Leads', path: `${crmBase}/prospects` },
         { label: is403 ? 'Access Denied' : 'Not Found' },
       ]}>
         <div className="flex flex-col items-center justify-center gap-4 py-24">
@@ -1597,7 +1597,7 @@ const OpportunityDetailInner = () => {
     return (
       <CRMLayout breadcrumbs={[
         { label: 'Sales Hub', path: crmBase },
-        { label: 'Prospects', path: `${crmBase}/prospects` },
+        { label: 'Leads', path: `${crmBase}/prospects` },
         { label: opportunityName },
       ]}>
         <div className="max-w-[1400px] mx-auto px-6 pt-8">
@@ -1829,7 +1829,7 @@ const OpportunityDetailInner = () => {
                   <Trophy className="w-6 h-6 text-(--warn)" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Prospect</p>
+                  <p className="text-[11px] text-(--ink-soft) uppercase tracking-wider font-medium mb-0.5">Lead</p>
                   <h1 className="text-(--ink) font-bold text-lg leading-tight truncate max-w-[500px]">{opportunityName}</h1>
                 </div>
               </div>
