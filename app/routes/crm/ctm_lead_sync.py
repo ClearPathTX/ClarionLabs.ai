@@ -391,9 +391,13 @@ async def ctm_lead_sync_webhook(
 
         else:
             # ── No matching lead — auto-create via prospect intake ──────
-            # CTM inbound calls always land in the Prospects intake queue so
-            # the team can review and qualify before they enter the pipeline.
-            # This overrides the org's skip_prospect_stage setting on purpose.
+            # CTM inbound calls land directly in the pipeline as status='new'
+            # (skipping the Prospects intake queue) so reps see them at the
+            # top of the opportunities/leads list immediately, not buried in
+            # a separate Prospects tab. We hardcode the override rather than
+            # rely on the org's skip_prospect_stage setting because the
+            # decision is CTM-specific — Meta lead-form intake still respects
+            # the org setting (currently 'prospect' for Flagler).
             from app.services.crm_prospect_intake import create_prospect_from_source
 
             lead, action = create_prospect_from_source(
@@ -412,7 +416,7 @@ async def ctm_lead_sync_webhook(
                     f"Status: {call_status or 'unknown'}, "
                     f"Source: {tracking_source or 'unknown'}"
                 ),
-                initial_status_override="prospect",
+                initial_status_override="new",
             )
 
             # Stamp the call note on the new prospect so its activity timeline

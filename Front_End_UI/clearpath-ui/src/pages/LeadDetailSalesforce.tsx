@@ -181,6 +181,18 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     () => getPicklistOptions('insurance_picklist').map((o) => ({ value: o.value, label: o.label })),
     [getPicklistOptions],
   )
+  // Lead Status + Disposition pulled from picklist API so org admins can edit
+  // these values without a code deploy. Falls back to the hardcoded constant
+  // if the picklist hasn't loaded yet (initial paint) so the field still
+  // renders something sensible.
+  const leadStatusOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('lead_status').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : STATUS_OPTIONS
+  }, [getPicklistOptions])
+  const dispositionOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('disposition').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : DISPOSITION_OPTIONS
+  }, [getPicklistOptions])
 
   // Notes state
   const [notes, setNotes] = useState<LeadNote[]>([])
@@ -747,9 +759,9 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 <EditableField label="Create Date/Time" value={lead.lead_created_at} fieldKey="lead_created_at" onSave={handleFieldSave} type="datetime" disabled />
                 <EditableField label="Referred By" value={lead.referred_by} fieldKey="referred_by" onSave={handleFieldSave} />
                 <EditableField label="Prospect ID" value={lead.lead_id} fieldKey="lead_id" onSave={handleFieldSave} disabled />
-                <EditableField label="Prospect Status" value={lead.status} fieldKey="status" onSave={handleFieldSave} type="select" options={STATUS_OPTIONS} />
+                <EditableField label="Prospect Status" value={lead.status} fieldKey="status" onSave={handleFieldSave} type="select" options={leadStatusOptions} />
                 <EditableField label="Call Note" value={lead.call_note} fieldKey="call_note" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Disposition" value={lead.disposition} fieldKey="disposition" onSave={handleFieldSave} type="select" options={DISPOSITION_OPTIONS} />
+                <EditableField label="Disposition" value={lead.disposition} fieldKey="disposition" onSave={handleFieldSave} type="select" options={dispositionOptions} />
                 <EditableField label="Chat ID" value={lead.chat_id} fieldKey="chat_id" onSave={handleFieldSave} />
                 <EditableField label="Facility" value={lead.facility_name} fieldKey="facility_name" onSave={handleFieldSave} />
                 <EditableField label="Last Activity" value={lead.last_activity_at} fieldKey="last_activity_at" onSave={handleFieldSave} type="datetime" />
