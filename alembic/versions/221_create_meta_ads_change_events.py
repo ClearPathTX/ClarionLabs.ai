@@ -26,8 +26,8 @@ Idempotent: CREATE TABLE / ADD COLUMN / CREATE INDEX / CREATE POLICY all
 use IF NOT EXISTS or existence checks so CPTS Backend or repeated runs
 can't break things.
 
-Revision ID: 219_create_meta_ads_change_events
-Revises: 218_lead_status_additions
+Revision ID: 221_create_meta_ads_change_events
+Revises: 220_f6_f10_lead_detail_columns
 Create Date: 2026-05-27
 """
 from typing import Sequence, Union
@@ -36,8 +36,8 @@ from alembic import op
 from sqlalchemy import inspect, text
 
 
-revision: str = "219_create_meta_ads_change_events"
-down_revision: Union[str, None] = "218_lead_status_additions"
+revision: str = "221_create_meta_ads_change_events"
+down_revision: Union[str, None] = "220_f6_f10_lead_detail_columns"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
