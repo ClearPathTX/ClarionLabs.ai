@@ -51,8 +51,9 @@ Tick `- [x]` when an issue is shipped to production. Drop a one-line note under 
   16-field 2-col grid: Opportunity Name, First Name Last Init, Preferred Name, DOB, Age, Birth Sex, Transgender, Caller Phone, Guest Phone, Guest Email, Address, City, Home State, Zip, Time Zone, SSN. **Migration:** 5 new columns (`preferred_name`, `is_transgender`, `guest_email`, `time_zone`, `patient_ssn_encrypted`). OpportunityDetail.tsx has zero patient rendering today.
   Shipped: migration `223_flagler_patient_details_fields`. `LeadDetailSalesforce` is embedded inside `OpportunityDetail` (line 1744), so the rewrite reaches Flagler reps via the same route. Old "Patient Information" + "Address Information" merged into one "Patient Details" card. Old non-spec fields (`contact_email`, `patient_email_opt_in`) moved to a "Contact Extras" tombstone section pending re-home decision. Subscriber-name auto-fill (relationship=self → patient_name) from Issue 10 still TODO.
 
-- [ ] **Issue 9 — Emergency Contacts field order + right-rail Patient Quick Reference**
+- [x] **Issue 9 — Emergency Contacts field order + right-rail Patient Quick Reference**
   Field order: Name → Relationship → Phone → Email (Relationship moves up). New sticky right-rail showing patient phone/email/address with copy-to-clipboard. Build `<EmergencyContactsSection>` once, reuse on both pages.
+  Shipped in two commits: EC reorder @ `c2a7f559`, right-rail `<PatientQuickRef>` @ followup. Floating fixed-position card on xl+ screens (small screens skip the rail — patient info is reachable inline in Patient Details). `<EmergencyContactsSection>` shared-component extraction deferred — the EC1/EC2 blocks are now identical-structured so the refactor is a cheap follow-up.
 
 - [x] **Issue 10 — Primary Insurance: wrong fields, wrong order, semantic naming bug**
   6 left (policy) + 5 right (subscriber). **Migration:** 4 new columns (`member_id`, `funding_type`, `subscriber_name`, `subscriber_relationship`) + data move `primary_subscriber` → `subscriber_relationship`. Auto-populate `subscriber_name` when relationship=self.

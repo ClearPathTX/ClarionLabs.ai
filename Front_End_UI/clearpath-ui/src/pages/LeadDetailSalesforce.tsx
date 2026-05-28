@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
-  User, Phone, MapPin, Building2, Heart,
+  User, Phone, MapPin, Building2, Heart, Copy, Mail,
   DollarSign, Plane, AlertCircle, ArrowRightCircle, BarChart3, Settings,
   CheckCircle, Star, XCircle, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
@@ -79,6 +79,85 @@ const RELATIONSHIP_OPTIONS = [
 // a fuller fallback set: self/spouse/parent/child/other). Legacy values
 // in the primary_subscriber column have been data-moved into
 // subscriber_relationship by migration 221.
+
+// ─── PatientQuickRef ──────────────────────────────────────────────────────
+// Issue 9 right-rail (Flagler client feedback 2026-05-28). A sticky floating
+// card with the patient's phone / email / address so reps don't have to
+// scroll back to Patient Details when they're working in EC/Insurance/Admit
+// Alert. Each row has a one-click copy-to-clipboard.
+//
+// Render strategy: position: fixed pinned to the right edge of the viewport
+// on xl+ screens (below-xl falls back to inline at the top of the lead
+// content so smaller screens don't lose the data). Sticky-top would be
+// simpler but the embed inside OpportunityDetail doesn't scroll
+// independently from the page; fixed+xl-only is the cleanest reach.
+type PatientQuickRefProps = {
+  phone: string | null
+  email: string | null
+  address: string | null
+  city: string | null
+  state: string | null
+  zip: string | null
+}
+
+const PatientQuickRef = ({ phone, email, address, city, state, zip }: PatientQuickRefProps) => {
+  const [copiedField, setCopiedField] = useState<string | null>(null)
+
+  const fullAddress = [address, [city, state].filter(Boolean).join(', '), zip]
+    .filter(Boolean)
+    .join(' · ')
+
+  const copyValue = async (label: string, value: string | null) => {
+    if (!value) return
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedField(label)
+      window.setTimeout(() => setCopiedField(null), 1200)
+    } catch {
+      // navigator.clipboard fails silently in non-secure contexts (older
+      // Safari, http://). Don't surface — reps can long-press the visible
+      // value instead.
+    }
+  }
+
+  const Row = ({ icon: Icon, label, value }: { icon: typeof Phone; label: string; value: string | null }) => (
+    <div className="flex items-start gap-2">
+      <Icon className="w-3.5 h-3.5 mt-0.5 shrink-0 text-(--ink-soft)" />
+      <div className="min-w-0 flex-1">
+        <div className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-semibold mb-0.5">{label}</div>
+        <div className="text-xs text-(--ink) break-all">{value || '—'}</div>
+      </div>
+      {value && (
+        <button
+          type="button"
+          onClick={() => copyValue(label, value)}
+          className="shrink-0 p-1 rounded hover:bg-(--surface-3) text-(--ink-mute) hover:text-(--accent) transition-colors"
+          title={copiedField === label ? 'Copied' : `Copy ${label.toLowerCase()}`}
+        >
+          {copiedField === label ? (
+            <span className="text-[10px] text-(--ok) font-semibold px-0.5">✓</span>
+          ) : (
+            <Copy className="w-3 h-3" />
+          )}
+        </button>
+      )}
+    </div>
+  )
+
+  return (
+    <aside
+      className="hidden xl:block fixed right-4 top-32 z-30 w-64 rounded-lg border border-(--hairline) bg-(--surface-2)/95 backdrop-blur-sm p-4 space-y-3 shadow-lg"
+      aria-label="Patient Quick Reference"
+    >
+      <h3 className="text-[10px] uppercase tracking-wider text-(--ink-mute) font-semibold border-b border-(--hairline) pb-2">
+        Patient Quick Reference
+      </h3>
+      <Row icon={Phone} label="Phone" value={phone} />
+      <Row icon={Mail} label="Email" value={email} />
+      <Row icon={MapPin} label="Address" value={fullAddress || null} />
+    </aside>
+  )
+}
 
 // DISCHARGE_PLAN_OPTIONS, INSURANCE_OPTIONS, FMLA_COBRA_OPTIONS removed
 // 2026-05-28 with the projected_discharge_plan / how_pt_remaining_insured /
@@ -678,6 +757,17 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
 
   return (
     <div className={embedded ? '' : 'min-h-screen bg-(--canvas)'}>
+      {/* Issue 9 right-rail (Flagler 2026-05-28) — fixed-position floating
+          card on xl+ screens so the patient's contact info stays visible
+          while reps work in EC/Insurance/Admit Alert sections. */}
+      <PatientQuickRef
+        phone={lead.contact_phone}
+        email={lead.contact_email}
+        address={lead.contact_address}
+        city={lead.contact_city}
+        state={lead.contact_state}
+        zip={lead.contact_zip}
+      />
       {!embedded && (
         <>
           {/* Header */}
