@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   User, Phone, MapPin, Building2, Heart,
-  DollarSign, Plane, AlertCircle, Briefcase, ArrowRightCircle, BarChart3, Settings,
+  DollarSign, Plane, AlertCircle, ArrowRightCircle, BarChart3, Settings,
   CheckCircle, Star, XCircle, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
   ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, ClipboardList, UserPlus, Edit
@@ -35,11 +35,10 @@ const FACILITIES = [
   { key: 'prism', label: 'PRISM' },
 ]
 
-const ADMIT_ALERT_FACILITIES = [
-  ...FACILITIES,
-  { key: 'west_hollywood', label: 'West Hollywood ATC' },
-  { key: 'mindfree', label: 'Mindfree Therapy Center' },
-]
+// ADMIT_ALERT_FACILITIES removed 2026-05-28 with the FacilityCheckboxGrid
+// (Issue 12). Facility selection now goes through the admit_alert_facility
+// picklist API (org-scoped). FACILITIES is still used by the Live VOB
+// FacilityCheckboxGrid below.
 
 // Status options
 const STATUS_OPTIONS = [
@@ -82,28 +81,15 @@ const SUBSCRIBER_OPTIONS = [
   { value: 'other', label: 'Other' },
 ]
 
-const DISCHARGE_PLAN_OPTIONS = [
-  { value: 'full_continuum', label: 'Full Continuum' },
-  { value: 'detox_only', label: 'Detox Only' },
-  { value: 'residential', label: 'Residential' },
-  { value: 'php', label: 'PHP' },
-  { value: 'iop', label: 'IOP' },
-]
-
-const INSURANCE_OPTIONS = [
-  { value: 'employer', label: 'Employer' },
-  { value: 'cobra', label: 'COBRA' },
-  { value: 'marketplace', label: 'Marketplace' },
-  { value: 'medicaid', label: 'Medicaid' },
-  { value: 'medicare', label: 'Medicare' },
-  { value: 'self_pay', label: 'Self Pay' },
-]
-
-const FMLA_COBRA_OPTIONS = [
-  { value: 'yes', label: 'Yes' },
-  { value: 'no', label: 'No' },
-  { value: 'na', label: 'N/A' },
-]
+// DISCHARGE_PLAN_OPTIONS, INSURANCE_OPTIONS, FMLA_COBRA_OPTIONS removed
+// 2026-05-28 with the projected_discharge_plan / how_pt_remaining_insured /
+// needs_fmla_cobra fields trimmed from the Admit Alert section (Issue 12).
+// how_pt_remaining_insured now uses REMAINING_INSURED_OPTIONS below — a
+// distinct option set covering continuation strategy (FMLA / LOA / Premium
+// Payments Made / Spouse on plan / Dependent on plan / Other) rather than
+// coverage source. The 3 removed fields are still rendered via
+// DetailSections.tsx and the OpportunityDetail.tsx prescreen, so their data
+// remains reachable in the UI.
 
 // Flagler client feedback 2026-05-28 (Issues 12 + 13). PROJECTED_LOC_OPTIONS
 // is shared between Admit Alert → Projected LOC and Refer Out → Desired LOC
@@ -268,6 +254,15 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
       { value: 'low', label: 'Low' },
     ]
   }, [getPicklistOptions])
+  // Issue 12 — Admit Alert → Facility dropdown. Org-scoped picklist seeded
+  // by scripts/seed_flagler_picklists.py (Flagler → "Flagler"). Empty array
+  // when no picklist rows exist so the dropdown stays empty rather than
+  // showing misleading defaults — admin must seed via the API or running the
+  // script before the field is usable.
+  const facilityOptions = useMemo(
+    () => getPicklistOptions('admit_alert_facility').map((o) => ({ value: o.value, label: o.label })),
+    [getPicklistOptions],
+  )
 
   // Notes state
   const [notes, setNotes] = useState<LeadNote[]>([])
@@ -605,17 +600,11 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     }
   }, [leadId, lead])
 
-  const handleAdmitAlertToggle = useCallback(async (facilityKey: string, checked: boolean) => {
-    if (!leadId || !lead) return
-    try {
-      const updatedLead = await crmApi.updateLeadStatus(parseInt(leadId), {
-        facility_admit_alerts: { [facilityKey]: checked }
-      } as any)
-      setLead(updatedLead)
-    } catch (err) {
-      console.error('Failed to update Admit Alert toggle:', err)
-    }
-  }, [leadId, lead])
+  // handleAdmitAlertToggle and admitAlertFacilities removed 2026-05-28 with
+  // the FacilityCheckboxGrid from the Admit Alert section (Issue 12). The
+  // facility_admit_alerts JSONB column is preserved on crm_enhancement so any
+  // existing toggle state survives — re-introduce a Facility Routing section
+  // if the broadcast-routing workflow needs surfacing again.
 
   if (isLoading) {
     return (
@@ -647,13 +636,9 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     checked: Boolean(checked),
   }))
 
-  // Build Admit Alert facilities list from JSONB flags
-  const admitFlags = (lead.facility_admit_alerts ?? {}) as Record<string, boolean>
-  const admitAlertFacilities = Object.entries(admitFlags).map(([key, checked]) => ({
-    key,
-    label: ADMIT_ALERT_FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-    checked: Boolean(checked),
-  }))
+  // Admit Alert facilities list removed with FacilityCheckboxGrid (Issue 12).
+  // facility_admit_alerts JSONB column persists in DB for any historical
+  // toggle state — surface in a Facility Routing section if needed.
 
   // Status flag color
   const getFlagColor = (flag: string | null) => {
@@ -1397,27 +1382,42 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             </CollapsibleSection>
 
-            {/* Section 9: Admit Alert */}
+            {/* Section 9: Admit Alert — rewritten per Flagler client feedback
+                2026-05-28 (Issue 12). 10 fields in a column-major 5x2 grid
+                matching Michelle's target screenshot:
+                  LEFT:  First Name Last Initial · DOC · Projected LOC ·
+                         Committed length of stay · How is Pt. remaining insured
+                  RIGHT: Facility · Medical Conditions · Psych Diagnosis ·
+                         Medications · Special Notes
+
+                Removed from this section (still rendered in DetailSections.tsx /
+                OpportunityDetail.tsx prescreens, columns stay in DB):
+                  projected_admit_datetime, prior_treatment,
+                  projected_discharge_plan, discussed_treatment_plan,
+                  needs_fmla_cobra, current_legal_issues
+
+                FacilityCheckboxGrid removed — that wrote to facility_admit_alerts
+                JSONB (a separate facility-broadcast routing workflow). If that
+                workflow is still used, re-home the grid in a "Facility Routing"
+                section. The new "Facility" single-select writes to
+                admit_alert_facility (org-scoped picklist, seeded by
+                scripts/seed_flagler_picklists.py). */}
             <CollapsibleSection title="Admit Alert" icon={<AlertCircle className="w-5 h-5" />} accentColor="orange">
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div className="space-y-4">
                   <EditableField label="First Name Last Initial" value={lead.first_name_last_initial} fieldKey="first_name_last_initial" onSave={handleFieldSave} />
                   <EditableField label="DOC" value={lead.substance_usage} fieldKey="substance_usage" onSave={handleFieldSave} />
-                  <EditableField label="Projected Admit Date/Time" value={lead.projected_admit_datetime} fieldKey="projected_admit_datetime" onSave={handleFieldSave} type="datetime" />
-                  <EditableField label="Prior Treatment" value={lead.prior_treatment} fieldKey="prior_treatment" onSave={handleFieldSave} type="textarea" />
-                  <EditableField label="Projected Discharge Plan" value={lead.projected_discharge_plan} fieldKey="projected_discharge_plan" onSave={handleFieldSave} type="select" options={DISCHARGE_PLAN_OPTIONS} />
-                  <EditableField label="Medical Conditions" value={lead.medical_issues} fieldKey="medical_issues" onSave={handleFieldSave} type="textarea" />
-                  <EditableField label="Discussed Treatment Plan" value={lead.discussed_treatment_plan} fieldKey="discussed_treatment_plan" onSave={handleFieldSave} />
-                  <EditableField label="Psych Diagnosis" value={lead.psych_issues} fieldKey="psych_issues" onSave={handleFieldSave} type="textarea" />
-                  <EditableField label="How Pt Remaining Insured" value={lead.how_pt_remaining_insured} fieldKey="how_pt_remaining_insured" onSave={handleFieldSave} type="select" options={INSURANCE_OPTIONS} />
-                  <EditableField label="Medications" value={lead.current_medications} fieldKey="current_medications" onSave={handleFieldSave} type="textarea" />
-                  <EditableField label="Needs FMLA/COBRA" value={lead.needs_fmla_cobra} fieldKey="needs_fmla_cobra" onSave={handleFieldSave} type="select" options={FMLA_COBRA_OPTIONS} />
-                  <EditableField label="Current Legal Issues" value={lead.current_legal_issues} fieldKey="current_legal_issues" onSave={handleFieldSave} type="textarea" />
-                  <div className="md:col-span-2">
-                    <EditableField label="Special Notes" value={lead.special_notes} fieldKey="special_notes" onSave={handleFieldSave} type="textarea" />
-                  </div>
+                  <EditableField label="Projected LOC" value={lead.projected_loc} fieldKey="projected_loc" onSave={handleFieldSave} type="select" options={PROJECTED_LOC_OPTIONS} placeholder="Select level of care" />
+                  <EditableField label="Committed length of stay" value={lead.committed_length_of_stay} fieldKey="committed_length_of_stay" onSave={handleFieldSave} />
+                  <EditableField label="How is Pt. remaining insured" value={lead.how_pt_remaining_insured} fieldKey="how_pt_remaining_insured" onSave={handleFieldSave} type="select" options={REMAINING_INSURED_OPTIONS} placeholder="Select continuation strategy" />
                 </div>
-                <FacilityCheckboxGrid title="Admit Alert by Facility" facilities={admitAlertFacilities} onToggle={handleAdmitAlertToggle} />
+                <div className="space-y-4">
+                  <EditableField label="Facility" value={lead.admit_alert_facility} fieldKey="admit_alert_facility" onSave={handleFieldSave} type="select" options={facilityOptions} placeholder="Select facility" />
+                  <EditableField label="Medical Conditions" value={lead.medical_issues} fieldKey="medical_issues" onSave={handleFieldSave} type="textarea" />
+                  <EditableField label="Psych Diagnosis" value={lead.psych_issues} fieldKey="psych_issues" onSave={handleFieldSave} type="textarea" />
+                  <EditableField label="Medications" value={lead.current_medications} fieldKey="current_medications" onSave={handleFieldSave} type="textarea" />
+                  <EditableField label="Special Notes" value={lead.special_notes} fieldKey="special_notes" onSave={handleFieldSave} type="textarea" />
+                </div>
               </div>
             </CollapsibleSection>
 
