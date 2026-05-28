@@ -638,7 +638,16 @@ async def list_opportunities(
     # Stable tiebreaker on id — without it, rows sharing a timestamp to the
     # second (common in bulk imports) shuffle between page loads, causing
     # the same lead to appear on page 1 and page 2 (or skip a page).
-    primary = desc(sort_col) if sort_order == "desc" else asc(sort_col)
+    #
+    # 2026-05-28 — explicit NULLS LAST. Postgres' default for DESC is
+    # NULLS FIRST, which buries genuinely-new CTM/Meta intake under
+    # ~30,000 Salesforce-converted Lead Conversion records that have
+    # lead_created_at=NULL. Pushing NULLs to the end means real new
+    # leads show at the top of "Newest First" as users expect.
+    primary = (
+        desc(sort_col).nullslast() if sort_order == "desc"
+        else asc(sort_col).nullslast()
+    )
 
     # --- DEDUP path (2026-05-28) -------------------------------------------
     # Salesforce sync creates many duplicate Lead records per real person
