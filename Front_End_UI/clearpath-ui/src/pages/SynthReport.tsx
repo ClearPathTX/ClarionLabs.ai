@@ -4,12 +4,16 @@ import {
   Eye, BarChart3, Megaphone, Users, DollarSign,
 } from 'lucide-react'
 import { synthReportApi, type AvailableTabs } from '../services/synthReportApi'
-import { SynthHeader, type DatePreset, useCurrentFacility } from '../components/synth-report/shared'
+import { SynthHeader, type DatePreset } from '../components/synth-report/shared'
+import { useCurrentFacility } from '../context/FacilityContext'
 import { OverviewTab } from '../components/synth-report/tabs/OverviewTab'
 import { GoogleAdsTab } from '../components/synth-report/tabs/GoogleAdsTab'
 import { MetaAdsTab } from '../components/synth-report/tabs/MetaAdsTab'
 import { SFLeadsTab } from '../components/synth-report/tabs/SFLeadsTab'
 import { SFOppsTab } from '../components/synth-report/tabs/SFOppsTab'
+import { useFacilityFilter } from '../hooks/useFacilityFilter'
+import { FacilityFilterPicker } from '../components/facility-filter/FacilityFilterPicker'
+import { FacilityFilterBanner } from '../components/facility-filter/FacilityFilterBanner'
 
 type TabKey = 'overview' | 'google_ads' | 'meta_ads' | 'sf_leads' | 'sf_opportunities'
 
@@ -44,12 +48,18 @@ export function SynthReport() {
   const [loadingTabs, setLoadingTabs] = useState(true)
   const [downloadingPdf, setDownloadingPdf] = useState(false)
 
-  // Phase 3.6 — facility scope. Returns `{ id: null, name: null }` when the
-  // user has selected "All Facilities" (org-aggregate). The `facilityKey`
-  // below is used as a React key on the tab components to force a remount
-  // (and therefore a re-fetch) when the facility changes.
-  const { facility } = useCurrentFacility()
-  const facilityKey = facility.id ?? 'aggregate'
+  // Global facility scope (the session-level selection from FacilityContext).
+  // `currentFacility` is null when scoped to "All facilities" (org-admin
+  // aggregate view); otherwise it's the selected Facility object.
+  const { currentFacility } = useCurrentFacility()
+
+  // Phase 8b — per-view local override. `effective` is the scope the
+  // tabs should actually read against; falls back to the global facility
+  // when no `?facility=` URL param is set. Used as a React key on the
+  // tab components to force a remount (and therefore a re-fetch) when
+  // the user narrows or clears the local filter.
+  const facilityFilter = useFacilityFilter()
+  const facilityKey = facilityFilter.effective ?? currentFacility?.id ?? 'aggregate'
 
   const urlTab = searchParams.get('tab') as TabKey | null
   const [activeTab, setActiveTabState] = useState<TabKey | null>(urlTab)
@@ -143,8 +153,30 @@ export function SynthReport() {
         tabs={visibleTabs}
         activeTab={activeTab ?? ''}
         onTabChange={(k) => setActiveTab(k as TabKey)}
-        facilityName={facility.name}
+        facilityName={currentFacility?.name ?? null}
       />
+
+      {/* Per-view facility filter — picker + banner. Hidden entirely
+          for single-facility users; banner only renders when the local
+          override differs from the global selector. */}
+      {(facilityFilter.showPicker || facilityFilter.isOverride) && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            margin: '12px 0',
+            flexWrap: 'wrap',
+          }}
+        >
+          {facilityFilter.isOverride && (
+            <FacilityFilterBanner style={{ flex: 1, minWidth: 280 }} />
+          )}
+          <div style={{ marginLeft: 'auto' }}>
+            <FacilityFilterPicker />
+          </div>
+        </div>
+      )}
 
       {loadingTabs && <div className="syn-loading">Loading…</div>}
 

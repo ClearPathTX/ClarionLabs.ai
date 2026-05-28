@@ -103,36 +103,31 @@ async def get_facility_context(
         )
 
     # --- Resolve which facility to use ---
+    # Default-facility concept is dropped (migration 234). A user with
+    # neither an explicit X-Facility-Id header nor a profile-level
+    # default_facility_id is treated as org-scoped: facility_id=None
+    # means "view aggregated data across the whole org, plus any
+    # unmapped (NULL-facility) rows."
     target_facility_id: Optional[str] = None
 
     if x_facility_id:
         target_facility_id = x_facility_id
     elif user.default_facility_id:
         target_facility_id = str(user.default_facility_id)
-    else:
-        # Fall back to the org's default facility (always exists post-Phase 0.3).
-        default_row = (
-            db.query(Facility)
-            .filter(
-                Facility.organization_id == org_id,
-                Facility.is_default == True,  # noqa: E712 — SQLAlchemy boolean comparison
-            )
-            .first()
-        )
-        if default_row:
-            target_facility_id = str(default_row.id)
 
+    # No facility selected → return org-level context. Downstream code
+    # already handles facility_id=None (post-Epic 12 read paths use it
+    # as the "all of org" sentinel). Org admins/owners get implicit
+    # ADMIN role; everyone else gets VIEWER.
     if not target_facility_id:
-        # No selection AND no default — impossible for backfilled users
-        # but possible for users that joined an org after a facility was
-        # archived (theoretical Phase 2+ edge case). Block with a clear
-        # error so the frontend can route the user to Settings.
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "No facility selected. Provide X-Facility-Id header or "
-                "set a default facility in your profile."
-            ),
+        _current_facility_id.set(None)
+        activate_facility_session(db, None)
+        return FacilityContext(
+            facility=None,
+            role=FacilityAccessRole.ADMIN if is_org_admin else FacilityAccessRole.REP,
+            user=user,
+            facility_id=None,
+            tenant=tenant,
         )
 
     # --- Validate facility exists + belongs to user's org ---
@@ -180,7 +175,7 @@ async def get_facility_context(
                 assignment.role,
                 assignment.id,
             )
-            role = FacilityAccessRole.VIEWER
+            role = FacilityAccessRole.REP
 
     # --- Activate the session var for downstream queries / RLS (Phase 3) ---
     _current_facility_id.set(str(facility.id))
@@ -203,7 +198,7 @@ def require_facility_role(min_role: FacilityAccessRole) -> Callable:
     `Depends(get_facility_context)` — viewer is implicit.
 
     Usage:
-        @router.post("/leads", dependencies=[Depends(require_facility_role(FacilityAccessRole.EDITOR))])
+        @router.post("/leads", dependencies=[Depends(require_facility_role(FacilityAccessRole.MANAGER))])
         async def create_lead(ctx: FacilityContext = Depends(get_facility_context), ...): ...
     """
 

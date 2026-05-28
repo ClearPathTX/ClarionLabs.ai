@@ -1,22 +1,22 @@
-"""Facility role + access-level enums and helpers (Epic 12 Phase 0.6).
+"""Facility role + access-level enums and helpers.
 
-Central source of truth for the names and semantics of per-facility roles.
-Used by:
-  - app/core/security.py route guards (Phase 1.2)
-  - JWT facility_access claim shape (Phase 1.1)
-  - Admin invite + reassignment UIs (Phase 2.9)
-  - Frontend permission predicates (mirror in Front_End_UI .../facilityRoles.ts)
+Unified role model (Epic 12 Phase 8b refactor):
 
-Role semantics:
-  viewer  — read-only access to facility-scoped data.
-  editor  — read + write own-facility actions (create leads, update
-            campaigns, etc.). Cannot manage users.
-  admin   — read + write + manage users/settings for that facility.
+The facility-level role enum mirrors the org-level role enum exactly.
+A user's role applies the same way regardless of scope — if you're a
+manager, you're a manager wherever you're assigned. The difference is
+just *where*: org-scope = sees all facilities, facility-scope = sees
+only the facilities listed in UserFacilityAssignment.
 
-Org-level admins (organization_members.role == 'admin') have implicit
-admin to every facility in their org and never need rows in
-user_facility_assignments. That's handled at the route-guard layer, not
-here — this module just defines the per-facility role shape.
+Role semantics (same as OrganizationMember.role):
+  rep     — front-line work: claim leads, log calls, run the dialer.
+  manager — rep capabilities + manage rep queues, view team-level reports.
+  admin   — manager capabilities + manage users, billing, settings.
+  biller  — billing-only access (queues, invoices, payments).
+
+Org admins/owners (organization_members.role IN ('admin','owner'))
+have implicit admin access to every facility — no UserFacilityAssignment
+row needed. That's enforced at the route-guard layer.
 """
 
 from __future__ import annotations
@@ -26,30 +26,49 @@ from typing import Optional
 
 
 class FacilityAccessRole(str, Enum):
-    """Role a user has within a specific facility."""
+    """Role a user has within a specific facility.
 
-    VIEWER = "viewer"
-    EDITOR = "editor"
+    Values match `OrganizationMember.role` so the same enum can be used
+    for both org-level and facility-level scope.
+    """
+
+    REP = "rep"
+    MANAGER = "manager"
     ADMIN = "admin"
+    BILLER = "biller"
 
 
 class FacilityAccessLevel(str, Enum):
     """Scope of a user's access across facilities in an org.
 
     SPECIFIC: user has explicit rows in user_facility_assignments.
-    ALL:      user is an org-level admin; implicit access to all
-              facilities in the org (current + future).
+    ALL:      user is an org-level admin OR has no per-facility rows;
+              implicit access to every facility in the org.
     """
 
     SPECIFIC = "specific"
     ALL = "all"
 
 
-# Hierarchy. Higher integer = more powerful. Used by `role_at_least`.
+# Hierarchy for "role_at_least" comparisons. Biller is parallel to rep
+# (different lane: billing vs operations) but treated as its own thing —
+# a biller is not "above" a rep, just orthogonal. We give it the same
+# rung as rep so `role_at_least(biller, rep)` is True but
+# `role_at_least(biller, manager)` is False.
 _ROLE_HIERARCHY: dict[FacilityAccessRole, int] = {
-    FacilityAccessRole.VIEWER: 0,
-    FacilityAccessRole.EDITOR: 1,
+    FacilityAccessRole.REP: 0,
+    FacilityAccessRole.BILLER: 0,
+    FacilityAccessRole.MANAGER: 1,
     FacilityAccessRole.ADMIN: 2,
+}
+
+
+# Legacy roles that may still exist on old rows. Migrated by the route
+# guards via `normalize_role`.
+_LEGACY_ALIASES: dict[str, str] = {
+    "viewer": "rep",
+    "editor": "manager",
+    "member": "rep",
 }
 
 
@@ -69,24 +88,32 @@ def role_at_least(
     if actual is None:
         return False
 
-    actual_enum = (
-        actual if isinstance(actual, FacilityAccessRole) else FacilityAccessRole(actual)
-    )
-    required_enum = (
-        required
-        if isinstance(required, FacilityAccessRole)
-        else FacilityAccessRole(required)
-    )
+    actual_enum = _to_enum(actual)
+    required_enum = _to_enum(required)
+    if actual_enum is None or required_enum is None:
+        return False
     return _ROLE_HIERARCHY[actual_enum] >= _ROLE_HIERARCHY[required_enum]
 
 
 def normalize_role(value: Optional[str]) -> Optional[FacilityAccessRole]:
     """Coerce a raw string to FacilityAccessRole, returning None on empty.
 
-    Useful when reading role from DB rows where the column type is
-    VARCHAR(20). Returns None for empty/None inputs; raises ValueError on
-    unknown values (caller decides whether to swallow or propagate).
+    Translates legacy values (viewer→rep, editor→manager, member→rep)
+    so old UserFacilityAssignment rows continue to resolve cleanly. The
+    underlying DB column is VARCHAR — we don't backfill, we just map at
+    read time and rewrite to the new value on the next save.
     """
     if not value:
         return None
-    return FacilityAccessRole(value)
+    aliased = _LEGACY_ALIASES.get(value.lower(), value)
+    return FacilityAccessRole(aliased)
+
+
+def _to_enum(value: FacilityAccessRole | str) -> Optional[FacilityAccessRole]:
+    if isinstance(value, FacilityAccessRole):
+        return value
+    aliased = _LEGACY_ALIASES.get(value.lower(), value)
+    try:
+        return FacilityAccessRole(aliased)
+    except ValueError:
+        return None

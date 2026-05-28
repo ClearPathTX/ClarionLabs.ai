@@ -3,6 +3,7 @@ SaaS Team Invitation & Member Management API
 
 Endpoints for inviting team members, managing invitations, and member roles.
 """
+from datetime import datetime
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -29,7 +30,10 @@ router = APIRouter(prefix="/saas", tags=["SaaS Team"])
 
 class InvitationCreateRequest(BaseModel):
     email: EmailStr = Field(..., max_length=254)
-    role: str = "member"  # admin, member, viewer
+    role: str = "rep"  # admin | manager | rep | biller
+    # Empty/omitted = org-wide scope (sees every facility). Non-empty =
+    # specific list of facility ids the user should be scoped to.
+    facility_ids: list[str] = Field(default_factory=list)
 
 
 class InvitationResponse(BaseModel):
@@ -67,10 +71,22 @@ class MemberResponse(BaseModel):
     status: str
     joined_at: Optional[str] = None
     last_login: Optional[str] = None
+    # Per-facility scope (Epic 12 Phase 8b). Empty list means org-wide:
+    # the user sees every facility in the org (admin/owner roles always
+    # see everything; other roles also see all when no specific scope is
+    # set). Non-empty list = scoped to those facility ids only.
+    facility_ids: list[str] = []
+    facility_names: list[str] = []
+    # 'all' when facility_ids is empty (org-wide); 'specific' otherwise.
+    scope: str = "all"
 
 
 class MemberRoleUpdateRequest(BaseModel):
-    role: str  # admin, member, viewer
+    role: str  # admin | manager | rep | biller (legacy: member, viewer)
+    # Optional. When provided, replaces the user's per-facility scope:
+    # empty list = org-wide (sees every facility); non-empty = scoped to
+    # those facility ids. When omitted, scope is unchanged.
+    facility_ids: Optional[list[str]] = None
 
 
 # =============================================================================
@@ -98,10 +114,12 @@ async def create_invitation(
             email=request.email,
             role=request.role,
             invited_by_user_id=ctx.user.id,
+            facility_ids=request.facility_ids,
         )
         log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "invitation",
                   resource_id=invitation.id, ip_address=get_client_ip(http_request),
-                  changes={"email": "***", "role": request.role})
+                  changes={"email": "***", "role": request.role,
+                           "facility_scope_count": len(request.facility_ids)})
         db.commit()
 
         # Send invitation email
@@ -297,6 +315,33 @@ async def list_members(
         OrganizationMember.status == 'active',
     ).all()
 
+    # One-shot lookup of per-user facility scope for the whole org. We
+    # join through the org's facilities to avoid leaking ids from other
+    # orgs if a user has cross-org assignments (shouldn't happen but
+    # defensive). Returns a list of (user_id, facility_id, facility_name).
+    from app.models.sqlalchemy_models import UserFacilityAssignment, Facility
+
+    user_ids = [m.user_id for m in members]
+    scope_rows = []
+    if user_ids:
+        scope_rows = (
+            db.query(
+                UserFacilityAssignment.user_id,
+                Facility.id,
+                Facility.name,
+            )
+            .join(Facility, Facility.id == UserFacilityAssignment.facility_id)
+            .filter(
+                UserFacilityAssignment.user_id.in_(user_ids),
+                Facility.organization_id == ctx.organization.id,
+                Facility.is_active.is_(True),
+            )
+            .all()
+        )
+    scope_by_user: dict[int, list[tuple[str, str]]] = {}
+    for uid, fid, fname in scope_rows:
+        scope_by_user.setdefault(uid, []).append((fid, fname))
+
     results = []
     for member in members:
         user = db.query(User).filter(User.id == member.user_id).first()
@@ -306,6 +351,7 @@ async def list_members(
                 last_login_iso = user.last_login.isoformat()
             except Exception:
                 last_login_iso = None
+        user_scope = scope_by_user.get(member.user_id, [])
         results.append(MemberResponse(
             id=member.id,
             user_id=member.user_id,
@@ -315,6 +361,9 @@ async def list_members(
             status=member.status,
             joined_at=member.created_at.isoformat() if member.created_at else None,
             last_login=last_login_iso,
+            facility_ids=[fid for fid, _ in user_scope],
+            facility_names=[fname for _, fname in user_scope],
+            scope="specific" if user_scope else "all",
         ))
     return results
 
@@ -365,9 +414,69 @@ async def update_member_role(
 
     old_role = member.role
     member.role = request.role
+    audit_changes: dict = {
+        "old_role": old_role,
+        "new_role": request.role,
+        "target_user_id": member.user_id,
+    }
+
+    # Optional scope update. When `facility_ids` is provided we wipe the
+    # user's existing UserFacilityAssignment rows and re-insert one row
+    # per id (with the user's NEW role). Empty list = org-wide.
+    if request.facility_ids is not None:
+        from app.models.sqlalchemy_models import UserFacilityAssignment, Facility
+        import uuid as _uuid
+
+        # Validate ids belong to this org and are active.
+        live = set()
+        if request.facility_ids:
+            live = {
+                row[0]
+                for row in db.query(Facility.id)
+                .filter(
+                    Facility.organization_id == ctx.organization.id,
+                    Facility.is_active.is_(True),
+                    Facility.id.in_(request.facility_ids),
+                )
+                .all()
+            }
+            invalid = [fid for fid in request.facility_ids if fid not in live]
+            if invalid:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"facility_ids contains values not in this org: {invalid}",
+                )
+
+        # Wipe existing rows for this user in this org.
+        existing = (
+            db.query(UserFacilityAssignment)
+            .join(Facility, Facility.id == UserFacilityAssignment.facility_id)
+            .filter(
+                UserFacilityAssignment.user_id == member.user_id,
+                Facility.organization_id == ctx.organization.id,
+            )
+            .all()
+        )
+        for row in existing:
+            db.delete(row)
+
+        # Insert the new set.
+        for fid in (request.facility_ids or []):
+            db.add(
+                UserFacilityAssignment(
+                    id=str(_uuid.uuid4()),
+                    user_id=member.user_id,
+                    facility_id=fid,
+                    role=request.role,
+                    created_at=datetime.utcnow(),
+                )
+            )
+        audit_changes["scope"] = "specific" if request.facility_ids else "all"
+        audit_changes["facility_ids"] = request.facility_ids
+
     log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "member_role",
               resource_id=str(member_id), ip_address=get_client_ip(http_request),
-              changes={"old_role": old_role, "new_role": request.role, "target_user_id": member.user_id})
+              changes=audit_changes)
     db.commit()
 
     return {"status": "updated", "role": request.role}

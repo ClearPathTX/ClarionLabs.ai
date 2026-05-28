@@ -50,6 +50,7 @@ from app.models.sqlalchemy_models import (
     OrganizationSalesforceField,
     OrganizationSalesforceOpportunity,
     OrganizationStageMapping,
+    PowerDialerLead,
     ReportSavedView,
     SearchTermPerformance,
     SynthReportTakeaway,
@@ -77,6 +78,51 @@ from sqlalchemy.sql.expression import ColumnElement
 # both call sites can swap to `Depends(get_facility_context)`.
 # ---------------------------------------------------------------------------
 from app.workers.synth_takeaway_tasks import resolve_facility_scope as _resolve_facility_scope
+from app.services.facility_resolver import FacilityResolver, get_facility_resolver
+from app.services.facility_derivation import (
+    derive_campaign_perf_facility,
+    derive_conv_action_facility,
+    derive_keyword_perf_facility,
+    derive_meta_ad_facility,
+    derive_meta_campaign_facility,
+    derive_meta_creative_facility,
+    derive_meta_demographics_facility,
+    derive_meta_insights_facility,
+    derive_meta_leads_facility,
+    derive_power_dialer_facility,
+    derive_search_term_perf_facility,
+    derive_sf_lead_facility,
+    derive_sf_opp_facility,
+)
+from app.core.constants import INTERNAL_ORG_ID
+
+
+def _meta_lead_source(org_id: str):
+    """Return the right Meta lead table + helpers for this org.
+
+    Internal org ingests Meta leads via a Zapier sheet pipeline that lands
+    in `power_dialer_leads` (the Meta lead webhook is not wired for the
+    internal tenant). Every other org receives Meta leads via the webhook
+    directly into `organization_meta_leads`.
+
+    Returns a 4-tuple so call sites stay one-line: `(Model, created_col,
+    derive_fn, org_filter_col)`. Both tables expose `id`, `campaign_id`,
+    and `ad_id` under the same names; only the created-timestamp column
+    differs (`created_at` vs `created_time`).
+    """
+    if str(org_id) == INTERNAL_ORG_ID:
+        return (
+            PowerDialerLead,
+            PowerDialerLead.created_time,
+            derive_power_dialer_facility,
+            PowerDialerLead.organization_id,
+        )
+    return (
+        OrganizationMetaLead,
+        OrganizationMetaLead.created_at,
+        derive_meta_leads_facility,
+        OrganizationMetaLead.organization_id,
+    )
 
 _TAKEAWAY_HAS_FACILITY_COL = "facility_id" in {
     c.name for c in SynthReportTakeaway.__table__.columns
@@ -785,15 +831,24 @@ async def get_stage_definitions(
 async def get_kpis(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Unified KPI summary: spend, leads, VOBs, admissions, CPL, CPVOB, CPA.
     Broken down by Google Ads and Meta Ads channels plus daily trend.
     Dynamically adapts based on available data sources.
+
+    Facility scope (Epic 12 Phase 8b): when `facility_id` (query) or
+    `X-Facility-Id` (header) is set, every sub-query is scoped via the
+    derive_*_facility helpers so the headline KPIs and the daily-trend
+    buckets stay in sync. 'all'/'aggregate' or missing → org-wide.
     """
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -820,29 +875,25 @@ async def get_kpis(
     g_clicks = 0
 
     if data["google_ads"]:
-        g_spend_row = (
-            db.query(func.coalesce(func.sum(CampaignPerformance.cost_micros), 0))
-            .filter(
-                CampaignPerformance.organization_id == org_id,
-                CampaignPerformance.date >= start_dt,
-                CampaignPerformance.date <= end_dt,
-            )
-            .scalar()
+        g_spend_q = db.query(func.coalesce(func.sum(CampaignPerformance.cost_micros), 0)).filter(
+            CampaignPerformance.organization_id == org_id,
+            CampaignPerformance.date >= start_dt,
+            CampaignPerformance.date <= end_dt,
         )
+        g_spend_q = derive_campaign_perf_facility(g_spend_q, scope_facility_id, resolver)
+        g_spend_row = g_spend_q.scalar()
         g_spend = float(g_spend_row or 0) / 1_000_000
 
-        g_clicks_impr = (
-            db.query(
-                func.coalesce(func.sum(CampaignPerformance.impressions), 0),
-                func.coalesce(func.sum(CampaignPerformance.clicks), 0),
-            )
-            .filter(
-                CampaignPerformance.organization_id == org_id,
-                CampaignPerformance.date >= start_dt,
-                CampaignPerformance.date <= end_dt,
-            )
-            .one()
+        g_clicks_impr_q = db.query(
+            func.coalesce(func.sum(CampaignPerformance.impressions), 0),
+            func.coalesce(func.sum(CampaignPerformance.clicks), 0),
+        ).filter(
+            CampaignPerformance.organization_id == org_id,
+            CampaignPerformance.date >= start_dt,
+            CampaignPerformance.date <= end_dt,
         )
+        g_clicks_impr_q = derive_campaign_perf_facility(g_clicks_impr_q, scope_facility_id, resolver)
+        g_clicks_impr = g_clicks_impr_q.one()
         g_impressions = int(g_clicks_impr[0])
         g_clicks = int(g_clicks_impr[1])
 
@@ -851,19 +902,17 @@ async def get_kpis(
     g_conversion_value = 0.0
 
     if data["google_conversions"]:
-        g_conv_row = (
-            db.query(
-                func.coalesce(func.sum(ConversionAction.all_conversions), 0),
-                func.coalesce(func.sum(ConversionAction.all_conversions_value), 0),
-            )
-            .filter(
-                ConversionAction.organization_id == org_id,
-                ConversionAction.date >= start_dt,
-                ConversionAction.date <= end_dt,
-                ConversionAction.primary_for_goal == True,
-            )
-            .one()
+        g_conv_q = db.query(
+            func.coalesce(func.sum(ConversionAction.all_conversions), 0),
+            func.coalesce(func.sum(ConversionAction.all_conversions_value), 0),
+        ).filter(
+            ConversionAction.organization_id == org_id,
+            ConversionAction.date >= start_dt,
+            ConversionAction.date <= end_dt,
+            ConversionAction.primary_for_goal == True,
         )
+        g_conv_q = derive_conv_action_facility(g_conv_q, scope_facility_id, resolver)
+        g_conv_row = g_conv_q.one()
         g_conversions = float(g_conv_row[0] or 0)
         g_conversion_value = float(g_conv_row[1] or 0)
 
@@ -871,23 +920,21 @@ async def get_kpis(
     g_leads = g_vobs = g_viable_vobs = g_pitched = g_admits = 0
 
     if data["google_ads"] and data["salesforce"]:
-        g_leads_agg = (
-            db.query(
-                func.count(OrganizationSalesforceLead.id),
-                func.sum(_g_vob_case(lead_status_expr, vob_values)),
-                func.sum(_g_viable_vob_case(lead_status_expr, viable_values)),
-                func.sum(_g_pitched_case(lead_status_expr, pitched_values)),
-                func.sum(_g_admit_case(lead_status_expr, admit_values)),
-            )
-            .filter(
-                OrganizationSalesforceLead.organization_id == org_id,
-                OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_utc,
-                OrganizationSalesforceLead.created_date < end_utc,
-                _is_google_lead(ctx),
-            )
-            .one()
+        g_leads_q = db.query(
+            func.count(OrganizationSalesforceLead.id),
+            func.sum(_g_vob_case(lead_status_expr, vob_values)),
+            func.sum(_g_viable_vob_case(lead_status_expr, viable_values)),
+            func.sum(_g_pitched_case(lead_status_expr, pitched_values)),
+            func.sum(_g_admit_case(lead_status_expr, admit_values)),
+        ).filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.is_deleted != True,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
+            _is_google_lead(ctx),
         )
+        g_leads_q = derive_sf_lead_facility(g_leads_q, scope_facility_id, resolver)
+        g_leads_agg = g_leads_q.one()
         g_leads = int(g_leads_agg[0] or 0)
         g_vobs = int(g_leads_agg[1] or 0)
         g_viable_vobs = int(g_leads_agg[2] or 0)
@@ -900,28 +947,24 @@ async def get_kpis(
     m_clicks = 0
 
     if data["meta_ads"]:
-        m_spend = (
-            db.query(func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0.0))
-            .filter(
-                MetaAdsInsightsDaily.organization_id == org_id,
-                MetaAdsInsightsDaily.date >= start_dt,
-                MetaAdsInsightsDaily.date <= end_dt,
-            )
-            .scalar()
-        ) or 0.0
-
-        m_clicks_impr = (
-            db.query(
-                func.coalesce(func.sum(MetaAdsInsightsDaily.impressions), 0),
-                func.coalesce(func.sum(MetaAdsInsightsDaily.clicks), 0),
-            )
-            .filter(
-                MetaAdsInsightsDaily.organization_id == org_id,
-                MetaAdsInsightsDaily.date >= start_dt,
-                MetaAdsInsightsDaily.date <= end_dt,
-            )
-            .one()
+        m_spend_q = db.query(func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0.0)).filter(
+            MetaAdsInsightsDaily.organization_id == org_id,
+            MetaAdsInsightsDaily.date >= start_dt,
+            MetaAdsInsightsDaily.date <= end_dt,
         )
+        m_spend_q = derive_meta_insights_facility(m_spend_q, scope_facility_id, resolver)
+        m_spend = m_spend_q.scalar() or 0.0
+
+        m_clicks_impr_q = db.query(
+            func.coalesce(func.sum(MetaAdsInsightsDaily.impressions), 0),
+            func.coalesce(func.sum(MetaAdsInsightsDaily.clicks), 0),
+        ).filter(
+            MetaAdsInsightsDaily.organization_id == org_id,
+            MetaAdsInsightsDaily.date >= start_dt,
+            MetaAdsInsightsDaily.date <= end_dt,
+        )
+        m_clicks_impr_q = derive_meta_insights_facility(m_clicks_impr_q, scope_facility_id, resolver)
+        m_clicks_impr = m_clicks_impr_q.one()
         m_impressions = int(m_clicks_impr[0])
         m_clicks = int(m_clicks_impr[1])
 
@@ -929,37 +972,33 @@ async def get_kpis(
     m_meta_lead_count = 0
 
     if data["meta_leads"]:
-        m_meta_lead_count = (
-            db.query(func.count(OrganizationMetaLead.id))
-            .filter(
-                OrganizationMetaLead.organization_id == org_id,
-                OrganizationMetaLead.created_at >= start_utc,
-                OrganizationMetaLead.created_at < end_utc,
-            )
-            .scalar()
-        ) or 0
+        m_meta_lead_q = db.query(func.count(OrganizationMetaLead.id)).filter(
+            OrganizationMetaLead.organization_id == org_id,
+            OrganizationMetaLead.created_at >= start_utc,
+            OrganizationMetaLead.created_at < end_utc,
+        )
+        m_meta_lead_q = derive_meta_leads_facility(m_meta_lead_q, scope_facility_id, resolver)
+        m_meta_lead_count = m_meta_lead_q.scalar() or 0
 
     # ---- Meta leads + funnel from organization_salesforce_leads -----------
     m_leads = m_vobs = m_viable_vobs = m_pitched = m_admits = 0
 
     if data["meta_ads"] and data["salesforce"]:
-        m_leads_agg = (
-            db.query(
-                func.count(OrganizationSalesforceLead.id),
-                func.sum(_g_vob_case(lead_status_expr, vob_values)),
-                func.sum(_g_viable_vob_case(lead_status_expr, viable_values)),
-                func.sum(_g_pitched_case(lead_status_expr, pitched_values)),
-                func.sum(_g_admit_case(lead_status_expr, admit_values)),
-            )
-            .filter(
-                OrganizationSalesforceLead.organization_id == org_id,
-                OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_utc,
-                OrganizationSalesforceLead.created_date < end_utc,
-                _is_meta_lead(ctx),
-            )
-            .one()
+        m_leads_q = db.query(
+            func.count(OrganizationSalesforceLead.id),
+            func.sum(_g_vob_case(lead_status_expr, vob_values)),
+            func.sum(_g_viable_vob_case(lead_status_expr, viable_values)),
+            func.sum(_g_pitched_case(lead_status_expr, pitched_values)),
+            func.sum(_g_admit_case(lead_status_expr, admit_values)),
+        ).filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.is_deleted != True,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
+            _is_meta_lead(ctx),
         )
+        m_leads_q = derive_sf_lead_facility(m_leads_q, scope_facility_id, resolver)
+        m_leads_agg = m_leads_q.one()
         m_leads = int(m_leads_agg[0] or 0)
         m_vobs = int(m_leads_agg[1] or 0)
         m_viable_vobs = int(m_leads_agg[2] or 0)
@@ -985,41 +1024,37 @@ async def get_kpis(
     daily: Dict[str, Dict] = defaultdict(lambda: {"spend": 0.0, "leads": 0, "vobs": 0, "admissions": 0})
 
     if data["google_ads"]:
-        g_daily_spend = (
-            db.query(
-                cast(CampaignPerformance.date, Date).label("day"),
-                func.sum(CampaignPerformance.cost_micros).label("spend_micros"),
-            )
-            .filter(
-                CampaignPerformance.organization_id == org_id,
-                CampaignPerformance.date >= start_dt,
-                CampaignPerformance.date <= end_dt,
-            )
-            .group_by(cast(CampaignPerformance.date, Date))
-            .all()
+        g_daily_spend_q = db.query(
+            cast(CampaignPerformance.date, Date).label("day"),
+            func.sum(CampaignPerformance.cost_micros).label("spend_micros"),
+        ).filter(
+            CampaignPerformance.organization_id == org_id,
+            CampaignPerformance.date >= start_dt,
+            CampaignPerformance.date <= end_dt,
         )
+        g_daily_spend_q = derive_campaign_perf_facility(g_daily_spend_q, scope_facility_id, resolver)
+        g_daily_spend = g_daily_spend_q.group_by(cast(CampaignPerformance.date, Date)).all()
         for row in g_daily_spend:
             key = str(row.day)
             daily[key]["spend"] += float(row.spend_micros or 0) / 1_000_000
 
     if data["google_ads"] and data["salesforce"]:
-        g_daily_leads = (
-            db.query(
-                cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
-                func.count(OrganizationSalesforceLead.id).label("leads"),
-                func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
-                func.sum(_g_admit_case(lead_status_expr, admit_values)).label("admits"),
-            )
-            .filter(
-                OrganizationSalesforceLead.organization_id == org_id,
-                OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_utc,
-                OrganizationSalesforceLead.created_date < end_utc,
-                _is_google_lead(ctx),
-            )
-            .group_by(cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date))
-            .all()
+        g_daily_leads_q = db.query(
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
+            func.count(OrganizationSalesforceLead.id).label("leads"),
+            func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
+            func.sum(_g_admit_case(lead_status_expr, admit_values)).label("admits"),
+        ).filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.is_deleted != True,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
+            _is_google_lead(ctx),
         )
+        g_daily_leads_q = derive_sf_lead_facility(g_daily_leads_q, scope_facility_id, resolver)
+        g_daily_leads = g_daily_leads_q.group_by(
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date)
+        ).all()
         for row in g_daily_leads:
             key = str(row.day)
             daily[key]["leads"] += int(row.leads or 0)
@@ -1027,41 +1062,37 @@ async def get_kpis(
             daily[key]["admissions"] += int(row.admits or 0)
 
     if data["meta_ads"]:
-        m_daily_spend = (
-            db.query(
-                cast(MetaAdsInsightsDaily.date, Date).label("day"),
-                func.sum(MetaAdsInsightsDaily.spend).label("spend"),
-            )
-            .filter(
-                MetaAdsInsightsDaily.organization_id == org_id,
-                MetaAdsInsightsDaily.date >= start_dt,
-                MetaAdsInsightsDaily.date <= end_dt,
-            )
-            .group_by(cast(MetaAdsInsightsDaily.date, Date))
-            .all()
+        m_daily_spend_q = db.query(
+            cast(MetaAdsInsightsDaily.date, Date).label("day"),
+            func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+        ).filter(
+            MetaAdsInsightsDaily.organization_id == org_id,
+            MetaAdsInsightsDaily.date >= start_dt,
+            MetaAdsInsightsDaily.date <= end_dt,
         )
+        m_daily_spend_q = derive_meta_insights_facility(m_daily_spend_q, scope_facility_id, resolver)
+        m_daily_spend = m_daily_spend_q.group_by(cast(MetaAdsInsightsDaily.date, Date)).all()
         for row in m_daily_spend:
             key = str(row.day)
             daily[key]["spend"] += float(row.spend or 0)
 
     if data["meta_ads"] and data["salesforce"]:
-        m_daily_leads = (
-            db.query(
-                cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
-                func.count(OrganizationSalesforceLead.id).label("leads"),
-                func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
-                func.sum(_g_admit_case(lead_status_expr, admit_values)).label("admits"),
-            )
-            .filter(
-                OrganizationSalesforceLead.organization_id == org_id,
-                OrganizationSalesforceLead.is_deleted != True,
-                OrganizationSalesforceLead.created_date >= start_utc,
-                OrganizationSalesforceLead.created_date < end_utc,
-                _is_meta_lead(ctx),
-            )
-            .group_by(cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date))
-            .all()
+        m_daily_leads_q = db.query(
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
+            func.count(OrganizationSalesforceLead.id).label("leads"),
+            func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
+            func.sum(_g_admit_case(lead_status_expr, admit_values)).label("admits"),
+        ).filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.is_deleted != True,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
+            _is_meta_lead(ctx),
         )
+        m_daily_leads_q = derive_sf_lead_facility(m_daily_leads_q, scope_facility_id, resolver)
+        m_daily_leads = m_daily_leads_q.group_by(
+            cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date)
+        ).all()
         for row in m_daily_leads:
             key = str(row.day)
             daily[key]["leads"] += int(row.leads or 0)
@@ -1069,19 +1100,18 @@ async def get_kpis(
             daily[key]["admissions"] += int(row.admits or 0)
     elif data["meta_leads"]:
         # No Salesforce: show meta lead counts from organization_meta_leads
-        m_daily_meta_leads = (
-            db.query(
-                cast(func.timezone(tz_name, OrganizationMetaLead.created_at), Date).label("day"),
-                func.count(OrganizationMetaLead.id).label("leads"),
-            )
-            .filter(
-                OrganizationMetaLead.organization_id == org_id,
-                OrganizationMetaLead.created_at >= start_utc,
-                OrganizationMetaLead.created_at < end_utc,
-            )
-            .group_by(cast(func.timezone(tz_name, OrganizationMetaLead.created_at), Date))
-            .all()
+        m_daily_meta_leads_q = db.query(
+            cast(func.timezone(tz_name, OrganizationMetaLead.created_at), Date).label("day"),
+            func.count(OrganizationMetaLead.id).label("leads"),
+        ).filter(
+            OrganizationMetaLead.organization_id == org_id,
+            OrganizationMetaLead.created_at >= start_utc,
+            OrganizationMetaLead.created_at < end_utc,
         )
+        m_daily_meta_leads_q = derive_meta_leads_facility(m_daily_meta_leads_q, scope_facility_id, resolver)
+        m_daily_meta_leads = m_daily_meta_leads_q.group_by(
+            cast(func.timezone(tz_name, OrganizationMetaLead.created_at), Date)
+        ).all()
         for row in m_daily_meta_leads:
             key = str(row.day)
             daily[key]["leads"] += int(row.leads or 0)
@@ -1152,14 +1182,18 @@ async def get_campaigns(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     channel: Optional[str] = Query(None, description="google | meta | all"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Campaign-level breakdown: spend, leads, VOBs, admissions, CPL, CPVOB, CPA.
     Dynamically adapts based on available data sources.
     """
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -1183,7 +1217,7 @@ async def get_campaigns(
 
     if channel in (None, "all", "google") and data["google_ads"]:
         # Google: aggregate campaign_performance by campaign_id
-        g_spend_rows = (
+        q_g_spend = (
             db.query(
                 CampaignPerformance.campaign_id,
                 CampaignPerformance.campaign_name,
@@ -1197,6 +1231,10 @@ async def get_campaigns(
                 CampaignPerformance.date >= start_dt,
                 CampaignPerformance.date <= end_dt,
             )
+        )
+        q_g_spend = derive_campaign_perf_facility(q_g_spend, scope_facility_id, resolver)
+        g_spend_rows = (
+            q_g_spend
             .group_by(
                 CampaignPerformance.campaign_id,
                 CampaignPerformance.campaign_name,
@@ -1208,7 +1246,7 @@ async def get_campaigns(
         # Google: SF leads for campaign attribution (requires Salesforce data)
         g_lead_map: Dict = {}
         if data["salesforce"]:
-            g_lead_rows = (
+            q_g_lead = (
                 db.query(
                     CrmLead.campaign_id,
                     func.count(OrganizationSalesforceLead.id).label("leads"),
@@ -1232,9 +1270,9 @@ async def get_campaigns(
                     OrganizationSalesforceLead.created_date < end_utc,
                     _is_google_lead(ctx),
                 )
-                .group_by(CrmLead.campaign_id)
-                .all()
             )
+            q_g_lead = derive_sf_lead_facility(q_g_lead, scope_facility_id, resolver)
+            g_lead_rows = q_g_lead.group_by(CrmLead.campaign_id).all()
             g_lead_map = {
                 r.campaign_id: (int(r.leads or 0), int(r.vobs or 0), int(r.viable_vobs or 0), int(r.pitched or 0), int(r.admits or 0))
                 for r in g_lead_rows
@@ -1243,7 +1281,7 @@ async def get_campaigns(
         # Google: conversion_actions per campaign
         g_conv_map: Dict = {}
         if data["google_conversions"]:
-            g_conv_rows = (
+            q_g_conv = (
                 db.query(
                     ConversionAction.campaign_id,
                     func.sum(ConversionAction.all_conversions).label("conversions"),
@@ -1255,9 +1293,9 @@ async def get_campaigns(
                     ConversionAction.date <= end_dt,
                     ConversionAction.primary_for_goal == True,
                 )
-                .group_by(ConversionAction.campaign_id)
-                .all()
             )
+            q_g_conv = derive_conv_action_facility(q_g_conv, scope_facility_id, resolver)
+            g_conv_rows = q_g_conv.group_by(ConversionAction.campaign_id).all()
             g_conv_map = {
                 r.campaign_id: (float(r.conversions or 0), float(r.conversion_value or 0))
                 for r in g_conv_rows
@@ -1298,7 +1336,7 @@ async def get_campaigns(
 
     if channel in (None, "all", "meta") and data["meta_ads"]:
         # Meta: aggregate meta_ads_insights_daily by campaign_id
-        m_spend_rows = (
+        q_m_spend = (
             db.query(
                 MetaAdsInsightsDaily.campaign_id,
                 func.sum(MetaAdsInsightsDaily.spend).label("spend"),
@@ -1310,9 +1348,9 @@ async def get_campaigns(
                 MetaAdsInsightsDaily.date >= start_dt,
                 MetaAdsInsightsDaily.date <= end_dt,
             )
-            .group_by(MetaAdsInsightsDaily.campaign_id)
-            .all()
         )
+        q_m_spend = derive_meta_insights_facility(q_m_spend, scope_facility_id, resolver)
+        m_spend_rows = q_m_spend.group_by(MetaAdsInsightsDaily.campaign_id).all()
 
         # Fetch campaign names from meta_ads_campaigns
         campaign_ids = [r.campaign_id for r in m_spend_rows]
@@ -1334,7 +1372,7 @@ async def get_campaigns(
         # Meta: aggregate organization_meta_leads by campaign_id
         m_lead_map: Dict = {}
         if data["meta_leads"]:
-            m_lead_rows = (
+            q_m_lead = (
                 db.query(
                     OrganizationMetaLead.campaign_id,
                     func.count(OrganizationMetaLead.id).label("leads"),
@@ -1344,9 +1382,9 @@ async def get_campaigns(
                     OrganizationMetaLead.created_at >= start_utc,
                     OrganizationMetaLead.created_at < end_utc,
                 )
-                .group_by(OrganizationMetaLead.campaign_id)
-                .all()
             )
+            q_m_lead = derive_meta_leads_facility(q_m_lead, scope_facility_id, resolver)
+            m_lead_rows = q_m_lead.group_by(OrganizationMetaLead.campaign_id).all()
             m_lead_map = {
                 r.campaign_id: int(r.leads or 0)
                 for r in m_lead_rows
@@ -1355,7 +1393,7 @@ async def get_campaigns(
         # Meta: SF funnel data per campaign (if Salesforce available)
         m_sf_funnel_map: Dict = {}
         if data["salesforce"]:
-            m_sf_lead_rows = (
+            q_m_sf = (
                 db.query(
                     func.count(OrganizationSalesforceLead.id).label("leads"),
                     func.sum(_g_vob_case(lead_status_expr, vob_values)).label("vobs"),
@@ -1370,8 +1408,9 @@ async def get_campaigns(
                     OrganizationSalesforceLead.created_date < end_utc,
                     _is_meta_lead(ctx),
                 )
-                .one()
             )
+            q_m_sf = derive_sf_lead_facility(q_m_sf, scope_facility_id, resolver)
+            m_sf_lead_rows = q_m_sf.one()
             # Meta SF funnel is aggregate (not per-campaign) since SF leads
             # don't have campaign_id for Meta attribution
             m_sf_total_vobs = int(m_sf_lead_rows.vobs or 0)
@@ -1423,8 +1462,11 @@ async def get_leads(
     stage: Optional[str] = Query(None, description="lead | vob | admission"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Drill-down leads list. Filterable by channel, campaign, and funnel stage.
@@ -1432,6 +1474,7 @@ async def get_leads(
     Falls back to organization_meta_leads when Salesforce is not available.
     """
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -1471,6 +1514,7 @@ async def get_leads(
                 _is_google_lead(ctx),
             )
         )
+        q = derive_sf_lead_facility(q, scope_facility_id, resolver)
         if campaign_id:
             try:
                 q = q.filter(CrmLead.campaign_id == int(campaign_id))
@@ -1514,6 +1558,7 @@ async def get_leads(
                     _is_meta_lead(ctx),
                 )
             )
+            mq = derive_sf_lead_facility(mq, scope_facility_id, resolver)
             if stage == "vob":
                 mq = mq.filter(lead_status_expr.in_(vob_values))
             elif stage == "admission":
@@ -1543,6 +1588,7 @@ async def get_leads(
                     OrganizationMetaLead.created_at < end_utc,
                 )
             )
+            mlq = derive_meta_leads_facility(mlq, scope_facility_id, resolver)
             if campaign_id:
                 mlq = mlq.filter(OrganizationMetaLead.campaign_id == campaign_id)
             # Stage filter not applicable without SF data
@@ -1575,8 +1621,11 @@ async def get_weekly(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     channel: Optional[str] = Query(None, description="google | meta | all"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """
     Weekly aggregation of spend, clicks, and CRM funnel metrics.
@@ -1584,6 +1633,7 @@ async def get_weekly(
     Dynamically adapts based on available data sources.
     """
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -1618,7 +1668,7 @@ async def get_weekly(
     week_trunc_meta = func.date_trunc("week", MetaAdsInsightsDaily.date).label("week_start")
 
     if channel in (None, "all", "google") and data["google_ads"]:
-        for row in (
+        q_wk_cp = (
             db.query(
                 week_trunc_cp,
                 func.sum(CampaignPerformance.cost_micros),
@@ -1629,6 +1679,10 @@ async def get_weekly(
                 CampaignPerformance.date >= start_dt,
                 CampaignPerformance.date <= end_dt,
             )
+        )
+        q_wk_cp = derive_campaign_perf_facility(q_wk_cp, scope_facility_id, resolver)
+        for row in (
+            q_wk_cp
             .group_by(week_trunc_cp)
             .all()
         ):
@@ -1637,7 +1691,7 @@ async def get_weekly(
             weekly[wk]["g_clicks"] += int(row[2] or 0)
 
         if data["salesforce"]:
-            for row in (
+            q_wk_g_sf = (
                 db.query(
                     week_trunc_sf,
                     func.count(OrganizationSalesforceLead.id),
@@ -1653,9 +1707,9 @@ async def get_weekly(
                     OrganizationSalesforceLead.created_date < end_utc,
                     _is_google_lead(ctx),
                 )
-                .group_by(week_trunc_sf)
-                .all()
-            ):
+            )
+            q_wk_g_sf = derive_sf_lead_facility(q_wk_g_sf, scope_facility_id, resolver)
+            for row in q_wk_g_sf.group_by(week_trunc_sf).all():
                 wk = row[0].date() if hasattr(row[0], "date") else row[0]
                 weekly[wk]["g_leads"] += int(row[1] or 0)
                 weekly[wk]["g_vobs"] += int(row[2] or 0)
@@ -1665,7 +1719,7 @@ async def get_weekly(
 
         if data["google_conversions"]:
             week_trunc_conv = func.date_trunc("week", ConversionAction.date).label("week_start")
-            for row in (
+            q_wk_conv = (
                 db.query(
                     week_trunc_conv,
                     func.sum(ConversionAction.all_conversions),
@@ -1677,15 +1731,15 @@ async def get_weekly(
                     ConversionAction.date <= end_dt,
                     ConversionAction.primary_for_goal == True,
                 )
-                .group_by(week_trunc_conv)
-                .all()
-            ):
+            )
+            q_wk_conv = derive_conv_action_facility(q_wk_conv, scope_facility_id, resolver)
+            for row in q_wk_conv.group_by(week_trunc_conv).all():
                 wk = row[0].date() if hasattr(row[0], "date") else row[0]
                 weekly[wk]["g_conversions"] += float(row[1] or 0)
                 weekly[wk]["g_conversion_value"] += float(row[2] or 0)
 
     if channel in (None, "all", "meta") and data["meta_ads"]:
-        for row in (
+        q_wk_m = (
             db.query(
                 week_trunc_meta,
                 func.sum(MetaAdsInsightsDaily.spend),
@@ -1696,15 +1750,15 @@ async def get_weekly(
                 MetaAdsInsightsDaily.date >= start_dt,
                 MetaAdsInsightsDaily.date <= end_dt,
             )
-            .group_by(week_trunc_meta)
-            .all()
-        ):
+        )
+        q_wk_m = derive_meta_insights_facility(q_wk_m, scope_facility_id, resolver)
+        for row in q_wk_m.group_by(week_trunc_meta).all():
             wk = row[0].date() if hasattr(row[0], "date") else row[0]
             weekly[wk]["m_spend"] += float(row[1] or 0)
             weekly[wk]["m_clicks"] += int(row[2] or 0)
 
         if data["salesforce"]:
-            for row in (
+            q_wk_m_sf = (
                 db.query(
                     week_trunc_sf,
                     func.count(OrganizationSalesforceLead.id),
@@ -1720,9 +1774,9 @@ async def get_weekly(
                     OrganizationSalesforceLead.created_date < end_utc,
                     _is_meta_lead(ctx),
                 )
-                .group_by(week_trunc_sf)
-                .all()
-            ):
+            )
+            q_wk_m_sf = derive_sf_lead_facility(q_wk_m_sf, scope_facility_id, resolver)
+            for row in q_wk_m_sf.group_by(week_trunc_sf).all():
                 wk = row[0].date() if hasattr(row[0], "date") else row[0]
                 weekly[wk]["m_leads"] += int(row[1] or 0)
                 weekly[wk]["m_vobs"] += int(row[2] or 0)
@@ -1732,7 +1786,7 @@ async def get_weekly(
         elif data["meta_leads"]:
             # Fallback: meta lead counts from organization_meta_leads
             week_trunc_ml = func.date_trunc("week", func.timezone(tz_name, OrganizationMetaLead.created_at)).label("week_start")
-            for row in (
+            q_wk_ml = (
                 db.query(
                     week_trunc_ml,
                     func.count(OrganizationMetaLead.id),
@@ -1742,9 +1796,9 @@ async def get_weekly(
                     OrganizationMetaLead.created_at >= start_utc,
                     OrganizationMetaLead.created_at < end_utc,
                 )
-                .group_by(week_trunc_ml)
-                .all()
-            ):
+            )
+            q_wk_ml = derive_meta_leads_facility(q_wk_ml, scope_facility_id, resolver)
+            for row in q_wk_ml.group_by(week_trunc_ml).all():
                 wk = row[0].date() if hasattr(row[0], "date") else row[0]
                 weekly[wk]["m_leads"] += int(row[1] or 0)
 
@@ -1852,11 +1906,20 @@ async def get_available_tabs(
 async def get_overview(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
-    """Combined executive overview pulling data from all 4 report sources."""
+    """Combined executive overview pulling data from all 4 report sources.
+
+    Facility-aware (Epic 12 Phase 8b): every sub-query is wrapped with the
+    matching derive_*_facility helper so spend/leads/opps + their
+    daily-trend buckets stay consistent under per-facility filtering.
+    """
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -1892,38 +1955,32 @@ async def get_overview(
     daily_meta = {}
 
     if available["google_ads"]:
-        g_rows = (
-            db.query(
-                cast(CampaignPerformance.date, Date).label("day"),
-                func.sum(CampaignPerformance.cost_micros).label("cost"),
-            )
-            .filter(
-                CampaignPerformance.organization_id == org_id,
-                CampaignPerformance.date >= start,
-                CampaignPerformance.date <= end,
-            )
-            .group_by(cast(CampaignPerformance.date, Date))
-            .all()
+        g_q = db.query(
+            cast(CampaignPerformance.date, Date).label("day"),
+            func.sum(CampaignPerformance.cost_micros).label("cost"),
+        ).filter(
+            CampaignPerformance.organization_id == org_id,
+            CampaignPerformance.date >= start,
+            CampaignPerformance.date <= end,
         )
+        g_q = derive_campaign_perf_facility(g_q, scope_facility_id, resolver)
+        g_rows = g_q.group_by(cast(CampaignPerformance.date, Date)).all()
         for r in g_rows:
             amt = float(r.cost or 0) / 1e6
             google_spend += amt
             daily_google[str(r.day)] = round(amt, 2)
 
     if available["meta_ads"]:
-        m_rows = (
-            db.query(
-                cast(MetaAdsInsightsDaily.date, Date).label("day"),
-                func.sum(MetaAdsInsightsDaily.spend).label("spend"),
-            )
-            .filter(
-                MetaAdsInsightsDaily.organization_id == org_id,
-                MetaAdsInsightsDaily.date >= start,
-                MetaAdsInsightsDaily.date <= end,
-            )
-            .group_by(cast(MetaAdsInsightsDaily.date, Date))
-            .all()
+        m_q = db.query(
+            cast(MetaAdsInsightsDaily.date, Date).label("day"),
+            func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+        ).filter(
+            MetaAdsInsightsDaily.organization_id == org_id,
+            MetaAdsInsightsDaily.date >= start,
+            MetaAdsInsightsDaily.date <= end,
         )
+        m_q = derive_meta_insights_facility(m_q, scope_facility_id, resolver)
+        m_rows = m_q.group_by(cast(MetaAdsInsightsDaily.date, Date)).all()
         for r in m_rows:
             amt = float(r.spend or 0)
             meta_spend += amt
@@ -1962,37 +2019,34 @@ async def get_overview(
 
         # Main lead aggregation: by lead_source, stage_status, owner
         owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
-        lead_rows = (
-            db.query(
-                lead_source_expr.label("lead_source"),
-                lead_status_expr.label("stage_status"),
-                OrganizationSalesforceLead.gclid,
-                OrganizationSalesforceLead.fbclid,
-                owner_col.label("owner_label"),
-                func.count(OrganizationSalesforceLead.id).label("cnt"),
-            )
-            .filter(*lead_base)
-            .group_by(
-                lead_source_expr,
-                lead_status_expr,
-                OrganizationSalesforceLead.gclid,
-                OrganizationSalesforceLead.fbclid,
-                owner_col,
-            )
-            .all()
-        )
+        lead_rows_q = db.query(
+            lead_source_expr.label("lead_source"),
+            lead_status_expr.label("stage_status"),
+            OrganizationSalesforceLead.gclid,
+            OrganizationSalesforceLead.fbclid,
+            owner_col.label("owner_label"),
+            func.count(OrganizationSalesforceLead.id).label("cnt"),
+        ).filter(*lead_base)
+        lead_rows_q = derive_sf_lead_facility(lead_rows_q, scope_facility_id, resolver)
+        lead_rows = lead_rows_q.group_by(
+            lead_source_expr,
+            lead_status_expr,
+            OrganizationSalesforceLead.gclid,
+            OrganizationSalesforceLead.fbclid,
+            owner_col,
+        ).all()
 
         # Channel attribution counts (using gclid/fbclid + lead_source)
-        g_count = (
-            db.query(func.count(OrganizationSalesforceLead.id))
-            .filter(*lead_base, _is_google_lead(ctx))
-            .scalar()
-        ) or 0
-        m_count = (
-            db.query(func.count(OrganizationSalesforceLead.id))
-            .filter(*lead_base, _is_meta_lead(ctx))
-            .scalar()
-        ) or 0
+        g_count_q = db.query(func.count(OrganizationSalesforceLead.id)).filter(
+            *lead_base, _is_google_lead(ctx)
+        )
+        g_count_q = derive_sf_lead_facility(g_count_q, scope_facility_id, resolver)
+        g_count = g_count_q.scalar() or 0
+        m_count_q = db.query(func.count(OrganizationSalesforceLead.id)).filter(
+            *lead_base, _is_meta_lead(ctx)
+        )
+        m_count_q = derive_sf_lead_facility(m_count_q, scope_facility_id, resolver)
+        m_count = m_count_q.scalar() or 0
 
         for row in lead_rows:
             total_leads += row.cnt
@@ -2094,22 +2148,19 @@ async def get_overview(
         opp_lead_source_expr = ctx.opp_lead_source_col()
         opp_stage_expr = ctx.opp_stage_col()
         opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
-        opp_rows = (
-            db.query(
-                opp_lead_source_expr.label("lead_source"),
-                opp_stage_expr.label("stage_name"),
-                opp_owner_col.label("owner_label"),
-                func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
-                func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
-            )
-            .filter(*opp_base)
-            .group_by(
-                opp_lead_source_expr,
-                opp_stage_expr,
-                opp_owner_col,
-            )
-            .all()
-        )
+        opp_rows_q = db.query(
+            opp_lead_source_expr.label("lead_source"),
+            opp_stage_expr.label("stage_name"),
+            opp_owner_col.label("owner_label"),
+            func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
+            func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
+        ).filter(*opp_base)
+        opp_rows_q = derive_sf_opp_facility(opp_rows_q, scope_facility_id, resolver)
+        opp_rows = opp_rows_q.group_by(
+            opp_lead_source_expr,
+            opp_stage_expr,
+            opp_owner_col,
+        ).all()
 
         for row in opp_rows:
             opp_total += row.cnt
@@ -2136,11 +2187,11 @@ async def get_overview(
             owner_opp_data[row.owner_label]["amount"] += amt
 
         # Pipeline (open opps)
-        opp_pipeline = float(
-            db.query(func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0))
-            .filter(*opp_base, OrganizationSalesforceOpportunity.is_closed == False)  # noqa: E712
-            .scalar() or 0
-        )
+        opp_pipeline_q = db.query(
+            func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0)
+        ).filter(*opp_base, OrganizationSalesforceOpportunity.is_closed == False)  # noqa: E712
+        opp_pipeline_q = derive_sf_opp_facility(opp_pipeline_q, scope_facility_id, resolver)
+        opp_pipeline = float(opp_pipeline_q.scalar() or 0)
 
         # Cumulative funnel — tree-aware. The row loop has already bucketed
         # every opp into its literal stage_key (including "new"); subtree sum
@@ -2254,26 +2305,23 @@ async def get_overview(
     # ── Activity Staleness (leads) ──
     staleness = {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}
     if available["salesforce"]:
-        staleness_q = (
-            db.query(
-                case(
-                    (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date).is_(None), literal_column("'no_activity'")),
-                    (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date) >= (now - timedelta(days=7)), literal_column("'active'")),
-                    (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date) >= (now - timedelta(days=14)), literal_column("'aging'")),
-                    (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date) >= (now - timedelta(days=30)), literal_column("'stale'")),
-                    else_=literal_column("'dead'"),
-                ).label("bucket"),
-                func.count(OrganizationSalesforceLead.id).label("cnt"),
-            )
-            .filter(
-                OrganizationSalesforceLead.organization_id == org_id,
-                OrganizationSalesforceLead.created_date >= start_utc,
-                OrganizationSalesforceLead.created_date < end_utc,
-            )
-            .group_by("bucket")
-            .all()
+        staleness_q = db.query(
+            case(
+                (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date).is_(None), literal_column("'no_activity'")),
+                (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date) >= (now - timedelta(days=7)), literal_column("'active'")),
+                (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date) >= (now - timedelta(days=14)), literal_column("'aging'")),
+                (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date) >= (now - timedelta(days=30)), literal_column("'stale'")),
+                else_=literal_column("'dead'"),
+            ).label("bucket"),
+            func.count(OrganizationSalesforceLead.id).label("cnt"),
+        ).filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.created_date >= start_utc,
+            OrganizationSalesforceLead.created_date < end_utc,
         )
-        for r in staleness_q:
+        staleness_q = derive_sf_lead_facility(staleness_q, scope_facility_id, resolver)
+        staleness_rows = staleness_q.group_by("bucket").all()
+        for r in staleness_rows:
             staleness[r.bucket] = r.cnt
 
     # ── Top Owners (combined leads + opps, top 10) ──
@@ -2349,12 +2397,19 @@ async def get_overview(
 async def get_google_summary(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Google Ads executive summary: spend, clicks, impressions, CPC, CTR, ROAS
-    + conversion goals + campaign summary + daily trend."""
+    + conversion goals + campaign summary + daily trend.
+
+    Facility-aware (Epic 12 Phase 8b).
+    """
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -2365,21 +2420,19 @@ async def get_google_summary(
     end_dt = datetime.combine(end, datetime.max.time())
 
     # --- Summary KPIs from campaign_performance ---
-    totals = (
-        db.query(
-            func.coalesce(func.sum(CampaignPerformance.cost_micros), 0),
-            func.coalesce(func.sum(CampaignPerformance.impressions), 0),
-            func.coalesce(func.sum(CampaignPerformance.clicks), 0),
-            func.coalesce(func.sum(CampaignPerformance.conversions), 0),
-            func.coalesce(func.sum(CampaignPerformance.conversion_value), 0),
-        )
-        .filter(
-            CampaignPerformance.organization_id == org_id,
-            CampaignPerformance.date >= start_dt,
-            CampaignPerformance.date <= end_dt,
-        )
-        .one()
+    totals_q = db.query(
+        func.coalesce(func.sum(CampaignPerformance.cost_micros), 0),
+        func.coalesce(func.sum(CampaignPerformance.impressions), 0),
+        func.coalesce(func.sum(CampaignPerformance.clicks), 0),
+        func.coalesce(func.sum(CampaignPerformance.conversions), 0),
+        func.coalesce(func.sum(CampaignPerformance.conversion_value), 0),
+    ).filter(
+        CampaignPerformance.organization_id == org_id,
+        CampaignPerformance.date >= start_dt,
+        CampaignPerformance.date <= end_dt,
     )
+    totals_q = derive_campaign_perf_facility(totals_q, scope_facility_id, resolver)
+    totals = totals_q.one()
     spend = float(totals[0] or 0) / 1_000_000
     impressions = int(totals[1])
     clicks = int(totals[2])
@@ -2398,26 +2451,23 @@ async def get_google_summary(
     }
 
     # --- Conversion goals from conversion_actions ---
-    goal_rows = (
-        db.query(
-            ConversionAction.conversion_action_name,
-            ConversionAction.conversion_action_category,
-            ConversionAction.primary_for_goal,
-            func.sum(ConversionAction.all_conversions).label("total_conversions"),
-            func.sum(ConversionAction.all_conversions_value).label("total_value"),
-        )
-        .filter(
-            ConversionAction.organization_id == org_id,
-            ConversionAction.date >= start_dt,
-            ConversionAction.date <= end_dt,
-        )
-        .group_by(
-            ConversionAction.conversion_action_name,
-            ConversionAction.conversion_action_category,
-            ConversionAction.primary_for_goal,
-        )
-        .all()
+    goal_rows_q = db.query(
+        ConversionAction.conversion_action_name,
+        ConversionAction.conversion_action_category,
+        ConversionAction.primary_for_goal,
+        func.sum(ConversionAction.all_conversions).label("total_conversions"),
+        func.sum(ConversionAction.all_conversions_value).label("total_value"),
+    ).filter(
+        ConversionAction.organization_id == org_id,
+        ConversionAction.date >= start_dt,
+        ConversionAction.date <= end_dt,
     )
+    goal_rows_q = derive_conv_action_facility(goal_rows_q, scope_facility_id, resolver)
+    goal_rows = goal_rows_q.group_by(
+        ConversionAction.conversion_action_name,
+        ConversionAction.conversion_action_category,
+        ConversionAction.primary_for_goal,
+    ).all()
 
     conversion_goals = []
     for row in goal_rows:
@@ -2431,29 +2481,26 @@ async def get_google_summary(
     conversion_goals.sort(key=lambda g: (g["category"] or "", g["name"] or ""))
 
     # --- Campaign summary ---
-    camp_rows = (
-        db.query(
-            CampaignPerformance.campaign_id,
-            CampaignPerformance.campaign_name,
-            CampaignPerformance.campaign_status,
-            func.sum(CampaignPerformance.cost_micros).label("spend"),
-            func.sum(CampaignPerformance.impressions).label("impressions"),
-            func.sum(CampaignPerformance.clicks).label("clicks"),
-            func.sum(CampaignPerformance.conversions).label("conversions"),
-            func.sum(CampaignPerformance.conversion_value).label("conversion_value"),
-        )
-        .filter(
-            CampaignPerformance.organization_id == org_id,
-            CampaignPerformance.date >= start_dt,
-            CampaignPerformance.date <= end_dt,
-        )
-        .group_by(
-            CampaignPerformance.campaign_id,
-            CampaignPerformance.campaign_name,
-            CampaignPerformance.campaign_status,
-        )
-        .all()
+    camp_rows_q = db.query(
+        CampaignPerformance.campaign_id,
+        CampaignPerformance.campaign_name,
+        CampaignPerformance.campaign_status,
+        func.sum(CampaignPerformance.cost_micros).label("spend"),
+        func.sum(CampaignPerformance.impressions).label("impressions"),
+        func.sum(CampaignPerformance.clicks).label("clicks"),
+        func.sum(CampaignPerformance.conversions).label("conversions"),
+        func.sum(CampaignPerformance.conversion_value).label("conversion_value"),
+    ).filter(
+        CampaignPerformance.organization_id == org_id,
+        CampaignPerformance.date >= start_dt,
+        CampaignPerformance.date <= end_dt,
     )
+    camp_rows_q = derive_campaign_perf_facility(camp_rows_q, scope_facility_id, resolver)
+    camp_rows = camp_rows_q.group_by(
+        CampaignPerformance.campaign_id,
+        CampaignPerformance.campaign_name,
+        CampaignPerformance.campaign_status,
+    ).all()
 
     campaigns = []
     for r in camp_rows:
@@ -2477,19 +2524,19 @@ async def get_google_summary(
     campaigns.sort(key=lambda c: c["spend"], reverse=True)
 
     # --- Daily trend ---
+    daily_rows_q = db.query(
+        cast(CampaignPerformance.date, Date).label("day"),
+        func.sum(CampaignPerformance.cost_micros).label("spend"),
+        func.sum(CampaignPerformance.clicks).label("clicks"),
+        func.sum(CampaignPerformance.impressions).label("impressions"),
+    ).filter(
+        CampaignPerformance.organization_id == org_id,
+        CampaignPerformance.date >= start_dt,
+        CampaignPerformance.date <= end_dt,
+    )
+    daily_rows_q = derive_campaign_perf_facility(daily_rows_q, scope_facility_id, resolver)
     daily_rows = (
-        db.query(
-            cast(CampaignPerformance.date, Date).label("day"),
-            func.sum(CampaignPerformance.cost_micros).label("spend"),
-            func.sum(CampaignPerformance.clicks).label("clicks"),
-            func.sum(CampaignPerformance.impressions).label("impressions"),
-        )
-        .filter(
-            CampaignPerformance.organization_id == org_id,
-            CampaignPerformance.date >= start_dt,
-            CampaignPerformance.date <= end_dt,
-        )
-        .group_by(cast(CampaignPerformance.date, Date))
+        daily_rows_q.group_by(cast(CampaignPerformance.date, Date))
         .order_by(cast(CampaignPerformance.date, Date))
         .all()
     )
@@ -2521,12 +2568,16 @@ async def get_google_summary(
 async def get_meta_summary(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Meta Ads executive summary: spend, clicks, impressions, CPC, CTR, CPM, leads
     + campaign summary + daily trend."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -2537,7 +2588,7 @@ async def get_meta_summary(
     end_dt = datetime.combine(end, datetime.max.time())
 
     # --- Summary KPIs from meta_ads_insights_daily ---
-    totals = (
+    q_totals = (
         db.query(
             func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0),
             func.coalesce(func.sum(MetaAdsInsightsDaily.impressions), 0),
@@ -2549,23 +2600,29 @@ async def get_meta_summary(
             MetaAdsInsightsDaily.date >= start_dt,
             MetaAdsInsightsDaily.date <= end_dt,
         )
-        .one()
     )
+    q_totals = derive_meta_insights_facility(q_totals, scope_facility_id, resolver)
+    totals = q_totals.one()
     m_spend = float(totals[0] or 0)
     m_impressions = int(totals[1])
     m_clicks = int(totals[2])
     m_reach = int(totals[3])
 
-    # Total meta leads in period
-    m_leads = (
-        db.query(func.count(OrganizationMetaLead.id))
+    # Total meta leads in period — internal org reads from power_dialer_leads
+    # (Zapier sheet ingest), all other orgs from organization_meta_leads
+    # (webhook ingest). Both tables expose `id` + `campaign_id`; only the
+    # created-timestamp column differs.
+    LeadModel, lead_created_col, derive_lead_facility, lead_org_col = _meta_lead_source(org_id)
+    q_m_leads = (
+        db.query(func.count(LeadModel.id))
         .filter(
-            OrganizationMetaLead.organization_id == org_id,
-            OrganizationMetaLead.created_at >= start_utc,
-            OrganizationMetaLead.created_at < end_utc,
+            lead_org_col == org_id,
+            lead_created_col >= start_utc,
+            lead_created_col < end_utc,
         )
-        .scalar()
-    ) or 0
+    )
+    q_m_leads = derive_lead_facility(q_m_leads, scope_facility_id, resolver)
+    m_leads = q_m_leads.scalar() or 0
 
     summary = {
         "spend": round(m_spend, 2),
@@ -2580,7 +2637,7 @@ async def get_meta_summary(
     }
 
     # --- Campaign summary ---
-    camp_spend = (
+    q_camp_spend = (
         db.query(
             MetaAdsInsightsDaily.campaign_id,
             func.sum(MetaAdsInsightsDaily.spend).label("spend"),
@@ -2592,6 +2649,10 @@ async def get_meta_summary(
             MetaAdsInsightsDaily.date >= start_dt,
             MetaAdsInsightsDaily.date <= end_dt,
         )
+    )
+    q_camp_spend = derive_meta_insights_facility(q_camp_spend, scope_facility_id, resolver)
+    camp_spend = (
+        q_camp_spend
         .group_by(MetaAdsInsightsDaily.campaign_id)
         .all()
     )
@@ -2608,18 +2669,20 @@ async def get_meta_summary(
 
     lead_counts = {}
     if camp_ids:
+        # Per-campaign lead counts — uses the same source (PowerDialerLead
+        # for internal, OrganizationMetaLead otherwise) selected above.
         lead_rows = (
             db.query(
-                OrganizationMetaLead.campaign_id,
-                func.count(OrganizationMetaLead.id).label("leads"),
+                LeadModel.campaign_id,
+                func.count(LeadModel.id).label("leads"),
             )
             .filter(
-                OrganizationMetaLead.organization_id == org_id,
-                OrganizationMetaLead.campaign_id.in_(camp_ids),
-                OrganizationMetaLead.created_at >= start_utc,
-                OrganizationMetaLead.created_at < end_utc,
+                lead_org_col == org_id,
+                LeadModel.campaign_id.in_(camp_ids),
+                lead_created_col >= start_utc,
+                lead_created_col < end_utc,
             )
-            .group_by(OrganizationMetaLead.campaign_id)
+            .group_by(LeadModel.campaign_id)
             .all()
         )
         for lr in lead_rows:
@@ -2648,7 +2711,7 @@ async def get_meta_summary(
     campaigns.sort(key=lambda c: c["spend"], reverse=True)
 
     # --- Daily trend ---
-    daily_rows = (
+    q_daily = (
         db.query(
             cast(MetaAdsInsightsDaily.date, Date).label("day"),
             func.sum(MetaAdsInsightsDaily.spend).label("spend"),
@@ -2660,6 +2723,10 @@ async def get_meta_summary(
             MetaAdsInsightsDaily.date >= start_dt,
             MetaAdsInsightsDaily.date <= end_dt,
         )
+    )
+    q_daily = derive_meta_insights_facility(q_daily, scope_facility_id, resolver)
+    daily_rows = (
+        q_daily
         .group_by(cast(MetaAdsInsightsDaily.date, Date))
         .order_by(cast(MetaAdsInsightsDaily.date, Date))
         .all()
@@ -2688,11 +2755,15 @@ async def get_meta_demographics(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     campaign_id: Optional[str] = Query(None),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Meta Ads audience demographics — age and gender breakdown."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -2711,7 +2782,7 @@ async def get_meta_demographics(
         filters.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
     # Age breakdown
-    age_rows = (
+    q_age = (
         db.query(
             MetaAdsInsightsDemographics.age,
             func.sum(MetaAdsInsightsDemographics.spend).label("spend"),
@@ -2719,13 +2790,17 @@ async def get_meta_demographics(
             func.sum(MetaAdsInsightsDemographics.impressions).label("impressions"),
         )
         .filter(*filters, MetaAdsInsightsDemographics.age.isnot(None))
+    )
+    q_age = derive_meta_demographics_facility(q_age, scope_facility_id, resolver)
+    age_rows = (
+        q_age
         .group_by(MetaAdsInsightsDemographics.age)
         .order_by(MetaAdsInsightsDemographics.age)
         .all()
     )
 
     # Gender breakdown
-    gender_rows = (
+    q_gender = (
         db.query(
             MetaAdsInsightsDemographics.gender,
             func.sum(MetaAdsInsightsDemographics.spend).label("spend"),
@@ -2733,6 +2808,10 @@ async def get_meta_demographics(
             func.sum(MetaAdsInsightsDemographics.impressions).label("impressions"),
         )
         .filter(*filters, MetaAdsInsightsDemographics.gender.isnot(None))
+    )
+    q_gender = derive_meta_demographics_facility(q_gender, scope_facility_id, resolver)
+    gender_rows = (
+        q_gender
         .group_by(MetaAdsInsightsDemographics.gender)
         .all()
     )
@@ -2755,11 +2834,15 @@ async def get_meta_creatives(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     limit: int = Query(10, ge=1, le=50),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Top Meta Ads creatives by spend with performance metrics."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -2770,7 +2853,7 @@ async def get_meta_creatives(
     end_dt = datetime.combine(end, datetime.max.time())
 
     # Aggregate insights at ad level
-    ad_stats = (
+    q_ad_stats = (
         db.query(
             MetaAdsInsightsDaily.ad_id,
             func.sum(MetaAdsInsightsDaily.spend).label("spend"),
@@ -2783,6 +2866,10 @@ async def get_meta_creatives(
             MetaAdsInsightsDaily.date <= end_dt,
             MetaAdsInsightsDaily.ad_id.isnot(None),
         )
+    )
+    q_ad_stats = derive_meta_insights_facility(q_ad_stats, scope_facility_id, resolver)
+    ad_stats = (
+        q_ad_stats
         .group_by(MetaAdsInsightsDaily.ad_id)
         .order_by(func.sum(MetaAdsInsightsDaily.spend).desc())
         .limit(limit)
@@ -2811,20 +2898,22 @@ async def get_meta_creatives(
         ).all()
         creative_info = {c.creative_id: c for c in creatives}
 
-    # Get lead counts per ad
+    # Get lead counts per ad — internal org reads from power_dialer_leads
+    # (Zapier ingest), all other orgs from organization_meta_leads (webhook).
+    LeadModel, lead_created_col, _derive_lead_facility, lead_org_col = _meta_lead_source(org_id)
     lead_counts = {}
     lead_rows = (
         db.query(
-            OrganizationMetaLead.ad_id,
-            func.count(OrganizationMetaLead.id).label("leads"),
+            LeadModel.ad_id,
+            func.count(LeadModel.id).label("leads"),
         )
         .filter(
-            OrganizationMetaLead.organization_id == org_id,
-            OrganizationMetaLead.ad_id.in_(ad_ids),
-            OrganizationMetaLead.created_at >= start_utc,
-            OrganizationMetaLead.created_at < end_utc,
+            lead_org_col == org_id,
+            LeadModel.ad_id.in_(ad_ids),
+            lead_created_col >= start_utc,
+            lead_created_col < end_utc,
         )
-        .group_by(OrganizationMetaLead.ad_id)
+        .group_by(LeadModel.ad_id)
         .all()
     )
     for lr in lead_rows:
@@ -2876,11 +2965,15 @@ async def get_meta_creatives(
 async def get_meta_quality_rankings(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Meta Ads quality ranking distribution across ads."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -2897,12 +2990,12 @@ async def get_meta_quality_rankings(
     ]
 
     def _ranking_dist(col):
-        rows = (
+        q = (
             db.query(col, func.count(func.distinct(MetaAdsInsightsDaily.ad_id)))
             .filter(*filters, col.isnot(None), col != "")
-            .group_by(col)
-            .all()
         )
+        q = derive_meta_insights_facility(q, scope_facility_id, resolver)
+        rows = q.group_by(col).all()
         return {r[0]: r[1] for r in rows}
 
     return {
@@ -2923,11 +3016,15 @@ async def get_google_keywords(
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Top keywords by spend with performance metrics."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -2945,7 +3042,7 @@ async def get_google_keywords(
     if campaign_id:
         filters.append(KeywordPerformance.campaign_id == campaign_id)
 
-    rows = (
+    q_kw = (
         db.query(
             KeywordPerformance.keyword_text,
             KeywordPerformance.match_type,
@@ -2956,6 +3053,10 @@ async def get_google_keywords(
             func.sum(KeywordPerformance.conversions).label("conversions"),
         )
         .filter(*filters)
+    )
+    q_kw = derive_keyword_perf_facility(q_kw, scope_facility_id, resolver)
+    rows = (
+        q_kw
         .group_by(KeywordPerformance.keyword_text, KeywordPerformance.match_type)
         .order_by(func.sum(KeywordPerformance.cost_micros).desc())
         .limit(limit)
@@ -2989,11 +3090,15 @@ async def get_google_search_terms(
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Top search terms by spend — what people actually search."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3011,7 +3116,7 @@ async def get_google_search_terms(
     if campaign_id:
         filters.append(SearchTermPerformance.campaign_id == campaign_id)
 
-    rows = (
+    q_st = (
         db.query(
             SearchTermPerformance.search_term,
             func.sum(SearchTermPerformance.clicks).label("clicks"),
@@ -3020,6 +3125,10 @@ async def get_google_search_terms(
             func.sum(SearchTermPerformance.conversions).label("conversions"),
         )
         .filter(*filters)
+    )
+    q_st = derive_search_term_perf_facility(q_st, scope_facility_id, resolver)
+    rows = (
+        q_st
         .group_by(SearchTermPerformance.search_term)
         .order_by(func.sum(SearchTermPerformance.cost_micros).desc())
         .limit(limit)
@@ -3049,7 +3158,7 @@ async def get_google_search_terms(
 # SF Leads Tab
 # ---------------------------------------------------------------------------
 
-def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt, ctx=None):
+def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt, ctx=None, *, facility_id: Optional[str] = None, resolver: Optional[FacilityResolver] = None):
     """Count SF leads per synth funnel stage using org-specific stage mappings."""
     # CPTS-created SF tables use 'app.organization_id' in RLS policies,
     # while our activate_rls() only sets 'app.current_org_id'. Set both.
@@ -3091,7 +3200,7 @@ def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt, ctx=None):
                     }
 
     # Query lead stage counts
-    stage_counts = (
+    q_stage = (
         db.query(
             lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id),
@@ -3101,9 +3210,9 @@ def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt, ctx=None):
             OrganizationSalesforceLead.created_date >= start_utc,
             OrganizationSalesforceLead.created_date < end_utc,
         )
-        .group_by(lead_status_expr)
-        .all()
     )
+    q_stage = derive_sf_lead_facility(q_stage, facility_id, resolver)
+    stage_counts = q_stage.group_by(lead_status_expr).all()
 
     # Roll up into funnel stages — tree-aware, custom-bucket-aware
     _all_bucket_keys = (
@@ -3160,11 +3269,15 @@ def _get_funnel_counts(db: Session, org_id: str, start_dt, end_dt, ctx=None):
 async def get_sf_leads_summary(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """SF Leads 5-stage funnel summary."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3175,7 +3288,7 @@ async def get_sf_leads_summary(
     end_dt = datetime.combine(end, datetime.max.time())
 
     ctx = _OrgSFContext(db, org_id)
-    funnel, total, unmapped = _get_funnel_counts(db, org_id, start_dt, end_dt, ctx=ctx)
+    funnel, total, unmapped = _get_funnel_counts(db, org_id, start_dt, end_dt, ctx=ctx, facility_id=scope_facility_id, resolver=resolver)
 
     # Compute conversion metrics from funnel counts — only emit predefined-key
     # KPIs when the org actually has those stages enabled. Frontend hides tiles
@@ -3212,11 +3325,15 @@ async def get_sf_leads_list(
     sort_dir: Optional[str] = Query("desc", description="asc or desc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Paginated SF lead list with optional filters."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3256,6 +3373,7 @@ async def get_sf_leads_list(
         OrganizationSalesforceLead.created_date >= start_utc,
         OrganizationSalesforceLead.created_date < end_utc,
     )
+    q = derive_sf_lead_facility(q, scope_facility_id, resolver)
 
     # Filter by lead source group
     if source_group:
@@ -3334,11 +3452,15 @@ async def get_sf_leads_list(
 async def get_sf_leads_source_breakdown(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Lead source breakdown table: rows = source groups, cols = funnel stage counts."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3380,7 +3502,7 @@ async def get_sf_leads_source_breakdown(
             value_to_funnel_stage[m.source_value] = funnel
 
     # Query all leads in period
-    lead_rows = (
+    q_lead_rows = (
         db.query(
             lead_source_expr.label("lead_source"),
             lead_status_expr.label("stage_status"),
@@ -3391,6 +3513,10 @@ async def get_sf_leads_source_breakdown(
             OrganizationSalesforceLead.created_date >= start_utc,
             OrganizationSalesforceLead.created_date < end_utc,
         )
+    )
+    q_lead_rows = derive_sf_lead_facility(q_lead_rows, scope_facility_id, resolver)
+    lead_rows = (
+        q_lead_rows
         .group_by(
             lead_source_expr,
             lead_status_expr,
@@ -3443,11 +3569,15 @@ async def get_sf_leads_source_breakdown(
 async def get_sf_leads_filter_options(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Return available filter options for SF Leads tab."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3485,13 +3615,17 @@ async def get_sf_leads_filter_options(
 
     # Owners — use COALESCE(owner_name, owner_id) since owner_name may be NULL
     owner_col = _owner_label(OrganizationSalesforceLead)
-    owners = (
+    q_owners = (
         db.query(owner_col.label("owner_label"))
         .filter(
             OrganizationSalesforceLead.organization_id == org_id,
             OrganizationSalesforceLead.created_date >= start_utc,
             OrganizationSalesforceLead.created_date < end_utc,
         )
+    )
+    q_owners = derive_sf_lead_facility(q_owners, scope_facility_id, resolver)
+    owners = (
+        q_owners
         .distinct()
         .order_by(owner_col)
         .all()
@@ -3511,11 +3645,15 @@ async def get_sf_leads_trend(
     source_group: Optional[str] = Query(None),
     stage: Optional[str] = Query(None),
     owner: Optional[str] = Query(None),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Daily lead creation trend with optional filters."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3561,12 +3699,16 @@ async def get_sf_leads_trend(
             OrganizationSalesforceLead.owner_id == owner,
         ))
 
-    rows = (
+    q_trend = (
         db.query(
             cast(func.timezone(tz_name, OrganizationSalesforceLead.created_date), Date).label("day"),
             func.count(OrganizationSalesforceLead.id).label("count"),
         )
         .filter(*filters)
+    )
+    q_trend = derive_sf_lead_facility(q_trend, scope_facility_id, resolver)
+    rows = (
+        q_trend
         .group_by("day")
         .order_by("day")
         .all()
@@ -3584,11 +3726,15 @@ async def get_sf_leads_owner_breakdown(
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     source_group: Optional[str] = Query(None),
     stage: Optional[str] = Query(None),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Per-owner lead breakdown with funnel stage counts."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3644,13 +3790,17 @@ async def get_sf_leads_owner_breakdown(
         filters.append(stage_clause)
 
     owner_col = _owner_label(OrganizationSalesforceLead)
-    rows = (
+    q_owner_rows = (
         db.query(
             owner_col.label("owner_label"),
             lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*filters)
+    )
+    q_owner_rows = derive_sf_lead_facility(q_owner_rows, scope_facility_id, resolver)
+    rows = (
+        q_owner_rows
         .group_by(owner_col, lead_status_expr)
         .all()
     )
@@ -3693,11 +3843,15 @@ async def get_sf_leads_owner_breakdown(
 async def get_sf_leads_stage_distribution(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Raw SF stage_status distribution — every unique status with count."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3727,7 +3881,7 @@ async def get_sf_leads_stage_distribution(
         if f:
             value_to_funnel[m.source_value] = f
 
-    rows = (
+    q_stage_dist = (
         db.query(
             lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("count"),
@@ -3737,6 +3891,10 @@ async def get_sf_leads_stage_distribution(
             OrganizationSalesforceLead.created_date >= start_utc,
             OrganizationSalesforceLead.created_date < end_utc,
         )
+    )
+    q_stage_dist = derive_sf_lead_facility(q_stage_dist, scope_facility_id, resolver)
+    rows = (
+        q_stage_dist
         .group_by(lead_status_expr)
         .order_by(func.count(OrganizationSalesforceLead.id).desc())
         .all()
@@ -3762,11 +3920,15 @@ async def get_sf_leads_stage_distribution(
 async def get_sf_leads_source_performance(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Source group performance — total, admitted, admit rate per source group."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3797,7 +3959,7 @@ async def get_sf_leads_source_performance(
 
     admit_values = get_stage_statuses(db, org_id, "admit", source_field_id=ctx.lead_field_id)
 
-    rows = (
+    q_src_perf = (
         db.query(
             lead_source_expr.label("lead_source"),
             lead_status_expr.label("stage_status"),
@@ -3808,6 +3970,10 @@ async def get_sf_leads_source_performance(
             OrganizationSalesforceLead.created_date >= start_utc,
             OrganizationSalesforceLead.created_date < end_utc,
         )
+    )
+    q_src_perf = derive_sf_lead_facility(q_src_perf, scope_facility_id, resolver)
+    rows = (
+        q_src_perf
         .group_by(lead_source_expr, lead_status_expr)
         .all()
     )
@@ -3839,11 +4005,15 @@ async def get_sf_leads_source_performance(
 async def get_sf_opps_stage_distribution(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Raw SF stage_name distribution for opportunities."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -3871,7 +4041,7 @@ async def get_sf_opps_stage_distribution(
         if f:
             value_to_funnel[m.source_value] = f
 
-    rows = (
+    q_opp_dist = (
         db.query(
             opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id).label("count"),
@@ -3882,6 +4052,10 @@ async def get_sf_opps_stage_distribution(
             OrganizationSalesforceOpportunity.created_date >= start_utc,
             OrganizationSalesforceOpportunity.created_date < end_utc,
         )
+    )
+    q_opp_dist = derive_sf_opp_facility(q_opp_dist, scope_facility_id, resolver)
+    rows = (
+        q_opp_dist
         .group_by(opp_stage_expr)
         .order_by(func.count(OrganizationSalesforceOpportunity.id).desc())
         .all()
@@ -3908,7 +4082,7 @@ async def get_sf_opps_stage_distribution(
 # SF Opportunities Tab
 # ---------------------------------------------------------------------------
 
-def _get_opp_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
+def _get_opp_funnel_counts(db: Session, org_id: str, start_dt, end_dt, *, facility_id: Optional[str] = None, resolver: Optional[FacilityResolver] = None):
     """Count SF opportunities per synth funnel stage."""
     # Build OrgSFContext so the SQL respects the user's opp_stage field
     # mapping (standard column vs custom JSONB key).
@@ -3948,7 +4122,7 @@ def _get_opp_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
             "Closed Won": "admitted",
                     }
 
-    stage_counts = (
+    q_stage = (
         db.query(
             opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id),
@@ -3959,9 +4133,9 @@ def _get_opp_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
             OrganizationSalesforceOpportunity.created_date >= start_utc,
             OrganizationSalesforceOpportunity.created_date < end_utc,
         )
-        .group_by(opp_stage_expr)
-        .all()
     )
+    q_stage = derive_sf_opp_facility(q_stage, facility_id, resolver)
+    stage_counts = q_stage.group_by(opp_stage_expr).all()
 
     # Tree-aware bucket key set (predefined + custom, funnel + standalone)
     _all_bucket_keys = (
@@ -4027,11 +4201,15 @@ def _get_opp_funnel_counts(db: Session, org_id: str, start_dt, end_dt):
 async def get_sf_opps_summary(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """SF Opportunities 5-stage funnel summary with amounts."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -4042,7 +4220,7 @@ async def get_sf_opps_summary(
     end_dt = datetime.combine(end, datetime.max.time())
 
     funnel, total, total_amount, unmapped, ctx, funnel_counts = _get_opp_funnel_counts(
-        db, org_id, start_dt, end_dt
+        db, org_id, start_dt, end_dt, facility_id=scope_facility_id, resolver=resolver
     )
 
     # Conversion metrics — admit-derived KPIs only emit when "admitted" is in
@@ -4053,14 +4231,16 @@ async def get_sf_opps_summary(
     win_rate = _safe_div((admitted.get("count", 0)) * 100, total) if "admitted" in _pred_keys else None
     avg_deal_size = _safe_div(total_amount, total)
 
-    pipeline = db.query(
+    q_pipeline = db.query(
         func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0),
     ).filter(
         OrganizationSalesforceOpportunity.organization_id == org_id,
         OrganizationSalesforceOpportunity.created_date >= start_utc,
         OrganizationSalesforceOpportunity.created_date < end_utc,
         OrganizationSalesforceOpportunity.is_closed == False,  # noqa: E712
-    ).scalar()
+    )
+    q_pipeline = derive_sf_opp_facility(q_pipeline, scope_facility_id, resolver)
+    pipeline = q_pipeline.scalar()
 
     return {
         "period": {"start": str(start), "end": str(end)},
@@ -4089,11 +4269,15 @@ async def get_sf_opps_list(
     sort_dir: Optional[str] = Query("desc", description="asc or desc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Paginated SF opportunity list with optional filters."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -4127,6 +4311,7 @@ async def get_sf_opps_list(
         OrganizationSalesforceOpportunity.created_date >= start_utc,
         OrganizationSalesforceOpportunity.created_date < end_utc,
     )
+    q = derive_sf_opp_facility(q, scope_facility_id, resolver)
 
     if source_group:
         source_values = (
@@ -4211,11 +4396,15 @@ async def get_sf_opps_list(
 async def get_sf_opps_source_breakdown(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Opportunity source breakdown table: rows = source groups, cols = funnel stage counts + amounts."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -4253,7 +4442,7 @@ async def get_sf_opps_source_breakdown(
         if funnel:
             value_to_funnel_stage[m.source_value] = funnel
 
-    opp_rows = (
+    q_opp_rows = (
         db.query(
             opp_lead_source_expr.label("lead_source"),
             opp_stage_expr.label("stage_name"),
@@ -4265,6 +4454,10 @@ async def get_sf_opps_source_breakdown(
             OrganizationSalesforceOpportunity.created_date >= start_utc,
             OrganizationSalesforceOpportunity.created_date < end_utc,
         )
+    )
+    q_opp_rows = derive_sf_opp_facility(q_opp_rows, scope_facility_id, resolver)
+    opp_rows = (
+        q_opp_rows
         .group_by(
             opp_lead_source_expr,
             opp_stage_expr,
@@ -4323,11 +4516,15 @@ async def get_sf_opps_source_breakdown(
 async def get_sf_opps_filter_options(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Return available filter options for SF Opps tab."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -4362,13 +4559,17 @@ async def get_sf_opps_filter_options(
     ]
 
     opp_owner_col = _owner_label(OrganizationSalesforceOpportunity)
-    owners = (
+    q_opp_owners = (
         db.query(opp_owner_col.label("owner_label"))
         .filter(
             OrganizationSalesforceOpportunity.organization_id == org_id,
             OrganizationSalesforceOpportunity.created_date >= start_utc,
             OrganizationSalesforceOpportunity.created_date < end_utc,
         )
+    )
+    q_opp_owners = derive_sf_opp_facility(q_opp_owners, scope_facility_id, resolver)
+    owners = (
+        q_opp_owners
         .distinct()
         .order_by(opp_owner_col)
         .all()
@@ -4388,11 +4589,15 @@ async def get_sf_opps_trend(
     source_group: Optional[str] = Query(None),
     stage: Optional[str] = Query(None),
     owner: Optional[str] = Query(None),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Daily opportunity creation trend with optional filters."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -4440,13 +4645,17 @@ async def get_sf_opps_trend(
             OrganizationSalesforceOpportunity.owner_id == owner,
         ))
 
-    rows = (
+    q_opp_trend = (
         db.query(
             cast(func.timezone(tz_name, OrganizationSalesforceOpportunity.created_date), Date).label("day"),
             func.count(OrganizationSalesforceOpportunity.id).label("count"),
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amount"),
         )
         .filter(*filters)
+    )
+    q_opp_trend = derive_sf_opp_facility(q_opp_trend, scope_facility_id, resolver)
+    rows = (
+        q_opp_trend
         .group_by("day")
         .order_by("day")
         .all()
@@ -4464,11 +4673,15 @@ async def get_sf_opps_owner_breakdown(
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     source_group: Optional[str] = Query(None),
     stage: Optional[str] = Query(None),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Per-owner opportunity breakdown with funnel stage counts and amounts."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -4524,7 +4737,7 @@ async def get_sf_opps_owner_breakdown(
                 filters.append(opp_stage_expr.in_(vals))
 
     opp_owner_col = _owner_label(OrganizationSalesforceOpportunity)
-    rows = (
+    q_opp_owner_rows = (
         db.query(
             opp_owner_col.label("owner_label"),
             opp_stage_expr.label("stage_name"),
@@ -4532,9 +4745,9 @@ async def get_sf_opps_owner_breakdown(
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
         )
         .filter(*filters)
-        .group_by(opp_owner_col, opp_stage_expr)
-        .all()
     )
+    q_opp_owner_rows = derive_sf_opp_facility(q_opp_owner_rows, scope_facility_id, resolver)
+    rows = q_opp_owner_rows.group_by(opp_owner_col, opp_stage_expr).all()
 
     # Tree-aware bucket key set
     _all_bucket_keys = (
@@ -4592,14 +4805,18 @@ async def get_sf_leads_batch(
     sort_dir: Optional[str] = Query("desc", description="asc or desc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=200),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Batch endpoint — returns all SF Leads tab data in a single request.
 
     Replaces 7 individual API calls with 1, reducing ~30 DB queries to ~10.
     """
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -4642,7 +4859,7 @@ async def get_sf_leads_batch(
     # GROUP BY lead_source, stage_status, owner_name, DATE(created_date)
     # This single query feeds: summary, source-breakdown, owner-breakdown, trend, source-performance
     owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
-    agg_rows = (
+    q_agg = (
         db.query(
             lead_source_expr.label("lead_source"),
             lead_status_expr.label("stage_status"),
@@ -4651,6 +4868,10 @@ async def get_sf_leads_batch(
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
+    )
+    q_agg = derive_sf_lead_facility(q_agg, scope_facility_id, resolver)
+    agg_rows = (
+        q_agg
         .group_by(
             lead_source_expr,
             lead_status_expr,
@@ -4750,12 +4971,16 @@ async def get_sf_leads_batch(
     # stage bucket. lead_status_expr resolves to the org's user-mapped status
     # field (standard or JSONB key), so both the funnel mapping and the human
     # label come from the same source value.
-    status_bd_rows = (
+    q_status_bd = (
         db.query(
             lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
+    )
+    q_status_bd = derive_sf_lead_facility(q_status_bd, scope_facility_id, resolver)
+    status_bd_rows = (
+        q_status_bd
         .group_by(
             lead_status_expr,
         )
@@ -4933,7 +5158,7 @@ async def get_sf_leads_batch(
 
     # Owner performance with cumulative funnel + admit rate + stale count
     # Stale leads query (separate — needs last_activity_date)
-    stale_by_owner_q = (
+    q_stale_by_owner = (
         db.query(
             owner_col.label("owner_label"),
             func.count(OrganizationSalesforceLead.id).label("stale"),
@@ -4945,9 +5170,9 @@ async def get_sf_leads_batch(
                 func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date).is_(None),
             ),
         )
-        .group_by(owner_col)
-        .all()
     )
+    q_stale_by_owner = derive_sf_lead_facility(q_stale_by_owner, scope_facility_id, resolver)
+    stale_by_owner_q = q_stale_by_owner.group_by(owner_col).all()
     stale_by_owner = {r.owner_label: r.stale for r in stale_by_owner_q}
 
     owner_perf_result = []
@@ -4980,7 +5205,7 @@ async def get_sf_leads_batch(
     # Stage analysis with stale counts and top sources
     stage_analysis_result = []
     # Stale by stage query
-    stale_by_stage_q = (
+    q_stale_by_stage = (
         db.query(
             lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("stale"),
@@ -4992,9 +5217,9 @@ async def get_sf_leads_batch(
                 func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date).is_(None),
             ),
         )
-        .group_by(lead_status_expr)
-        .all()
     )
+    q_stale_by_stage = derive_sf_lead_facility(q_stale_by_stage, scope_facility_id, resolver)
+    stale_by_stage_q = q_stale_by_stage.group_by(lead_status_expr).all()
     stale_by_stage_raw = {r.stage_status: r.stale for r in stale_by_stage_q}
     stale_by_funnel = defaultdict(int)
     for sv, cnt in stale_by_stage_raw.items():
@@ -5021,7 +5246,7 @@ async def get_sf_leads_batch(
     trend_daily = [{"date": d, "count": c} for d, c in sorted(daily_counts.items())]
 
     # ── Activity Staleness ──
-    staleness_q = (
+    q_staleness = (
         db.query(
             case(
                 (func.coalesce(OrganizationSalesforceLead.last_activity_date, OrganizationSalesforceLead.last_modified_date).is_(None), literal_column("'no_activity'")),
@@ -5033,27 +5258,32 @@ async def get_sf_leads_batch(
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
-        .group_by("bucket")
-        .all()
     )
+    q_staleness = derive_sf_lead_facility(q_staleness, scope_facility_id, resolver)
+    staleness_q = q_staleness.group_by("bucket").all()
     staleness = {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}
     for r in staleness_q:
         staleness[r.bucket] = r.cnt
 
     # ── Referred Out count (standalone stat, not part of funnel) ──
-    referred_out_count = (
+    q_referred_out = (
         db.query(func.count(OrganizationSalesforceLead.id))
         .filter(*base_filters, func.lower(lead_status_expr) == "referred out")
-        .scalar()
-    ) or 0
+    )
+    q_referred_out = derive_sf_lead_facility(q_referred_out, scope_facility_id, resolver)
+    referred_out_count = q_referred_out.scalar() or 0
 
     # ── Status Distribution (for donut chart) ──
-    status_dist_rows = (
+    q_status_dist = (
         db.query(
             func.coalesce(lead_status_expr, literal_column("'Unknown'")).label("status"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
+    )
+    q_status_dist = derive_sf_lead_facility(q_status_dist, scope_facility_id, resolver)
+    status_dist_rows = (
+        q_status_dist
         .group_by("status")
         .order_by(func.count(OrganizationSalesforceLead.id).desc())
         .all()
@@ -5065,11 +5295,12 @@ async def get_sf_leads_batch(
     # is non-deterministic — every row encrypts to a unique ciphertext), so SQL
     # GROUP BY would produce one bucket per row. Fetch via the ORM (which
     # decrypts through the TypeDecorator) and aggregate in Python.
-    state_values = (
+    q_state = (
         db.query(OrganizationSalesforceLead.state)
         .filter(*base_filters)
-        .all()
     )
+    q_state = derive_sf_lead_facility(q_state, scope_facility_id, resolver)
+    state_values = q_state.all()
     state_counter: Counter = Counter()
     for row in state_values:
         s = (row[0] or "").strip() or "Unknown"
@@ -5079,22 +5310,23 @@ async def get_sf_leads_batch(
     ]
 
     # ── Lead-to-Opportunity Conversion ──
-    converted_count = (
+    q_converted = (
         db.query(func.count(OrganizationSalesforceLead.id))
         .filter(*base_filters, OrganizationSalesforceLead.is_converted == True)  # noqa: E712
-        .scalar()
-    ) or 0
+    )
+    q_converted = derive_sf_lead_facility(q_converted, scope_facility_id, resolver)
+    converted_count = q_converted.scalar() or 0
 
     # Conversion by source group
-    conv_by_source_rows = (
+    q_conv_by_source = (
         db.query(
             lead_source_expr.label("lead_source"),
             func.count(OrganizationSalesforceLead.id).label("converted"),
         )
         .filter(*base_filters, OrganizationSalesforceLead.is_converted == True)  # noqa: E712
-        .group_by(lead_source_expr)
-        .all()
     )
+    q_conv_by_source = derive_sf_lead_facility(q_conv_by_source, scope_facility_id, resolver)
+    conv_by_source_rows = q_conv_by_source.group_by(lead_source_expr).all()
     conv_by_source = defaultdict(int)
     for r in conv_by_source_rows:
         group = ctx.source_value_to_group.get(r.lead_source, "other")
@@ -5113,15 +5345,15 @@ async def get_sf_leads_batch(
     conversion_by_source.sort(key=lambda r: r["converted"], reverse=True)
 
     # Conversion by owner
-    conv_by_owner_rows = (
+    q_conv_by_owner = (
         db.query(
             owner_col.label("owner_label"),
             func.count(OrganizationSalesforceLead.id).label("converted"),
         )
         .filter(*base_filters, OrganizationSalesforceLead.is_converted == True)  # noqa: E712
-        .group_by(owner_col)
-        .all()
     )
+    q_conv_by_owner = derive_sf_lead_facility(q_conv_by_owner, scope_facility_id, resolver)
+    conv_by_owner_rows = q_conv_by_owner.group_by(owner_col).all()
     conv_by_owner = {r.owner_label: r.converted for r in conv_by_owner_rows}
     conversion_by_owner = [
         {
@@ -5135,22 +5367,22 @@ async def get_sf_leads_batch(
     conversion_by_owner.sort(key=lambda r: r["converted"], reverse=True)
 
     # Conversion by funnel stage
-    conv_by_stage_rows = (
+    q_conv_by_stage = (
         db.query(
             lead_status_expr.label("stage_status"),
             func.count(OrganizationSalesforceLead.id).label("converted"),
         )
         .filter(*base_filters, OrganizationSalesforceLead.is_converted == True)  # noqa: E712
-        .group_by(lead_status_expr)
-        .all()
     )
+    q_conv_by_stage = derive_sf_lead_facility(q_conv_by_stage, scope_facility_id, resolver)
+    conv_by_stage_rows = q_conv_by_stage.group_by(lead_status_expr).all()
     conv_by_funnel = defaultdict(int)
     for r in conv_by_stage_rows:
         fs = ctx.lead_value_to_funnel.get(r.stage_status)
         conv_by_funnel[fs or "unmapped"] += r.converted
 
     # Avg days to convert
-    avg_days_to_convert = (
+    q_avg_days = (
         db.query(
             func.avg(
                 func.extract("epoch", OrganizationSalesforceLead.converted_date - OrganizationSalesforceLead.created_date) / 86400
@@ -5162,8 +5394,9 @@ async def get_sf_leads_batch(
             OrganizationSalesforceLead.converted_date.isnot(None),
             OrganizationSalesforceLead.created_date.isnot(None),
         )
-        .scalar()
     )
+    q_avg_days = derive_sf_lead_facility(q_avg_days, scope_facility_id, resolver)
+    avg_days_to_convert = q_avg_days.scalar()
 
     conversion = {
         "converted_count": converted_count,
@@ -5176,7 +5409,7 @@ async def get_sf_leads_batch(
     }
 
     # ── UTM Attribution (top 10, conditional) ──
-    utm_rows = (
+    q_utm = (
         db.query(
             OrganizationSalesforceLead.utm_source,
             func.count(OrganizationSalesforceLead.id).label("cnt"),
@@ -5186,6 +5419,10 @@ async def get_sf_leads_batch(
             OrganizationSalesforceLead.utm_source.isnot(None),
             OrganizationSalesforceLead.utm_source != "",
         )
+    )
+    q_utm = derive_sf_lead_facility(q_utm, scope_facility_id, resolver)
+    utm_rows = (
+        q_utm
         .group_by(OrganizationSalesforceLead.utm_source)
         .order_by(func.count(OrganizationSalesforceLead.id).desc())
         .limit(10)
@@ -5194,7 +5431,7 @@ async def get_sf_leads_batch(
     utm_breakdown = []
     if utm_rows:
         # Get admit counts per utm_source
-        utm_admit_rows = (
+        q_utm_admit = (
             db.query(
                 OrganizationSalesforceLead.utm_source,
                 func.count(OrganizationSalesforceLead.id).label("admitted"),
@@ -5207,9 +5444,9 @@ async def get_sf_leads_batch(
                     [sv for sv, f in ctx.lead_value_to_funnel.items() if f == "admitted"]
                 ),
             )
-            .group_by(OrganizationSalesforceLead.utm_source)
-            .all()
         )
+        q_utm_admit = derive_sf_lead_facility(q_utm_admit, scope_facility_id, resolver)
+        utm_admit_rows = q_utm_admit.group_by(OrganizationSalesforceLead.utm_source).all()
         utm_admits = {r.utm_source: r.admitted for r in utm_admit_rows}
         for r in utm_rows:
             admitted = utm_admits.get(r.utm_source, 0)
@@ -5222,7 +5459,7 @@ async def get_sf_leads_batch(
 
     # ── Conversion Velocity (avg days between stages) ──
     # Approximate by avg days_since_created for leads at each funnel stage
-    velocity_rows = (
+    q_velocity = (
         db.query(
             lead_status_expr.label("stage_status"),
             func.avg(func.extract("epoch", OrganizationSalesforceLead.last_modified_date - OrganizationSalesforceLead.created_date) / 86400).label("avg_days"),
@@ -5232,9 +5469,9 @@ async def get_sf_leads_batch(
             OrganizationSalesforceLead.last_modified_date.isnot(None),
             OrganizationSalesforceLead.created_date.isnot(None),
         )
-        .group_by(lead_status_expr)
-        .all()
     )
+    q_velocity = derive_sf_lead_facility(q_velocity, scope_facility_id, resolver)
+    velocity_rows = q_velocity.group_by(lead_status_expr).all()
     stage_avg_days = defaultdict(list)
     for r in velocity_rows:
         fs = ctx.lead_value_to_funnel.get(r.stage_status)
@@ -5258,6 +5495,7 @@ async def get_sf_leads_batch(
         ))
 
     list_q = db.query(OrganizationSalesforceLead).filter(*list_filters)
+    list_q = derive_sf_lead_facility(list_q, scope_facility_id, resolver)
 
     owner_sort_col = _owner_label(OrganizationSalesforceLead)
     sort_col_map = {
@@ -5336,11 +5574,15 @@ async def get_sf_opps_batch(
     sort_dir: Optional[str] = Query("desc", description="asc or desc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=200),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Batch endpoint — returns all SF Opportunities tab data in a single request."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -5377,7 +5619,7 @@ async def get_sf_opps_batch(
 
     # ── Main aggregation query ──
     opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
-    agg_rows = (
+    q_opp_agg = (
         db.query(
             opp_lead_source_expr.label("lead_source"),
             opp_stage_expr.label("stage_name"),
@@ -5387,6 +5629,10 @@ async def get_sf_opps_batch(
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
         )
         .filter(*base_filters)
+    )
+    q_opp_agg = derive_sf_opp_facility(q_opp_agg, scope_facility_id, resolver)
+    agg_rows = (
+        q_opp_agg
         .group_by(
             opp_lead_source_expr,
             opp_stage_expr,
@@ -5492,15 +5738,15 @@ async def get_sf_opps_batch(
     )
 
     # ── Status breakdown per funnel stage (for opps, stage_name IS the status) ──
-    opp_status_bd_rows = (
+    q_opp_status_bd = (
         db.query(
             opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
         )
         .filter(*base_filters)
-        .group_by(opp_stage_expr)
-        .all()
     )
+    q_opp_status_bd = derive_sf_opp_facility(q_opp_status_bd, scope_facility_id, resolver)
+    opp_status_bd_rows = q_opp_status_bd.group_by(opp_stage_expr).all()
     # Group raw SF status values by the BUCKET the user actually mapped them
     # to (e.g. "referred_out") rather than by the bubble-up funnel target.
     # That way the drawer shows a status under the bucket label the user
@@ -5764,7 +6010,7 @@ async def get_sf_opps_batch(
     source_perf_result.sort(key=lambda r: r["total"], reverse=True)
 
     # Stage analysis
-    stale_by_stage_q = (
+    q_opp_stale_stage = (
         db.query(
             opp_stage_expr.label("stage_name"),
             func.count(OrganizationSalesforceOpportunity.id).label("stale"),
@@ -5777,9 +6023,9 @@ async def get_sf_opps_batch(
                 func.coalesce(OrganizationSalesforceOpportunity.last_activity_date, OrganizationSalesforceOpportunity.last_modified_date).is_(None),
             ),
         )
-        .group_by(opp_stage_expr)
-        .all()
     )
+    q_opp_stale_stage = derive_sf_opp_facility(q_opp_stale_stage, scope_facility_id, resolver)
+    stale_by_stage_q = q_opp_stale_stage.group_by(opp_stage_expr).all()
     stale_by_funnel = defaultdict(int)
     for r in stale_by_stage_q:
         fs = ctx.opp_value_to_funnel.get(r.stage_name)
@@ -5807,7 +6053,7 @@ async def get_sf_opps_batch(
     trend_daily = [{"date": d, "count": v["count"], "amount": round(v["amount"], 2)} for d, v in sorted(daily.items())]
 
     # Activity staleness (open opps only)
-    staleness_q = (
+    q_opp_staleness = (
         db.query(
             case(
                 (func.coalesce(OrganizationSalesforceOpportunity.last_activity_date, OrganizationSalesforceOpportunity.last_modified_date).is_(None), literal_column("'no_activity'")),
@@ -5819,27 +6065,32 @@ async def get_sf_opps_batch(
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
         )
         .filter(*base_filters)
-        .group_by("bucket")
-        .all()
     )
+    q_opp_staleness = derive_sf_opp_facility(q_opp_staleness, scope_facility_id, resolver)
+    staleness_q = q_opp_staleness.group_by("bucket").all()
     staleness = {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}
     for r in staleness_q:
         staleness[r.bucket] = r.cnt
 
     # ── Referred Out count (standalone stat) ──
-    referred_out_count = (
+    q_opp_referred = (
         db.query(func.count(OrganizationSalesforceOpportunity.id))
         .filter(*base_filters, func.lower(opp_stage_expr) == "referred out")
-        .scalar()
-    ) or 0
+    )
+    q_opp_referred = derive_sf_opp_facility(q_opp_referred, scope_facility_id, resolver)
+    referred_out_count = q_opp_referred.scalar() or 0
 
     # ── Status Distribution (for donut chart — using stage_name for opps) ──
-    status_dist_rows = (
+    q_opp_status_dist = (
         db.query(
             func.coalesce(opp_stage_expr, literal_column("'Unknown'")).label("status"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
         )
         .filter(*base_filters)
+    )
+    q_opp_status_dist = derive_sf_opp_facility(q_opp_status_dist, scope_facility_id, resolver)
+    status_dist_rows = (
+        q_opp_status_dist
         .group_by("status")
         .order_by(func.count(OrganizationSalesforceOpportunity.id).desc())
         .all()
@@ -5847,7 +6098,7 @@ async def get_sf_opps_batch(
     status_distribution = [{"status": r.status, "count": r.cnt} for r in status_dist_rows]
 
     # Conversion velocity (use last_stage_change_date if available)
-    velocity_rows = (
+    q_opp_velocity = (
         db.query(
             opp_stage_expr.label("stage_name"),
             func.avg(
@@ -5863,9 +6114,9 @@ async def get_sf_opps_batch(
             *base_filters,
             OrganizationSalesforceOpportunity.created_date.isnot(None),
         )
-        .group_by(opp_stage_expr)
-        .all()
     )
+    q_opp_velocity = derive_sf_opp_facility(q_opp_velocity, scope_facility_id, resolver)
+    velocity_rows = q_opp_velocity.group_by(opp_stage_expr).all()
     stage_avg_days = defaultdict(list)
     for r in velocity_rows:
         fs = ctx.opp_value_to_funnel.get(r.stage_name)
@@ -5889,6 +6140,7 @@ async def get_sf_opps_batch(
         ))
 
     list_q = db.query(OrganizationSalesforceOpportunity).filter(*list_filters)
+    list_q = derive_sf_opp_facility(list_q, scope_facility_id, resolver)
 
     opp_owner_sort = _owner_label(OrganizationSalesforceOpportunity)
     sort_col_map = {
@@ -5968,11 +6220,15 @@ async def get_sf_leads_source_group_detail(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     include_all: bool = Query(False, description="Include sources with zero data"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Detailed per-lead-source analytics for a source group."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -6008,7 +6264,7 @@ async def get_sf_leads_source_group_detail(
         base_filters.append(lead_source_expr.in_(vals))
 
     # ── Query 1: Main aggregation ──
-    agg_rows = (
+    q_sgd_agg = (
         db.query(
             lead_source_expr.label("lead_source"),
             lead_status_expr.label("stage_status"),
@@ -6016,6 +6272,10 @@ async def get_sf_leads_source_group_detail(
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
+    )
+    q_sgd_agg = derive_sf_lead_facility(q_sgd_agg, scope_facility_id, resolver)
+    agg_rows = (
+        q_sgd_agg
         .group_by(
             lead_source_expr,
             lead_status_expr,
@@ -6056,7 +6316,7 @@ async def get_sf_leads_source_group_detail(
         daily_funnel[day_key][bucket_key] = daily_funnel[day_key].get(bucket_key, 0) + row.cnt
 
     # ── Query 2: Staleness by source ──
-    staleness_rows = (
+    q_sgd_stale = (
         db.query(
             func.coalesce(lead_source_expr, literal_column("'(not set)'")).label("sv"),
             case(
@@ -6069,9 +6329,9 @@ async def get_sf_leads_source_group_detail(
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
-        .group_by("sv", "bucket")
-        .all()
     )
+    q_sgd_stale = derive_sf_lead_facility(q_sgd_stale, scope_facility_id, resolver)
+    staleness_rows = q_sgd_stale.group_by("sv", "bucket").all()
     sv_staleness = defaultdict(lambda: {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0})
     group_staleness = {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}
     for r in staleness_rows:
@@ -6079,7 +6339,7 @@ async def get_sf_leads_source_group_detail(
         group_staleness[r.bucket] += r.cnt
 
     # ── Query 3: Velocity by source ──
-    velocity_rows = (
+    q_sgd_vel = (
         db.query(
             func.coalesce(lead_source_expr, literal_column("'(not set)'")).label("sv"),
             lead_status_expr.label("stage_status"),
@@ -6092,9 +6352,9 @@ async def get_sf_leads_source_group_detail(
             OrganizationSalesforceLead.last_modified_date.isnot(None),
             OrganizationSalesforceLead.created_date.isnot(None),
         )
-        .group_by("sv", lead_status_expr)
-        .all()
     )
+    q_sgd_vel = derive_sf_lead_facility(q_sgd_vel, scope_facility_id, resolver)
+    velocity_rows = q_sgd_vel.group_by("sv", lead_status_expr).all()
     sv_velocity_raw = defaultdict(lambda: defaultdict(list))
     group_velocity_raw = defaultdict(list)
     for r in velocity_rows:
@@ -6111,7 +6371,7 @@ async def get_sf_leads_source_group_detail(
         return result
 
     # ── Query 4: Conversion by source ──
-    conv_rows = (
+    q_sgd_conv = (
         db.query(
             func.coalesce(lead_source_expr, literal_column("'(not set)'")).label("sv"),
             func.count(OrganizationSalesforceLead.id).label("converted"),
@@ -6120,9 +6380,9 @@ async def get_sf_leads_source_group_detail(
             ).label("avg_days"),
         )
         .filter(*base_filters, OrganizationSalesforceLead.is_converted == True)  # noqa: E712
-        .group_by("sv")
-        .all()
     )
+    q_sgd_conv = derive_sf_lead_facility(q_sgd_conv, scope_facility_id, resolver)
+    conv_rows = q_sgd_conv.group_by("sv").all()
     sv_conversion = {}
     group_converted = 0
     group_conv_days = []
@@ -6134,16 +6394,16 @@ async def get_sf_leads_source_group_detail(
 
     # ── Query 5: Top owners by source ──
     owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
-    owner_rows = (
+    q_sgd_owner = (
         db.query(
             func.coalesce(lead_source_expr, literal_column("'(not set)'")).label("sv"),
             owner_col.label("owner_label"),
             func.count(OrganizationSalesforceLead.id).label("cnt"),
         )
         .filter(*base_filters)
-        .group_by("sv", owner_col)
-        .all()
     )
+    q_sgd_owner = derive_sf_lead_facility(q_sgd_owner, scope_facility_id, resolver)
+    owner_rows = q_sgd_owner.group_by("sv", owner_col).all()
     sv_owners = defaultdict(list)
     for r in owner_rows:
         sv_owners[r.sv].append({"name": r.owner_label, "count": r.cnt})
@@ -6354,11 +6614,15 @@ async def get_sf_opps_source_group_detail(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     include_all: bool = Query(False, description="Include sources with zero data"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Detailed per-lead-source analytics for an opp source group."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # Naive day bounds for platform-day columns only (CampaignPerformance.date,
     # MetaAdsInsightsDaily.date, ConversionAction.date, KeywordPerformance.date,
@@ -6393,7 +6657,7 @@ async def get_sf_opps_source_group_detail(
         base_filters.append(opp_lead_source_expr.in_(vals))
 
     # ── Query 1: Main aggregation ──
-    agg_rows = (
+    q_opp_sgd_agg = (
         db.query(
             opp_lead_source_expr.label("lead_source"),
             opp_stage_expr.label("stage_name"),
@@ -6402,6 +6666,10 @@ async def get_sf_opps_source_group_detail(
             func.coalesce(func.sum(OrganizationSalesforceOpportunity.amount), 0).label("amt"),
         )
         .filter(*base_filters)
+    )
+    q_opp_sgd_agg = derive_sf_opp_facility(q_opp_sgd_agg, scope_facility_id, resolver)
+    agg_rows = (
+        q_opp_sgd_agg
         .group_by(
             opp_lead_source_expr,
             opp_stage_expr,
@@ -6444,7 +6712,7 @@ async def get_sf_opps_source_group_detail(
         group_funnel_a[raw_stage_key] = group_funnel_a.get(raw_stage_key, 0.0) + amt
 
     # ── Query 2: Staleness by source ──
-    staleness_rows = (
+    q_opp_sgd_stale = (
         db.query(
             func.coalesce(opp_lead_source_expr, literal_column("'(not set)'")).label("sv"),
             case(
@@ -6457,9 +6725,9 @@ async def get_sf_opps_source_group_detail(
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
         )
         .filter(*base_filters)
-        .group_by("sv", "bucket")
-        .all()
     )
+    q_opp_sgd_stale = derive_sf_opp_facility(q_opp_sgd_stale, scope_facility_id, resolver)
+    staleness_rows = q_opp_sgd_stale.group_by("sv", "bucket").all()
     sv_staleness = defaultdict(lambda: {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0})
     group_staleness = {"active": 0, "aging": 0, "stale": 0, "dead": 0, "no_activity": 0}
     for r in staleness_rows:
@@ -6471,7 +6739,7 @@ async def get_sf_opps_source_group_detail(
         OrganizationSalesforceOpportunity.last_stage_change_date,
         OrganizationSalesforceOpportunity.last_modified_date,
     )
-    velocity_rows = (
+    q_opp_sgd_vel = (
         db.query(
             func.coalesce(opp_lead_source_expr, literal_column("'(not set)'")).label("sv"),
             opp_stage_expr.label("stage_name"),
@@ -6482,9 +6750,9 @@ async def get_sf_opps_source_group_detail(
             vel_date_col.isnot(None),
             OrganizationSalesforceOpportunity.created_date.isnot(None),
         )
-        .group_by("sv", opp_stage_expr)
-        .all()
     )
+    q_opp_sgd_vel = derive_sf_opp_facility(q_opp_sgd_vel, scope_facility_id, resolver)
+    velocity_rows = q_opp_sgd_vel.group_by("sv", opp_stage_expr).all()
     sv_velocity_raw = defaultdict(lambda: defaultdict(list))
     group_velocity_raw = defaultdict(list)
     for r in velocity_rows:
@@ -6502,16 +6770,16 @@ async def get_sf_opps_source_group_detail(
 
     # ── Query 4: Top owners by source ──
     opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
-    owner_rows = (
+    q_opp_sgd_owner = (
         db.query(
             func.coalesce(opp_lead_source_expr, literal_column("'(not set)'")).label("sv"),
             opp_owner_col.label("owner_label"),
             func.count(OrganizationSalesforceOpportunity.id).label("cnt"),
         )
         .filter(*base_filters)
-        .group_by("sv", opp_owner_col)
-        .all()
     )
+    q_opp_sgd_owner = derive_sf_opp_facility(q_opp_sgd_owner, scope_facility_id, resolver)
+    owner_rows = q_opp_sgd_owner.group_by("sv", opp_owner_col).all()
     sv_owners = defaultdict(list)
     for r in owner_rows:
         sv_owners[r.sv].append({"name": r.owner_label, "count": r.cnt})
@@ -6613,11 +6881,15 @@ async def get_sf_opps_source_group_detail(
 async def get_sf_leads_admits(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD (filters on admit date)"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Leads admitted within the date range, grouped by actual admit date."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # All filters and groupings here run against UTC-stored timestamptz columns
     # (transitioned_at, created_date, last_modified_date). Use start_utc/end_utc
@@ -6640,7 +6912,7 @@ async def get_sf_leads_admits(
 
     # Join transitions to leads, filter by admit date
     owner_col = func.coalesce(OrganizationSalesforceLead.owner_name, literal_column("'Unassigned'"))
-    admit_q = (
+    q_admit = (
         db.query(
             LeadStageTransition.transitioned_at,
             OrganizationSalesforceLead.id,
@@ -6662,9 +6934,9 @@ async def get_sf_leads_admits(
             LeadStageTransition.transitioned_at >= start_utc,
             LeadStageTransition.transitioned_at < end_utc,
         )
-        .order_by(LeadStageTransition.transitioned_at.desc())
-        .all()
     )
+    q_admit = derive_sf_lead_facility(q_admit, scope_facility_id, resolver)
+    admit_q = q_admit.order_by(LeadStageTransition.transitioned_at.desc()).all()
 
     # Deduplicate — one admit per lead (first transition to admitted)
     seen_leads = set()
@@ -6709,7 +6981,7 @@ async def get_sf_leads_admits(
     # Pre-trigger and pre-mig-168 admits are missing from LeadStageTransition.
     # Pick those up directly: leads currently mapped to admitted whose
     # last_modified_date sits in the window. Skip ids already seen.
-    current_admit_q = (
+    q_current_admit = (
         db.query(
             OrganizationSalesforceLead.id,
             OrganizationSalesforceLead.first_name,
@@ -6726,8 +6998,9 @@ async def get_sf_leads_admits(
             OrganizationSalesforceLead.last_modified_date >= start_utc,
             OrganizationSalesforceLead.last_modified_date < end_utc,
         )
-        .all()
     )
+    q_current_admit = derive_sf_lead_facility(q_current_admit, scope_facility_id, resolver)
+    current_admit_q = q_current_admit.all()
 
     for row in current_admit_q:
         if row.id in seen_leads:
@@ -6786,11 +7059,15 @@ async def get_sf_leads_admits(
 async def get_sf_opps_admits(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD (filters on admit date)"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Opps admitted within the date range, grouped by actual admit date."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     start, end, start_utc, end_utc, tz_name = _parse_dates(start_date, end_date, db, org_id)
     # All filters and groupings here run against UTC-stored timestamptz columns
     # (transitioned_at, created_date, last_stage_change_date, last_modified_date).
@@ -6813,7 +7090,7 @@ async def get_sf_opps_admits(
     transition_from_expr = ctx.opp_stage_transition_from_col()
 
     owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
-    admit_q = (
+    q_opp_admit = (
         db.query(
             OppStageTransition.transitioned_at,
             OrganizationSalesforceOpportunity.id,
@@ -6837,9 +7114,9 @@ async def get_sf_opps_admits(
             OppStageTransition.transitioned_at >= start_utc,
             OppStageTransition.transitioned_at < end_utc,
         )
-        .order_by(OppStageTransition.transitioned_at.desc())
-        .all()
     )
+    q_opp_admit = derive_sf_opp_facility(q_opp_admit, scope_facility_id, resolver)
+    admit_q = q_opp_admit.order_by(OppStageTransition.transitioned_at.desc()).all()
 
     seen_opps = set()
     admits = []
@@ -6889,7 +7166,7 @@ async def get_sf_opps_admits(
     # those up via the current state of the opp itself when its stage
     # currently maps to admitted AND last_stage_change_date falls in the
     # window. Skip any opp already counted via the transition table.
-    current_admit_q = (
+    q_opp_current_admit = (
         db.query(
             OrganizationSalesforceOpportunity.id,
             OrganizationSalesforceOpportunity.name,
@@ -6914,8 +7191,9 @@ async def get_sf_opps_admits(
                 OrganizationSalesforceOpportunity.last_modified_date,
             ) < end_utc,
         )
-        .all()
     )
+    q_opp_current_admit = derive_sf_opp_facility(q_opp_current_admit, scope_facility_id, resolver)
+    current_admit_q = q_opp_current_admit.all()
 
     for row in current_admit_q:
         if row.id in seen_opps:
@@ -7229,18 +7507,22 @@ async def delete_saved_view(
 async def get_lead_transition_summary(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Aggregate stage-to-stage transition counts for SF leads."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     ctx = _OrgSFContext(db, org_id)
 
     now = datetime.now(timezone.utc)
     start = datetime.strptime(start_date, "%Y-%m-%d").date() if start_date else (now - timedelta(days=90)).date()
     end = datetime.strptime(end_date, "%Y-%m-%d").date() if end_date else now.date()
 
-    rows = (
+    q_trans = (
         db.query(
             LeadStageTransition.from_stage_status,
             LeadStageTransition.to_stage_status,
@@ -7252,6 +7534,20 @@ async def get_lead_transition_summary(
             LeadStageTransition.transitioned_at <= end + timedelta(days=1),
             LeadStageTransition.from_stage_status.isnot(None),
         )
+    )
+    if scope_facility_id is not None:
+        # LeadStageTransition has no facility column — scope by intersecting
+        # with the facility-scoped lead set.
+        scoped_lead_ids = derive_sf_lead_facility(
+            db.query(OrganizationSalesforceLead.id).filter(
+                OrganizationSalesforceLead.organization_id == org_id,
+            ),
+            scope_facility_id,
+            resolver,
+        ).subquery()
+        q_trans = q_trans.filter(LeadStageTransition.lead_id.in_(scoped_lead_ids))
+    rows = (
+        q_trans
         .group_by(LeadStageTransition.from_stage_status, LeadStageTransition.to_stage_status)
         .all()
     )
@@ -7295,10 +7591,25 @@ async def get_lead_transition_summary(
 @router.get("/sf-leads/{lead_id}/transitions")
 async def get_lead_transitions(
     lead_id: int,
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Full transition history for a single SF lead."""
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
+    if scope_facility_id is not None:
+        # Verify the lead is in scope before returning its transitions —
+        # facility-restricted users shouldn't see cross-facility lead history.
+        q_lead = db.query(OrganizationSalesforceLead.id).filter(
+            OrganizationSalesforceLead.organization_id == tenant.org_id,
+            OrganizationSalesforceLead.id == lead_id,
+        )
+        q_lead = derive_sf_lead_facility(q_lead, scope_facility_id, resolver)
+        if q_lead.first() is None:
+            return {"lead_id": lead_id, "transitions": []}
+
     rows = (
         db.query(LeadStageTransition)
         .filter(
@@ -7327,11 +7638,15 @@ async def get_lead_transitions(
 async def get_opp_transition_summary(
     start_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    facility_id: Optional[str] = Query(None),
+    x_facility_id: Optional[str] = Header(None, alias="X-Facility-Id"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
+    resolver: FacilityResolver = Depends(get_facility_resolver),
 ):
     """Aggregate stage-to-stage transition counts for SF opportunities."""
     org_id = tenant.org_id
+    scope_facility_id = _resolve_facility_scope(facility_id, x_facility_id)
     ctx = _OrgSFContext(db, org_id)
 
     now = datetime.now(timezone.utc)
@@ -7341,7 +7656,7 @@ async def get_opp_transition_summary(
     transition_to_expr = ctx.opp_stage_transition_to_col()
     transition_from_expr = ctx.opp_stage_transition_from_col()
 
-    rows = (
+    q_opp_trans = (
         db.query(
             transition_from_expr.label("from_stage_name"),
             transition_to_expr.label("to_stage_name"),
@@ -7353,9 +7668,19 @@ async def get_opp_transition_summary(
             OppStageTransition.transitioned_at <= end + timedelta(days=1),
             transition_from_expr.isnot(None),
         )
-        .group_by(transition_from_expr, transition_to_expr)
-        .all()
     )
+    if scope_facility_id is not None:
+        # OppStageTransition has no facility column — scope by joining
+        # against the facility-scoped opp set.
+        scoped_opp_ids = derive_sf_opp_facility(
+            db.query(OrganizationSalesforceOpportunity.id).filter(
+                OrganizationSalesforceOpportunity.organization_id == org_id,
+            ),
+            scope_facility_id,
+            resolver,
+        ).subquery()
+        q_opp_trans = q_opp_trans.filter(OppStageTransition.opportunity_id.in_(scoped_opp_ids))
+    rows = q_opp_trans.group_by(transition_from_expr, transition_to_expr).all()
 
     transitions = []
     regressions = 0

@@ -107,6 +107,19 @@ class AuthApiService {
 
     const data: LoginResponse = await response.json()
 
+    // Clear any stale facility selection from a previous session on this
+    // browser. The FacilityProvider will reconcile from /auth/facilities on
+    // mount — for org admins this means landing on 'All facilities' by
+    // default, instead of whatever specific facility a prior session left
+    // behind (Epic 12).
+    clearCurrentFacility()
+    try {
+      localStorage.removeItem('facility-scope-migrated-v1')
+    } catch {
+      // localStorage unavailable — best-effort clear, the resolver still
+      // does the right thing for new sessions.
+    }
+
     if (data.user_type === 'saas') {
       // Store SaaS user data in saas_* keys
       localStorage.setItem('saas_token', data.access_token)

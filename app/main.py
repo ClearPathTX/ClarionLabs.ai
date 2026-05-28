@@ -102,6 +102,7 @@ app.add_middleware(
     allow_headers=[
         "Authorization", "Content-Type", "X-Requested-With",
         "X-Webhook-Secret", "X-API-Key", "X-Request-ID",
+        "X-Facility-Id", "X-Org-Id",
         "sentry-trace", "baggage",
     ],
     expose_headers=[

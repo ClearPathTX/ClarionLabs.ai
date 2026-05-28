@@ -1,14 +1,16 @@
 // Facility role + access-level enums + helpers — frontend mirror of
-// app/core/facility_roles.py (Epic 12 Phase 0.6).
+// app/core/facility_roles.py (Epic 12 Phase 8b unified-role refactor).
 //
-// Keep this file's constants byte-identical to the Python source. The
-// JWT carries role strings, and any mismatch between front and back
-// will manifest as silent 403s.
+// Roles match OrganizationMember.role exactly so org-level + facility-
+// level scope share the same set. Keep this file's constants byte-
+// identical to the Python source — the JWT carries role strings and any
+// mismatch will manifest as silent 403s.
 
 export const FacilityAccessRole = {
-  VIEWER: 'viewer',
-  EDITOR: 'editor',
+  REP: 'rep',
+  MANAGER: 'manager',
   ADMIN: 'admin',
+  BILLER: 'biller',
 } as const
 
 export type FacilityAccessRole =
@@ -17,19 +19,29 @@ export type FacilityAccessRole =
 export const FacilityAccessLevel = {
   // User has explicit rows in user_facility_assignments.
   SPECIFIC: 'specific',
-  // User is an org-level admin; implicit access to all facilities.
+  // User is an org-level admin OR has no per-facility assignments;
+  // implicit access to every facility in the org.
   ALL: 'all',
 } as const
 
 export type FacilityAccessLevel =
   (typeof FacilityAccessLevel)[keyof typeof FacilityAccessLevel]
 
-// Hierarchy. Higher value = more powerful. Mirror of _ROLE_HIERARCHY
-// in the Python module.
+// Hierarchy. Higher value = more powerful. Biller and rep share rung 0
+// (parallel lanes — billing vs operations).
 const ROLE_HIERARCHY: Record<FacilityAccessRole, number> = {
-  [FacilityAccessRole.VIEWER]: 0,
-  [FacilityAccessRole.EDITOR]: 1,
+  [FacilityAccessRole.REP]: 0,
+  [FacilityAccessRole.BILLER]: 0,
+  [FacilityAccessRole.MANAGER]: 1,
   [FacilityAccessRole.ADMIN]: 2,
+}
+
+// Legacy values that may appear on un-migrated rows. We translate at
+// read time and don't backfill the DB.
+const LEGACY_ALIASES: Record<string, FacilityAccessRole> = {
+  viewer: FacilityAccessRole.REP,
+  editor: FacilityAccessRole.MANAGER,
+  member: FacilityAccessRole.REP,
 }
 
 /**
@@ -53,13 +65,16 @@ export function roleAtLeast(
 }
 
 /**
- * Coerce a raw string to a valid FacilityAccessRole or null.
- * Useful for reading the JWT claim where the value might be missing.
+ * Coerce a raw string to a valid FacilityAccessRole or null. Translates
+ * legacy values (viewer/editor/member) into their unified equivalents.
  */
 export function normalizeRole(value: string | null | undefined): FacilityAccessRole | null {
   if (!value) return null
-  if (value === FacilityAccessRole.VIEWER) return FacilityAccessRole.VIEWER
-  if (value === FacilityAccessRole.EDITOR) return FacilityAccessRole.EDITOR
-  if (value === FacilityAccessRole.ADMIN) return FacilityAccessRole.ADMIN
+  const lower = value.toLowerCase()
+  const aliased = LEGACY_ALIASES[lower]
+  if (aliased) return aliased
+  if (Object.values(FacilityAccessRole).includes(value as FacilityAccessRole)) {
+    return value as FacilityAccessRole
+  }
   return null
 }

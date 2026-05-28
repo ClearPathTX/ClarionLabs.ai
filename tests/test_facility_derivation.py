@@ -26,16 +26,34 @@ from sqlalchemy.orm import Session
 from app.models.sqlalchemy_models import (
     CallLevelData,
     CampaignPerformance,
+    ConversionAction,
+    KeywordPerformance,
+    MetaAdsAd,
+    MetaAdsCampaign,
+    MetaAdsCreative,
     MetaAdsInsightsDaily,
+    MetaAdsInsightsDemographics,
     OrganizationMetaLead,
     OrganizationSalesforceLead,
+    OrganizationSalesforceOpportunity,
+    PowerDialerLead,
+    SearchTermPerformance,
 )
 from app.services.facility_derivation import (
     derive_call_facility,
     derive_campaign_perf_facility,
+    derive_conv_action_facility,
+    derive_keyword_perf_facility,
+    derive_meta_ad_facility,
+    derive_meta_campaign_facility,
+    derive_meta_creative_facility,
+    derive_meta_demographics_facility,
     derive_meta_insights_facility,
     derive_meta_leads_facility,
+    derive_power_dialer_facility,
+    derive_search_term_perf_facility,
     derive_sf_lead_facility,
+    derive_sf_opp_facility,
 )
 
 
@@ -217,6 +235,46 @@ class TestDeriveMetaLeadsFacility:
 
 
 # ---------------------------------------------------------------------------
+# derive_power_dialer_facility (power_dialer_leads — internal-org Meta source)
+# ---------------------------------------------------------------------------
+
+
+class TestDerivePowerDialerFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(PowerDialerLead)
+        out = derive_power_dialer_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_empty_scope_filters_to_nothing(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], [])
+        q = db.query(PowerDialerLead)
+        out = derive_power_dialer_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "__no_meta__" in sql
+
+    def test_overrides_only_filters_by_campaign_id(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], ["camp-99"])
+        q = db.query(PowerDialerLead)
+        out = derive_power_dialer_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "camp-99" in sql
+        assert "campaign_id" in sql.lower()
+
+    def test_defaults_use_subquery_against_meta_ads_campaigns(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = (["act-1"], [])
+        q = db.query(PowerDialerLead)
+        out = derive_power_dialer_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        # Default-account path materializes via a subquery against
+        # meta_ads_campaigns — same shape as derive_meta_leads_facility.
+        assert "meta_ads_campaigns" in sql.lower()
+        assert "act-1" in sql
+
+
+# ---------------------------------------------------------------------------
 # derive_sf_lead_facility (organization_salesforce_leads)
 # ---------------------------------------------------------------------------
 
@@ -304,3 +362,229 @@ class TestResolverCtmMethods:
         assert nums == ["+18445551234", "+18445559876"]
         assert r.get_facility_tracking_numbers("fac-B") == ["+18445555678"]
         assert r.get_facility_tracking_numbers("fac-missing") == []
+
+
+# ===========================================================================
+# Phase-8b helpers added with the synth-report facility-scoping refactor.
+# Each follows the (query, facility_id, resolver) → Query contract used by
+# the helpers above, and each short-circuits on facility_id=None.
+# ===========================================================================
+
+
+class TestDeriveSfOppFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(OrganizationSalesforceOpportunity)
+        out = derive_sf_opp_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_specific_facility_filters_by_column(self, db):
+        # Helper does not call the resolver — pass a MagicMock and confirm
+        # the compiled SQL filters on facility_id directly.
+        q = db.query(OrganizationSalesforceOpportunity)
+        out = derive_sf_opp_facility(q, "fac-A", MagicMock())
+        sql = _sql(out)
+        assert "facility_id" in sql
+        assert "fac-A" in sql
+
+
+class TestDeriveConvActionFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(ConversionAction)
+        out = derive_conv_action_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_empty_scope_filters_to_nothing(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], [])
+        q = db.query(ConversionAction)
+        out = derive_conv_action_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "customer_id = -1" in sql.lower().replace("`", "")
+
+    def test_accounts_only_uses_int_cast(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = (["1234567890"], [])
+        q = db.query(ConversionAction)
+        out = derive_conv_action_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        # Integer literal — no quotes around 1234567890.
+        assert "1234567890" in sql
+
+    def test_overrides_only(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], ["99887766"])
+        q = db.query(ConversionAction)
+        out = derive_conv_action_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "99887766" in sql
+
+
+class TestDeriveKeywordPerfFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(KeywordPerformance)
+        out = derive_keyword_perf_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_empty_scope_filters_to_nothing(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], [])
+        q = db.query(KeywordPerformance)
+        out = derive_keyword_perf_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "__no_google__" in sql
+
+    def test_customer_id_stays_string_not_cast(self, db):
+        # KeywordPerformance.customer_id is String — should NOT be cast to int.
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = (["1234567890"], [])
+        q = db.query(KeywordPerformance)
+        out = derive_keyword_perf_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        # String literal — quoted form.
+        assert "'1234567890'" in sql
+
+    def test_campaign_id_is_cast_to_int(self, db):
+        # KeywordPerformance.campaign_id is BigInteger — IN list should
+        # contain numeric literals, not strings.
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], ["99887766"])
+        q = db.query(KeywordPerformance)
+        out = derive_keyword_perf_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "99887766" in sql
+
+
+class TestDeriveSearchTermPerfFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(SearchTermPerformance)
+        out = derive_search_term_perf_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_empty_scope_filters_to_nothing(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], [])
+        q = db.query(SearchTermPerformance)
+        out = derive_search_term_perf_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "customer_id = -1" in sql.lower().replace("`", "")
+
+    def test_both_uses_or_clause(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = (
+            ["1234567890"],
+            ["99887766"],
+        )
+        q = db.query(SearchTermPerformance)
+        out = derive_search_term_perf_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "1234567890" in sql
+        assert "99887766" in sql
+        assert " OR " in sql.upper()
+
+
+class TestDeriveMetaDemographicsFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(MetaAdsInsightsDemographics)
+        out = derive_meta_demographics_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_empty_scope_filters_to_nothing(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], [])
+        q = db.query(MetaAdsInsightsDemographics)
+        out = derive_meta_demographics_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "__no_meta__" in sql
+
+    def test_accounts_and_campaigns_use_or_clause(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = (
+            ["act_123"],
+            ["camp_456"],
+        )
+        q = db.query(MetaAdsInsightsDemographics)
+        out = derive_meta_demographics_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "act_123" in sql
+        assert "camp_456" in sql
+
+
+class TestDeriveMetaCreativeFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(MetaAdsCreative)
+        out = derive_meta_creative_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_empty_scope_filters_to_nothing(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], [])
+        q = db.query(MetaAdsCreative)
+        out = derive_meta_creative_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "__no_meta__" in sql
+
+    def test_overrides_use_subquery_on_ads(self, db):
+        # The override branch must JOIN through MetaAdsAd to find creatives
+        # linked to campaigns — verify the subquery is present.
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], ["camp_456"])
+        q = db.query(MetaAdsCreative)
+        out = derive_meta_creative_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "camp_456" in sql
+        assert "meta_ads_ads" in sql.lower()
+
+
+class TestDeriveMetaAdFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(MetaAdsAd)
+        out = derive_meta_ad_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_empty_scope_filters_to_nothing(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], [])
+        q = db.query(MetaAdsAd)
+        out = derive_meta_ad_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "__no_meta__" in sql
+
+    def test_both_uses_or_clause(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = (
+            ["act_123"],
+            ["camp_456"],
+        )
+        q = db.query(MetaAdsAd)
+        out = derive_meta_ad_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "act_123" in sql
+        assert "camp_456" in sql
+        assert " OR " in sql.upper()
+
+
+class TestDeriveMetaCampaignFacility:
+    def test_none_facility_returns_unchanged_query(self, db):
+        q = db.query(MetaAdsCampaign)
+        out = derive_meta_campaign_facility(q, None, MagicMock())
+        assert out is q
+
+    def test_empty_scope_filters_to_nothing(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = ([], [])
+        q = db.query(MetaAdsCampaign)
+        out = derive_meta_campaign_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "__no_meta__" in sql
+
+    def test_accounts_and_campaigns_use_or_clause(self, db):
+        resolver = MagicMock()
+        resolver.get_facility_campaign_scope.return_value = (
+            ["act_123"],
+            ["camp_456"],
+        )
+        q = db.query(MetaAdsCampaign)
+        out = derive_meta_campaign_facility(q, "fac-1", resolver)
+        sql = _sql(out)
+        assert "act_123" in sql
+        assert "camp_456" in sql

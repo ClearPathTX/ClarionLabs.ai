@@ -47,6 +47,30 @@ export interface SaaSUserMembership {
   status: string
 }
 
+// Canonical role enum used at both the org level and per-facility scope
+// (Epic 12 Phase 8b unified-role refactor). Mirror of OrganizationMember.role
+// and UserFacilityAssignment.role on the backend.
+export type OrgRole = 'rep' | 'manager' | 'admin' | 'biller' | 'owner'
+
+// Response shape from GET /saas/members. Carries the per-user facility
+// scope so the Team UI can show "All facilities" or the specific list
+// next to each member.
+export interface OrgMember {
+  id: string
+  user_id: number
+  email: string
+  name: string | null
+  role: OrgRole
+  status: string
+  joined_at: string | null
+  last_login: string | null
+  // Empty list = org-wide (sees every facility); non-empty = scoped to
+  // those facility ids only.
+  facility_ids: string[]
+  facility_names: string[]
+  scope: 'all' | 'specific'
+}
+
 export interface SaaSUser {
   user_id: string
   email: string
@@ -414,7 +438,6 @@ export interface TenantFacility {
   name: string
   slug: string
   is_active: boolean
-  is_default: boolean
   archived_at: string | null
   created_at: string
   user_count: number
@@ -425,13 +448,11 @@ export interface TenantFacility {
 export interface TenantFacilityCreate {
   name: string
   slug?: string | null
-  is_default?: boolean
 }
 
 export interface TenantFacilityUpdate {
   name?: string
   slug?: string
-  is_default?: boolean
   is_active?: boolean
 }
 
@@ -450,6 +471,21 @@ export interface FacilityCampaignOverrideCreate {
   account_id: string
   campaign_id: string
   campaign_name?: string | null
+}
+
+export interface AccountCampaignRow {
+  campaign_id: string
+  campaign_name: string | null
+  status: string | null
+  override_id: string | null
+  facility_id: string | null
+}
+
+export interface AccountCampaignsResponse {
+  platform: 'google' | 'meta'
+  account_id: string
+  account_facility_id: string | null
+  campaigns: AccountCampaignRow[]
 }
 
 // ============================================================================
@@ -500,16 +536,29 @@ export interface LeadSourceOverrideUpdate {
   is_active?: boolean
 }
 
+export type AccountSplitStatus = 'none' | 'partial' | 'full'
+
 export interface GoogleAccountInventory {
   customer_id: string
   customer_name: string | null
   facility_id: string | null
   is_active: boolean
+  derived_facility_ids: string[]
+  split_status: AccountSplitStatus
 }
 
 export interface MetaAccountInventory {
   account_id: string
   account_name: string | null
+  facility_id: string | null
+  is_active: boolean
+  derived_facility_ids: string[]
+  split_status: AccountSplitStatus
+}
+
+export interface MetaPageInventory {
+  page_id: string
+  page_name: string | null
   facility_id: string | null
   is_active: boolean
 }
@@ -522,18 +571,20 @@ export interface GA4PropertyInventory {
 }
 
 export interface CTMTrackingNumberInventory {
-  ctm_number_id: string
-  phone_number: string
-  formatted_number: string | null
-  name: string | null
-  source_name: string | null
+  tracking_source: string
+  sample_phone: string | null
+  call_count: number
+  last_call_at: string | null  // ISO datetime
+  mapping_id: string | null
   facility_id: string | null
-  is_active: boolean
 }
 
 export interface SFLeadSourceInventory {
   source_value: string
   lead_count: number
+  opportunity_count: number
+  in_leads: boolean
+  in_opportunities: boolean
   override_id: string | null
   facility_id: string | null
 }
@@ -541,13 +592,18 @@ export interface SFLeadSourceInventory {
 export interface FacilityInventory {
   google_accounts: GoogleAccountInventory[]
   meta_accounts: MetaAccountInventory[]
+  meta_pages: MetaPageInventory[]
   ga4_properties: GA4PropertyInventory[]
   ctm_tracking_numbers: CTMTrackingNumberInventory[]
   salesforce_lead_sources: SFLeadSourceInventory[]
 }
 
+// 'meta_page' is the new pages-driven signal; 'meta' (ad-account-driven)
+// is kept for backwards compatibility with already-dismissed entries.
+export type RecommendationPlatform = 'google' | 'meta' | 'meta_page'
+
 export interface FacilityRecommendationExisting {
-  platform: 'google' | 'meta'
+  platform: RecommendationPlatform
   account_id: string
   account_name: string
   facility_id: string
@@ -557,12 +613,43 @@ export interface FacilityRecommendationExisting {
 
 export interface FacilityRecommendationProposal {
   proposed_name: string
-  evidence: Array<{ platform: 'google' | 'meta'; account_id: string; account_name: string }>
+  evidence: Array<{ platform: RecommendationPlatform; account_id: string; account_name: string }>
 }
 
 export interface FacilityRecommendations {
   existing_matches: FacilityRecommendationExisting[]
   new_facility_proposals: FacilityRecommendationProposal[]
+}
+
+export interface DismissExistingMatchInput {
+  platform: RecommendationPlatform
+  account_id: string
+  facility_id: string
+}
+
+export interface DismissNewProposalInput {
+  proposed_name: string
+  // Pass platform + account_id to drop one evidence row; omit both to
+  // dismiss the entire proposed_name.
+  platform?: RecommendationPlatform
+  account_id?: string
+}
+
+export interface AcceptProposalEvidenceInput {
+  platform: RecommendationPlatform
+  account_id: string
+}
+
+export interface AcceptNewProposalInput {
+  proposed_name: string
+  evidence: AcceptProposalEvidenceInput[]
+}
+
+export interface AcceptNewProposalResult {
+  facility: TenantFacility
+  assigned: AcceptProposalEvidenceInput[]
+  skipped: Array<{ platform: RecommendationPlatform; account_id: string; reason: string }>
+  derived_meta_account_assignments?: number
 }
 
 // Per-facility goals (Epic 12 Phase 5.5)
@@ -1899,8 +1986,13 @@ class SaaSApiService {
   // ===========================================================================
   // Team / Invitations
   // ===========================================================================
+  //
+  // The org-level role enum (rep | manager | admin | biller) is the same
+  // enum used per-facility. A member with `scope='all'` (empty
+  // facility_ids) sees every facility in the org; `scope='specific'`
+  // means they only see the listed facilities.
 
-  async getMembers(): Promise<any[]> {
+  async getMembers(): Promise<OrgMember[]> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members`)
     if (!response.ok) throw new Error('Failed to fetch members')
     return response.json()
@@ -1913,10 +2005,14 @@ class SaaSApiService {
     return response.json()
   }
 
-  async createInvitation(email: string, role: string = 'member'): Promise<any> {
+  async createInvitation(
+    email: string,
+    role: OrgRole | string = 'rep',
+    facilityIds: string[] = [],
+  ): Promise<any> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations`, {
       method: 'POST',
-      body: JSON.stringify({ email, role })
+      body: JSON.stringify({ email, role, facility_ids: facilityIds })
     })
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to send invitation' }))
@@ -1967,10 +2063,18 @@ class SaaSApiService {
     return response.json()
   }
 
-  async updateMemberRole(memberId: string, role: string): Promise<any> {
+  async updateMemberRole(
+    memberId: string,
+    role: OrgRole | string,
+    facilityIds?: string[],
+  ): Promise<any> {
+    const body: { role: OrgRole | string; facility_ids?: string[] } = { role }
+    if (facilityIds !== undefined) {
+      body.facility_ids = facilityIds
+    }
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members/${memberId}/role`, {
       method: 'PUT',
-      body: JSON.stringify({ role })
+      body: JSON.stringify(body),
     })
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to update role' }))
@@ -2179,9 +2283,20 @@ class SaaSApiService {
     return response.json()
   }
 
-  async archiveTenantFacility(facilityId: string): Promise<{ status: string; facility_id: string }> {
+  async archiveTenantFacility(
+    facilityId: string,
+    options?: { reassignTo?: string },
+  ): Promise<{
+    status: string
+    facility_id: string
+    reassigned_to: string | null
+    moved_counts: Record<string, number>
+  }> {
+    const qs = options?.reassignTo
+      ? `?reassign_to=${encodeURIComponent(options.reassignTo)}`
+      : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/facilities/${facilityId}`,
+      `${SAAS_BASE_URL}/facilities/${facilityId}${qs}`,
       { method: 'DELETE' },
     )
     if (!response.ok) {
@@ -2192,7 +2307,7 @@ class SaaSApiService {
   }
 
   async reassignAdAccountFacility(
-    platform: 'google' | 'meta' | 'ga4' | 'ctm',
+    platform: 'google' | 'meta' | 'meta_page' | 'ga4' | 'ctm',
     accountId: string,
     facilityId: string | null,
   ): Promise<{ platform: string; account_id: string; facility_id: string | null }> {
@@ -2233,6 +2348,35 @@ class SaaSApiService {
     return response.json()
   }
 
+  async setCtmSourceFacility(
+    trackingSource: string,
+    facilityId: string | null,
+  ): Promise<{ status: string; tracking_source: string; facility_id?: string | null }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/ctm-sources/${encodeURIComponent(trackingSource)}/facility`,
+      { method: 'PUT', body: JSON.stringify({ facility_id: facilityId }) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to map CTM source' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to map CTM source')
+    }
+    return response.json()
+  }
+
+  async listAccountCampaigns(
+    platform: 'google' | 'meta',
+    accountId: string,
+  ): Promise<AccountCampaignsResponse> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/accounts/${platform}/${encodeURIComponent(accountId)}/campaigns`,
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to load campaigns' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to load campaigns')
+    }
+    return response.json()
+  }
+
   // ===========================================================================
   // Facilities Mapping Workbench (Epic 12 Phase 8a)
   // ===========================================================================
@@ -2246,6 +2390,46 @@ class SaaSApiService {
   async getFacilityRecommendations(): Promise<FacilityRecommendations> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/facilities/recommendations`)
     if (!response.ok) throw new Error('Failed to load recommendations')
+    return response.json()
+  }
+
+  async dismissExistingMatchRecommendation(
+    input: DismissExistingMatchInput,
+  ): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/recommendations/dismiss/existing-match`,
+      { method: 'POST', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to dismiss recommendation' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to dismiss recommendation')
+    }
+  }
+
+  async dismissNewProposalRecommendation(
+    input: DismissNewProposalInput,
+  ): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/recommendations/dismiss/new-proposal`,
+      { method: 'POST', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to dismiss proposal' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to dismiss proposal')
+    }
+  }
+
+  async acceptNewFacilityProposal(
+    input: AcceptNewProposalInput,
+  ): Promise<AcceptNewProposalResult> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/facilities/recommendations/accept`,
+      { method: 'POST', body: JSON.stringify(input) },
+    )
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to create facility from proposal' }))
+      throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to create facility from proposal')
+    }
     return response.json()
   }
 

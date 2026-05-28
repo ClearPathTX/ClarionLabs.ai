@@ -3377,7 +3377,10 @@ class Facility(Base):
     name = Column(String(255), nullable=False)
     slug = Column(String(255), nullable=False)
     is_active = Column(Boolean, nullable=False, server_default=text("true"))
-    is_default = Column(Boolean, nullable=False, server_default=text("false"))
+    # NOTE: `is_default` was dropped in migration 234. Org-level
+    # attribution is now expressed via facility_id IS NULL on dependent
+    # rows; there is no longer a "default facility" row. Org-wide users
+    # are identified by OrganizationMember.role / UserFacilityAssignment.
     archived_at = Column(DateTime(timezone=True), nullable=True)
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(
@@ -3389,9 +3392,7 @@ class Facility(Base):
 
     __table_args__ = (
         UniqueConstraint("organization_id", "slug", name="uq_facilities_org_slug"),
-        # One default facility per org is enforced via a partial unique index
-        # created in the migration (Alembic can't model partial indexes
-        # cleanly via __table_args__).
+        # is_default partial unique index also dropped in migration 234.
         Index("ix_facilities_organization_id", "organization_id"),
     )
 
@@ -3441,6 +3442,89 @@ class UserFacilityAssignment(Base):
         ),
         Index("ix_ufa_user_id", "user_id"),
         Index("ix_ufa_facility_id", "facility_id"),
+    )
+
+
+class CtmSourceFacilityMapping(Base):
+    """Per-(org, tracking_source) → facility mapping (Epic 12 Phase 8a).
+
+    Lets the Settings → Facilities CTM section attribute calls based on
+    `call_level_data.tracking_source` (the CTM source label, e.g.
+    "Google Ads CTC", "Maple Moon Website") rather than CTM's
+    tracking-number sync.
+
+    `organization_ctm_tracking_numbers.facility_id` still exists for
+    other read-paths; this table is purely the workbench's mapping store.
+    """
+
+    __tablename__ = "ctm_source_facility_mappings"
+
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    tracking_source = Column(String(255), nullable=False)
+    facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "tracking_source", name="uq_ctm_source_org"),
+    )
+
+
+class FacilityRecommendationDismissal(Base):
+    """Persistent rejection of a fuzzy-matched facility recommendation.
+
+    The Settings → Facilities workbench generates two kinds of
+    recommendations: "this account looks like an existing facility" and
+    "create a new facility for this cluster of accounts." Without this
+    table the operator sees the same suggestion on every page load.
+
+    Migration 231 creates the table + dedupe unique index. The
+    recommendation service filters dismissed rows out of its output.
+    """
+
+    __tablename__ = "facility_recommendation_dismissals"
+
+    id = Column(
+        String(36),
+        primary_key=True,
+        server_default=text("gen_random_uuid()::text"),
+    )
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # 'existing_match' or 'new_proposal' — enforced via CHECK in the migration.
+    kind = Column(String(32), nullable=False)
+    platform = Column(String(16), nullable=True)
+    account_id = Column(String(64), nullable=True)
+    facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    proposed_name = Column(String(255), nullable=True)
+    dismissed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    dismissed_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
 
 
@@ -6163,7 +6247,11 @@ class OrganizationInvitation(Base):
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     invited_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     email = Column(String(255), nullable=False)
-    role = Column(String(50), nullable=False, default='member')  # admin, member, viewer
+    role = Column(String(50), nullable=False, default='rep')  # admin, manager, rep, biller
+    # Per-facility scope chosen at invite time (Epic 12 Phase 8b unified
+    # invite flow). Empty list = org-wide; on accept we create one
+    # UserFacilityAssignment row per id in this list.
+    facility_ids = Column(JSONB, nullable=False, server_default=text("'[]'::jsonb"), default=list)
     token = Column(String(64), nullable=False, unique=True, index=True)
     status = Column(String(20), nullable=False, default='pending')  # pending, accepted, expired, revoked
     expires_at = Column(DateTime, nullable=False)
@@ -6408,6 +6496,17 @@ class OrganizationMetaPage(Base):
     lead_access_status = Column(String(32), nullable=True)  # healthy | revoked | stale | unchecked
     lead_access_last_checked_at = Column(DateTime(timezone=True), nullable=True)
     lead_access_last_error = Column(Text, nullable=True)
+
+    # Epic 12 Phase 8a follow-up: pages are the canonical per-facility unit
+    # on the Meta side (1 page = 1 brand most of the time). Ad accounts may
+    # serve multiple pages, so we keep facility_id on accounts for the
+    # shared-account override case but resolve facility from page first.
+    facility_id = Column(
+        String(36),
+        ForeignKey("facilities.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     organization = relationship("Organization", back_populates="meta_pages")

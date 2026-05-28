@@ -244,8 +244,10 @@ def seed_demo_facilities(db: Session) -> None:
 
     Phase 6 made facilities load-bearing for billing, benchmark, and the
     compare_facilities analyst tool. Without real Facility rows the demo
-    org cannot exercise any of those flows. The first facility is marked
-    is_default=True (one-per-org partial unique index from migration).
+    org cannot exercise any of those flows.
+
+    Migration 234 dropped the default-facility concept; new facilities
+    are created plain (no is_default flag).
     """
     existing = db.query(Facility).filter(Facility.organization_id == DEMO_ORG_ID).count()
     if existing:
@@ -257,7 +259,6 @@ def seed_demo_facilities(db: Session) -> None:
             name=f["name"],
             slug=f"demo-facility-{idx}",
             is_active=True,
-            is_default=(idx == 0),
         ))
     db.commit()
     logger.info(f"Created {len(FACILITIES)} demo facilities for {DEMO_ORG_ID}")

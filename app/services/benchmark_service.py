@@ -252,7 +252,7 @@ def compute_facility_benchmark(
         {
           "date_range": { "start": str, "end": str },
           "facilities": [
-            { "id", "name", "is_active", "is_default",
+            { "id", "name", "is_active",
               "metrics": { "spend": {"value", "rank", "percentile", "winner"}, ... },
               "delta_vs_org_total": { "cpl": -47.2, ... },
             }, ...
@@ -398,7 +398,6 @@ def compute_facility_benchmark(
                 "name": fac.name,
                 "slug": fac.slug,
                 "is_active": fac.is_active,
-                "is_default": fac.is_default,
                 "metrics": metric_block,
                 "delta_vs_org_total": delta_vs_org,
             }

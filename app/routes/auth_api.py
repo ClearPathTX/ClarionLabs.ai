@@ -682,7 +682,6 @@ class FacilityListItem(BaseModel):
     name: str
     slug: str
     role: str  # FacilityAccessRole — kept as string for JSON serialization
-    is_default: bool
 
 
 class FacilityListResponse(BaseModel):
@@ -728,7 +727,7 @@ async def list_user_facilities(
                 Facility.organization_id == tenant.org_id,
                 Facility.is_active == True,  # noqa: E712
             )
-            .order_by(Facility.is_default.desc(), Facility.name.asc())
+            .order_by(Facility.name.asc())
             .all()
         )
         facilities = [
@@ -737,7 +736,6 @@ async def list_user_facilities(
                 name=f.name,
                 slug=f.slug,
                 role=FacilityAccessRole.ADMIN.value,
-                is_default=bool(f.is_default),
             )
             for f in rows
         ]
@@ -756,7 +754,7 @@ async def list_user_facilities(
                 Facility.organization_id == tenant.org_id,
                 Facility.is_active == True,  # noqa: E712
             )
-            .order_by(Facility.is_default.desc(), Facility.name.asc())
+            .order_by(Facility.name.asc())
             .all()
         )
         facilities = [
@@ -765,7 +763,6 @@ async def list_user_facilities(
                 name=f.name,
                 slug=f.slug,
                 role=role_str,
-                is_default=bool(f.is_default),
             )
             for f, role_str in rows
         ]

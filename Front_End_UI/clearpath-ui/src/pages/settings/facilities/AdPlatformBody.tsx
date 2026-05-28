@@ -1,12 +1,15 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Icon } from '../Icon'
 import { useToast } from '../../../components/ui/Toast'
-import type {
-  GoogleAccountInventory,
-  MetaAccountInventory,
+import {
+  saasApi,
+  type AccountCampaignRow,
+  type GoogleAccountInventory,
+  type MetaAccountInventory,
 } from '../../../services/saasApi'
 import type { UseFacilitiesMappingDataResult } from './useFacilitiesMappingData'
+import { FacilitySelect } from './FacilitySelect'
 
 interface Props {
   data: UseFacilitiesMappingDataResult
@@ -23,7 +26,7 @@ interface Props {
  */
 export function AdPlatformBody({ data, platform }: Props) {
   const toast = useToast()
-  const { facilities, inventory, recommendations, campaignOverrides } = data
+  const { facilities, inventory, recommendations } = data
 
   // Normalize accounts across platforms into a common row shape.
   type Row = {
@@ -31,6 +34,8 @@ export function AdPlatformBody({ data, platform }: Props) {
     accountName: string | null
     facilityId: string | null
     isActive: boolean
+    derivedFacilityIds: string[]
+    splitStatus: 'none' | 'partial' | 'full'
   }
 
   const rows: Row[] = useMemo(() => {
@@ -41,6 +46,8 @@ export function AdPlatformBody({ data, platform }: Props) {
         accountName: a.customer_name,
         facilityId: a.facility_id,
         isActive: a.is_active,
+        derivedFacilityIds: a.derived_facility_ids ?? [],
+        splitStatus: a.split_status ?? 'none',
       }))
     }
     return inventory.meta_accounts.map((a: MetaAccountInventory) => ({
@@ -48,6 +55,8 @@ export function AdPlatformBody({ data, platform }: Props) {
       accountName: a.account_name,
       facilityId: a.facility_id,
       isActive: a.is_active,
+      derivedFacilityIds: a.derived_facility_ids ?? [],
+      splitStatus: a.split_status ?? 'none',
     }))
   }, [inventory, platform])
 
@@ -138,6 +147,76 @@ export function AdPlatformBody({ data, platform }: Props) {
     }
   }
 
+  const handleRejectRecommendation = async (
+    accountId: string,
+    accountName: string | null,
+    facilityId: string,
+  ) => {
+    setSavingRow(accountId)
+    try {
+      await data.dismissExistingMatch({
+        platform,
+        account_id: accountId,
+        facility_id: facilityId,
+      })
+      toast.success(`Dismissed recommendation for ${accountName ?? accountId}`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to dismiss recommendation')
+    } finally {
+      setSavingRow(null)
+    }
+  }
+
+  // --- New-facility proposals (above the table)
+  const proposalsForPlatform = useMemo(() => {
+    const out = (recommendations?.new_facility_proposals ?? []).map((p) => ({
+      ...p,
+      evidence: p.evidence.filter((e) => e.platform === platform),
+    }))
+    return out.filter((p) => p.evidence.length > 0)
+  }, [recommendations, platform])
+
+  const [pendingProposal, setPendingProposal] = useState<string | null>(null)
+  const [collapsedProposals, setCollapsedProposals] = useState(false)
+
+  const handleAcceptProposal = async (proposedName: string) => {
+    const proposal = proposalsForPlatform.find((p) => p.proposed_name === proposedName)
+    if (!proposal) return
+    setPendingProposal(proposedName)
+    try {
+      const result = await data.acceptFacilityProposal({
+        proposed_name: proposedName,
+        // Send ALL evidence (both platforms) so accepting from the Meta
+        // section also pulls in the Google account in the same cluster.
+        evidence: (recommendations?.new_facility_proposals ?? [])
+          .find((p) => p.proposed_name === proposedName)
+          ?.evidence ?? proposal.evidence,
+      })
+      toast.success(
+        `Created ${result.facility.name}` +
+          (result.assigned.length
+            ? ` and linked ${result.assigned.length} account${result.assigned.length === 1 ? '' : 's'}`
+            : ''),
+      )
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to create facility')
+    } finally {
+      setPendingProposal(null)
+    }
+  }
+
+  const handleRejectProposal = async (proposedName: string) => {
+    setPendingProposal(proposedName)
+    try {
+      await data.dismissNewProposal({ proposed_name: proposedName })
+      toast.success(`Dismissed "${proposedName}"`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to dismiss proposal')
+    } finally {
+      setPendingProposal(null)
+    }
+  }
+
   // ---- Empty / pending states ----
 
   if (!inventory) {
@@ -176,6 +255,111 @@ export function AdPlatformBody({ data, platform }: Props) {
         unmapped={unmappedCount}
         noun={platform === 'google' ? 'accounts' : 'ad accounts'}
       />
+
+      {/* New-facility proposals */}
+      {proposalsForPlatform.length > 0 && (
+        <div className="card" style={{ padding: 14 }}>
+          <button
+            type="button"
+            onClick={() => setCollapsedProposals(!collapsedProposals)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              color: 'var(--ink)',
+              fontSize: 13,
+              fontWeight: 600,
+              marginBottom: collapsedProposals ? 0 : 10,
+            }}
+          >
+            <Icon name={collapsedProposals ? 'chevron_r' : 'chevron_d'} size={12} />
+            <Icon name="sparkle" size={13} />
+            <span>
+              {proposalsForPlatform.length} suggested {platformLabel.toLowerCase()}{' '}
+              {proposalsForPlatform.length === 1 ? 'facility' : 'facilities'} to create
+            </span>
+          </button>
+          {!collapsedProposals && (
+            <div style={{ display: 'grid', gap: 8 }}>
+              {proposalsForPlatform.map((p) => {
+                const pending = pendingProposal === p.proposed_name
+                return (
+                  <div
+                    key={p.proposed_name}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '8px 10px',
+                      borderRadius: 'var(--r-md)',
+                      background: 'var(--surface-2)',
+                      border: '1px solid var(--hairline)',
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, color: 'var(--ink)', fontSize: 13 }}>
+                        {p.proposed_name}
+                      </div>
+                      <div
+                        style={{
+                          color: 'var(--ink-mute)',
+                          fontSize: 11,
+                          marginTop: 2,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={p.evidence.map((e) => e.account_name).join(', ')}
+                      >
+                        {p.evidence.length} {platformLabel} account
+                        {p.evidence.length === 1 ? '' : 's'}: {p.evidence.map((e) => e.account_name).join(', ')}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={pending}
+                      onClick={() => void handleAcceptProposal(p.proposed_name)}
+                      style={{
+                        background: 'var(--accent)',
+                        color: 'var(--accent-ink, white)',
+                        border: 'none',
+                        padding: '4px 12px',
+                        borderRadius: 'var(--r-md)',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: pending ? 'not-allowed' : 'pointer',
+                        opacity: pending ? 0.6 : 1,
+                      }}
+                    >
+                      {pending ? <Loader2 size={12} className="animate-spin" /> : 'Create facility'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={pending}
+                      onClick={() => void handleRejectProposal(p.proposed_name)}
+                      title="Don't suggest this again"
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: 12,
+                        color: 'var(--ink-mute)',
+                        cursor: pending ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filter */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -239,9 +423,6 @@ export function AdPlatformBody({ data, platform }: Props) {
               const isMappedToRec = rec && r.facilityId === rec.facility_id
               const isExpanded = expandedRow === r.accountId
               const isSaving = savingRow === r.accountId
-              const ownOverrides = campaignOverrides.filter(
-                (o) => o.platform === platform && o.account_id === r.accountId,
-              )
               return (
                 <div key={r.accountId}>
                   <div role="row" style={accountRowStyle(false)}>
@@ -261,22 +442,21 @@ export function AdPlatformBody({ data, platform }: Props) {
                       </div>
                     </div>
                     <div role="cell">
-                      <select
-                        value={r.facilityId ?? ''}
-                        disabled={isSaving}
-                        onChange={(e) =>
-                          void handleAssign(r.accountId, r.accountName, e.target.value)
-                        }
-                        aria-label={`Facility for ${r.accountName ?? r.accountId}`}
-                        style={facilitySelectStyle()}
-                      >
-                        <option value="">Unmapped</option>
-                        {activeFacilities.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </select>
+                      {r.splitStatus === 'full' ? (
+                        <SplitBadge
+                          derivedFacilityIds={r.derivedFacilityIds}
+                          facilityNameById={facilityNameById}
+                        />
+                      ) : (
+                        <FacilitySelect
+                          value={r.facilityId ?? ''}
+                          disabled={isSaving}
+                          onChange={(v) => void handleAssign(r.accountId, r.accountName, v)}
+                          ariaLabel={`Facility for ${r.accountName ?? r.accountId}`}
+                          options={activeFacilities.map((f) => ({ value: f.id, label: f.name }))}
+                          size="sm"
+                        />
+                      )}
                     </div>
                     <div role="cell" style={{ textAlign: 'center' }}>
                       <button
@@ -289,38 +469,57 @@ export function AdPlatformBody({ data, platform }: Props) {
                         style={{ padding: '2px 8px' }}
                       >
                         <Icon name={isExpanded ? 'chevron_d' : 'chevron_r'} size={12} />
-                        <span style={{ fontSize: 11, marginLeft: 4 }}>
-                          {ownOverrides.length > 0
-                            ? `${ownOverrides.length} split${ownOverrides.length === 1 ? '' : 's'}`
-                            : 'Split'}
-                        </span>
+                        <span style={{ fontSize: 11, marginLeft: 4 }}>Split</span>
                       </button>
                     </div>
                     <div role="cell">
                       {isSaving ? (
                         <Loader2 size={13} className="animate-spin" style={{ color: 'var(--accent)' }} />
                       ) : rec && !isMappedToRec ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleApplyRecommendation(
-                              r.accountId,
-                              r.accountName,
-                              rec.facility_id,
-                              rec.facility_name,
-                            )
-                          }
-                          style={recommendationChipStyle()}
-                          title={`Confidence ${Math.round(rec.score * 100)}%`}
-                        >
-                          <Icon name="sparkle" size={11} />
-                          <span>
-                            Looks like <strong>{rec.facility_name}</strong> — apply
-                          </span>
-                          <span style={{ fontFamily: 'var(--f-mono)', fontSize: 10, opacity: 0.75 }}>
-                            {Math.round(rec.score * 100)}%
-                          </span>
-                        </button>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleApplyRecommendation(
+                                r.accountId,
+                                r.accountName,
+                                rec.facility_id,
+                                rec.facility_name,
+                              )
+                            }
+                            style={recommendationChipStyle()}
+                            title={`Confidence ${Math.round(rec.score * 100)}%`}
+                          >
+                            <Icon name="sparkle" size={11} />
+                            <span>
+                              Looks like <strong>{rec.facility_name}</strong> — apply
+                            </span>
+                            <span style={{ fontFamily: 'var(--f-mono)', fontSize: 10, opacity: 0.75 }}>
+                              {Math.round(rec.score * 100)}%
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleRejectRecommendation(
+                                r.accountId,
+                                r.accountName,
+                                rec.facility_id,
+                              )
+                            }
+                            title="Don't suggest this again"
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: 'var(--ink-mute)',
+                              cursor: 'pointer',
+                              padding: '2px 4px',
+                              fontSize: 11,
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
                       ) : (
                         <span style={{ color: 'var(--ink-mute)', fontSize: 12 }}>—</span>
                       )}
@@ -334,7 +533,6 @@ export function AdPlatformBody({ data, platform }: Props) {
                       platform={platform}
                       accountId={r.accountId}
                       accountName={r.accountName}
-                      overrides={ownOverrides}
                       activeFacilities={activeFacilities}
                       facilityNameById={facilityNameById}
                     />
@@ -351,6 +549,11 @@ export function AdPlatformBody({ data, platform }: Props) {
 
 // ---------------------------------------------------------------------------
 // Campaign-override panel (Zone B, inline below an account row)
+//
+// Rewritten: lists every campaign on the account from the platform's own
+// campaign table, plus shows current override (if any) per row. The user
+// just picks a facility in the dropdown to split that campaign to it. No
+// more typing campaign IDs blind.
 // ---------------------------------------------------------------------------
 
 interface CampaignOverridePanelProps {
@@ -358,7 +561,6 @@ interface CampaignOverridePanelProps {
   platform: 'google' | 'meta'
   accountId: string
   accountName: string | null
-  overrides: UseFacilitiesMappingDataResult['campaignOverrides']
   activeFacilities: UseFacilitiesMappingDataResult['facilities']
   facilityNameById: Map<string, string>
 }
@@ -367,53 +569,119 @@ function CampaignOverridePanel({
   data,
   platform,
   accountId,
-  overrides,
+  accountName,
   activeFacilities,
   facilityNameById,
 }: CampaignOverridePanelProps) {
   const toast = useToast()
-  const [showForm, setShowForm] = useState(false)
-  const [campaignId, setCampaignId] = useState('')
-  const [campaignName, setCampaignName] = useState('')
-  const [facilityId, setFacilityId] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [campaigns, setCampaigns] = useState<AccountCampaignRow[]>([])
+  const [accountFacilityId, setAccountFacilityId] = useState<string | null>(null)
+  const [savingCampaignId, setSavingCampaignId] = useState<string | null>(null)
+  const [filter, setFilter] = useState('')
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!campaignId.trim() || !facilityId) return
-    setSubmitting(true)
+  const accountFacilityName = accountFacilityId
+    ? facilityNameById.get(accountFacilityId) ?? 'Unknown'
+    : 'Unmapped'
+
+  const reload = useCallback(async () => {
+    setLoading(true)
+    setError(null)
     try {
-      await data.createCampaignOverride({
-        facility_id: facilityId,
-        platform,
-        account_id: accountId,
-        campaign_id: campaignId.trim(),
-        campaign_name: campaignName.trim() || null,
-      })
-      toast.success('Override created')
-      setCampaignId('')
-      setCampaignName('')
-      setFacilityId('')
-      setShowForm(false)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to create override')
+      const res = await saasApi.listAccountCampaigns(platform, accountId)
+      setCampaigns(res.campaigns)
+      setAccountFacilityId(res.account_facility_id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to load campaigns')
     } finally {
-      setSubmitting(false)
+      setLoading(false)
+    }
+  }, [platform, accountId])
+
+  useEffect(() => {
+    void reload()
+  }, [reload])
+
+  // Per-row commit: pick a facility = create override; pick "Inherit" = delete
+  // the existing override row (no-op when none exists).
+  const handleAssign = async (row: AccountCampaignRow, newFacilityId: string) => {
+    const target = newFacilityId || null
+    if (target === row.facility_id) return // unchanged
+
+    setSavingCampaignId(row.campaign_id)
+    try {
+      // Case A: was already overridden — delete the old row first so we
+      // don't trip the unique constraint on (platform, account_id, campaign_id).
+      if (row.override_id) {
+        await data.deleteCampaignOverride(row.override_id)
+      }
+      // Case B: assigning to a real facility — write the new override.
+      if (target) {
+        await data.createCampaignOverride({
+          facility_id: target,
+          platform,
+          account_id: accountId,
+          campaign_id: row.campaign_id,
+          campaign_name: row.campaign_name,
+        })
+      }
+      toast.success(
+        target
+          ? `${row.campaign_name ?? row.campaign_id} → ${facilityNameById.get(target) ?? 'facility'}`
+          : `${row.campaign_name ?? row.campaign_id} now inherits account default`,
+      )
+      await reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to update split')
+    } finally {
+      setSavingCampaignId(null)
     }
   }
 
-  const handleDelete = async (overrideId: string) => {
-    setDeletingId(overrideId)
+  // Apply a facility to every campaign that matches the filter — handy when
+  // a name prefix cleanly partitions an account ("Daylight_*" → Daylight,
+  // "Skylight_*" → Skylight).
+  const handleBulkAssign = async (facilityId: string) => {
+    const targets = visibleCampaigns.filter((c) => c.facility_id !== facilityId)
+    if (targets.length === 0) return
+    const ok = window.confirm(
+      `Move ${targets.length} campaign${targets.length === 1 ? '' : 's'} matching "${filter}" to ${facilityNameById.get(facilityId) ?? 'facility'}?`,
+    )
+    if (!ok) return
+    setSavingCampaignId('__bulk__')
     try {
-      await data.deleteCampaignOverride(overrideId)
-      toast.success('Override removed')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to delete override')
+      for (const row of targets) {
+        if (row.override_id) await data.deleteCampaignOverride(row.override_id)
+        await data.createCampaignOverride({
+          facility_id: facilityId,
+          platform,
+          account_id: accountId,
+          campaign_id: row.campaign_id,
+          campaign_name: row.campaign_name,
+        })
+      }
+      toast.success(
+        `Moved ${targets.length} campaign${targets.length === 1 ? '' : 's'} to ${facilityNameById.get(facilityId) ?? 'facility'}`,
+      )
+      await reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Bulk assign failed')
     } finally {
-      setDeletingId(null)
+      setSavingCampaignId(null)
     }
   }
+
+  const visibleCampaigns = useMemo(() => {
+    const q = filter.trim().toLowerCase()
+    if (!q) return campaigns
+    return campaigns.filter((c) => {
+      const hay = `${c.campaign_name ?? ''} ${c.campaign_id}`.toLowerCase()
+      return hay.includes(q)
+    })
+  }, [campaigns, filter])
+
+  const splitCount = campaigns.filter((c) => c.override_id != null).length
 
   return (
     <div
@@ -421,157 +689,349 @@ function CampaignOverridePanel({
         background: 'var(--surface-2)',
         borderTop: '1px solid var(--hairline)',
         borderBottom: '1px solid var(--hairline)',
-        padding: '12px 16px 12px 32px',
+        padding: '14px 16px 14px 32px',
       }}
     >
+      {/* Header */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: 8,
+          gap: 12,
+          marginBottom: 10,
         }}
       >
-        <div
-          style={{
-            fontFamily: 'var(--f-mono)',
-            fontSize: 11,
-            letterSpacing: '0.14em',
-            textTransform: 'uppercase',
-            color: 'var(--ink-mute)',
-          }}
-        >
-          Campaign overrides
+        <div>
+          <div
+            style={{
+              fontFamily: 'var(--f-mono)',
+              fontSize: 11,
+              letterSpacing: '0.14em',
+              textTransform: 'uppercase',
+              color: 'var(--ink-mute)',
+            }}
+          >
+            Split account by campaign
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 4 }}>
+            Each campaign on <strong>{accountName ?? accountId}</strong> inherits{' '}
+            <strong>{accountFacilityName}</strong> by default. Pick a different facility on any row
+            to route just that campaign elsewhere.
+            {campaigns.length > 0 && (
+              <>
+                {' '}
+                <span style={{ color: 'var(--ink-mute)' }}>
+                  · {splitCount} of {campaigns.length} currently split
+                </span>
+              </>
+            )}
+          </div>
         </div>
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => setShowForm((s) => !s)}
+          className="btn btn-ghost btn-sm"
+          onClick={() => void reload()}
+          disabled={loading}
+          aria-label="Reload campaigns"
+          style={{ flexShrink: 0 }}
         >
-          <Icon name={showForm ? 'x' : 'plus'} size={12} />
-          {showForm ? 'Cancel' : 'Add override'}
+          <Icon name="refresh" size={12} />
+          {loading ? 'Loading…' : 'Reload'}
         </button>
       </div>
 
-      {overrides.length === 0 && !showForm && (
-        <div style={{ color: 'var(--ink-soft)', fontSize: 12, fontStyle: 'italic' }}>
-          No campaign-level overrides for this account. Click <strong>+ Add override</strong> to pin
-          a specific campaign ID to a facility — useful when one account serves multiple facilities.
+      {error && (
+        <div
+          style={{
+            padding: 10,
+            background: 'var(--danger-soft, rgba(220, 38, 38, 0.1))',
+            border: '1px solid var(--danger, #c44)',
+            color: 'var(--danger, #c44)',
+            borderRadius: 'var(--r-md, 8px)',
+            fontSize: 13,
+            marginBottom: 8,
+          }}
+        >
+          {error}
         </div>
       )}
 
-      {showForm && (
-        <form
-          onSubmit={handleSubmit}
-          style={{
-            display: 'flex',
-            gap: 6,
-            flexWrap: 'wrap',
-            padding: 8,
-            background: 'var(--surface-1, var(--surface-2))',
-            border: '1px solid var(--hairline)',
-            borderRadius: 'var(--r-md)',
-            marginBottom: overrides.length > 0 ? 8 : 0,
-          }}
-        >
-          <input
-            type="text"
-            placeholder="Campaign ID"
-            value={campaignId}
-            onChange={(e) => setCampaignId(e.target.value)}
-            disabled={submitting}
-            required
-            style={{
-              ...textInputStyle(),
-              flex: 1,
-              minWidth: 140,
-              fontFamily: 'var(--f-mono)',
-            }}
-          />
-          <input
-            type="text"
-            placeholder="Campaign name (optional)"
-            value={campaignName}
-            onChange={(e) => setCampaignName(e.target.value)}
-            disabled={submitting}
-            style={{ ...textInputStyle(), flex: 1.5, minWidth: 160 }}
-          />
-          <select
-            value={facilityId}
-            onChange={(e) => setFacilityId(e.target.value)}
-            disabled={submitting}
-            required
-            style={{ ...facilitySelectStyle(), minWidth: 140 }}
-          >
-            <option value="">Pick facility…</option>
-            {activeFacilities.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            className="btn btn-primary btn-sm"
-            disabled={submitting || !campaignId.trim() || !facilityId}
-          >
-            {submitting ? <Loader2 size={12} className="animate-spin" /> : <Icon name="plus" size={12} />}
-            Add
-          </button>
-        </form>
+      {!loading && !error && campaigns.length === 0 && (
+        <div style={{ color: 'var(--ink-soft)', fontSize: 12, fontStyle: 'italic' }}>
+          No campaigns found for this account. The platform may not have synced
+          this account's campaigns yet, or the account has no campaigns.
+        </div>
       )}
 
-      {overrides.length > 0 && (
-        <div style={{ display: 'grid', gap: 4 }}>
-          {overrides.map((o) => (
+      {campaigns.length > 0 && (
+        <>
+          {/* Filter + bulk-assign */}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
             <div
-              key={o.id}
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 10,
-                padding: '6px 10px',
+                gap: 6,
+                flex: 1,
                 background: 'var(--surface-1, transparent)',
                 border: '1px solid var(--hairline)',
-                borderRadius: 'var(--r-sm)',
-                fontSize: 12,
+                borderRadius: 'var(--r-md, 8px)',
+                padding: '4px 8px',
               }}
             >
-              <span style={{ color: 'var(--ink)', fontWeight: 500 }}>
-                {o.campaign_name ?? <em style={{ color: 'var(--ink-mute)' }}>unnamed</em>}
-              </span>
-              <span style={{ fontFamily: 'var(--f-mono)', fontSize: 11, color: 'var(--ink-mute)' }}>
-                {o.campaign_id}
-              </span>
-              <span style={{ flex: 1, color: 'var(--ink-mute)' }}>→</span>
-              <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                {facilityNameById.get(o.facility_id) ?? 'Unknown facility'}
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => void handleDelete(o.id)}
-                disabled={deletingId === o.id}
-                aria-label="Delete override"
-                style={{ padding: 2, color: 'var(--danger, #c44)' }}
-              >
-                {deletingId === o.id ? (
-                  <Loader2 size={12} className="animate-spin" />
-                ) : (
-                  <Icon name="x" size={12} />
-                )}
-              </button>
+              <Icon name="search" size={13} />
+              <input
+                type="text"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter by campaign name or ID…"
+                style={{
+                  flex: 1,
+                  border: 'none',
+                  outline: 'none',
+                  background: 'transparent',
+                  color: 'var(--ink)',
+                  fontSize: 12,
+                }}
+              />
             </div>
-          ))}
-        </div>
+            {filter.trim() && visibleCampaigns.length > 0 && (
+              <div style={{ minWidth: 220 }}>
+                <FacilitySelect
+                  value=""
+                  onChange={(v) => v && void handleBulkAssign(v)}
+                  placeholder={`Bulk-assign ${visibleCampaigns.length} match${visibleCampaigns.length === 1 ? '' : 'es'}…`}
+                  unmappedLabel={null}
+                  ariaLabel="Bulk assign matching campaigns"
+                  options={activeFacilities.map((f) => ({ value: f.id, label: f.name }))}
+                  size="sm"
+                  disabled={savingCampaignId === '__bulk__'}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Campaign list */}
+          <div
+            style={{
+              display: 'grid',
+              gap: 0,
+              background: 'var(--surface-1, transparent)',
+              border: '1px solid var(--hairline)',
+              borderRadius: 'var(--r-md, 8px)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              role="row"
+              style={campaignRowStyle(true)}
+            >
+              <div>Campaign</div>
+              <div>Status</div>
+              <div>Facility</div>
+            </div>
+            {visibleCampaigns.map((c) => {
+              const isSaving = savingCampaignId === c.campaign_id || savingCampaignId === '__bulk__'
+              const isSplit = c.override_id != null
+              return (
+                <div key={c.campaign_id} role="row" style={campaignRowStyle(false)}>
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 500,
+                        color: 'var(--ink)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {c.campaign_name ?? <em style={{ color: 'var(--ink-mute)' }}>unnamed</em>}
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: 'var(--f-mono)',
+                        fontSize: 10,
+                        color: 'var(--ink-mute)',
+                        marginTop: 2,
+                      }}
+                    >
+                      {c.campaign_id}
+                    </div>
+                  </div>
+                  <div>
+                    <CampaignStatusBadge status={c.status} />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <FacilitySelect
+                        value={c.facility_id ?? ''}
+                        onChange={(v) => void handleAssign(c, v)}
+                        disabled={isSaving}
+                        unmappedLabel={`Inherit (${accountFacilityName})`}
+                        ariaLabel={`Facility for ${c.campaign_name ?? c.campaign_id}`}
+                        options={activeFacilities.map((f) => ({ value: f.id, label: f.name }))}
+                        size="sm"
+                      />
+                    </div>
+                    {isSaving && (
+                      <Loader2 size={12} className="animate-spin" style={{ color: 'var(--accent)' }} />
+                    )}
+                    {isSplit && !isSaving && (
+                      <span
+                        title="This campaign is pinned to a non-default facility"
+                        style={{
+                          fontSize: 9,
+                          fontWeight: 700,
+                          color: 'var(--accent)',
+                          padding: '1px 5px',
+                          border: '1px solid var(--accent)',
+                          borderRadius: 999,
+                        }}
+                      >
+                        SPLIT
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+            {visibleCampaigns.length === 0 && (
+              <div
+                style={{
+                  padding: 12,
+                  textAlign: 'center',
+                  color: 'var(--ink-mute)',
+                  fontSize: 12,
+                  fontStyle: 'italic',
+                }}
+              >
+                No campaigns match "{filter}".
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
+  )
+}
+
+function campaignRowStyle(isHead: boolean): React.CSSProperties {
+  return {
+    display: 'grid',
+    gridTemplateColumns: '2fr 0.7fr 1.6fr',
+    gap: 10,
+    padding: '8px 12px',
+    alignItems: 'center',
+    borderBottom: isHead ? '1px solid var(--hairline)' : '1px solid var(--hairline)',
+    background: isHead ? 'var(--surface-2)' : 'transparent',
+    fontSize: isHead ? 10 : 12,
+    color: isHead ? 'var(--ink-mute)' : 'var(--ink)',
+    textTransform: isHead ? 'uppercase' : undefined,
+    letterSpacing: isHead ? '0.06em' : undefined,
+    fontWeight: isHead ? 600 : undefined,
+    fontFamily: isHead ? 'var(--f-mono)' : undefined,
+  }
+}
+
+function CampaignStatusBadge({ status }: { status: string | null }) {
+  const s = (status ?? '').toUpperCase()
+  const isActive = s === 'ACTIVE' || s === 'ENABLED' || s === 'SERVING'
+  const isPaused = s === 'PAUSED'
+  const color = isActive
+    ? 'var(--ok, #16a34a)'
+    : isPaused
+    ? 'var(--warn, #d97706)'
+    : 'var(--ink-mute)'
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        fontSize: 10,
+        color,
+        fontFamily: 'var(--f-mono)',
+        letterSpacing: '0.04em',
+      }}
+    >
+      <span
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: '50%',
+          background: color,
+          flexShrink: 0,
+        }}
+      />
+      {s || 'UNKNOWN'}
+    </span>
   )
 }
 
 // ---------------------------------------------------------------------------
 // Shared styles
 // ---------------------------------------------------------------------------
+
+function SplitBadge({
+  derivedFacilityIds,
+  facilityNameById,
+}: {
+  derivedFacilityIds: string[]
+  facilityNameById: Map<string, string>
+}) {
+  const names = derivedFacilityIds
+    .map((id) => facilityNameById.get(id))
+    .filter((n): n is string => Boolean(n))
+  const label =
+    names.length === 0
+      ? 'Split'
+      : names.length === 1
+      ? `Split → ${names[0]}`
+      : `Split across ${names.length} facilities`
+  const title = names.join(', ')
+  return (
+    <div
+      title={title}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '6px 10px',
+        background: 'transparent',
+        border: '1px solid var(--accent)',
+        borderRadius: 'var(--r-md, 8px)',
+        fontSize: 12,
+        color: 'var(--accent)',
+        fontWeight: 600,
+      }}
+    >
+      <span
+        style={{
+          fontFamily: 'var(--f-mono)',
+          fontSize: 9,
+          letterSpacing: '0.08em',
+          background: 'var(--accent)',
+          color: 'var(--accent-ink, white)',
+          padding: '1px 6px',
+          borderRadius: 999,
+        }}
+      >
+        SPLIT
+      </span>
+      <span
+        style={{
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          maxWidth: 220,
+        }}
+      >
+        {label}
+      </span>
+    </div>
+  )
+}
 
 function accountRowStyle(isHead: boolean): React.CSSProperties {
   return {
@@ -590,30 +1050,7 @@ function accountRowStyle(isHead: boolean): React.CSSProperties {
   }
 }
 
-function facilitySelectStyle(): React.CSSProperties {
-  return {
-    width: '100%',
-    background: 'var(--surface-2)',
-    border: '1px solid var(--hairline)',
-    borderRadius: 'var(--r-md)',
-    color: 'var(--ink)',
-    fontSize: 13,
-    padding: '6px 8px',
-    outline: 'none',
-  }
-}
 
-function textInputStyle(): React.CSSProperties {
-  return {
-    background: 'var(--surface-2)',
-    border: '1px solid var(--hairline)',
-    borderRadius: 'var(--r-md)',
-    color: 'var(--ink)',
-    fontSize: 13,
-    padding: '6px 10px',
-    outline: 'none',
-  }
-}
 
 function recommendationChipStyle(): React.CSSProperties {
   return {

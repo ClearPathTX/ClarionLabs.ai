@@ -3,6 +3,8 @@ import { Loader2 } from 'lucide-react'
 import { Icon } from '../Icon'
 import { useToast } from '../../../components/ui/Toast'
 import type { UseFacilitiesMappingDataResult } from './useFacilitiesMappingData'
+import { FacilitySelect } from './FacilitySelect'
+import { FacilityFirstMapper, type MapperSource } from './FacilityFirstMapper'
 
 interface Props {
   data: UseFacilitiesMappingDataResult
@@ -37,7 +39,13 @@ export function SFSourcesBody({ data }: Props) {
 
   const sortedRows = useMemo(() => {
     const rows = inventory?.salesforce_lead_sources ?? []
-    return [...rows].sort((a, b) => b.lead_count - a.lead_count)
+    // Sort by combined volume (leads + opportunities) — both contribute
+    // attribution weight.
+    return [...rows].sort(
+      (a, b) =>
+        (b.lead_count + b.opportunity_count) -
+        (a.lead_count + a.opportunity_count),
+    )
   }, [inventory])
 
   const mappedCount = sortedRows.filter((r) => r.override_id != null).length
@@ -52,6 +60,53 @@ export function SFSourcesBody({ data }: Props) {
   }, [sortedRows, filter])
 
   const [savingValue, setSavingValue] = useState<string | null>(null)
+  const [view, setView] = useState<'by-facility' | 'by-source'>('by-facility')
+
+  const mapperSources: MapperSource[] = useMemo(
+    () =>
+      sortedRows.map((r) => {
+        const total = r.lead_count + r.opportunity_count
+        const sublineParts: string[] = []
+        if (r.lead_count > 0) sublineParts.push(`${r.lead_count.toLocaleString()} lead${r.lead_count === 1 ? '' : 's'}`)
+        if (r.opportunity_count > 0) sublineParts.push(`${r.opportunity_count.toLocaleString()} opp${r.opportunity_count === 1 ? '' : 's'}`)
+        const badges: string[] = []
+        // Tag rows that only appear in opportunities (Purchased List,
+        // Partner, Webinar in the internal org's data) so the operator
+        // knows the row's data origin at a glance.
+        if (r.in_opportunities && !r.in_leads) badges.push('opps only')
+        return {
+          key: r.source_value,
+          label: r.source_value,
+          subline: sublineParts.join(' · ') || null,
+          volume: total,
+          currentFacilityId: r.facility_id,
+          badges,
+        }
+      }),
+    [sortedRows],
+  )
+
+  // Unified assign-by-key helper for the FacilityFirstMapper. Maps to the
+  // existing create/update/delete trio based on current state.
+  const assignSfSource = async (sourceValue: string, facilityId: string | null) => {
+    const row = sortedRows.find((r) => r.source_value === sourceValue)
+    if (!row) return
+    if (!row.override_id && facilityId == null) return
+    if (!row.override_id && facilityId) {
+      await data.createLeadSourceOverride({
+        facility_id: facilityId,
+        source_value: sourceValue,
+      })
+      return
+    }
+    if (row.override_id && facilityId == null) {
+      await data.deleteLeadSourceOverride(row.override_id)
+      return
+    }
+    if (row.override_id && facilityId && facilityId !== row.facility_id) {
+      await data.updateLeadSourceOverride(row.override_id, { facility_id: facilityId })
+    }
+  }
 
   const handleChange = async (
     row: (typeof sortedRows)[number],
@@ -120,7 +175,9 @@ export function SFSourcesBody({ data }: Props) {
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
-      {/* Coverage row */}
+      {/* View toggle + coverage */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <ViewToggle view={view} onChange={setView} />
       <div
         style={{
           display: 'flex',
@@ -149,8 +206,18 @@ export function SFSourcesBody({ data }: Props) {
             · <strong>{unmappedCount}</strong> unmapped
           </span>
         )}
+        </div>
       </div>
 
+      {view === 'by-facility' ? (
+        <FacilityFirstMapper
+          facilities={facilities}
+          sources={mapperSources}
+          sourceNoun="lead source"
+          onAssign={assignSfSource}
+        />
+      ) : (
+        <>
       {/* Filter */}
       <div
         style={{
@@ -232,29 +299,16 @@ export function SFSourcesBody({ data }: Props) {
                     {r.lead_count.toLocaleString()} leads
                   </div>
                   <div role="cell" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <select
-                      value={r.facility_id ?? ''}
-                      disabled={isSaving}
-                      onChange={(e) => void handleChange(r, e.target.value)}
-                      aria-label={`Facility for ${r.source_value}`}
-                      style={{
-                        flex: 1,
-                        background: 'var(--surface-2)',
-                        border: '1px solid var(--hairline)',
-                        borderRadius: 'var(--r-md)',
-                        color: 'var(--ink)',
-                        fontSize: 13,
-                        padding: '6px 8px',
-                        outline: 'none',
-                      }}
-                    >
-                      <option value="">Unmapped</option>
-                      {activeFacilities.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div style={{ flex: 1 }}>
+                      <FacilitySelect
+                        value={r.facility_id ?? ''}
+                        disabled={isSaving}
+                        onChange={(v) => void handleChange(r, v)}
+                        ariaLabel={`Facility for ${r.source_value}`}
+                        options={activeFacilities.map((f) => ({ value: f.id, label: f.name }))}
+                        size="sm"
+                      />
+                    </div>
                     {isSaving && (
                       <Loader2 size={13} className="animate-spin" style={{ color: 'var(--accent)' }} />
                     )}
@@ -265,6 +319,48 @@ export function SFSourcesBody({ data }: Props) {
           )}
         </div>
       </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function ViewToggle({
+  view,
+  onChange,
+}: {
+  view: 'by-facility' | 'by-source'
+  onChange: (v: 'by-facility' | 'by-source') => void
+}) {
+  return (
+    <div
+      style={{
+        display: 'inline-flex',
+        background: 'var(--surface-2)',
+        border: '1px solid var(--hairline)',
+        borderRadius: 'var(--r-md)',
+        padding: 2,
+      }}
+    >
+      {(['by-facility', 'by-source'] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          onClick={() => onChange(v)}
+          style={{
+            padding: '4px 10px',
+            fontSize: 12,
+            fontWeight: 600,
+            background: view === v ? 'var(--surface-1, white)' : 'transparent',
+            color: view === v ? 'var(--ink)' : 'var(--ink-mute)',
+            border: 'none',
+            borderRadius: 'var(--r-sm, 4px)',
+            cursor: 'pointer',
+          }}
+        >
+          {v === 'by-facility' ? 'By facility' : 'By source'}
+        </button>
+      ))}
     </div>
   )
 }

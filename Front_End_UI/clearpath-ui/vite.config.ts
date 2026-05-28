@@ -61,7 +61,11 @@ export default defineConfig({
       '/activity': spaProxyConfig,
       '/token-usage': proxyConfig,
       '/job-status': proxyConfig,
-      '/synth-report': proxyConfig,
+      // Shares a prefix with the SPA page /synth-report, so browser
+      // navigation (Accept: text/html) must fall back to index.html.
+      // Sub-paths like /synth-report/kpis return JSON and proxy through
+      // to the backend normally.
+      '/synth-report': spaProxyConfig,
       '/live-coach': spaProxyConfig,
       '/command-center': proxyConfig,
       // B Notes — frontend uses /api/b-notes (prod nginx strips /api).

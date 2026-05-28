@@ -71,24 +71,12 @@ def _resolve_meta_lead_facility(
                     f"campaign={campaign_id}: {e}"
                 )
 
-    # Fallback: organization's default facility.
-    try:
-        default_fac = (
-            db.query(Facility.id)
-            .filter(
-                Facility.organization_id == organization_id,
-                Facility.is_default == True,  # noqa: E712
-                Facility.is_active == True,  # noqa: E712
-            )
-            .scalar()
-        )
-        return default_fac
-    except Exception as e:
-        logger.warning(
-            f"[META-WEBHOOK] default-facility lookup failed for org "
-            f"{organization_id}: {e}"
-        )
-        return None
+    # No campaign/page/account match → leave the lead org-attributed
+    # (facility_id = NULL). The default-facility concept was dropped in
+    # migration 234; org-level rows aggregate these naturally and the
+    # Settings → Facilities recommender will surface unmapped leads for
+    # the operator to bucket later.
+    return None
 
 META_GRAPH_API_URL = "https://graph.facebook.com/v21.0"
 

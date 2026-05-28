@@ -6,10 +6,10 @@ import { RequireCapability } from '../../../components/auth/RequireCapability'
 import { useFacilitiesMappingData } from '../facilities/useFacilitiesMappingData'
 import { FacilitiesBody } from '../facilities/FacilitiesBody'
 import { AdPlatformBody } from '../facilities/AdPlatformBody'
+import { MetaPagesBody } from '../facilities/MetaPagesBody'
 import { GA4Body } from '../facilities/GA4Body'
 import { CTMBody } from '../facilities/CTMBody'
 import { SFSourcesBody } from '../facilities/SFSourcesBody'
-import { UserAccessBody } from '../facilities/UserAccessBody'
 
 /**
  * Settings → Facilities (Epic 12 Phase 8a).
@@ -23,10 +23,10 @@ type FacilitiesSectionId =
   | 'facilities'
   | 'google'
   | 'meta'
+  | 'meta-pages'
   | 'ga4'
   | 'ctm'
   | 'sf-sources'
-  | 'users'
 
 interface SectionDef {
   id: FacilitiesSectionId
@@ -67,6 +67,15 @@ const SECTIONS: SectionDef[] = [
     sub: 'Map Meta (Facebook + Instagram) ad accounts to facilities. Supports campaign-level overrides for shared accounts.',
   },
   {
+    id: 'meta-pages',
+    num: '03b',
+    icon: 'funnel',
+    iconKind: 'rose',
+    name: 'Meta Pages',
+    eyebrow: 'Lead source',
+    sub: 'Map Facebook pages to facilities. One page = one facility, usually. Meta lead attribution flows page → facility; ad accounts linked to a page inherit the mapping automatically.',
+  },
+  {
     id: 'ga4',
     num: '04',
     icon: 'activity',
@@ -93,15 +102,9 @@ const SECTIONS: SectionDef[] = [
     eyebrow: 'Lead attribution',
     sub: 'Map Salesforce lead source values to facilities. Optional secondary filter for sources that need splitting.',
   },
-  {
-    id: 'users',
-    num: '07',
-    icon: 'users',
-    iconKind: '',
-    name: 'User Access',
-    eyebrow: 'Per-facility access',
-    sub: 'Limit specific users to specific facilities. Org admins automatically see every facility — manage them in Team settings.',
-  },
+  // User Access tab removed (Epic 12 Phase 8b). Role + facility scope
+  // are now managed in one place on the Team settings page via the
+  // Manage Member modal.
 ]
 
 type SectionStatus = 'complete' | 'partial' | 'empty'
@@ -151,6 +154,7 @@ export function FacilitiesPage() {
 
     const google = tally(inv?.google_accounts)
     const meta = tally(inv?.meta_accounts)
+    const metaPages = tally(inv?.meta_pages)
     const ga4 = tally(inv?.ga4_properties)
     const ctm = tally(inv?.ctm_tracking_numbers)
     // SF lead sources don't have is_active, and "done" means override_id is present.
@@ -172,25 +176,25 @@ export function FacilitiesPage() {
       facilities: facilityCount >= 1 ? 'complete' : 'empty',
       google: fromCoverage(google),
       meta: fromCoverage(meta),
+      'meta-pages': fromCoverage(metaPages),
       ga4: fromCoverage(ga4),
       ctm: fromCoverage(ctm),
       'sf-sources': fromCoverage(sf),
-      users: facilityCount >= 1 ? 'complete' : 'empty',
     }
     const progressMap: Record<FacilitiesSectionId, { done: number; total: number }> = {
       facilities: { done: facilityCount, total: Math.max(1, facilityCount) },
       google,
       meta,
+      'meta-pages': metaPages,
       ga4,
       ctm,
       'sf-sources': sf,
-      users: { done: 0, total: 0 },
     }
     return { statusMap, progressMap }
   }, [data.facilities, data.inventory])
 
   // Overall mapping coverage across the five inventory sections only.
-  const inventorySections: FacilitiesSectionId[] = ['google', 'meta', 'ga4', 'ctm', 'sf-sources']
+  const inventorySections: FacilitiesSectionId[] = ['google', 'meta', 'meta-pages', 'ga4', 'ctm', 'sf-sources']
   const totalItems = inventorySections.reduce((a, id) => a + progressMap[id].total, 0)
   const mappedItems = inventorySections.reduce((a, id) => a + progressMap[id].done, 0)
   const completePct = totalItems > 0 ? Math.round((mappedItems / totalItems) * 100) : 0
@@ -321,7 +325,7 @@ export function FacilitiesPage() {
           <div className="sfx-stat-eye">Facilities</div>
           <div className="sfx-stat-val">{data.facilities.length}</div>
           <div className="sfx-stat-sub">
-            {data.facilities.find((f) => f.is_default)?.name ?? 'No default set'}
+            {data.facilities.filter((f) => f.is_active).length} active
           </div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>
@@ -438,10 +442,10 @@ export function FacilitiesPage() {
             {active.id === 'facilities' && <FacilitiesBody data={data} />}
             {active.id === 'google' && <AdPlatformBody data={data} platform="google" />}
             {active.id === 'meta' && <AdPlatformBody data={data} platform="meta" />}
+            {active.id === 'meta-pages' && <MetaPagesBody data={data} />}
             {active.id === 'ga4' && <GA4Body data={data} />}
             {active.id === 'ctm' && <CTMBody data={data} />}
             {active.id === 'sf-sources' && <SFSourcesBody data={data} />}
-            {active.id === 'users' && <UserAccessBody data={data} />}
           </div>
 
           <div className="sfx-pane-foot">

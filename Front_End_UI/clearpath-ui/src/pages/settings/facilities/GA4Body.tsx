@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react'
 import { Icon } from '../Icon'
 import { useToast } from '../../../components/ui/Toast'
 import type { UseFacilitiesMappingDataResult } from './useFacilitiesMappingData'
+import { FacilitySelect } from './FacilitySelect'
 
 interface Props {
   data: UseFacilitiesMappingDataResult
@@ -199,31 +200,14 @@ export function GA4Body({ data }: Props) {
                     </div>
                   </div>
                   <div role="cell">
-                    <select
+                    <FacilitySelect
                       value={p.facility_id ?? ''}
                       disabled={isSaving}
-                      onChange={(e) =>
-                        void handleAssign(p.property_id, p.property_name, e.target.value)
-                      }
-                      aria-label={`Facility for ${p.property_name ?? p.property_id}`}
-                      style={{
-                        width: '100%',
-                        background: 'var(--surface-2)',
-                        border: '1px solid var(--hairline)',
-                        borderRadius: 'var(--r-md)',
-                        color: 'var(--ink)',
-                        fontSize: 13,
-                        padding: '6px 8px',
-                        outline: 'none',
-                      }}
-                    >
-                      <option value="">Unmapped</option>
-                      {activeFacilities.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(v) => void handleAssign(p.property_id, p.property_name, v)}
+                      ariaLabel={`Facility for ${p.property_name ?? p.property_id}`}
+                      options={activeFacilities.map((f) => ({ value: f.id, label: f.name }))}
+                      size="sm"
+                    />
                   </div>
                   <div role="cell">
                     {isSaving ? (

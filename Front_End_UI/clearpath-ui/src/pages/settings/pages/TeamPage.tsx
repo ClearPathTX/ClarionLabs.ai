@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Loader2, Trash2, Sun, UserPlus } from 'lucide-react'
+import { Loader2, Trash2, UserPlus } from 'lucide-react'
 import { PageBar } from '../SettingsShell'
 import { Icon } from '../Icon'
 import { saasApi, type TenantFacility } from '../../../services/saasApi'
@@ -13,6 +13,11 @@ interface MemberRow {
   status: string
   joined_at?: string | null
   last_login?: string | null
+  // Epic 12 Phase 8b unified-scope fields. Empty facility_ids = org-wide
+  // scope (sees every facility); non-empty = scoped to those facilities.
+  facility_ids?: string[]
+  facility_names?: string[]
+  scope?: 'all' | 'specific'
 }
 interface InvitationRow {
   status?: string
@@ -157,6 +162,9 @@ export function TeamPage() {
   const [invitations, setInvitations] = useState<InvitationRow[] | null>(null)
   const [loading, setLoading] = useState(true)
 
+  // Manage Role + Scope modal target. null when closed.
+  const [manageTarget, setManageTarget] = useState<MemberRow | null>(null)
+
   // Invite form state
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('rep')
@@ -174,6 +182,7 @@ export function TeamPage() {
 
   // Roster filter
   const [tab, setTab] = useState<RosterTab>('all')
+  const [rosterSearch, setRosterSearch] = useState('')
 
   const refresh = () => {
     setLoading(true)
@@ -221,27 +230,46 @@ export function TeamPage() {
   const valueOrDash = (n: number | null) =>
     n === null ? (loading ? <Loader2 size={18} className="animate-spin" /> : '—') : n
 
-  // Filtered roster.
+  // Filtered roster — tab + free-text search applied together.
   const filtered = useMemo(() => {
     if (!members) return []
     const inactiveCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
+    const q = rosterSearch.trim().toLowerCase()
+    const matchesSearch = (m: MemberRow) => {
+      if (!q) return true
+      const haystack = [
+        m.name ?? '',
+        m.email,
+        m.role,
+        ...(m.facility_names ?? []),
+      ]
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(q)
+    }
     return members.filter((m) => {
-      if (tab === 'owners')   return m.role === 'owner'
-      if (tab === 'admins')   return m.role === 'admin'
-      if (tab === 'managers') return m.role === 'manager'
-      // Reps absorb the legacy `member`/`editor` invitation strings — they
-      // map to `rep` after migration 194 but pending invites still carry
-      // the old values.
-      if (tab === 'reps')     return m.role === 'rep' || m.role === 'member' || m.role === 'editor'
-      if (tab === 'billers')  return m.role === 'biller'
-      if (tab === 'inactive') {
-        if (!m.last_login) return true
-        const t = new Date(m.last_login).getTime()
-        return !Number.isFinite(t) || t < inactiveCutoff
-      }
-      return true
+      const tabOk =
+        tab === 'all'      ? true
+        : tab === 'owners'   ? m.role === 'owner'
+        : tab === 'admins'   ? m.role === 'admin'
+        : tab === 'managers' ? m.role === 'manager'
+        // Reps absorb the legacy `member`/`editor` invitation strings — they
+        // map to `rep` after migration 194 but pending invites still carry
+        // the old values.
+        : tab === 'reps'     ? (m.role === 'rep' || m.role === 'member' || m.role === 'editor')
+        : tab === 'billers'  ? m.role === 'biller'
+        : tab === 'inactive' ? (
+            !m.last_login
+              ? true
+              : (() => {
+                  const t = new Date(m.last_login).getTime()
+                  return !Number.isFinite(t) || t < inactiveCutoff
+                })()
+          )
+        : true
+      return tabOk && matchesSearch(m)
     })
-  }, [members, tab])
+  }, [members, tab, rosterSearch])
 
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -249,13 +277,23 @@ export function TeamPage() {
     setInviting(true)
     setInviteMsg(null)
     try {
-      await saasApi.createInvitation(inviteEmail.trim(), inviteRole)
-      // Note: per-facility assignment is a UI-only opt-in today. The
-      // invitation row is unchanged on the backend; once the
-      // invitee accepts, an admin can promote them to additional
-      // facilities from the (forthcoming) member detail view. We
-      // surface the selection so admins can mentally batch the work.
-      setInviteMsg({ kind: 'ok', text: `Invitation sent to ${inviteEmail.trim()}` })
+      // Per-facility scope is now persisted on the invitation (Epic 12
+      // Phase 8b) — the accept flow creates UserFacilityAssignment rows
+      // automatically. Empty list = org-wide scope.
+      const facilityIds = Array.from(inviteFacilityIds)
+      await saasApi.createInvitation(
+        inviteEmail.trim(),
+        inviteRole as any,
+        facilityIds,
+      )
+      const scopeNote =
+        facilityIds.length === 0
+          ? 'org-wide access'
+          : `${facilityIds.length} facilit${facilityIds.length === 1 ? 'y' : 'ies'}`
+      setInviteMsg({
+        kind: 'ok',
+        text: `Invitation sent to ${inviteEmail.trim()} (${scopeNote})`,
+      })
       setInviteEmail('')
       setInviteFacilityIds(new Set())
       refresh()
@@ -270,7 +308,6 @@ export function TeamPage() {
     () => tenantFacilities.filter((f) => f.is_active),
     [tenantFacilities],
   )
-  const showFacilityPicker = activeFacilities.length >= 2
 
   const toggleFacility = (id: string) => {
     setInviteFacilityIds((prev) => {
@@ -345,105 +382,22 @@ export function TeamPage() {
         </div>
       </div>
 
-      {/* Invite hero strip — single-row layout from the mockup */}
-      <form className="team-invite" onSubmit={handleInvite}>
-        <div className="team-invite-icon">
-          <UserPlus size={20} />
-        </div>
-        <div>
-          <div className="text-base font-semibold" style={{ color: 'var(--ink)' }}>Invite a teammate</div>
-          <div className="text-xs" style={{ color: 'var(--ink-mute)' }}>
-            They&apos;ll receive an email invitation with a 7-day expiry.
-          </div>
-        </div>
-        <div className="team-invite-fields">
-          <input
-            type="email"
-            required
-            placeholder="them@flagler.com"
-            value={inviteEmail}
-            onChange={(e) => setInviteEmail(e.target.value)}
-            className="input input-bordered"
-            style={{
-              background: 'var(--surface)',
-              border: '1px solid var(--hairline)',
-              borderRadius: 'var(--r-md)',
-              padding: '8px 12px',
-              fontSize: 13,
-              color: 'var(--ink)',
-              width: '100%',
-            }}
-          />
-          <select
-            value={inviteRole}
-            onChange={(e) => setInviteRole(e.target.value)}
-            style={{
-              background: 'var(--surface)',
-              border: '1px solid var(--hairline)',
-              borderRadius: 'var(--r-md)',
-              padding: '8px 12px',
-              fontSize: 13,
-              color: 'var(--ink)',
-            }}
-          >
-            <option value="rep">Rep</option>
-            <option value="manager">Manager</option>
-            <option value="admin">Admin</option>
-            <option value="biller">Biller (VOB only)</option>
-          </select>
-        </div>
-        <button type="submit" className="btn btn-primary" disabled={inviting}>
-          {inviting ? <><Loader2 size={14} className="animate-spin" /> Sending…</> : 'Send invite'}
-        </button>
-      </form>
-
-      {showFacilityPicker && (
-        <div
-          className="team-invite-facilities"
-          style={{
-            display: 'flex',
-            gap: 8,
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            padding: '8px 12px',
-            marginTop: -12,
-            marginBottom: 16,
-            background: 'var(--surface)',
-            border: '1px solid var(--hairline)',
-            borderRadius: 'var(--r-md)',
-          }}
-        >
-          <span style={{ fontSize: 12, color: 'var(--ink-mute)', fontWeight: 500 }}>
-            Facility access (optional):
-          </span>
-          {activeFacilities.map((f) => {
-            const checked = inviteFacilityIds.has(f.id)
-            return (
-              <button
-                type="button"
-                key={f.id}
-                onClick={() => toggleFacility(f.id)}
-                className="team-perm-chip"
-                aria-pressed={checked}
-                style={{
-                  cursor: 'pointer',
-                  background: checked ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : undefined,
-                  borderColor: checked ? 'var(--accent)' : undefined,
-                  color: checked ? 'var(--accent)' : undefined,
-                  fontWeight: checked ? 600 : undefined,
-                }}
-              >
-                {f.is_default ? `${f.name} · default` : f.name}
-              </button>
-            )
-          })}
-          {inviteFacilityIds.size === 0 && (
-            <span style={{ fontSize: 11, color: 'var(--ink-mute)', fontStyle: 'italic' }}>
-              None selected → assigned to default facility on accept.
-            </span>
-          )}
-        </div>
-      )}
+      {/* Unified invite card — email + role + facility scope in one
+          flow so the scope feels like part of the invite, not a separate
+          decision. The scope toggle replaces the old chip strip with
+          explicit "All facilities" vs "Specific facilities" intent. */}
+      <InviteCard
+        email={inviteEmail}
+        onEmailChange={setInviteEmail}
+        role={inviteRole}
+        onRoleChange={setInviteRole}
+        facilities={activeFacilities}
+        selectedFacilityIds={inviteFacilityIds}
+        onToggleFacility={toggleFacility}
+        onSetAllFacilities={() => setInviteFacilityIds(new Set())}
+        submitting={inviting}
+        onSubmit={handleInvite}
+      />
 
       {inviteMsg && (
         <div className={`msg ${inviteMsg.kind === 'ok' ? 'success' : 'error'}`} role="alert" style={{ marginTop: -12, marginBottom: 24 }}>
@@ -475,6 +429,70 @@ export function TeamPage() {
           </div>
         </div>
 
+        {/* Search bar — filters the current tab by name, email, or facility. */}
+        <div
+          style={{
+            padding: '10px 16px',
+            borderBottom: '1px solid var(--hairline)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            background: 'var(--surface-2)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              flex: 1,
+              background: 'var(--surface, white)',
+              border: '1px solid var(--hairline)',
+              borderRadius: 'var(--r-md)',
+              padding: '6px 10px',
+            }}
+          >
+            <Icon name="search" size={14} />
+            <input
+              type="text"
+              value={rosterSearch}
+              onChange={(e) => setRosterSearch(e.target.value)}
+              placeholder="Search by name, email, role, or facility…"
+              aria-label="Search team roster"
+              style={{
+                flex: 1,
+                border: 'none',
+                background: 'transparent',
+                outline: 'none',
+                fontSize: 13,
+                color: 'var(--ink)',
+              }}
+            />
+            {rosterSearch && (
+              <button
+                type="button"
+                onClick={() => setRosterSearch('')}
+                aria-label="Clear search"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--ink-mute)',
+                  cursor: 'pointer',
+                  padding: 2,
+                  fontSize: 12,
+                }}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+          {rosterSearch && (
+            <span style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
+              {filtered.length} match{filtered.length === 1 ? '' : 'es'}
+            </span>
+          )}
+        </div>
+
         <div className="team-roster-table" role="table">
           <div className="team-roster-thead" role="row">
             <div role="columnheader">Member</div>
@@ -490,7 +508,11 @@ export function TeamPage() {
             </div>
           ) : filtered.length === 0 ? (
             <div className="team-roster-empty">
-              {tab === 'inactive' ? 'No inactive members.' : 'No members match this filter.'}
+              {rosterSearch
+                ? `No members match "${rosterSearch}".`
+                : tab === 'inactive'
+                  ? 'No inactive members.'
+                  : 'No members match this filter.'}
             </div>
           ) : (
             filtered.map((m) => {
@@ -523,14 +545,20 @@ export function TeamPage() {
                     </div>
                   </div>
                   <div role="cell">
-                    <span className={`team-role-pill ${rolePill}`}>
-                      {rolePill === 'owner' && <Icon name="crown" size={10} />}
-                      {rolePill === 'admin' && <Icon name="shield" size={10} />}
-                      {rolePill === 'manager' && <Icon name="shield" size={10} />}
-                      {rolePill === 'rep' && <Icon name="user" size={10} />}
-                      {rolePill === 'biller' && <Icon name="user" size={10} />}
-                      {roleLabel}
-                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span className={`team-role-pill ${rolePill}`}>
+                        {rolePill === 'owner' && <Icon name="crown" size={10} />}
+                        {rolePill === 'admin' && <Icon name="shield" size={10} />}
+                        {rolePill === 'manager' && <Icon name="shield" size={10} />}
+                        {rolePill === 'rep' && <Icon name="user" size={10} />}
+                        {rolePill === 'biller' && <Icon name="user" size={10} />}
+                        {roleLabel}
+                      </span>
+                      <ScopeChip
+                        scope={m.scope}
+                        facilityNames={m.facility_names ?? []}
+                      />
+                    </div>
                   </div>
                   <div role="cell" className={`team-roster-last ${active.online ? 'is-online' : ''}`}>
                     {active.label}
@@ -541,16 +569,15 @@ export function TeamPage() {
                     ))}
                   </div>
                   <div role="cell" className="team-roster-actions">
-                    {/* Decorative theme toggle — the mockup shows it, but acting on
-                        per-row theme preference is owned by the user, not an admin. */}
                     <button
                       type="button"
                       className="team-roster-action"
-                      aria-label="Theme preview (placeholder)"
-                      tabIndex={-1}
-                      disabled
+                      aria-label={`Manage role and scope for ${m.name || m.email}`}
+                      title="Manage role + facility scope"
+                      disabled={m.role === 'owner'}
+                      onClick={() => setManageTarget(m)}
                     >
-                      <Sun size={14} />
+                      <Icon name="settings" size={14} />
                     </button>
                     <button
                       type="button"
@@ -568,6 +595,714 @@ export function TeamPage() {
           )}
         </div>
       </div>
+
+      {manageTarget && (
+        <ManageMemberModal
+          member={manageTarget}
+          facilities={activeFacilities}
+          onClose={() => setManageTarget(null)}
+          onSaved={() => {
+            setManageTarget(null)
+            refresh()
+          }}
+        />
+      )}
     </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// ScopeChip — small line under the role pill summarizing facility scope
+// ---------------------------------------------------------------------------
+
+function ScopeChip({
+  scope,
+  facilityNames,
+}: {
+  scope?: 'all' | 'specific'
+  facilityNames: string[]
+}) {
+  // Default to 'all' when the server hasn't supplied scope (old API
+  // shape or owner/admin rows that never get explicit assignments).
+  const effective = scope ?? (facilityNames.length === 0 ? 'all' : 'specific')
+  if (effective === 'all') {
+    return (
+      <span
+        style={{
+          fontSize: 10,
+          color: 'var(--ink-mute)',
+          fontFamily: 'var(--f-mono)',
+          letterSpacing: '0.04em',
+        }}
+        title="Sees every facility in the org"
+      >
+        All facilities
+      </span>
+    )
+  }
+  const summary =
+    facilityNames.length === 0
+      ? 'No facilities'
+      : facilityNames.length === 1
+      ? facilityNames[0]
+      : `${facilityNames[0]} + ${facilityNames.length - 1} more`
+  return (
+    <span
+      style={{
+        fontSize: 10,
+        color: 'var(--ink-mute)',
+      }}
+      title={facilityNames.join(', ')}
+    >
+      {summary}
+    </span>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// ManageMemberModal — change role + facility scope in one flow
+// ---------------------------------------------------------------------------
+
+const ROLE_OPTIONS: { value: 'rep' | 'manager' | 'admin' | 'biller'; label: string; sub: string }[] = [
+  { value: 'rep',     label: 'Rep',     sub: 'Front-line: claim leads, log calls, run the dialer' },
+  { value: 'manager', label: 'Manager', sub: 'Rep capabilities + manage rep queues + team reports' },
+  { value: 'admin',   label: 'Admin',   sub: 'Manager capabilities + users, billing, settings' },
+  { value: 'biller',  label: 'Biller',  sub: 'Billing-only: queues, invoices, payments' },
+]
+
+// ---------------------------------------------------------------------------
+// InviteCard — single, sectioned card combining email + role + scope
+// ---------------------------------------------------------------------------
+
+function InviteCard({
+  email,
+  onEmailChange,
+  role,
+  onRoleChange,
+  facilities,
+  selectedFacilityIds,
+  onToggleFacility,
+  onSetAllFacilities,
+  submitting,
+  onSubmit,
+}: {
+  email: string
+  onEmailChange: (v: string) => void
+  role: string
+  onRoleChange: (v: string) => void
+  facilities: TenantFacility[]
+  selectedFacilityIds: Set<string>
+  onToggleFacility: (id: string) => void
+  onSetAllFacilities: () => void
+  submitting: boolean
+  onSubmit: (e: React.FormEvent) => void
+}) {
+  // Scope here is the segmented-toggle's own state. We can't derive it
+  // from selectedFacilityIds anymore because "specific with 0 selected"
+  // is a valid intermediate state the operator wants to land in.
+  const [scopeMode, setScopeMode] = useState<'all' | 'specific'>(
+    selectedFacilityIds.size === 0 ? 'all' : 'specific',
+  )
+  const scope = scopeMode
+  const showFacilityRow = facilities.length >= 1
+  // Admin/owner roles always see every facility regardless of the scope
+  // toggle — surface that as a disabled "all facilities" hint instead of
+  // letting the operator pick a narrower scope that won't actually apply.
+  const roleIsImplicitAll = role === 'admin' || role === 'owner'
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      style={{
+        background: 'color-mix(in srgb, var(--accent) 6%, var(--surface))',
+        border: '1px solid color-mix(in srgb, var(--accent) 20%, var(--hairline))',
+        borderRadius: 'var(--r-lg, 12px)',
+        padding: 18,
+        marginBottom: 24,
+        display: 'grid',
+        gap: 16,
+      }}
+    >
+      {/* Header row */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 8,
+            background: 'color-mix(in srgb, var(--accent) 18%, transparent)',
+            color: 'var(--accent)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+        >
+          <UserPlus size={18} />
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 700, color: 'var(--ink)', fontSize: 14 }}>
+            Invite a teammate
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
+            One step: set their email, role, and which facilities they can see.
+            They&apos;ll get an email link with a 7-day expiry.
+          </div>
+        </div>
+      </div>
+
+      {/* Email + role + submit */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) 160px auto',
+          gap: 10,
+          alignItems: 'center',
+        }}
+      >
+        <input
+          type="email"
+          required
+          placeholder="them@flagler.com"
+          value={email}
+          onChange={(e) => onEmailChange(e.target.value)}
+          style={{
+            background: 'var(--surface)',
+            border: '1px solid var(--hairline)',
+            borderRadius: 'var(--r-md)',
+            padding: '8px 12px',
+            fontSize: 13,
+            color: 'var(--ink)',
+            width: '100%',
+            outline: 'none',
+          }}
+        />
+        <select
+          value={role}
+          onChange={(e) => onRoleChange(e.target.value)}
+          style={{
+            background: 'var(--surface)',
+            border: '1px solid var(--hairline)',
+            borderRadius: 'var(--r-md)',
+            padding: '8px 12px',
+            fontSize: 13,
+            color: 'var(--ink)',
+          }}
+        >
+          <option value="rep">Rep</option>
+          <option value="manager">Manager</option>
+          <option value="admin">Admin</option>
+          <option value="biller">Biller (VOB only)</option>
+        </select>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={
+            submitting ||
+            // Block submit when the operator picked "Specific facilities"
+            // but hasn't actually checked any. Admin/owner roles bypass
+            // since their scope is implicit org-wide.
+            (!roleIsImplicitAll && scope === 'specific' && selectedFacilityIds.size === 0)
+          }
+          style={{ whiteSpace: 'nowrap' }}
+        >
+          {submitting ? (
+            <>
+              <Loader2 size={14} className="animate-spin" /> Sending…
+            </>
+          ) : (
+            'Send invite'
+          )}
+        </button>
+      </div>
+
+      {/* Facility scope */}
+      {showFacilityRow && (
+        <div
+          style={{
+            paddingTop: 12,
+            borderTop: '1px solid color-mix(in srgb, var(--accent) 14%, var(--hairline))',
+            display: 'grid',
+            gap: 10,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  fontFamily: 'var(--f-mono)',
+                  fontSize: 10,
+                  letterSpacing: '0.14em',
+                  textTransform: 'uppercase',
+                  color: 'var(--ink-mute)',
+                }}
+              >
+                Facility access
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 4 }}>
+                {roleIsImplicitAll ? (
+                  <>
+                    Admins always see every facility in the org. Facility scope below is informational only.
+                  </>
+                ) : scope === 'all' ? (
+                  <>
+                    This member will see <strong>all facilities</strong> in the org, including ones added later.
+                  </>
+                ) : selectedFacilityIds.size === 0 ? (
+                  <span style={{ color: 'var(--warn, #d97706)' }}>
+                    Pick at least one facility below before sending the invite.
+                  </span>
+                ) : (
+                  <>
+                    This member will only see the <strong>{selectedFacilityIds.size}</strong> facilit
+                    {selectedFacilityIds.size === 1 ? 'y' : 'ies'} selected below.
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Scope segmented toggle */}
+            <div
+              style={{
+                display: 'inline-flex',
+                background: 'var(--surface)',
+                border: '1px solid var(--hairline)',
+                borderRadius: 'var(--r-md)',
+                padding: 2,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  // Switching to "all" clears any per-facility selections
+                  // so they don't silently come back if the operator
+                  // toggles back to "specific" later.
+                  setScopeMode('all')
+                  onSetAllFacilities()
+                }}
+                disabled={roleIsImplicitAll}
+                style={{
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  background:
+                    scope === 'all' ? 'var(--surface-1, white)' : 'transparent',
+                  color: scope === 'all' ? 'var(--ink)' : 'var(--ink-mute)',
+                  border: 'none',
+                  borderRadius: 'var(--r-sm, 4px)',
+                  cursor: roleIsImplicitAll ? 'not-allowed' : 'pointer',
+                  opacity: roleIsImplicitAll ? 0.6 : 1,
+                }}
+              >
+                All facilities
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeMode('specific')}
+                disabled={roleIsImplicitAll || facilities.length === 0}
+                style={{
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  background:
+                    scope === 'specific' ? 'var(--surface-1, white)' : 'transparent',
+                  color: scope === 'specific' ? 'var(--ink)' : 'var(--ink-mute)',
+                  border: 'none',
+                  borderRadius: 'var(--r-sm, 4px)',
+                  cursor:
+                    roleIsImplicitAll || facilities.length === 0
+                      ? 'not-allowed'
+                      : 'pointer',
+                  opacity: roleIsImplicitAll || facilities.length === 0 ? 0.6 : 1,
+                }}
+              >
+                Specific facilities
+              </button>
+            </div>
+          </div>
+
+          {/* Facility chip grid — only shown when scope is 'specific'.
+              Hidden in 'all' mode to avoid the visual noise of a long
+              chip list that doesn't actually apply. */}
+          {scope === 'specific' && !roleIsImplicitAll && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                gap: 6,
+                maxHeight: 220,
+                overflowY: 'auto',
+                background: 'var(--surface)',
+                border: '1px solid var(--hairline)',
+                borderRadius: 'var(--r-md)',
+                padding: 10,
+              }}
+            >
+              {facilities.map((f) => {
+                const checked = selectedFacilityIds.has(f.id)
+                return (
+                  <label
+                    key={f.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '6px 8px',
+                      border: `1px solid ${checked ? 'var(--accent)' : 'var(--hairline)'}`,
+                      background: checked
+                        ? 'color-mix(in srgb, var(--accent) 12%, transparent)'
+                        : 'transparent',
+                      borderRadius: 6,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      color: checked ? 'var(--accent)' : 'var(--ink)',
+                      fontWeight: checked ? 600 : 500,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => onToggleFacility(f.id)}
+                    />
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={f.name}
+                    >
+                      {f.name}
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </form>
+  )
+}
+
+function ManageMemberModal({
+  member,
+  facilities,
+  onClose,
+  onSaved,
+}: {
+  member: MemberRow
+  facilities: TenantFacility[]
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [role, setRole] = useState<'rep' | 'manager' | 'admin' | 'biller'>(
+    (member.role === 'manager' || member.role === 'admin' || member.role === 'biller'
+      ? member.role
+      : 'rep') as 'rep' | 'manager' | 'admin' | 'biller',
+  )
+  // 'all' = empty facility_ids (org-wide); 'specific' = the chip set below
+  const [scope, setScope] = useState<'all' | 'specific'>(
+    member.scope ?? (member.facility_ids?.length ? 'specific' : 'all'),
+  )
+  const [picked, setPicked] = useState<Set<string>>(
+    new Set(member.facility_ids ?? []),
+  )
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const togglePicked = (id: string) => {
+    setPicked((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    setErr(null)
+    try {
+      const facilityIds = scope === 'all' ? [] : Array.from(picked)
+      await saasApi.updateMemberRole(member.id, role, facilityIds)
+      onSaved()
+    } catch (e: any) {
+      setErr(e?.message || 'Failed to save changes')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(0,0,0,0.6)',
+        zIndex: 9999,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 580,
+          width: '100%',
+          maxHeight: '90vh',
+          overflowY: 'auto',
+          padding: 24,
+          background: 'var(--surface-1, #ffffff)',
+          color: 'var(--ink, #111827)',
+          border: '1px solid var(--hairline, #e5e7eb)',
+          borderRadius: 12,
+          boxShadow: '0 20px 50px rgba(0,0,0,0.30)',
+          display: 'grid',
+          gap: 18,
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink)' }}>
+            Manage {member.name || member.email}
+          </div>
+          <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--ink-soft)' }}>
+            Set this member's role and which facilities they can access. Org-level scope means they see everything; specific scope limits them to the facilities you pick.
+          </p>
+        </div>
+
+        {/* Role picker */}
+        <div>
+          <div
+            style={{
+              fontFamily: 'var(--f-mono)',
+              fontSize: 10,
+              letterSpacing: '0.14em',
+              textTransform: 'uppercase',
+              color: 'var(--ink-mute)',
+              marginBottom: 8,
+            }}
+          >
+            Role
+          </div>
+          <div style={{ display: 'grid', gap: 6 }}>
+            {ROLE_OPTIONS.map((opt) => (
+              <label
+                key={opt.value}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  padding: '10px 12px',
+                  border: `1px solid ${role === opt.value ? 'var(--accent, #14b8a6)' : 'var(--hairline)'}`,
+                  background:
+                    role === opt.value
+                      ? 'rgba(20, 184, 166, 0.08)'
+                      : 'var(--surface-2)',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="radio"
+                  name="manage-role"
+                  checked={role === opt.value}
+                  onChange={() => setRole(opt.value)}
+                  style={{ marginTop: 2 }}
+                />
+                <div>
+                  <div style={{ fontWeight: 600, color: 'var(--ink)' }}>{opt.label}</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-mute)' }}>{opt.sub}</div>
+                </div>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {/* Scope picker */}
+        <div>
+          <div
+            style={{
+              fontFamily: 'var(--f-mono)',
+              fontSize: 10,
+              letterSpacing: '0.14em',
+              textTransform: 'uppercase',
+              color: 'var(--ink-mute)',
+              marginBottom: 8,
+            }}
+          >
+            Facility scope
+          </div>
+          <div style={{ display: 'grid', gap: 6 }}>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                padding: '10px 12px',
+                border: `1px solid ${scope === 'all' ? 'var(--accent)' : 'var(--hairline)'}`,
+                background: scope === 'all' ? 'rgba(20,184,166,0.08)' : 'var(--surface-2)',
+                borderRadius: 8,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="radio"
+                name="manage-scope"
+                checked={scope === 'all'}
+                onChange={() => setScope('all')}
+                style={{ marginTop: 2 }}
+              />
+              <div>
+                <div style={{ fontWeight: 600, color: 'var(--ink)' }}>All facilities (org-wide)</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
+                  This member sees every facility in the org, including ones added later.
+                </div>
+              </div>
+            </label>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                padding: '10px 12px',
+                border: `1px solid ${scope === 'specific' ? 'var(--accent)' : 'var(--hairline)'}`,
+                background: scope === 'specific' ? 'rgba(20,184,166,0.08)' : 'var(--surface-2)',
+                borderRadius: 8,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="radio"
+                name="manage-scope"
+                checked={scope === 'specific'}
+                onChange={() => setScope('specific')}
+                style={{ marginTop: 2 }}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600, color: 'var(--ink)' }}>Specific facilities</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
+                  Member only sees the facilities checked below.
+                </div>
+                {scope === 'specific' && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                      gap: 6,
+                      maxHeight: 240,
+                      overflowY: 'auto',
+                    }}
+                  >
+                    {facilities.length === 0 ? (
+                      <span style={{ fontSize: 12, color: 'var(--ink-mute)', fontStyle: 'italic' }}>
+                        No facilities exist yet.
+                      </span>
+                    ) : (
+                      facilities.map((f) => {
+                        const checked = picked.has(f.id)
+                        return (
+                          <label
+                            key={f.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '6px 8px',
+                              border: `1px solid ${checked ? 'var(--accent)' : 'var(--hairline)'}`,
+                              background: checked ? 'rgba(20,184,166,0.08)' : 'transparent',
+                              borderRadius: 6,
+                              fontSize: 12,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => togglePicked(f.id)}
+                            />
+                            <span
+                              style={{
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={f.name}
+                            >
+                              {f.name}
+                            </span>
+                          </label>
+                        )
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            </label>
+          </div>
+        </div>
+
+        {err && (
+          <div
+            style={{
+              padding: 10,
+              background: 'rgba(220,38,38,0.1)',
+              border: '1px solid var(--danger, #c44)',
+              color: 'var(--danger, #c44)',
+              borderRadius: 8,
+              fontSize: 13,
+            }}
+          >
+            {err}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onClose}
+            disabled={saving}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void handleSave()}
+            disabled={saving || (scope === 'specific' && picked.size === 0)}
+            style={{
+              background: 'var(--accent, #14b8a6)',
+              color: 'white',
+              border: 'none',
+              padding: '6px 14px',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: saving ? 'not-allowed' : 'pointer',
+              opacity: saving ? 0.6 : 1,
+            }}
+          >
+            {saving ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }

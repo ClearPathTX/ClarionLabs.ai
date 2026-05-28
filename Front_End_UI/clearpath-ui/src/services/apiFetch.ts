@@ -46,7 +46,21 @@ export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     }
   }
   if (!callerHeaders.has('X-Facility-Id')) {
-    const facilityId = getCurrentFacilityId();
+    // Per-view override (Epic 12 Phase 8b): if the current URL carries
+    // ?facility=<id> or ?facility=all, that wins over the global
+    // localStorage selection. Lets a report/dashboard narrow its scope
+    // without changing the user's session-level identity. The override
+    // is local-only because the URL is the only place it lives.
+    let facilityId: string | null = null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = params.get('facility')?.trim();
+      if (fromUrl) facilityId = fromUrl;
+    } catch {
+      // window.location unavailable (SSR shim, web worker, etc.) — fall
+      // through to the localStorage default.
+    }
+    if (!facilityId) facilityId = getCurrentFacilityId();
     if (facilityId) callerHeaders.set('X-Facility-Id', facilityId);
   }
   callerHeaders.set('X-Requested-With', 'XMLHttpRequest');

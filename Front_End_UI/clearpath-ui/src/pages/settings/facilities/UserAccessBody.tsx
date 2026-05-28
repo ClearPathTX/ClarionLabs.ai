@@ -7,6 +7,7 @@ import type {
   UserFacilityAssignment,
 } from '../../../services/saasApi'
 import type { UseFacilitiesMappingDataResult } from './useFacilitiesMappingData'
+import { FacilitySelect } from './FacilitySelect'
 
 interface Props {
   data: UseFacilitiesMappingDataResult
@@ -230,32 +231,18 @@ export function UserAccessBody({ data }: Props) {
             >
               Facility
             </span>
-            <select
-              value={selectedFacilityId}
-              onChange={(e) => setSelectedFacilityId(e.target.value)}
-              disabled={activeFacilities.length === 0}
-              aria-label="Choose facility"
-              style={{
-                background: 'var(--surface-2)',
-                border: '1px solid var(--hairline)',
-                borderRadius: 'var(--r-md)',
-                color: 'var(--ink)',
-                fontSize: 13,
-                padding: '6px 8px',
-                outline: 'none',
-                minWidth: 200,
-              }}
-            >
-              {activeFacilities.length === 0 ? (
-                <option value="">No facilities</option>
-              ) : (
-                activeFacilities.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))
-              )}
-            </select>
+            <div style={{ minWidth: 200 }}>
+              <FacilitySelect
+                value={selectedFacilityId}
+                onChange={setSelectedFacilityId}
+                disabled={activeFacilities.length === 0}
+                ariaLabel="Choose facility"
+                placeholder={activeFacilities.length === 0 ? 'No facilities' : 'Pick facility…'}
+                unmappedLabel={null}
+                options={activeFacilities.map((f) => ({ value: f.id, label: f.name }))}
+                size="sm"
+              />
+            </div>
             {selectedFacility && (
               <span style={{ fontSize: 12, color: 'var(--ink-mute)' }}>
                 {assignments.length} scoped user{assignments.length === 1 ? '' : 's'}
@@ -310,28 +297,17 @@ export function UserAccessBody({ data }: Props) {
                 fontFamily: 'var(--f-mono)',
               }}
             />
-            <select
-              value={newRole}
-              onChange={(e) => setNewRole(e.target.value as UFARole)}
-              disabled={submitting}
-              aria-label="Role"
-              style={{
-                background: 'var(--surface-1, var(--surface-2))',
-                border: '1px solid var(--hairline)',
-                borderRadius: 'var(--r-md)',
-                color: 'var(--ink)',
-                fontSize: 13,
-                padding: '6px 8px',
-                outline: 'none',
-                minWidth: 120,
-              }}
-            >
-              {ROLE_OPTIONS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+            <div style={{ minWidth: 120 }}>
+              <FacilitySelect
+                value={newRole}
+                onChange={(v) => setNewRole(v as UFARole)}
+                disabled={submitting}
+                ariaLabel="Role"
+                unmappedLabel={null}
+                options={ROLE_OPTIONS.map((r) => ({ value: r, label: r }))}
+                size="sm"
+              />
+            </div>
             <button
               type="submit"
               className="btn btn-primary btn-sm"
@@ -430,27 +406,17 @@ export function UserAccessBody({ data }: Props) {
                     </div>
                   </div>
                   <div role="cell" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <select
-                      value={a.role}
-                      disabled={isUpdating || isRemoving}
-                      onChange={(e) => void handleRoleChange(a, e.target.value as UFARole)}
-                      aria-label={`Role for ${a.user_email ?? a.user_id}`}
-                      style={{
-                        background: 'var(--surface-2)',
-                        border: '1px solid var(--hairline)',
-                        borderRadius: 'var(--r-md)',
-                        color: 'var(--ink)',
-                        fontSize: 13,
-                        padding: '4px 8px',
-                        outline: 'none',
-                      }}
-                    >
-                      {ROLE_OPTIONS.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
+                    <div style={{ flex: 1, minWidth: 120 }}>
+                      <FacilitySelect
+                        value={a.role}
+                        disabled={isUpdating || isRemoving}
+                        onChange={(v) => void handleRoleChange(a, v as UFARole)}
+                        ariaLabel={`Role for ${a.user_email ?? a.user_id}`}
+                        unmappedLabel={null}
+                        options={ROLE_OPTIONS.map((r) => ({ value: r, label: r }))}
+                        size="sm"
+                      />
+                    </div>
                     {isUpdating && (
                       <Loader2
                         size={13}

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   saasApi,
+  type AcceptNewProposalInput,
+  type AcceptNewProposalResult,
+  type DismissExistingMatchInput,
+  type DismissNewProposalInput,
   type FacilityCampaignOverride,
   type FacilityCampaignOverrideCreate,
   type FacilityInventory,
@@ -43,14 +47,22 @@ export interface UseFacilitiesMappingDataResult {
   // Facility CRUD
   createFacility: (input: TenantFacilityCreate) => Promise<TenantFacility>
   updateFacility: (facilityId: string, input: TenantFacilityUpdate) => Promise<TenantFacility>
-  archiveFacility: (facilityId: string) => Promise<void>
+  archiveFacility: (
+    facilityId: string,
+    options?: { reassignTo?: string },
+  ) => Promise<{ moved_counts: Record<string, number>; reassigned_to: string | null }>
 
-  // Ad-account / inventory assignment (one call covers google/meta/ga4/ctm)
+  // Ad-account / inventory assignment (covers google/meta/meta_page/ga4 —
+  // CTM uses setCtmSourceFacility below since its mapping is keyed by
+  // tracking_source string, not by a sync-table row id)
   assignAdAccount: (
-    platform: 'google' | 'meta' | 'ga4' | 'ctm',
+    platform: 'google' | 'meta' | 'meta_page' | 'ga4' | 'ctm',
     accountId: string,
     facilityId: string | null,
   ) => Promise<void>
+
+  // CTM source mapping (Epic 12 Phase 8a follow-up)
+  setCtmSourceFacility: (trackingSource: string, facilityId: string | null) => Promise<void>
 
   // Campaign-level overrides (shared-account splits)
   createCampaignOverride: (input: FacilityCampaignOverrideCreate) => Promise<void>
@@ -60,6 +72,11 @@ export interface UseFacilitiesMappingDataResult {
   createLeadSourceOverride: (input: LeadSourceOverrideCreate) => Promise<void>
   updateLeadSourceOverride: (overrideId: string, input: LeadSourceOverrideUpdate) => Promise<void>
   deleteLeadSourceOverride: (overrideId: string) => Promise<void>
+
+  // Recommendations: accept / dismiss
+  acceptFacilityProposal: (input: AcceptNewProposalInput) => Promise<AcceptNewProposalResult>
+  dismissExistingMatch: (input: DismissExistingMatchInput) => Promise<void>
+  dismissNewProposal: (input: DismissNewProposalInput) => Promise<void>
 
   // Per-facility user assignments — lazy (Section 07 manages its own state)
   loadFacilityUsers: (facilityId: string) => Promise<UserFacilityAssignment[]>
@@ -169,21 +186,50 @@ export function useFacilitiesMappingData(): UseFacilitiesMappingDataResult {
   )
 
   const archiveFacility = useCallback(
-    async (facilityId: string): Promise<void> => {
+    async (
+      facilityId: string,
+      options?: { reassignTo?: string },
+    ): Promise<{ moved_counts: Record<string, number>; reassigned_to: string | null }> => {
       try {
-        await saasApi.archiveTenantFacility(facilityId)
-        await Promise.all([refreshFacilities(), refreshInventory()])
+        const result = await saasApi.archiveTenantFacility(facilityId, options)
+        // Reassignment may have touched ad accounts + overrides; also
+        // refresh recommendations because the candidate pool changed.
+        await Promise.all([
+          refreshFacilities(),
+          refreshInventory(),
+          refreshRecommendations(),
+        ])
+        return {
+          moved_counts: result.moved_counts ?? {},
+          reassigned_to: result.reassigned_to ?? null,
+        }
       } catch (e) {
         console.error('archiveFacility failed', e)
         throw e
       }
     },
-    [refreshFacilities, refreshInventory],
+    [refreshFacilities, refreshInventory, refreshRecommendations],
+  )
+
+  const setCtmSourceFacility = useCallback(
+    async (trackingSource: string, facilityId: string | null): Promise<void> => {
+      try {
+        await saasApi.setCtmSourceFacility(trackingSource, facilityId)
+        // Mapping changes affect inventory (the CTM slice) and per-facility
+        // counts; refresh both. Recommendations don't currently consider
+        // CTM but refresh anyway for consistency.
+        await Promise.all([refreshInventory(), refreshFacilities()])
+      } catch (e) {
+        console.error('setCtmSourceFacility failed', e)
+        throw e
+      }
+    },
+    [refreshInventory, refreshFacilities],
   )
 
   const assignAdAccount = useCallback(
     async (
-      platform: 'google' | 'meta' | 'ga4' | 'ctm',
+      platform: 'google' | 'meta' | 'meta_page' | 'ga4' | 'ctm',
       accountId: string,
       facilityId: string | null,
     ): Promise<void> => {
@@ -266,6 +312,53 @@ export function useFacilitiesMappingData(): UseFacilitiesMappingDataResult {
     [refreshLeadSourceOverrides, refreshInventory],
   )
 
+  // --- Recommendations (accept / dismiss)
+
+  const acceptFacilityProposal = useCallback(
+    async (input: AcceptNewProposalInput): Promise<AcceptNewProposalResult> => {
+      try {
+        const result = await saasApi.acceptNewFacilityProposal(input)
+        // Created a facility + may have stamped accounts → refresh both.
+        await Promise.all([
+          refreshFacilities(),
+          refreshInventory(),
+          refreshRecommendations(),
+        ])
+        return result
+      } catch (e) {
+        console.error('acceptFacilityProposal failed', e)
+        throw e
+      }
+    },
+    [refreshFacilities, refreshInventory, refreshRecommendations],
+  )
+
+  const dismissExistingMatch = useCallback(
+    async (input: DismissExistingMatchInput): Promise<void> => {
+      try {
+        await saasApi.dismissExistingMatchRecommendation(input)
+        await refreshRecommendations()
+      } catch (e) {
+        console.error('dismissExistingMatch failed', e)
+        throw e
+      }
+    },
+    [refreshRecommendations],
+  )
+
+  const dismissNewProposal = useCallback(
+    async (input: DismissNewProposalInput): Promise<void> => {
+      try {
+        await saasApi.dismissNewProposalRecommendation(input)
+        await refreshRecommendations()
+      } catch (e) {
+        console.error('dismissNewProposal failed', e)
+        throw e
+      }
+    },
+    [refreshRecommendations],
+  )
+
   // --- Per-facility user assignments (lazy)
 
   const loadFacilityUsers = useCallback(
@@ -335,11 +428,15 @@ export function useFacilitiesMappingData(): UseFacilitiesMappingDataResult {
     updateFacility,
     archiveFacility,
     assignAdAccount,
+    setCtmSourceFacility,
     createCampaignOverride,
     deleteCampaignOverride,
     createLeadSourceOverride,
     updateLeadSourceOverride,
     deleteLeadSourceOverride,
+    acceptFacilityProposal,
+    dismissExistingMatch,
+    dismissNewProposal,
     loadFacilityUsers,
     assignUserToFacility,
     updateUserAssignment,

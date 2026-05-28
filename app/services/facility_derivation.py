@@ -46,9 +46,18 @@ from sqlalchemy.orm import Query
 from app.models.sqlalchemy_models import (
     CallLevelData,
     CampaignPerformance,
+    ConversionAction,
+    KeywordPerformance,
+    MetaAdsAd,
+    MetaAdsCampaign,
+    MetaAdsCreative,
     MetaAdsInsightsDaily,
+    MetaAdsInsightsDemographics,
     OrganizationMetaLead,
     OrganizationSalesforceLead,
+    OrganizationSalesforceOpportunity,
+    PowerDialerLead,
+    SearchTermPerformance,
 )
 from app.services.facility_resolver import FacilityResolver
 
@@ -211,6 +220,59 @@ def derive_meta_leads_facility(
 
 
 # ---------------------------------------------------------------------------
+# Power dialer leads — internal-org Meta lead source via Zapier sheet
+# ---------------------------------------------------------------------------
+
+def derive_power_dialer_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope a PowerDialerLead query to the facility via campaign_id.
+
+    The internal org ingests Meta leads through a Zapier-driven Google
+    Sheets pipeline that lands in `power_dialer_leads` instead of
+    `organization_meta_leads`. PowerDialerLead carries `campaign_id`
+    (already populated by the sync), so we apply the same
+    campaign-based scoping pattern used for OAuth orgs in
+    `derive_meta_leads_facility`: a lead belongs to the facility iff
+    its campaign_id is an override OR its campaign maps to one of the
+    facility's default Meta accounts (resolved via
+    `meta_ads_campaigns`).
+
+    Returns the input query unchanged when `facility_id` is None
+    (all-facilities mode). When the facility has no Meta scope at all,
+    emits a sentinel filter so the result is empty rather than
+    accidentally org-wide.
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_
+
+    default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "meta"
+    )
+    if not default_accounts and not override_campaigns:
+        return query.filter(PowerDialerLead.campaign_id == "__no_meta__")
+
+    conditions = []
+    if override_campaigns:
+        conditions.append(PowerDialerLead.campaign_id.in_(override_campaigns))
+    if default_accounts:
+        # Subquery: campaigns whose account_id is in our facility's
+        # default Meta accounts. Bound at query time; cheap because
+        # meta_ads_campaigns is small (≤ a few hundred per org).
+        from sqlalchemy import select
+
+        default_campaign_subq = select(MetaAdsCampaign.campaign_id).where(
+            MetaAdsCampaign.account_id.in_(default_accounts)
+        )
+        conditions.append(PowerDialerLead.campaign_id.in_(default_campaign_subq))
+
+    return query.filter(or_(*conditions))
+
+
+# ---------------------------------------------------------------------------
 # Salesforce leads — lead-source mapping with optional filter-field
 # ---------------------------------------------------------------------------
 
@@ -262,3 +324,294 @@ def derive_sf_lead_facility(
                 )
 
     return query.filter(or_(*or_terms))
+
+
+# ---------------------------------------------------------------------------
+# Salesforce Opportunities — stored facility_id column (no derivation needed)
+# ---------------------------------------------------------------------------
+
+def derive_sf_opp_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope an OrganizationSalesforceOpportunity query to the facility.
+
+    Unlike the other helpers, this one consults no resolver — the
+    `OrganizationSalesforceOpportunity.facility_id` column is stamped
+    by the sync layer (backfilled from the linked lead's facility), so
+    a direct equality filter is correct and complete.
+
+    Accepts the `resolver` parameter for signature consistency with
+    sibling helpers (callers compose them generically).
+    """
+    if facility_id is None:
+        return query
+    del resolver  # unused; sibling-signature compatibility
+    return query.filter(OrganizationSalesforceOpportunity.facility_id == facility_id)
+
+
+# ---------------------------------------------------------------------------
+# Google Ads conversion actions — (account default) OR (campaign override)
+# ---------------------------------------------------------------------------
+
+def derive_conv_action_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope a ConversionAction query to the facility.
+
+    `ConversionAction.customer_id` and `campaign_id` are both BigInteger;
+    the resolver stores ids as text, so cast to int before the IN clause
+    (same as derive_campaign_perf_facility).
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_
+
+    default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "google"
+    )
+    if not default_accounts and not override_campaigns:
+        return query.filter(ConversionAction.customer_id == -1)
+
+    conditions = []
+    if default_accounts:
+        casted = [int(a) for a in default_accounts if str(a).isdigit()]
+        if casted:
+            conditions.append(ConversionAction.customer_id.in_(casted))
+    if override_campaigns:
+        casted = [int(c) for c in override_campaigns if str(c).isdigit()]
+        if casted:
+            conditions.append(ConversionAction.campaign_id.in_(casted))
+    if not conditions:
+        return query.filter(ConversionAction.customer_id == -1)
+    return query.filter(or_(*conditions))
+
+
+# ---------------------------------------------------------------------------
+# Google Ads keyword performance — (account default) OR (campaign override)
+# ---------------------------------------------------------------------------
+
+def derive_keyword_perf_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope a KeywordPerformance query to the facility.
+
+    `KeywordPerformance.customer_id` is `String` (the table predates the
+    Google-customer-id-as-bigint convention), so we pass account ids as
+    strings without casting. `KeywordPerformance.campaign_id` is
+    BigInteger, so cast that one.
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_
+
+    default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "google"
+    )
+    if not default_accounts and not override_campaigns:
+        return query.filter(KeywordPerformance.customer_id == "__no_google__")
+
+    conditions = []
+    if default_accounts:
+        # customer_id stays as string here.
+        conditions.append(KeywordPerformance.customer_id.in_([str(a) for a in default_accounts]))
+    if override_campaigns:
+        casted = [int(c) for c in override_campaigns if str(c).isdigit()]
+        if casted:
+            conditions.append(KeywordPerformance.campaign_id.in_(casted))
+    if not conditions:
+        return query.filter(KeywordPerformance.customer_id == "__no_google__")
+    return query.filter(or_(*conditions))
+
+
+# ---------------------------------------------------------------------------
+# Google Ads search term performance — (account default) OR (campaign override)
+# ---------------------------------------------------------------------------
+
+def derive_search_term_perf_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope a SearchTermPerformance query to the facility.
+
+    Both `customer_id` and `campaign_id` are BigInteger; cast each before
+    the IN clause.
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_
+
+    default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "google"
+    )
+    if not default_accounts and not override_campaigns:
+        return query.filter(SearchTermPerformance.customer_id == -1)
+
+    conditions = []
+    if default_accounts:
+        casted = [int(a) for a in default_accounts if str(a).isdigit()]
+        if casted:
+            conditions.append(SearchTermPerformance.customer_id.in_(casted))
+    if override_campaigns:
+        casted = [int(c) for c in override_campaigns if str(c).isdigit()]
+        if casted:
+            conditions.append(SearchTermPerformance.campaign_id.in_(casted))
+    if not conditions:
+        return query.filter(SearchTermPerformance.customer_id == -1)
+    return query.filter(or_(*conditions))
+
+
+# ---------------------------------------------------------------------------
+# Meta Ads insights demographics — (account default) OR (campaign override)
+# ---------------------------------------------------------------------------
+
+def derive_meta_demographics_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope a MetaAdsInsightsDemographics query to the facility.
+
+    Same shape as `derive_meta_insights_facility`. Both `account_id` and
+    `campaign_id` are `String(50)`, so no casting.
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_
+
+    default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "meta"
+    )
+    if not default_accounts and not override_campaigns:
+        return query.filter(MetaAdsInsightsDemographics.account_id == "__no_meta__")
+
+    conditions = []
+    if default_accounts:
+        conditions.append(MetaAdsInsightsDemographics.account_id.in_(list(default_accounts)))
+    if override_campaigns:
+        conditions.append(MetaAdsInsightsDemographics.campaign_id.in_(list(override_campaigns)))
+    if not conditions:
+        return query.filter(MetaAdsInsightsDemographics.account_id == "__no_meta__")
+    return query.filter(or_(*conditions))
+
+
+# ---------------------------------------------------------------------------
+# Meta Ads creatives — account default + (creative_id in ads of override campaigns)
+# ---------------------------------------------------------------------------
+
+def derive_meta_creative_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope a MetaAdsCreative query to the facility.
+
+    `MetaAdsCreative` has no `campaign_id` column — creatives are linked
+    to campaigns indirectly via ads. To pick up creatives used by
+    override campaigns we use a subquery against MetaAdsAd:
+      creative_id IN (
+        SELECT creative_id FROM meta_ads_ads
+         WHERE campaign_id IN override_campaigns
+      )
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_, select
+
+    default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "meta"
+    )
+    if not default_accounts and not override_campaigns:
+        return query.filter(MetaAdsCreative.account_id == "__no_meta__")
+
+    conditions = []
+    if default_accounts:
+        conditions.append(MetaAdsCreative.account_id.in_(list(default_accounts)))
+    if override_campaigns:
+        creative_subq = (
+            select(MetaAdsAd.creative_id)
+            .where(
+                MetaAdsAd.campaign_id.in_(list(override_campaigns)),
+                MetaAdsAd.creative_id.isnot(None),
+            )
+            .scalar_subquery()
+        )
+        conditions.append(MetaAdsCreative.creative_id.in_(creative_subq))
+    if not conditions:
+        return query.filter(MetaAdsCreative.account_id == "__no_meta__")
+    return query.filter(or_(*conditions))
+
+
+# ---------------------------------------------------------------------------
+# Meta Ads ads — (account default) OR (campaign override)
+# ---------------------------------------------------------------------------
+
+def derive_meta_ad_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope a MetaAdsAd query to the facility.
+
+    Same shape as `derive_meta_insights_facility`; both `account_id` and
+    `campaign_id` are `String(50)`.
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_
+
+    default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "meta"
+    )
+    if not default_accounts and not override_campaigns:
+        return query.filter(MetaAdsAd.account_id == "__no_meta__")
+
+    conditions = []
+    if default_accounts:
+        conditions.append(MetaAdsAd.account_id.in_(list(default_accounts)))
+    if override_campaigns:
+        conditions.append(MetaAdsAd.campaign_id.in_(list(override_campaigns)))
+    if not conditions:
+        return query.filter(MetaAdsAd.account_id == "__no_meta__")
+    return query.filter(or_(*conditions))
+
+
+# ---------------------------------------------------------------------------
+# Meta Ads campaigns — (account default) OR (campaign override)
+# ---------------------------------------------------------------------------
+
+def derive_meta_campaign_facility(
+    query: Query,
+    facility_id: Optional[str],
+    resolver: FacilityResolver,
+) -> Query:
+    """Scope a MetaAdsCampaign query to the facility.
+
+    `MetaAdsCampaign.campaign_id` is the PK (String(50)), and
+    `account_id` is String(50). Filter shape: campaign_id IN override OR
+    account_id IN default.
+    """
+    if facility_id is None:
+        return query
+    from sqlalchemy import or_
+
+    default_accounts, override_campaigns = resolver.get_facility_campaign_scope(
+        facility_id, "meta"
+    )
+    if not default_accounts and not override_campaigns:
+        return query.filter(MetaAdsCampaign.account_id == "__no_meta__")
+
+    conditions = []
+    if default_accounts:
+        conditions.append(MetaAdsCampaign.account_id.in_(list(default_accounts)))
+    if override_campaigns:
+        conditions.append(MetaAdsCampaign.campaign_id.in_(list(override_campaigns)))
+    if not conditions:
+        return query.filter(MetaAdsCampaign.account_id == "__no_meta__")
+    return query.filter(or_(*conditions))

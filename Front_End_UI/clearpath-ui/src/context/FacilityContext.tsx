@@ -34,7 +34,6 @@ export interface Facility {
   name: string
   slug: string
   role: FacilityAccessRole
-  is_default: boolean
 }
 
 interface FacilityListResponse {
@@ -89,19 +88,51 @@ export function FacilityProvider({ children }: { children: ReactNode }) {
       setFacilities(data.facilities)
       setIsOrgAdmin(data.is_org_admin)
 
-      // Reconcile the localStorage selection against the actual list:
-      //   1. Keep it if still valid.
-      //   2. Else fall back to the user's default.
-      //   3. Else first entry in the list.
-      //   4. Else null (user has no facility access — empty state).
-      const stored = getCurrentFacilityId()
-      const validStored = data.facilities.find((f) => f.id === stored)
-      const fallbackId =
-        (data.default_facility_id &&
-          data.facilities.find((f) => f.id === data.default_facility_id)?.id) ??
-        data.facilities[0]?.id ??
-        null
-      const finalId = validStored?.id ?? fallbackId
+      // Reconcile the localStorage selection against the actual list.
+      //
+      // Resolution rules (post Epic 12 Phase 8b default-facility removal):
+      //   1. One-time migration: pre-fix admins had their stored value
+      //      auto-set to whichever facility sorted first (the old
+      //      fallback bug). For org admins we wipe that stored value
+      //      once so the new "default to All facilities" rule wins.
+      //      Tracked via a separate `facility-scope-migrated-v1` flag
+      //      so we don't keep clobbering an admin who legitimately
+      //      picked a specific facility from the switcher.
+      //   2. Honor the (post-migration) localStorage selection if it
+      //      still maps to a facility in the user's list. The 'all'
+      //      sentinel is honored only for org admins (matches the
+      //      backend's permission check).
+      //   3. For org admins → default to 'All facilities' (sentinel
+      //      'all'). They're meant to see aggregate by default, not be
+      //      silently scoped to whichever facility sorts first.
+      //   4. For facility-scoped users with at least one assignment →
+      //      default to the first assigned facility.
+      //   5. Else null (no facility access — empty state).
+      const MIGRATION_KEY = 'facility-scope-migrated-v1'
+      let stored = getCurrentFacilityId()
+      try {
+        if (data.is_org_admin && !localStorage.getItem(MIGRATION_KEY)) {
+          // One-time reset for pre-fix admins. Clear the stored value
+          // so step 3 below applies and admins land on 'All facilities'.
+          if (stored && stored !== 'all') {
+            persistFacilityId(null)
+            stored = null
+          }
+          localStorage.setItem(MIGRATION_KEY, '1')
+        }
+      } catch {
+        // localStorage unavailable — skip the migration; the resolver
+        // below still does the right thing for new sessions.
+      }
+
+      const validStored =
+        stored === 'all' && data.is_org_admin
+          ? 'all'
+          : data.facilities.find((f) => f.id === stored)?.id
+      const fallbackId: string | null = data.is_org_admin
+        ? 'all'
+        : data.facilities[0]?.id ?? null
+      const finalId = validStored ?? fallbackId
       if (finalId !== stored) {
         persistFacilityId(finalId)
       }
