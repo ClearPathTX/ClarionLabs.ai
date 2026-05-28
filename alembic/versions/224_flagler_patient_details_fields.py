@@ -1,7 +1,7 @@
 """Flagler Patient Details parity columns (Issue 8).
 
-Revision ID: 223_flagler_patient_details_fields
-Revises: 222_flagler_secondary_insurance_fields
+Revision ID: 224_flagler_patient_details_fields
+Revises: 223_flagler_secondary_insurance_fields
 Create Date: 2026-05-28
 
 What this does
@@ -46,8 +46,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "223_flagler_patient_details_fields"
-down_revision = "222_flagler_secondary_insurance_fields"
+revision = "224_flagler_patient_details_fields"
+down_revision = "223_flagler_secondary_insurance_fields"
 branch_labels = None
 depends_on = None
 

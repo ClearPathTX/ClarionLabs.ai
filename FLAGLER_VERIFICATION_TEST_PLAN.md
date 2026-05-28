@@ -43,13 +43,13 @@ AWS_PROFILE=default aws ecs describe-services \
 ```
 Expected: `deployments == 1`, `desired == running`.
 
-### A2 — Alembic head reached `224_flagler_lead_information_fields`
+### A2 — Alembic head reached `225_flagler_lead_information_fields`
 
 - [ ] DB migration chain is at the new head.
 
 ```sql
 SELECT version_num FROM alembic_version;
--- Expected: 224_flagler_lead_information_fields
+-- Expected: 225_flagler_lead_information_fields
 ```
 
 If it's stuck on `220_f6_f10_lead_detail_columns` or a CPTS revision, this
@@ -584,7 +584,7 @@ UPDATE crm_picklist_values SET display_order = 20 WHERE organization_id = 'cf436
 
 ### Subscriber-name column data move regret
 
-Migration 221 copied `primary_subscriber` → `subscriber_relationship`.
+Migration 222 copied `primary_subscriber` → `subscriber_relationship`.
 The source column is untouched, so the inverse is a no-op:
 
 ```sql

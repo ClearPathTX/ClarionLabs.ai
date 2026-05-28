@@ -1,7 +1,7 @@
 """Flagler primary-insurance parity columns (Issue 10).
 
-Revision ID: 221_flagler_primary_insurance_fields
-Revises: 220_f6_f10_lead_detail_columns
+Revision ID: 222_flagler_primary_insurance_fields
+Revises: 221_create_meta_ads_change_events
 Create Date: 2026-05-28
 
 What this does
@@ -45,8 +45,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "221_flagler_primary_insurance_fields"
-down_revision = "220_f6_f10_lead_detail_columns"
+revision = "222_flagler_primary_insurance_fields"
+down_revision = "221_create_meta_ads_change_events"
 branch_labels = None
 depends_on = None
 

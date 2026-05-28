@@ -1,7 +1,7 @@
 """Flagler secondary-insurance parity columns + DOB type fix (Issue 11).
 
-Revision ID: 222_flagler_secondary_insurance_fields
-Revises: 221_flagler_primary_insurance_fields
+Revision ID: 223_flagler_secondary_insurance_fields
+Revises: 222_flagler_primary_insurance_fields
 Create Date: 2026-05-28
 
 What this does
@@ -45,8 +45,8 @@ import sqlalchemy as sa
 from loguru import logger
 
 
-revision = "222_flagler_secondary_insurance_fields"
-down_revision = "221_flagler_primary_insurance_fields"
+revision = "223_flagler_secondary_insurance_fields"
+down_revision = "222_flagler_primary_insurance_fields"
 branch_labels = None
 depends_on = None
 

@@ -78,7 +78,7 @@ const RELATIONSHIP_OPTIONS = [
 // subscriberRelationshipOptions inside the component (picklist-backed with
 // a fuller fallback set: self/spouse/parent/child/other). Legacy values
 // in the primary_subscriber column have been data-moved into
-// subscriber_relationship by migration 221.
+// subscriber_relationship by migration 222.
 
 // ─── UserPickerField ──────────────────────────────────────────────────────
 // Issue 7 (Flagler 2026-05-28). Inline user-FK dropdown used by the Lead
@@ -943,7 +943,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                               Stage · Disposition · Closer Assist · Comments ·
                               Last Note Date/Time · Last Written Note
 
-                Migration 224 adds 8 columns: 4 user-FK
+                Migration 225 adds 8 columns: 4 user-FK
                 (insurance_obtained_by_user_id, pa_completed_by_user_id,
                 closer_assist_user_id, finances_disclosed_by_user_id) and 4
                 text/freeform (pitch_1, pitch_2, inbound_referral_org, comments).
@@ -1032,7 +1032,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                   RIGHT (8): Guest Phone · Guest Email · Address · City ·
                              Home State · Zip · Time Zone · SSN
 
-                Migration 223 added preferred_name, is_transgender, guest_email,
+                Migration 224 added preferred_name, is_transgender, guest_email,
                 time_zone, patient_ssn_encrypted (PHI — EncryptedString at ORM).
                 first_name_last_initial column existed but was rendered in
                 Admit Alert; that field rendering also stayed there for
@@ -1156,7 +1156,7 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                                       Secondary Subscriber Employer · Secondary Subscriber DOB ·
                                       Secondary VerifyTX Info
 
-                Migration 222 converts sec_subscriber_dob String(20) → Date for
+                Migration 223 converts sec_subscriber_dob String(20) → Date for
                 parity with primary. type="date" inline-edit now works on this
                 card. */}
             <CollapsibleSection title="Secondary Insurance" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
