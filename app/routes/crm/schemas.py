@@ -146,6 +146,15 @@ class LeadDetail(BaseModel):
     # Salesforce-like Fields
     closer_user_id: Optional[int] = None
     lead_owner_user_id: Optional[int] = None
+    # Issue 7 (Flagler 2026-05-28) — Lead Information section.
+    insurance_obtained_by_user_id: Optional[int] = None
+    pa_completed_by_user_id: Optional[int] = None
+    closer_assist_user_id: Optional[int] = None
+    finances_disclosed_by_user_id: Optional[int] = None
+    pitch_1: Optional[str] = None
+    pitch_2: Optional[str] = None
+    inbound_referral_org: Optional[str] = None
+    comments: Optional[str] = None
     call_note: Optional[str] = None
     chat_id: Optional[str] = None
     last_activity_at: Optional[datetime] = None
@@ -436,6 +445,15 @@ class LeadUpdateRequest(BaseModel):
     # Salesforce-like Fields
     closer_user_id: Optional[int] = None
     lead_owner_user_id: Optional[int] = None
+    # Issue 7 (Flagler 2026-05-28) — Lead Information section.
+    insurance_obtained_by_user_id: Optional[int] = None
+    pa_completed_by_user_id: Optional[int] = None
+    closer_assist_user_id: Optional[int] = None
+    finances_disclosed_by_user_id: Optional[int] = None
+    pitch_1: Optional[str] = None
+    pitch_2: Optional[str] = None
+    inbound_referral_org: Optional[str] = None
+    comments: Optional[str] = None
     call_note: Optional[str] = None
     chat_id: Optional[str] = None
     lead_status_flag: Optional[str] = None

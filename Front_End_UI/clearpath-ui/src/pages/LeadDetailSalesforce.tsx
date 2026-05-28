@@ -80,6 +80,41 @@ const RELATIONSHIP_OPTIONS = [
 // in the primary_subscriber column have been data-moved into
 // subscriber_relationship by migration 221.
 
+// ─── UserPickerField ──────────────────────────────────────────────────────
+// Issue 7 (Flagler 2026-05-28). Inline user-FK dropdown used by the Lead
+// Information section's 7 user-FK fields (Opportunity Owner, Insurance
+// Obtained By, PA Completed By, Closer, Closer Assist, Finances Disclosed
+// by, Assigned Agent). Renders a styled <select> populated from teamMembers
+// and saves the user_id (or null on Unassigned). Reuses the same styling
+// pattern as the original Lead Owner / Closer custom selects so the field
+// looks consistent with other EditableFields in the section.
+type UserPickerFieldProps = {
+  label: string
+  value: number | null | undefined
+  fieldKey: string
+  teamMembers: TeamMember[]
+  onSave: (key: string, value: number | null) => void
+}
+
+const UserPickerField = ({ label, value, fieldKey, teamMembers, onSave }: UserPickerFieldProps) => (
+  <div>
+    <label className="block text-xs font-medium text-(--ink-soft) mb-1">{label}</label>
+    <select
+      value={value || ''}
+      onChange={(e) => onSave(fieldKey, e.target.value ? Number(e.target.value) : null)}
+      className="w-full bg-(--surface-3) border border-(--hairline-2) rounded-lg px-3 py-2 text-sm text-(--ink) focus:border-(--accent) focus:outline-none"
+    >
+      <option value="">Unassigned</option>
+      {teamMembers.map((m) => (
+        <option key={m.user_id} value={m.user_id}>
+          {m.first_name && m.last_name ? `${m.first_name} ${m.last_name}` : m.email}
+          {m.role ? ` (${m.role})` : ''}
+        </option>
+      ))}
+    </select>
+  </div>
+)
+
 // ─── PatientQuickRef ──────────────────────────────────────────────────────
 // Issue 9 right-rail (Flagler client feedback 2026-05-28). A sticky floating
 // card with the patient's phone / email / address so reps don't have to
@@ -198,12 +233,10 @@ const REMAINING_INSURED_OPTIONS = [
   { value: 'other', label: 'Other' },
 ]
 
-const LEAD_STATUS_FLAG_OPTIONS = [
-  { value: 'none', label: 'None' },
-  { value: 'red', label: 'Red' },
-  { value: 'yellow', label: 'Yellow' },
-  { value: 'green', label: 'Green' },
-]
+// LEAD_STATUS_FLAG_OPTIONS removed 2026-05-28 (Issue 7) — Stage Flag field
+// trimmed from the Lead Information section. The flag is still surfaced
+// in the lead header badge; reintroduce this const if a different section
+// needs an editable flag dropdown.
 
 // Detect encrypted/garbled PII values that failed to decrypt
 const isEncrypted = (val: string | null | undefined): boolean => {
@@ -897,78 +930,91 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
 
         {activeTab === 'details' && (
           <div className="space-y-6">
-            {/* Section 1: Lead Information */}
+            {/* Section 1: Lead Information — rewritten per Flagler client
+                feedback 2026-05-28 (Issue 7). Salesforce-parity 20-field
+                column-major split. Field order is exact to Michelle's target
+                screenshot:
+
+                  LEFT (10):  Account Name · Opportunity ID · Opportunity Owner ·
+                              Insurance Obtained By · PA Completed By · Pitch 1 ·
+                              Pitch 2 · Closer · Finances Disclosed by · Assigned Agent
+                  RIGHT (10): Lead Source · Inbound Referral Organization ·
+                              How did you hear about us? · Qualifying Factors ·
+                              Stage · Disposition · Closer Assist · Comments ·
+                              Last Note Date/Time · Last Written Note
+
+                Migration 224 adds 8 columns: 4 user-FK
+                (insurance_obtained_by_user_id, pa_completed_by_user_id,
+                closer_assist_user_id, finances_disclosed_by_user_id) and 4
+                text/freeform (pitch_1, pitch_2, inbound_referral_org, comments).
+
+                Derived display-only fields:
+                  - Opportunity ID = "L-{lead.id}" (formatted client-side; will
+                    move to API layer in a follow-up so the format stays
+                    consistent across surfaces)
+                  - Last Note Date/Time + Last Written Note are derived from
+                    the latest CRMNote at the API layer (follow-up — for now
+                    they render as "—" placeholders).
+
+                Fields trimmed from this section (still editable via API,
+                some surfaced in other sections — Stage Flag/Hotlist Note via
+                lead header, Facility via Admit Alert, etc.):
+                  is_form, lead_created_at, referred_by, lead_id, call_note,
+                  chat_id, facility_name, last_activity_at, admitted_at,
+                  lead_status_flag, hotlist_note, email_opt_in,
+                  alumni_followup_stage, labels (rendered separately below). */}
             <CollapsibleSection title="Lead Information" icon={<User className="w-5 h-5" />} accentColor="cyan">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Lead Owner</label>
-                  <select
-                    value={lead.lead_owner_user_id || ''}
-                    onChange={(e) => handleFieldSave('lead_owner_user_id', e.target.value ? Number(e.target.value) : null)}
-                    className="w-full bg-(--surface-3) border border-(--hairline-2) rounded-lg px-3 py-2 text-sm text-(--ink) focus:border-(--accent) focus:outline-none"
-                  >
-                    <option value="">Unassigned</option>
-                    {teamMembers.map((m) => (
-                      <option key={m.user_id} value={m.user_id}>
-                        {m.first_name && m.last_name ? `${m.first_name} ${m.last_name}` : m.email} ({m.role})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <EditableField label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
-                <EditableField label="How did you hear?" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={handleFieldSave} />
-                <div>
-                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Closer</label>
-                  <select
-                    value={lead.closer_user_id || ''}
-                    onChange={(e) => handleFieldSave('closer_user_id', e.target.value ? Number(e.target.value) : null)}
-                    className="w-full bg-(--surface-3) border border-(--hairline-2) rounded-lg px-3 py-2 text-sm text-(--ink) focus:border-(--accent) focus:outline-none"
-                  >
-                    <option value="">Unassigned</option>
-                    {teamMembers.map((m) => (
-                      <option key={m.user_id} value={m.user_id}>
-                        {m.first_name && m.last_name ? `${m.first_name} ${m.last_name}` : m.email} ({m.role})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <EditableField label="Is Form" value={lead.is_form} fieldKey="is_form" onSave={handleFieldSave} type="checkbox" />
-                <EditableField label="Create Date/Time" value={lead.lead_created_at} fieldKey="lead_created_at" onSave={handleFieldSave} type="datetime" disabled />
-                <EditableField label="Referred By" value={lead.referred_by} fieldKey="referred_by" onSave={handleFieldSave} />
-                <EditableField label="Lead ID" value={lead.lead_id} fieldKey="lead_id" onSave={handleFieldSave} disabled />
-                <EditableField label="Stage" value={lead.status} fieldKey="status" onSave={handleFieldSave} type="select" options={leadStatusOptions} />
-                <EditableField label="Call Note" value={lead.call_note} fieldKey="call_note" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Disposition" value={lead.disposition} fieldKey="disposition" onSave={handleFieldSave} type="select" options={dispositionOptions} />
-                <EditableField label="Chat ID" value={lead.chat_id} fieldKey="chat_id" onSave={handleFieldSave} />
-                <EditableField label="Facility" value={lead.facility_name} fieldKey="facility_name" onSave={handleFieldSave} />
-                <EditableField label="Last Activity" value={lead.last_activity_at} fieldKey="last_activity_at" onSave={handleFieldSave} type="datetime" />
-                <EditableField label="Admit Date" value={lead.admitted_at} fieldKey="admitted_at" onSave={handleFieldSave} type="date" />
-                <EditableField label="Stage Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" onSave={handleFieldSave} type="select" options={LEAD_STATUS_FLAG_OPTIONS} />
-                <EditableField label="Hotlist Note" value={lead.hotlist_note} fieldKey="hotlist_note" onSave={handleFieldSave} type="textarea" />
-                <EditableField label="Email Opt-in" value={lead.email_opt_in} fieldKey="email_opt_in" onSave={handleFieldSave} type="checkbox" />
-                <EditableField label="Alumni F/U Stage" value={lead.alumni_followup_stage} fieldKey="alumni_followup_stage" onSave={handleFieldSave} />
-
-                {/* Qualifying Factors — read-only pill display */}
-                <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Qualifying Factors</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(lead.qualifying_factors && lead.qualifying_factors.length > 0) ? lead.qualifying_factors.map((f: string) => (
-                      <span key={f} className="px-2 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) text-xs border border-(--accent-line)">
-                        {f.replace(/_/g, ' ')}
-                      </span>
-                    )) : <span className="text-xs text-(--ink-mute)">None</span>}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* LEFT — Identity + ownership/handoff */}
+                <div className="space-y-4">
+                  <EditableField label="Account Name" value={lead.facility_name || lead.contact_name} fieldKey="facility_name" onSave={handleFieldSave} />
+                  <div>
+                    <label className="block text-xs font-medium text-(--ink-soft) mb-1">Opportunity ID</label>
+                    <p className="text-sm text-(--ink) font-mono px-3 py-2 bg-(--surface-3)/40 rounded-lg border border-(--hairline-2)/30">
+                      L-{lead.id}
+                    </p>
                   </div>
+                  <UserPickerField label="Opportunity Owner" value={lead.lead_owner_user_id} fieldKey="lead_owner_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                  <UserPickerField label="Insurance Obtained By" value={lead.insurance_obtained_by_user_id} fieldKey="insurance_obtained_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                  <UserPickerField label="PA Completed By" value={lead.pa_completed_by_user_id} fieldKey="pa_completed_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                  <EditableField label="Pitch 1" value={lead.pitch_1} fieldKey="pitch_1" onSave={handleFieldSave} type="textarea" />
+                  <EditableField label="Pitch 2" value={lead.pitch_2} fieldKey="pitch_2" onSave={handleFieldSave} type="textarea" />
+                  <UserPickerField label="Closer" value={lead.closer_user_id} fieldKey="closer_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                  <UserPickerField label="Finances Disclosed by" value={lead.finances_disclosed_by_user_id} fieldKey="finances_disclosed_by_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                  <UserPickerField label="Assigned Agent" value={lead.assigned_to_user_id} fieldKey="assigned_to_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
                 </div>
-
-                {/* Labels */}
-                <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Labels</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(lead.labels && lead.labels.length > 0) ? lead.labels.map((l: string) => (
-                      <span key={l} className="px-2 py-0.5 rounded-full bg-(--accent-2-soft) text-(--accent-2) text-xs border border-(--accent-2-line)">
-                        {l}
-                      </span>
-                    )) : <span className="text-xs text-(--ink-mute)">None</span>}
+                {/* RIGHT — Source/Stage/Notes */}
+                <div className="space-y-4">
+                  <EditableField label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
+                  <EditableField label="Inbound Referral Organization" value={lead.inbound_referral_org} fieldKey="inbound_referral_org" onSave={handleFieldSave} />
+                  <EditableField label="How did you hear about us?" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={handleFieldSave} />
+                  <div>
+                    <label className="block text-xs font-medium text-(--ink-soft) mb-1">Qualifying Factors</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(lead.qualifying_factors && lead.qualifying_factors.length > 0) ? lead.qualifying_factors.map((f: string) => (
+                        <span key={f} className="px-2 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) text-xs border border-(--accent-line)">
+                          {f.replace(/_/g, ' ')}
+                        </span>
+                      )) : <span className="text-xs text-(--ink-mute)">None</span>}
+                    </div>
+                  </div>
+                  <EditableField label="Stage" value={lead.status} fieldKey="status" onSave={handleFieldSave} type="select" options={leadStatusOptions} />
+                  <EditableField label="Disposition" value={lead.disposition} fieldKey="disposition" onSave={handleFieldSave} type="select" options={dispositionOptions} />
+                  <UserPickerField label="Closer Assist" value={lead.closer_assist_user_id} fieldKey="closer_assist_user_id" teamMembers={teamMembers} onSave={handleFieldSave} />
+                  <EditableField label="Comments" value={lead.comments} fieldKey="comments" onSave={handleFieldSave} type="textarea" />
+                  <div>
+                    <label className="block text-xs font-medium text-(--ink-soft) mb-1">Last Note Date/Time</label>
+                    <p className="text-sm text-(--ink-mute) px-3 py-2 italic">
+                      {/* TODO Issue 7 follow-up: derive from latest CRMNote in API layer */}
+                      &mdash;
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-(--ink-soft) mb-1">Last Written Note</label>
+                    <p className="text-sm text-(--ink-mute) px-3 py-2 italic">
+                      {/* TODO Issue 7 follow-up: derive from latest CRMNote body */}
+                      &mdash;
+                    </p>
                   </div>
                 </div>
               </div>

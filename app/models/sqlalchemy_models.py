@@ -307,6 +307,17 @@ class CRMEnhancement(Base):
     # Salesforce-like Fields (Feature 1.7 Extension)
     closer_user_id = Column(Integer, index=True)  # User who closes the deal
     lead_owner_user_id = Column(Integer, index=True)  # User who owns the lead
+    # Issue 7 (Flagler 2026-05-28) — Lead Information section user-FK columns.
+    # Each gets a partial index via migration 224 for resolveUserName lookups.
+    insurance_obtained_by_user_id = Column(Integer)
+    pa_completed_by_user_id = Column(Integer)  # Distinct from pa_reviewed_by_user_id (Manager section).
+    closer_assist_user_id = Column(Integer)
+    finances_disclosed_by_user_id = Column(Integer)
+    # Issue 7 — Lead Information text/freeform columns.
+    pitch_1 = Column(Text)
+    pitch_2 = Column(Text)
+    inbound_referral_org = Column(String(255))
+    comments = Column(Text)  # Section-level free-text comments (distinct from notes table).
     call_note = Column(Text)  # Notes from calls
     chat_id = Column(String(100))  # Chat/conversation ID
     last_activity_at = Column(DateTime)  # Last activity timestamp

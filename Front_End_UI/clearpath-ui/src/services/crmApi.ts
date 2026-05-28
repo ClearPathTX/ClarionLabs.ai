@@ -285,6 +285,15 @@ export interface LeadDetail {
   // Salesforce-like Fields
   closer_user_id: number | null
   lead_owner_user_id: number | null
+  // Issue 7 (Flagler 2026-05-28) — Lead Information section.
+  insurance_obtained_by_user_id: number | null
+  pa_completed_by_user_id: number | null
+  closer_assist_user_id: number | null
+  finances_disclosed_by_user_id: number | null
+  pitch_1: string | null
+  pitch_2: string | null
+  inbound_referral_org: string | null
+  comments: string | null
   call_note: string | null
   chat_id: string | null
   last_activity_at: string | null
@@ -897,6 +906,15 @@ export interface LeadUpdateRequest {
   // Salesforce-like fields
   closer_user_id?: number
   lead_owner_user_id?: number
+  // Issue 7 (Flagler 2026-05-28) — Lead Information section.
+  insurance_obtained_by_user_id?: number
+  pa_completed_by_user_id?: number
+  closer_assist_user_id?: number
+  finances_disclosed_by_user_id?: number
+  pitch_1?: string
+  pitch_2?: string
+  inbound_referral_org?: string
+  comments?: string
   call_note?: string
   chat_id?: string
   lead_status_flag?: string
@@ -1137,6 +1155,15 @@ export interface LeadCreateRequest {
   // Salesforce-like fields
   closer_user_id?: number
   lead_owner_user_id?: number
+  // Issue 7 (Flagler 2026-05-28) — Lead Information section.
+  insurance_obtained_by_user_id?: number
+  pa_completed_by_user_id?: number
+  closer_assist_user_id?: number
+  finances_disclosed_by_user_id?: number
+  pitch_1?: string
+  pitch_2?: string
+  inbound_referral_org?: string
+  comments?: string
   call_note?: string
   chat_id?: string
   lead_status_flag?: string  // none, red, yellow, green
