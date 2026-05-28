@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session, joinedload
 
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403, require_org_for_writer
 from app.db.session import get_db
 from app.models.crm_models import CRMLead, CRMContact, CRMNote
 from app.models.sqlalchemy_models import User, OrganizationMember
@@ -174,6 +174,7 @@ async def create_lead_note(
 ):
     """Add a note to a lead."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     lead = get_lead_or_403(lead_id, org_id, db)
 
     # Validate parent note if replying
@@ -298,6 +299,7 @@ async def update_lead_note(
 ):
     """Edit a note. Users can only edit their own notes (unless admin)."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     note = db.query(CRMNote).filter(
         CRMNote.id == note_id,
@@ -362,6 +364,7 @@ async def delete_lead_note(
     API consumers) gets the same behaviour without needing to coordinate.
     """
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
 
     note = db.query(CRMNote).filter(
         CRMNote.id == note_id,
@@ -494,6 +497,7 @@ async def create_contact_note(
 ):
     """Add a note to a nurture contact."""
     org_id = get_org_id_for_user(user, app_db)
+    require_org_for_writer(user, org_id)
     contact = get_contact_or_403(contact_id, org_id, db)
 
     # Validate parent note if replying

@@ -142,7 +142,7 @@ export const RecycleBin = () => {
           <table className="w-full text-sm">
             <thead className="bg-(--surface-3) text-(--ink-mute) text-[11px] uppercase tracking-wider">
               <tr>
-                <th className="text-left px-4 py-2.5 font-medium">Prospect</th>
+                <th className="text-left px-4 py-2.5 font-medium">Lead</th>
                 <th className="text-left px-4 py-2.5 font-medium">Phone</th>
                 <th className="text-left px-4 py-2.5 font-medium">Status</th>
                 <th className="text-left px-4 py-2.5 font-medium">Facility</th>

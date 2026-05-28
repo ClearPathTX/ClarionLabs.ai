@@ -194,6 +194,52 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
     return fromPicklist.length > 0 ? fromPicklist : DISPOSITION_OPTIONS
   }, [getPicklistOptions])
 
+  // F6 + F10 picklists (added 2026-05-27). All fall back to a static list if
+  // the picklist API hasn't resolved yet on first paint.
+  const planTypeOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('insurance_picklist').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : [
+      { value: 'hmo', label: 'HMO' }, { value: 'ppo', label: 'PPO' },
+      { value: 'epo', label: 'EPO' }, { value: 'pos', label: 'POS' },
+      { value: 'hdhp', label: 'HDHP' }, { value: 'medicare', label: 'Medicare' },
+      { value: 'medicaid', label: 'Medicaid' }, { value: 'self_pay', label: 'Self-Pay' },
+    ]
+  }, [getPicklistOptions])
+  const vobApprovalOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('vob_approval').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : [
+      { value: 'pending', label: 'Pending' },
+      { value: 'approved', label: 'Approved' },
+      { value: 'denied', label: 'Denied' },
+    ]
+  }, [getPicklistOptions])
+  const paApprovalOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('pa_approval_status').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : [
+      { value: 'pending', label: 'Pending Review' },
+      { value: 'approved', label: 'Approved' },
+      { value: 'denied', label: 'Denied' },
+    ]
+  }, [getPicklistOptions])
+  const programOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('program').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : [
+      { value: 'detox', label: 'Detox' },
+      { value: 'residential', label: 'Residential' },
+      { value: 'php', label: 'PHP' },
+      { value: 'iop', label: 'IOP' },
+      { value: 'op', label: 'OP' },
+    ]
+  }, [getPicklistOptions])
+  const filePriorityOptions = useMemo(() => {
+    const fromPicklist = getPicklistOptions('file_priority').map((o) => ({ value: o.value, label: o.label }))
+    return fromPicklist.length > 0 ? fromPicklist : [
+      { value: 'high', label: 'High' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'low', label: 'Low' },
+    ]
+  }, [getPicklistOptions])
+
   // Notes state
   const [notes, setNotes] = useState<LeadNote[]>([])
   const [notesLoading, setNotesLoading] = useState(false)
@@ -598,8 +644,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
           <GlobalNav
             module={{ title: 'CRM', path: crmBase }}
             trailing={[
-              { label: 'Prospects', path: `${crmBase}/leads` },
-              { label: cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id || 'Prospect' },
+              { label: 'Leads', path: `${crmBase}/leads` },
+              { label: cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id || 'Lead' },
             ]}
             actions={
               <>
@@ -722,10 +768,10 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
         {activeTab === 'details' && (
           <div className="space-y-6">
             {/* Section 1: Lead Information */}
-            <CollapsibleSection title="Prospect Information" icon={<User className="w-5 h-5" />} accentColor="cyan">
+            <CollapsibleSection title="Lead Information" icon={<User className="w-5 h-5" />} accentColor="cyan">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Prospect Owner</label>
+                  <label className="block text-xs font-medium text-(--ink-soft) mb-1">Lead Owner</label>
                   <select
                     value={lead.lead_owner_user_id || ''}
                     onChange={(e) => handleFieldSave('lead_owner_user_id', e.target.value ? Number(e.target.value) : null)}
@@ -739,7 +785,8 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                     ))}
                   </select>
                 </div>
-                <EditableField label="Prospect Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
+                <EditableField label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
+                <EditableField label="How did you hear?" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={handleFieldSave} />
                 <div>
                   <label className="block text-xs font-medium text-(--ink-soft) mb-1">Closer</label>
                   <select
@@ -758,19 +805,18 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
                 <EditableField label="Is Form" value={lead.is_form} fieldKey="is_form" onSave={handleFieldSave} type="checkbox" />
                 <EditableField label="Create Date/Time" value={lead.lead_created_at} fieldKey="lead_created_at" onSave={handleFieldSave} type="datetime" disabled />
                 <EditableField label="Referred By" value={lead.referred_by} fieldKey="referred_by" onSave={handleFieldSave} />
-                <EditableField label="Prospect ID" value={lead.lead_id} fieldKey="lead_id" onSave={handleFieldSave} disabled />
-                <EditableField label="Prospect Status" value={lead.status} fieldKey="status" onSave={handleFieldSave} type="select" options={leadStatusOptions} />
+                <EditableField label="Lead ID" value={lead.lead_id} fieldKey="lead_id" onSave={handleFieldSave} disabled />
+                <EditableField label="Stage" value={lead.status} fieldKey="status" onSave={handleFieldSave} type="select" options={leadStatusOptions} />
                 <EditableField label="Call Note" value={lead.call_note} fieldKey="call_note" onSave={handleFieldSave} type="textarea" />
                 <EditableField label="Disposition" value={lead.disposition} fieldKey="disposition" onSave={handleFieldSave} type="select" options={dispositionOptions} />
                 <EditableField label="Chat ID" value={lead.chat_id} fieldKey="chat_id" onSave={handleFieldSave} />
                 <EditableField label="Facility" value={lead.facility_name} fieldKey="facility_name" onSave={handleFieldSave} />
                 <EditableField label="Last Activity" value={lead.last_activity_at} fieldKey="last_activity_at" onSave={handleFieldSave} type="datetime" />
                 <EditableField label="Admit Date" value={lead.admitted_at} fieldKey="admitted_at" onSave={handleFieldSave} type="date" />
-                <EditableField label="Prospect Status Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" onSave={handleFieldSave} type="select" options={LEAD_STATUS_FLAG_OPTIONS} />
+                <EditableField label="Stage Flag" value={lead.lead_status_flag} fieldKey="lead_status_flag" onSave={handleFieldSave} type="select" options={LEAD_STATUS_FLAG_OPTIONS} />
                 <EditableField label="Hotlist Note" value={lead.hotlist_note} fieldKey="hotlist_note" onSave={handleFieldSave} type="textarea" />
                 <EditableField label="Email Opt-in" value={lead.email_opt_in} fieldKey="email_opt_in" onSave={handleFieldSave} type="checkbox" />
                 <EditableField label="Alumni F/U Stage" value={lead.alumni_followup_stage} fieldKey="alumni_followup_stage" onSave={handleFieldSave} />
-                <EditableField label="How did you hear?" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={handleFieldSave} />
 
                 {/* Qualifying Factors — read-only pill display */}
                 <div className="md:col-span-2">
@@ -844,31 +890,66 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             </CollapsibleSection>
 
-            {/* Section 5: Insurance Information */}
+            {/* Section 5: Insurance Information — F6 + F7 (restyled 2026-05-27)
+                Primary + Secondary now share an identical field shape so the two cards
+                mirror each other (per client F7 ask). F6 adds Plan Type + Insurance
+                Phone to the primary card to reach parity with Secondary which already
+                had sec_plan_type + sec_provider_phone. VERIFY TX LINK is moved into
+                the right column near Rate (per F7 arrow direction). */}
             <CollapsibleSection title="Insurance Information" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Verify TX Link" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={handleFieldSave} type="url" />
-                <EditableField label="Primary Subscriber" value={lead.primary_subscriber} fieldKey="primary_subscriber" onSave={handleFieldSave} type="select" options={SUBSCRIBER_OPTIONS} />
                 <EditableField label="Insurance" value={lead.insurance_name} fieldKey="insurance_name" onSave={handleFieldSave} />
+                <EditableField label="Primary Subscriber" value={lead.primary_subscriber} fieldKey="primary_subscriber" onSave={handleFieldSave} type="select" options={SUBSCRIBER_OPTIONS} />
+                <EditableField label="Plan Type" value={lead.plan_type} fieldKey="plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
                 <EditableField label="Subscriber DOB" value={lead.subscriber_dob} fieldKey="subscriber_dob" onSave={handleFieldSave} type="date" />
                 <EditableField label="Policy Number" value={lead.policy_number} fieldKey="policy_number" onSave={handleFieldSave} />
                 <EditableField label="Subscriber Employer" value={lead.subscriber_employer} fieldKey="subscriber_employer" onSave={handleFieldSave} />
                 <EditableField label="Group #" value={lead.group_id} fieldKey="group_id" onSave={handleFieldSave} />
+                <EditableField label="Insurance Provider Phone" value={lead.insurance_phone} fieldKey="insurance_phone" onSave={handleFieldSave} type="phone" />
+                <EditableField label="Verify TX Link" value={lead.verify_tx_link} fieldKey="verify_tx_link" onSave={handleFieldSave} type="url" />
                 <EditableField label="Rate" value={lead.rate} fieldKey="rate" onSave={handleFieldSave} type="currency" />
               </div>
             </CollapsibleSection>
 
-            {/* Section 5b: Secondary Insurance */}
+            {/* Section 5b: Secondary Insurance — mirrors Primary layout (F7) */}
             <CollapsibleSection title="Secondary Insurance" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                 <EditableField label="Secondary Insurance Provider" value={lead.sec_insurance_provider} fieldKey="sec_insurance_provider" onSave={handleFieldSave} />
                 <EditableField label="Secondary Subscriber Name" value={lead.sec_subscriber_name} fieldKey="sec_subscriber_name" onSave={handleFieldSave} />
+                <EditableField label="Secondary Plan Type" value={lead.sec_plan_type} fieldKey="sec_plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
+                <EditableField label="Secondary Subscriber DOB" value={lead.sec_subscriber_dob} fieldKey="sec_subscriber_dob" onSave={handleFieldSave} />
                 <EditableField label="Secondary Member ID" value={lead.sec_member_id} fieldKey="sec_member_id" onSave={handleFieldSave} />
-                <EditableField label="Secondary Subscriber Relationship" value={lead.sec_subscriber_relationship} fieldKey="sec_subscriber_relationship" onSave={handleFieldSave} />
-                <EditableField label="Secondary Group Number" value={lead.sec_group_number} fieldKey="sec_group_number" onSave={handleFieldSave} />
                 <EditableField label="Secondary Subscriber Employer" value={lead.sec_subscriber_employer} fieldKey="sec_subscriber_employer" onSave={handleFieldSave} />
-                <EditableField label="Secondary Ins Provider Number" value={lead.sec_provider_phone} fieldKey="sec_provider_phone" onSave={handleFieldSave} />
-                <EditableField label="Plan Type 2" value={lead.sec_plan_type} fieldKey="sec_plan_type" onSave={handleFieldSave} />
+                <EditableField label="Secondary Group Number" value={lead.sec_group_number} fieldKey="sec_group_number" onSave={handleFieldSave} />
+                <EditableField label="Secondary Insurance Provider Phone" value={lead.sec_provider_phone} fieldKey="sec_provider_phone" onSave={handleFieldSave} type="phone" />
+                <EditableField label="Secondary Subscriber Relationship" value={lead.sec_subscriber_relationship} fieldKey="sec_subscriber_relationship" onSave={handleFieldSave} />
+              </div>
+            </CollapsibleSection>
+
+            {/* Section 5c: Manager — F10 (added 2026-05-27)
+                Lead-level summary of the manager-approval workflow. Backing
+                columns added in migration 220. Picklists vob_approval,
+                pa_approval_status, program, file_priority are seeded via the
+                picklist API; resolveUserName resolves the FK user-id columns
+                to display names. */}
+            <CollapsibleSection title="Manager" icon={<Shield className="w-5 h-5" />} accentColor="purple">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                <EditableField label="VOB Approval" value={lead.vob_approval} fieldKey="vob_approval" onSave={handleFieldSave} type="select" options={vobApprovalOptions} placeholder="Pending / Approved / Denied" />
+                <EditableField label="PA Approval Status" value={lead.pa_approval_status} fieldKey="pa_approval_status" onSave={handleFieldSave} type="select" options={paApprovalOptions} placeholder="Pending / Approved / Denied" />
+                <EditableField label="VOB Approved/Denied By" value={resolveUserName(lead.vob_approved_denied_by_user_id)} fieldKey="vob_approved_denied_by_user_id" onSave={handleFieldSave} disabled />
+                <EditableField label="PA Reviewed By" value={resolveUserName(lead.pa_reviewed_by_user_id)} fieldKey="pa_reviewed_by_user_id" onSave={handleFieldSave} disabled />
+                <EditableField label="VOB Denial Reason" value={lead.vob_denial_reason} fieldKey="vob_denial_reason" onSave={handleFieldSave} type="textarea" />
+                <EditableField label="Program" value={lead.program} fieldKey="program" onSave={handleFieldSave} type="select" options={programOptions} placeholder="Select program" />
+                <EditableField label="VOB Approved" value={lead.vob_approved} fieldKey="vob_approved" onSave={handleFieldSave} type="checkbox" />
+                <EditableField label="PA Approval Notes" value={lead.pa_approval_notes} fieldKey="pa_approval_notes" onSave={handleFieldSave} type="textarea" />
+                <EditableField label="Minimum Amount Needed" value={lead.minimum_amount_needed} fieldKey="minimum_amount_needed" onSave={handleFieldSave} type="currency" />
+                <EditableField label="File Priority" value={lead.file_priority} fieldKey="file_priority" onSave={handleFieldSave} type="select" options={filePriorityOptions} placeholder="High / Med / Low" />
+                <EditableField label="Good Payer / Submit to Google" value={lead.submit_to_google} fieldKey="submit_to_google" onSave={handleFieldSave} type="checkbox" />
+                <EditableField label="Loss QA" value={lead.loss_qa} fieldKey="loss_qa" onSave={handleFieldSave} type="checkbox" />
+                <div className="md:col-span-2">
+                  <EditableField label="VOB Approval Notes" value={lead.vob_approval_notes} fieldKey="vob_approval_notes" onSave={handleFieldSave} type="textarea" />
+                </div>
+                <EditableField label="Loss Review By" value={resolveUserName(lead.loss_review_by_user_id)} fieldKey="loss_review_by_user_id" onSave={handleFieldSave} disabled />
               </div>
             </CollapsibleSection>
 
@@ -1288,15 +1369,15 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               <div className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                   <EditableField label="First Name Last Initial" value={lead.first_name_last_initial} fieldKey="first_name_last_initial" onSave={handleFieldSave} />
-                  <EditableField label="Substance Usage" value={lead.substance_usage} fieldKey="substance_usage" onSave={handleFieldSave} />
+                  <EditableField label="DOC" value={lead.substance_usage} fieldKey="substance_usage" onSave={handleFieldSave} />
                   <EditableField label="Projected Admit Date/Time" value={lead.projected_admit_datetime} fieldKey="projected_admit_datetime" onSave={handleFieldSave} type="datetime" />
                   <EditableField label="Prior Treatment" value={lead.prior_treatment} fieldKey="prior_treatment" onSave={handleFieldSave} type="textarea" />
                   <EditableField label="Projected Discharge Plan" value={lead.projected_discharge_plan} fieldKey="projected_discharge_plan" onSave={handleFieldSave} type="select" options={DISCHARGE_PLAN_OPTIONS} />
-                  <EditableField label="Medical Issues" value={lead.medical_issues} fieldKey="medical_issues" onSave={handleFieldSave} type="textarea" />
+                  <EditableField label="Medical Conditions" value={lead.medical_issues} fieldKey="medical_issues" onSave={handleFieldSave} type="textarea" />
                   <EditableField label="Discussed Treatment Plan" value={lead.discussed_treatment_plan} fieldKey="discussed_treatment_plan" onSave={handleFieldSave} />
-                  <EditableField label="Psych Issues" value={lead.psych_issues} fieldKey="psych_issues" onSave={handleFieldSave} type="textarea" />
+                  <EditableField label="Psych Diagnosis" value={lead.psych_issues} fieldKey="psych_issues" onSave={handleFieldSave} type="textarea" />
                   <EditableField label="How Pt Remaining Insured" value={lead.how_pt_remaining_insured} fieldKey="how_pt_remaining_insured" onSave={handleFieldSave} type="select" options={INSURANCE_OPTIONS} />
-                  <EditableField label="Current Medications" value={lead.current_medications} fieldKey="current_medications" onSave={handleFieldSave} type="textarea" />
+                  <EditableField label="Medications" value={lead.current_medications} fieldKey="current_medications" onSave={handleFieldSave} type="textarea" />
                   <EditableField label="Needs FMLA/COBRA" value={lead.needs_fmla_cobra} fieldKey="needs_fmla_cobra" onSave={handleFieldSave} type="select" options={FMLA_COBRA_OPTIONS} />
                   <EditableField label="Current Legal Issues" value={lead.current_legal_issues} fieldKey="current_legal_issues" onSave={handleFieldSave} type="textarea" />
                   <div className="md:col-span-2">

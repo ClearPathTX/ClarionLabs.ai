@@ -195,6 +195,8 @@ class LeadDetail(BaseModel):
     verify_tx_link: Optional[str] = None
     insurance_name: Optional[str] = None
     insurance_picklist: Optional[str] = None
+    plan_type: Optional[str] = None  # F6 — primary insurance plan type (HMO/PPO/etc)
+    insurance_phone: Optional[str] = None  # F6 — primary insurance provider phone
     policy_number: Optional[str] = None
     group_id: Optional[str] = None
     primary_subscriber: Optional[str] = None
@@ -224,6 +226,22 @@ class LeadDetail(BaseModel):
     vob_priority: Optional[str] = None
     vob_working: Optional[bool] = None
     vob_pulled_date: Optional[datetime] = None
+
+    # Manager section — F10 (added 2026-05-27)
+    vob_approval: Optional[str] = None
+    vob_approved_denied_by_user_id: Optional[int] = None
+    vob_denial_reason: Optional[str] = None
+    vob_approved: Optional[bool] = None
+    vob_approval_notes: Optional[str] = None
+    minimum_amount_needed: Optional[float] = None
+    submit_to_google: Optional[bool] = None
+    pa_approval_status: Optional[str] = None
+    pa_reviewed_by_user_id: Optional[int] = None
+    pa_approval_notes: Optional[str] = None
+    program: Optional[str] = None
+    file_priority: Optional[str] = None
+    loss_qa: Optional[bool] = None
+    loss_review_by_user_id: Optional[int] = None
 
     # Financials
     deductible: Optional[float] = None
@@ -443,6 +461,8 @@ class LeadUpdateRequest(BaseModel):
     verify_tx_link: Optional[str] = None
     insurance_name: Optional[str] = None
     insurance_picklist: Optional[str] = None
+    plan_type: Optional[str] = None  # F6 — primary insurance plan type (HMO/PPO/etc)
+    insurance_phone: Optional[str] = None  # F6 — primary insurance provider phone
     policy_number: Optional[str] = None
     group_id: Optional[str] = None
     primary_subscriber: Optional[str] = None
@@ -472,6 +492,22 @@ class LeadUpdateRequest(BaseModel):
     vob_priority: Optional[str] = None
     vob_working: Optional[bool] = None
     vob_pulled_date: Optional[datetime] = None
+
+    # Manager section — F10 (added 2026-05-27)
+    vob_approval: Optional[str] = None
+    vob_approved_denied_by_user_id: Optional[int] = None
+    vob_denial_reason: Optional[str] = None
+    vob_approved: Optional[bool] = None
+    vob_approval_notes: Optional[str] = None
+    minimum_amount_needed: Optional[float] = None
+    submit_to_google: Optional[bool] = None
+    pa_approval_status: Optional[str] = None
+    pa_reviewed_by_user_id: Optional[int] = None
+    pa_approval_notes: Optional[str] = None
+    program: Optional[str] = None
+    file_priority: Optional[str] = None
+    loss_qa: Optional[bool] = None
+    loss_review_by_user_id: Optional[int] = None
 
     # Financials
     deductible: Optional[float] = None
