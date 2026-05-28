@@ -92,14 +92,19 @@ const LEAD_SOURCES_FALLBACK = [
   { value: 'other', label: 'Other' },
 ]
 
-const LEAD_STATUSES = [
-  { value: 'new', label: 'New' },
-  { value: 'open', label: 'Open' },
-  { value: 'contacted', label: 'Contacted' },
-  { value: 'qualified', label: 'Qualified' },
-  { value: 'vob', label: 'VOB' },
+// Stage fallback — used only while picklist API is loading.
+// Matches the canonical Stage list from CRM_CLIENT_FEEDBACK F1+F9
+// (client-supplied 2026-05-27). Pending VOB is the default first stage.
+const LEAD_STAGES_FALLBACK = [
+  { value: 'pending_vob', label: 'Pending VOB' },
+  { value: 'needs_followup', label: 'Needs F/U' },
+  { value: 'needs_assessment', label: 'Needs Assessment' },
+  { value: 'approved_for_admission', label: 'Approved for Admission' },
+  { value: 'pending_admit', label: 'Pending Admit' },
+  { value: 'rebook', label: 'Rebook' },
   { value: 'admitted', label: 'Admitted' },
-  { value: 'lost', label: 'Lost' },
+  { value: 'referred_out', label: 'Referred Out' },
+  { value: 'long_term_follow_up', label: 'Long Term Follow Up' },
 ]
 
 // Hardcoded fallback — used only while picklist API is loading
@@ -182,6 +187,17 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
     return ALUMNI_STAGES_FALLBACK
   }, [getOptions])
 
+  // Stage options — wired to picklist API as of 2026-05-27 (CRM_CLIENT_FEEDBACK F1).
+  // Falls back to the canonical list while the picklist call is in flight.
+  // Closes audit finding H6 — CreateLeadModal previously had a stale hardcoded
+  // status list.
+  const leadStageOptions = useMemo(() => {
+    const opts = getOptions('lead_status')
+    return opts.length > 0
+      ? opts.map(o => ({ value: o.value, label: o.label }))
+      : LEAD_STAGES_FALLBACK
+  }, [getOptions])
+
   // Dynamic facility list (scoped to user's assigned facilities)
   const [facilityOptions, setFacilityOptions] = useState<{ value: string; label: string }[]>([{ value: '', label: '--None--' }])
 
@@ -198,7 +214,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
   // Lead Information
   const [leadSource, setLeadSource] = useState('manual')
-  const [status, setStatus] = useState(defaultStatus || 'open')
+  const [status, setStatus] = useState(defaultStatus || 'pending_vob')
   const [leadStatusFlag, setLeadStatusFlag] = useState<'none' | 'red' | 'yellow' | 'green'>('none')
   const [disposition, setDisposition] = useState('')
   const [facility, setFacility] = useState('')
@@ -253,7 +269,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setLeadSource('manual')
-      setStatus(defaultStatus || 'open')
+      setStatus(defaultStatus || 'pending_vob')
       setLeadStatusFlag('none')
       setDisposition('')
       setFacility('')
@@ -429,12 +445,12 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
           <div className="bg-(--surface-2) rounded-lg p-4 border border-(--hairline-2)">
             <h3 className="text-lg font-semibold text-(--ink) mb-4 flex items-center gap-2">
               <FileText className="h-4 w-4 text-(--accent)" />
-              Prospect Information
+              Lead Information
             </h3>
 
             {/* Lead Owner (read-only current user) */}
             <div className="mb-4 grid grid-cols-[140px_1fr] items-center gap-2 text-sm">
-              <span className="text-(--ink-soft)">Prospect Owner</span>
+              <span className="text-(--ink-soft)">Lead Owner</span>
               <span className="inline-flex items-center gap-2 text-(--accent)">
                 <Users className="h-4 w-4" />
                 {leadOwnerName}
@@ -476,7 +492,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 {/* Lead Source */}
                 <div>
                   <label className="block text-sm font-medium text-(--ink-soft) mb-1">
-                    Prospect Source
+                    Lead Source
                   </label>
                   <Select value={leadSource} onValueChange={(val) => setLeadSource(val)}>
                     <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
@@ -523,7 +539,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 {/* Lead Status Flag */}
                 <div>
                   <label className="block text-sm font-medium text-(--ink-soft) mb-1">
-                    Prospect Status (Flag)
+                    Stage Flag
                   </label>
                   <div className="flex items-center gap-3 mt-1">
                     <button
@@ -572,14 +588,14 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 {!defaultStatus && (
                 <div>
                   <label className="block text-sm font-medium text-(--ink-soft) mb-1">
-                    <span className="text-(--crit)">*</span> Prospect Status
+                    <span className="text-(--crit)">*</span> Stage
                   </label>
                   <Select value={status} onValueChange={(val) => setStatus(val)}>
                     <SelectTrigger className="w-full bg-(--surface-2) border border-(--hairline-2) rounded-lg px-3 py-2 text-(--ink) text-sm focus:outline-none focus:ring-2 focus:ring-(--accent)/50">
                       <SelectValue placeholder="Select status" />
                     </SelectTrigger>
                     <SelectContent>
-                      {LEAD_STATUSES.map((s) => (
+                      {leadStageOptions.map((s) => (
                         <SelectItem key={s.value} value={s.value}>
                           {s.label}
                         </SelectItem>
@@ -847,7 +863,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 handleSubmit(e as any).then(() => {
                   // Reset entire form for new entry
                   setLeadSource('manual')
-                  setStatus(defaultStatus || 'open')
+                  setStatus(defaultStatus || 'pending_vob')
                   setLeadStatusFlag('none')
                   setDisposition('')
                   setFacility('')

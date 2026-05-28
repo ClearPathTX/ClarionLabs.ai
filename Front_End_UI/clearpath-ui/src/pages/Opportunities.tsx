@@ -702,7 +702,7 @@ export const Opportunities = () => {
                 <Trophy className="w-4.5 h-4.5 text-(--ok)" />
               </div>
               <div>
-                <p className="text-xs text-(--ok) font-medium uppercase tracking-wider">Prospects</p>
+                <p className="text-xs text-(--ok) font-medium uppercase tracking-wider">Leads</p>
                 <button className="flex items-center gap-1.5 text-(--ink) font-medium text-sm hover:text-(--accent) transition-colors">
                   {viewName}
                   <ChevronDown className="w-4 h-4" />

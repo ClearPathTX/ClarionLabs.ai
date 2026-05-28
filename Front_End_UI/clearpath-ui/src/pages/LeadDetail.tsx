@@ -528,8 +528,8 @@ export const LeadDetail = () => {
       <GlobalNav
         module={{ title: 'CRM', path: crmBase }}
         trailing={[
-          { label: 'Prospects', path: `${crmBase}/leads` },
-          { label: lead.lead_id ?? 'Prospect' },
+          { label: 'Leads', path: `${crmBase}/leads` },
+          { label: lead.lead_id ?? 'Lead' },
         ]}
         actions={
           <>

@@ -317,6 +317,8 @@ export interface LeadDetail {
   verify_tx_link: string | null
   insurance_name: string | null
   insurance_picklist: string | null
+  plan_type: string | null  // F6 — primary plan type (HMO/PPO/etc)
+  insurance_phone: string | null  // F6 — primary insurance provider phone
   policy_number: string | null
   group_id: string | null
   primary_subscriber: string | null
@@ -346,6 +348,22 @@ export interface LeadDetail {
   vob_priority: string | null
   vob_working: boolean | null
   vob_pulled_date: string | null
+
+  // Manager section — F10 (2026-05-27). Backing columns added in migration 220.
+  vob_approval: string | null
+  vob_approved_denied_by_user_id: number | null
+  vob_denial_reason: string | null
+  vob_approved: boolean | null
+  vob_approval_notes: string | null
+  minimum_amount_needed: number | null
+  submit_to_google: boolean | null
+  pa_approval_status: string | null
+  pa_reviewed_by_user_id: number | null
+  pa_approval_notes: string | null
+  program: string | null
+  file_priority: string | null
+  loss_qa: boolean | null
+  loss_review_by_user_id: number | null
 
   // Financials
   deductible: number | null
@@ -888,6 +906,8 @@ export interface LeadUpdateRequest {
   verify_tx_link?: string
   insurance_name?: string
   insurance_picklist?: string
+  plan_type?: string  // F6
+  insurance_phone?: string  // F6
   policy_number?: string
   group_id?: string
   primary_subscriber?: string
@@ -906,6 +926,22 @@ export interface LeadUpdateRequest {
   sec_provider_phone?: string
 
   assessment_status?: string
+
+  // Manager section — F10
+  vob_approval?: string
+  vob_approved_denied_by_user_id?: number
+  vob_denial_reason?: string
+  vob_approved?: boolean
+  vob_approval_notes?: string
+  minimum_amount_needed?: number
+  submit_to_google?: boolean
+  pa_approval_status?: string
+  pa_reviewed_by_user_id?: number
+  pa_approval_notes?: string
+  program?: string
+  file_priority?: string
+  loss_qa?: boolean
+  loss_review_by_user_id?: number
 
   // VOB workflow fields
   rx_bin?: string
