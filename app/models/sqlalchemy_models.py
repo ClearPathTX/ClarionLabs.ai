@@ -2873,6 +2873,45 @@ class MetaAdsInsightsDemographics(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class MetaAdsChangeEvent(Base):
+    """
+    Meta Ads Activity Log / Change History events.
+
+    Populated by the Meta Ads Pipeline (separate repo) from the
+    `/act_<id>/activities` edge. One pull per ad account captures
+    changes across all object levels (account, campaign, ad set, ad).
+
+    object_type values use Meta's legacy naming:
+        ACCOUNT          — the ad account itself
+        CAMPAIGN_GROUP   — what the UI calls a "campaign"
+        CAMPAIGN         — what the UI calls an "ad set"
+        ADGROUP          — what the UI calls an "ad"
+
+    Dedup is by SHA-256 over (event_time, event_type, object_id, actor_id,
+    extra_data) because Meta does not expose a stable event ID.
+    """
+    __tablename__ = "meta_ads_change_events"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(String(50), nullable=False)
+    event_time = Column(DateTime(timezone=True), nullable=False)
+    event_type = Column(String(100), nullable=False)
+    translated_event_type = Column(String(255), nullable=True)
+    object_id = Column(String(50), nullable=False)
+    object_type = Column(String(20), nullable=False)
+    object_name = Column(String(500), nullable=True)
+    actor_id = Column(String(50), nullable=True)
+    actor_name = Column(String(255), nullable=True)
+    extra_data = Column(JSONB, nullable=True)
+    dedup_hash = Column(String(64), nullable=False)
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "dedup_hash", name="uq_meta_change_events_org_hash"),
+    )
+
+
 # =============================================================================
 # POWER DIALER LEADS (META ADS LEADS FROM GOOGLE SHEETS VIA ZAPIER)
 # =============================================================================
@@ -4668,6 +4707,10 @@ class OrganizationMetaAdsAccount(Base):
     initial_sync_status = Column(String(20), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
     initial_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
+
+    # Watermark for /activities edge incremental sync. NULL = no pull yet,
+    # backfill the full 180-day Meta retention window on first run.
+    last_change_events_synced_at = Column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     organization = relationship("Organization", back_populates="meta_ads_accounts")
