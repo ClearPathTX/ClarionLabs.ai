@@ -377,14 +377,18 @@ class CRMEnhancement(Base):
 
     # Secondary Insurance
     sec_insurance_provider = Column(String(255))
-    sec_subscriber_name = Column(String(255))
+    sec_subscriber_name = Column(String(255))  # TODO Issue 11 follow-up: switch to EncryptedString for PHI parity with subscriber_name
     sec_member_id = Column(String(100))
     sec_group_number = Column(String(100))
     sec_subscriber_employer = Column(String(255))
-    sec_subscriber_dob = Column(String(20))
+    # Issue 11 (Flagler 2026-05-28): migration 222 converts sec_subscriber_dob
+    # from String(20) → Date for parity with primary subscriber_dob.
+    sec_subscriber_dob = Column(Date)
     sec_plan_type = Column(String(100))
     sec_provider_phone = Column(String(50))
     sec_subscriber_relationship = Column(String(100))
+    sec_funding_type = Column(String(50))  # Issue 11 — mirrors primary funding_type.
+    sec_verify_tx_link = Column(String(500))  # Issue 11 — secondary VerifyTX Info URL.
 
     # VOB flags — stored in facility_vob_flags JSONB (boolean columns retired, still in DB)
     facility_vob_flags = Column(JSONB, default=dict, server_default='{}')

@@ -973,18 +973,38 @@ export const LeadDetailSalesforce = ({ leadIdProp, embedded }: { leadIdProp?: st
               </div>
             </CollapsibleSection>
 
-            {/* Section 5b: Secondary Insurance — mirrors Primary layout (F7) */}
+            {/* Section 5b: Secondary Insurance — rewritten per Flagler client
+                feedback 2026-05-28 (Issue 11). Mirrors Primary's 6-left/5-right
+                column-major split:
+                  LEFT (Policy):    Secondary Insurance Provider · Secondary Member ID ·
+                                    Secondary Group Number · Secondary Insurance Provider Phone ·
+                                    Secondary Plan Type · Secondary Funding Type
+                  RIGHT (Subscriber): Secondary Subscriber Name · Secondary Subscriber Relationship ·
+                                      Secondary Subscriber Employer · Secondary Subscriber DOB ·
+                                      Secondary VerifyTX Info
+
+                Migration 222 converts sec_subscriber_dob String(20) → Date for
+                parity with primary. type="date" inline-edit now works on this
+                card. */}
             <CollapsibleSection title="Secondary Insurance" icon={<Building2 className="w-5 h-5" />} accentColor="cyan">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Secondary Insurance Provider" value={lead.sec_insurance_provider} fieldKey="sec_insurance_provider" onSave={handleFieldSave} />
-                <EditableField label="Secondary Subscriber Name" value={lead.sec_subscriber_name} fieldKey="sec_subscriber_name" onSave={handleFieldSave} />
-                <EditableField label="Secondary Plan Type" value={lead.sec_plan_type} fieldKey="sec_plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
-                <EditableField label="Secondary Subscriber DOB" value={lead.sec_subscriber_dob} fieldKey="sec_subscriber_dob" onSave={handleFieldSave} />
-                <EditableField label="Secondary Member ID" value={lead.sec_member_id} fieldKey="sec_member_id" onSave={handleFieldSave} />
-                <EditableField label="Secondary Subscriber Employer" value={lead.sec_subscriber_employer} fieldKey="sec_subscriber_employer" onSave={handleFieldSave} />
-                <EditableField label="Secondary Group Number" value={lead.sec_group_number} fieldKey="sec_group_number" onSave={handleFieldSave} />
-                <EditableField label="Secondary Insurance Provider Phone" value={lead.sec_provider_phone} fieldKey="sec_provider_phone" onSave={handleFieldSave} type="phone" />
-                <EditableField label="Secondary Subscriber Relationship" value={lead.sec_subscriber_relationship} fieldKey="sec_subscriber_relationship" onSave={handleFieldSave} />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* LEFT — Policy */}
+                <div className="space-y-4">
+                  <EditableField label="Secondary Insurance Provider" value={lead.sec_insurance_provider} fieldKey="sec_insurance_provider" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Member ID" value={lead.sec_member_id} fieldKey="sec_member_id" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Group Number" value={lead.sec_group_number} fieldKey="sec_group_number" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Insurance Provider Phone" value={lead.sec_provider_phone} fieldKey="sec_provider_phone" onSave={handleFieldSave} type="phone" />
+                  <EditableField label="Secondary Plan Type" value={lead.sec_plan_type} fieldKey="sec_plan_type" onSave={handleFieldSave} type="select" options={planTypeOptions} placeholder="Select plan type" />
+                  <EditableField label="Secondary Funding Type" value={lead.sec_funding_type} fieldKey="sec_funding_type" onSave={handleFieldSave} type="select" options={fundingTypeOptions} placeholder="Select funding type" />
+                </div>
+                {/* RIGHT — Subscriber */}
+                <div className="space-y-4">
+                  <EditableField label="Secondary Subscriber Name" value={lead.sec_subscriber_name} fieldKey="sec_subscriber_name" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Subscriber Relationship" value={lead.sec_subscriber_relationship} fieldKey="sec_subscriber_relationship" onSave={handleFieldSave} type="select" options={subscriberRelationshipOptions} placeholder="Select relationship" />
+                  <EditableField label="Secondary Subscriber Employer" value={lead.sec_subscriber_employer} fieldKey="sec_subscriber_employer" onSave={handleFieldSave} />
+                  <EditableField label="Secondary Subscriber DOB" value={lead.sec_subscriber_dob} fieldKey="sec_subscriber_dob" onSave={handleFieldSave} type="date" />
+                  <EditableField label="Secondary VerifyTX Info" value={lead.sec_verify_tx_link} fieldKey="sec_verify_tx_link" onSave={handleFieldSave} type="url" />
+                </div>
               </div>
             </CollapsibleSection>
 

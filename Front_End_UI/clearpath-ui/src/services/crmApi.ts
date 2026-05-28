@@ -358,6 +358,9 @@ export interface LeadDetail {
   sec_subscriber_dob: string | null
   sec_plan_type: string | null
   sec_provider_phone: string | null
+  // Issue 11 (Flagler 2026-05-28): mirror primary funding_type + verify_tx_link.
+  sec_funding_type: string | null
+  sec_verify_tx_link: string | null
 
   // VOB flags — JSONB keyed by facility slug
   facility_vob_flags?: Record<string, boolean> | null
@@ -952,6 +955,9 @@ export interface LeadUpdateRequest {
   sec_subscriber_dob?: string
   sec_plan_type?: string
   sec_provider_phone?: string
+  // Issue 11 — mirror primary funding_type + verify_tx_link.
+  sec_funding_type?: string
+  sec_verify_tx_link?: string
 
   assessment_status?: string
 

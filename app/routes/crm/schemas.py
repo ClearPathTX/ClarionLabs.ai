@@ -221,6 +221,10 @@ class LeadDetail(BaseModel):
     sec_provider_phone: Optional[str] = None
     sec_plan_type: Optional[str] = None
     sec_subscriber_dob: Optional[str] = None
+    # Issue 11 (Flagler 2026-05-28): parity with primary funding_type +
+    # verify_tx_link.
+    sec_funding_type: Optional[str] = None
+    sec_verify_tx_link: Optional[str] = None
 
     # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
@@ -495,6 +499,10 @@ class LeadUpdateRequest(BaseModel):
     sec_provider_phone: Optional[str] = None
     sec_plan_type: Optional[str] = None
     sec_subscriber_dob: Optional[str] = None
+    # Issue 11 (Flagler 2026-05-28): parity with primary funding_type +
+    # verify_tx_link.
+    sec_funding_type: Optional[str] = None
+    sec_verify_tx_link: Optional[str] = None
 
     # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None

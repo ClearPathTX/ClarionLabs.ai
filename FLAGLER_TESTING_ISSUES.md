@@ -57,8 +57,9 @@ Tick `- [x]` when an issue is shipped to production. Drop a one-line note under 
   6 left (policy) + 5 right (subscriber). **Migration:** 4 new columns (`member_id`, `funding_type`, `subscriber_name`, `subscriber_relationship`) + data move `primary_subscriber` → `subscriber_relationship`. Auto-populate `subscriber_name` when relationship=self.
   Shipped: migration `221_flagler_primary_insurance_fields` (chain off 220). New column `subscriber_name` is `EncryptedString` (PHI). `primary_subscriber` kept as a read-through shim — drop in a follow-up once `vob_records.py:1250` and any other consumers are migrated. Subscriber-name auto-fill (relationship=self → patient_name) deferred — needs a frontend hook coordinated with Issue 8's `patient_name`.
 
-- [ ] **Issue 11 — Secondary Insurance: mirror primary layout**
+- [x] **Issue 11 — Secondary Insurance: mirror primary layout**
   Same split as Issue 10. **Migration:** 2 new columns (`sec_funding_type`, `sec_verify_tx_link`) + type fix `sec_subscriber_dob String(20) → Date`. Extract shared `<InsuranceSection prefix="" | "sec_">` component.
+  Shipped: migration `222_flagler_secondary_insurance_fields`. DOB type conversion is destructive for non-ISO date strings — migration logs the count before dropping. Pre-flight: run `SELECT count(*) FROM crm_enhancement WHERE sec_subscriber_dob IS NOT NULL AND sec_subscriber_dob !~ '^\d{4}-\d{2}-\d{2}$'` before applying in prod. Shared `<InsuranceSection>` component refactor deferred — the two card definitions are now structurally identical so the refactor is cheap to do in follow-up.
 
 - [x] **Issue 12 — Admit Alert: trim to 10 fields, dropdowns, drop facility checkbox grid**
   Final layout: First Name Last Initial / DOC / Projected LOC (dropdown: Detox, Dtx/Res, Res) / Committed length of stay / How is Pt. remaining insured (dropdown: FMLA, LOA, Premium Payments Made, Spouse on plan, Dependent on plan, Other) / Facility (org-scoped picklist) / Medical Conditions / Psych Diagnosis / Medications / Special Notes. Remove 6 fields, add 3 picklists, replace `<FacilityCheckboxGrid>` with single-select.
