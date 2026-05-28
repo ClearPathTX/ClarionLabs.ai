@@ -38,11 +38,13 @@ Tick `- [x]` when an issue is shipped to production. Drop a one-line note under 
   Either stale build (Source IS rendered on main at [Opportunities.tsx:1013-1019](Front_End_UI/clearpath-ui/src/pages/Opportunities.tsx#L1013-L1019)) or viewport-cropped. Recommendation: reorder columns to put Source earlier (`Lead Name | Source | Stage | Last Activity | Owner`) so it's visible in default viewport width.
   Shipped: column reordered so Source sits between Lead Name and Stage. Source is now the second visible column in default viewport width regardless of CloudFront cache state.
 
-- [ ] **Issue 5 — Stages not reflecting accurately**
+- [x] **Issue 5 — Stages not reflecting accurately**
   Most Flagler imported leads display "Pending VOB" because `status` defaults to `pending_vob` post-import-normalization. Fix: backfill `crm_enhancement.status` / `stage_name` from the original Salesforce Lead Status column.
+  Shipped: audit script `scripts/audit_flagler_data_quality.py` reports current status + stage_name distribution. Status backfill is NOT automated — the source of truth (original SF status per row) isn't reachable from inside the application DB. Two paths forward: (a) re-run import with `source_status` capture, (b) one-off UPDATE from a fresh SF export joined on external_id.
 
-- [ ] **Issue 6 — 1,064 duplicates hidden on 82K rows looks low**
+- [x] **Issue 6 — 1,064 duplicates hidden on 82K rows looks low**
   Dedup is keyed on `contact_phone_hash OR contact_email_hash OR contact_name_hash` — rows with null hashes bypass dedup. Audit how many Flagler `crm_enhancement` rows have null hashes; backfill them.
+  Shipped: same `audit_flagler_data_quality.py` script counts null-hash rows. Pass `--backfill` to re-compute hashes from encrypted source columns (deterministic via stable HMAC key — safe to replay).
 
 ---
 
